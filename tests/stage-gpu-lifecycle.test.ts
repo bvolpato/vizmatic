@@ -14,7 +14,7 @@ vi.mock('../src/stage/bloom-webgl', () => ({
 }))
 vi.mock('node:fs/promises', async importOriginal => {
     const fs = await importOriginal<typeof import('node:fs/promises')>()
-    return { ...fs, readFile: (...args: Parameters<typeof fs.readFile>) =>
+    return { ...fs, readdir: () => Promise.resolve([]), readFile: (...args: Parameters<typeof fs.readFile>) =>
         String(args[0]).endsWith('/gpu-renderer.js') ? Promise.resolve(Buffer.from('')) : fs.readFile(...args) }
 })
 
@@ -48,9 +48,35 @@ describe('GPU startup settlement', () => {
             },
         } as unknown as GpuBrowser)
         const renderer = await GpuRasterizer.create(undefined, {
-            file: 'local-film.ts', overrides: {}, expected: { width: 1, height: 1, fps: 1, duration: 1, title: '' },
+            file: 'local-film.ts', overrides: {}, fontFile: () => Promise.reject(new Error('no font')), expected: { width: 1, height: 1, fps: 1, duration: 1, title: '' },
         })
         try { expect(renderer.usesFilmSource).toBe(false) } finally { await renderer.close() }
+    })
+
+    it('serves a font of the film by its name', async () => {
+        vi.spyOn(sourceBundle, 'bundleGpuFilm').mockResolvedValue(new Uint8Array())
+        const own = Uint8Array.of(1, 2, 3), got: Record<string, Uint8Array | number> = {}
+        vi.mocked(GpuBrowser.launch).mockResolvedValue({
+            async close() {},
+            async send(method: string, params?: { url: string }) {
+                if (method === 'Target.createTarget') {
+                    for (const path of ['film-fonts/poster/400', 'film-fonts/poster/700']) {
+                        const response = await fetch(new URL(`./${path}`, params!.url))
+                        got[path] = response.ok ? new Uint8Array(await response.arrayBuffer()) : response.status
+                    }
+                    await fetch(new URL('./ready', params!.url), { method: 'POST', headers: { 'x-film-source': 'ready' } })
+                }
+                return { gpu: { auxAttributes: { glRenderer: 'Hardware GPU' }, featureStatus: { '2d_canvas': 'enabled' } } }
+            },
+        } as unknown as GpuBrowser)
+        const renderer = await GpuRasterizer.create(undefined, {
+            file: 'film.ts', overrides: {}, expected: { width: 1, height: 1, fps: 1, duration: 1, title: '' },
+            fontFile: async (font) => { if (font === 'poster/400') return own.buffer; throw new Error('not there') },
+        })
+        try {
+            expect(renderer.usesFilmSource).toBe(true)
+            expect(Object.values(got)).toEqual([own, 404])
+        } finally { await renderer.close() }
     })
 
     it('accumulates separate bloom and readback timings from delivered frames', async () => {

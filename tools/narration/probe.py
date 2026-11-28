@@ -15,8 +15,9 @@ import subprocess
 import checks
 import film
 
-# QuickTime can refuse a film of 1080p at 60 frames per second above this H.264 level.
-HIGHEST_LEVEL = 42
+# The H.264 levels, with the most macroblocks of 16 by 16 pixels in a frame and in a second (ITU-T H.264, table A-1).
+# The first one holds 1080p at 60 frames per second. QuickTime can refuse such a film above it.
+LEVELS = ((42, 8704, 522240), (50, 22080, 589824), (51, 36864, 983040), (52, 36864, 2073600), (60, 139264, 4177920), (61, 139264, 8355840), (62, 139264, 16711680))
 
 
 def ffprobe(movie, *args):
@@ -57,13 +58,23 @@ def probe(movie, root):
     }
 
 
+def highest_level(video):
+    """The highest H.264 level that a picture of this size and rate needs. A larger picture than 1080p needs a higher level."""
+    frames, _, seconds = str(video.get("r_frame_rate") or "0").partition("/")
+    rate = float(frames) / (float(seconds or 1) or 1)
+    wide, tall = -(-(video.get("width") or 0) // 16), -(-(video.get("height") or 0) // 16)
+    # A level also limits the longer side of a picture.
+    fits = lambda most, second: wide * tall <= most and wide * tall * rate <= second and max(wide, tall) ** 2 <= 8 * most
+    return next((level for level, most, second in LEVELS if fits(most, second)), LEVELS[-1][0])
+
+
 def missing(found):
     """What a narrated film has and this movie does not."""
     video, lacks = found["video"], []
     if not video:
         lacks.append("it has no picture")
-    elif video.get("codec_name") == "h264" and (video.get("level") or 0) > HIGHEST_LEVEL:
-        lacks.append(f"its H.264 level is {video['level']}, and QuickTime can refuse a film over {HIGHEST_LEVEL}")
+    elif video.get("codec_name") == "h264" and (video.get("level") or 0) > highest_level(video):
+        lacks.append(f"its H.264 level is {video['level']}, and QuickTime can refuse a film of {video['width']}x{video['height']} over {highest_level(video)}")
     if not found["audio"]:
         lacks.append("it has no sound")
     if not found["captions"] or not found["captions"]["cues"]:

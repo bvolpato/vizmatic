@@ -1350,6 +1350,7 @@ function inspect(frame: Frame, time: number, zoomed: boolean, bleed: boolean, li
     const surfaces: MaterialBehind[] = []
     const off = new Map<string, Finding>()
     let outsideMarks = 0
+    const outsideOwners = new Set<string>()
 
     ops.forEach((op: DrawOp, order) => {
         if (op.kind === 'image') {
@@ -1401,6 +1402,7 @@ function inspect(frame: Frame, time: number, zoomed: boolean, bleed: boolean, li
             // Text is reported by name. Other marks merge, because a bent grid can produce hundreds.
             const key = glyph ? `text:${text}` : 'marks'
             const existing = off.get(key)
+            if (!glyph) outsideOwners.add(traitsOf(op.node).who)
             const severity = glyph && visible && !zoomed ? 'error' : 'warning'
             if (existing) {
                 existing.box = union(existing.box, box)
@@ -1466,7 +1468,11 @@ function inspect(frame: Frame, time: number, zoomed: boolean, bleed: boolean, li
         }
     })
     const marks = off.get('marks')
-    if (marks) marks.message = `${outsideMarks === 1 ? 'A mark extends' : `${outsideMarks} marks extend`} past the ${width}x${height} canvas.`
+    if (marks) {
+        // Marks of one object are reported with its name.
+        const [owner] = outsideOwners.size === 1 ? outsideOwners : []
+        marks.message = `${outsideMarks === 1 ? 'A mark' : `${outsideMarks} marks`}${owner ? ` of ${owner}` : ''} ${outsideMarks === 1 ? 'extends' : 'extend'} past the ${width}x${height} canvas.`
+    }
     findings.push(...off.values())
 
     /** Something opaque drawn between two marks hides the lower one, such as a label's backing. */
