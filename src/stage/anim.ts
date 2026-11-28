@@ -319,7 +319,7 @@ export function fadeIn(target: Target, options: FadeOptions = {}): Anim {
 function scaleFrom(node: Node, factor: number, t0: number, t1: number, ease: Ease, about?: Vec): void {
     const previous = clock.now
     clock.now = t0
-    node.pivotAt(about ?? node.center)
+    node.pivotAt(about ?? node.pivot)
     const sx = node.get('sx'), sy = node.get('sy')
     stepAt(node, 'sx', sx * factor, t0)
     stepAt(node, 'sy', sy * factor, t0)
@@ -341,7 +341,7 @@ export function fadeOut(target: Target, options: FadeOptions = {}): Anim {
                     node.tween('y', node.get('y') + options.shift[1], ctx.t0, ctx.t1, ctx.ease)
                 }
                 if (options.scale !== undefined) {
-                    node.pivotAt(node.center)
+                    node.pivotAt(node.pivot)
                     node.tween('sx', node.get('sx') * options.scale, ctx.t0, ctx.t1, ctx.ease)
                     node.tween('sy', node.get('sy') * options.scale, ctx.t0, ctx.t1, ctx.ease)
                 }
@@ -485,7 +485,7 @@ export function breathe(target: Target, options: AnimOptions & { scale?: number;
             for (const node of nodes) {
                 ensureVisible(node, ctx.t0, ctx.stage)
                 clock.now = ctx.t0
-                node.pivotAt(node.center)
+                node.pivotAt(node.pivot)
                 const sx0 = node.get('sx'), sy0 = node.get('sy')
                 const delta = factor - 1
                 const scaleAt = (base: number) => (a: number) => base * (1 + delta * 0.5 * (1 - Math.cos(a * Math.PI * 2 * cycles)))
@@ -1195,8 +1195,7 @@ export function shake(node: Node, options: AnimOptions & { angle?: number; cycle
         ease: wiggleEase(options.cycles ?? 3),
         schedule(ctx) {
             clock.now = ctx.t0
-            const [cx, cy] = node.center
-            node.pivotAt([cx, cy])
+            node.pivotAt(node.pivot)
             const rotation = node.get('rotation')
             const angle = options.angle ?? 0.08
             const track = node.track('rotation')
@@ -1238,7 +1237,7 @@ function markOf(ctx: AnimContext, mark: Node, target: Vec | Node): void {
     else ctx.stage.arrivals.set(mark, ctx.t0)
 }
 
-/** Radial burst at a point, for a moment of arrival. */
+/** Radial burst of short lines at a point, for a moment of arrival in a diagram. `impact` is the large one, with light and sparks. */
 export function flash(point: Vec | Node, options: AnimOptions & { color?: ColorInput; radius?: number; rays?: number } = {}): Anim {
     nodeOrPoint('flash', point, 'the first argument')
     return {
@@ -1264,7 +1263,7 @@ export function flash(point: Vec | Node, options: AnimOptions & { color?: ColorI
     }
 }
 
-/** Expanding ring that fades out, for a pulse from a point. */
+/** Expanding ring that fades out, for a pulse from a point. `shockwave` is the strong one, with light. */
 export function ripple(point: Vec | Node, options: AnimOptions & { color?: ColorInput; radius?: number; width?: number } = {}): Anim {
     nodeOrPoint('ripple', point, 'the first argument')
     return {

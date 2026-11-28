@@ -15,6 +15,10 @@ export interface PixelImage {
     readonly brief?: boolean
     /** A texture with no clear texel. */
     readonly opaque?: boolean
+    /** Many nodes and many frames draw this picture, so the painter keeps one copy of it and not one for each node. */
+    readonly shared?: boolean
+    /** A wide picture with no detail. The CPU painter takes the nearest pixel, which is much faster than a smooth scale. */
+    readonly coarse?: boolean
 }
 
 const encoded = new WeakMap<PixelImage, string>()
@@ -291,7 +295,7 @@ export function pixelDataUri(pixels: PixelImage): string {
 
 /** The canvas of a picture. A picture that changes from frame to frame writes to the one canvas of its owner. */
 export function pixelCanvas(pixels: PixelImage, owner?: object): CanvasImageSource {
-    if (owner) {
+    if (owner && !pixels.shared) {
         validatePixels(pixels)
         let entry = nodeCanvases.get(owner)
         if (!entry || entry.width !== pixels.width || entry.height !== pixels.height) {

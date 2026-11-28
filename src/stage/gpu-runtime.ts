@@ -81,7 +81,7 @@ function* filePictures(ops: readonly DrawOp[]): Generator<ImageOp> {
         if (op.kind === 'layer') {
             yield* filePictures(op.ops)
             if (op.matte) yield* filePictures(op.matte.ops)
-        } else if (op.kind === 'image' && !op.image.pixels) yield op
+        } else if (op.kind === 'image' && !op.image.pixels && !op.image.light) yield op
     }
 }
 

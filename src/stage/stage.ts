@@ -516,7 +516,7 @@ export class CompiledFilm {
             }, stage.width, stage.height, stage.backdrop, stage.lights.length > 0 ? stage.marks : null)
             const prepared = (op: DrawOp): DrawOp => {
                 if (op.kind === 'layer') return { ...op, ops: op.ops.map(prepared), matte: op.matte && { ...op.matte, ops: op.matte.ops.map(prepared) } }
-                if (op.kind !== 'image' || op.image.pixels) return op
+                if (op.kind !== 'image' || op.image.pixels || op.image.light) return op
                 const asset = op.image.asset ?? this.imageAssets.get(op.image.src)
                 if (!asset) throw new Suspend(this.prepareImage(op.image))
                 if (!isImageAsset(asset)) throw new ImageAssetError('Image asset was not prepared by resolveImageAsset.')
@@ -558,8 +558,8 @@ function bloomBeside(all: readonly DrawOp[], width: number, height: number): num
     if (first < 0) return 1
     const marks = ops.slice(first).flatMap((op) => {
         const material = op.kind === 'image' && !!op.node?.data['tone'], alpha = op.kind === 'image' ? op.alpha : op.fill && !isGradient(op.fill) ? op.fillAlpha * op.fill[3] : 0
-        // A letter, a loose brick and a shadow are a part of the picture of their material.
-        if (alpha < 0.02 || (op.kind === 'image' && !material && op.node?.data['decoration'])) return []
+        // A letter, a loose brick and a shadow are a part of the picture of their material. A light does not hide it.
+        if (alpha < 0.02 || (op.kind === 'image' && op.image.light) || (op.kind === 'image' && !material && op.node?.data['decoration'])) return []
         const box = op.kind === 'image' ? imageOpBounds(op) : pathBounds(op.path)
         return box ? [{ material, alpha, box, path: op.kind === 'image' ? null : op.path, back: op.kind === 'image' ? invert(op.matrix) : IDENTITY, image: op.kind === 'image' ? op.image : null, clips: op.clips ?? [] }] : []
     })

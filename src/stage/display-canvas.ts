@@ -2,8 +2,9 @@ import { pathBounds, type Path, type Ring } from './geometry'
 import { css, isGradient, sampleStops, type Gradient, type Paint, type Rgba } from './color'
 import type { BlendMode, StageImage } from './node'
 import { browserImageSource, ImageAssetError } from './image'
+import { beginPainting, lightCanvas, lightPixels } from './light-picture'
 import { frameDone, pixelCanvas, type PixelImage } from './pixels'
-import { BLUR_REACH, glowBounds, glowOf, glowProfile, marksBounds, texturesOf, type DrawOp, type Frame, type LayerOp, type PathOp } from './display'
+import { BLUR_REACH, glowBounds, glowOf, glowProfile, marksBounds, texturesOf, type DrawOp, type Frame, type ImageOp, type LayerOp, type PathOp } from './display'
 
 // ── Canvas backend ──────────────────────────────────────────────────────────
 
@@ -27,6 +28,21 @@ function ringsToPath2D(path: Path): Path2D {
     }
     path2dCache.set(path as Path & object, cached)
     return cached
+}
+
+/** A GPU takes far longer for one path of thousands of shapes than for many paths of a few. */
+const PART = 48
+const partsCache = new WeakMap<Path & object, readonly Path2D[]>()
+
+function partsOf(op: PathOp, path: Path, paint: Paint, alpha: number): readonly Path2D[] | null {
+    // Two parts that overlap add up, and two shapes of one path do not. So each part hides all that is under it.
+    if (!op.parts || path.length <= PART * 2 || alpha < 1 || op.blend !== 'normal' || (isGradient(paint) ? paint.stops.some(([, color]) => color[3] < 1) : (paint as Rgba)[3] < 1)) return null
+    let made = partsCache.get(path as Path & object)
+    if (!made) {
+        made = Array.from({ length: Math.ceil(path.length / PART) }, (_, i) => ringsToPath2D(path.slice(i * PART, (i + 1) * PART)))
+        partsCache.set(path as Path & object, made)
+    }
+    return made
 }
 
 function canvasPaint(ctx: Canvas2D, paint: Paint): string | CanvasGradient {
@@ -84,6 +100,7 @@ function dimCopy(source: CanvasImageSource, image: StageImage, dim: number, back
 
 /** Paint a frame to a 2D context at a device scale. Same result as the SVG backend. */
 export function paintFrame(ctx: Canvas2D, frame: Frame, scale = 1, images?: ImageLookup): void {
+    beginPainting()
     // Isolate retained paint state so earlier gradients cannot alter later glows.
     ctx.save()
     try {
@@ -176,6 +193,10 @@ function paintMarks(ctx: Canvas2D, ops: readonly DrawOp[], sheet: Sheet): void {
                 paintLayer(ctx, op, sheet)
                 continue
             }
+            if (op.kind === 'image' && op.image.light) {
+                paintLight(ctx, op, sheet)
+                continue
+            }
             if (op.kind === 'image') {
                 const textures = texturesOf(op, scale), dimmed = op.dim !== undefined && op.dim < 1
                 // A texture does not change, so all that show it share one canvas. One that is for one frame writes to the canvas of its node.
@@ -250,7 +271,9 @@ function paintMarks(ctx: Canvas2D, ops: readonly DrawOp[], sheet: Sheet): void {
                     lastFillStyle = canvasPaint(ctx, op.fill)
                     ctx.fillStyle = lastFillStyle
                 }
-                ctx.fill(ringsToPath2D(op.path))
+                const parts = partsOf(op, op.path, op.fill, op.fillAlpha)
+                if (parts) for (const part of parts) ctx.fill(part)
+                else ctx.fill(ringsToPath2D(op.path))
             }
             if (op.stroke && op.strokeAlpha > 0 && op.strokePath.length) {
                 ctx.globalAlpha = op.strokeAlpha
@@ -282,12 +305,43 @@ function paintMarks(ctx: Canvas2D, ops: readonly DrawOp[], sheet: Sheet): void {
                     ctx.lineDashOffset = op.dashOffset
                     lastDashOffset = op.dashOffset
                 }
-                ctx.stroke(ringsToPath2D(op.strokePath))
+                const parts = partsOf(op, op.strokePath, op.stroke, op.strokeAlpha)
+                if (parts) for (const part of parts) ctx.stroke(part)
+                else ctx.stroke(ringsToPath2D(op.strokePath))
             }
         }
     } finally {
         if (activeClips) ctx.restore()
     }
+}
+
+/** A light is a picture of its own: in half floats on such a canvas, and else with the grain of the bytes of this canvas. */
+function paintLight(ctx: Canvas2D, op: ImageOp, sheet: Sheet): void {
+    const { image, matrix: m } = op, light = image.light!, { scale } = sheet
+    const soft = (sheet.format as { colorType?: string }).colorType === 'float16' ? lightCanvas(light) : null
+    const pixels = soft ? null : lightPixels(light, image.width * Math.hypot(m[0], m[1]) * scale, image.height * Math.hypot(m[2], m[3]) * scale, scale, op.alpha)
+    if (soft && light.grain) return
+    let source = soft ?? pixelCanvas(pixels!)
+    let alpha = op.alpha
+    if (op.dim !== undefined && op.dim < 1 && op.backdrop) {
+        // A dim light is a light with less of it. A sky goes toward the backdrop, as a picture does.
+        if (light.sky) source = dimCopy(source, image, op.dim, op.backdrop, null)
+        else alpha *= op.dim
+    }
+    ctx.save()
+    ctx.transform(m[0], m[1], m[2], m[3], m[4], m[5])
+    ctx.globalAlpha = alpha
+    ctx.globalCompositeOperation = BLEND[op.blend ?? 'normal']
+    // The grain is for the pixels of this canvas, so a wide picture is not smoothed.
+    ctx.imageSmoothingEnabled = !pixels?.coarse
+    if (soft && light.sky && source === soft) {
+        // Between the middles of the first and the last row, so that no row fades at an edge of the frame.
+        ctx.drawImage(source, 0.5, 0.5, 1, light.height - 1, 0, 0, image.width, image.height)
+    } else {
+        if (soft && light.fine) ctx.imageSmoothingQuality = 'high'
+        ctx.drawImage(source, 0, 0, image.width, image.height)
+    }
+    ctx.restore()
 }
 
 // ── Layers ──────────────────────────────────────────────────────────────────
