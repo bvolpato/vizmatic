@@ -478,10 +478,11 @@ class Light {
         const a = ((x * m.right[0] + y * m.right[1] + z * m.right[2]) - m.x) * m.scale, b = ((x * m.up[0] + y * m.up[1] + z * m.up[2]) - m.y) * m.scale
         const d = x * m.to[0] + y * m.to[1] + z * m.to[2] + m.texel * (1.5 + slope * 4) + 0.004
         const reach = Math.max(1.7, Math.min(9, this.soft * m.scale))
-        // Most places are in the sun, or out of it, as a whole. Five looks say so.
+        // Most places are in the sun, or out of it, as a whole. Nine looks say so.
         const hit = (px: number, py: number) => (px < 0 || py < 0 || px >= SHADOW || py >= SHADOW || m.depth[(py | 0) * SHADOW + (px | 0)]! <= d ? 1 : 0)
-        let lit = hit(a, b) + hit(a - reach, b - reach) + hit(a + reach, b - reach) + hit(a - reach, b + reach) + hit(a + reach, b + reach)
-        if (lit === 0 || lit === 5) return lit / 5
+        let lit = 0
+        for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) lit += hit(a + i * reach, b + j * reach)
+        if (lit === 0 || lit === 9) return lit / 9
         lit = 0
         for (let j = -3; j <= 3; j++) for (let i = -3; i <= 3; i++) lit += hit(a + i * reach / 3, b + j * reach / 3)
         return lit / 49
