@@ -74,7 +74,14 @@ export function cffOutlines(view: DataView, table: number): (glyph: number) => n
     }
     // A CID font has several private dictionaries, and a table that says which one a glyph uses.
     const isCid = top.has(1230)
-    const fonts = isCid ? readIndex(table + top.get(1236)![0]!).items.map((item) => localsOf(readDict(item))) : [localsOf(top)]
+    const dicts = isCid ? readIndex(table + top.get(1236)![0]!).items : null
+    // The programs of a dictionary are read when a glyph of it is drawn: a font can have 256 of them.
+    const loaded = new Map<number, Slice[]>()
+    const localsFor = (font: number): Slice[] => {
+        let list = loaded.get(font)
+        if (!list) loaded.set(font, list = !dicts ? localsOf(top) : dicts[font] ? localsOf(readDict(dicts[font]!)) : [])
+        return list
+    }
     const select = isCid ? table + top.get(1237)![0]! : 0
     const fontOf = (glyph: number): number => {
         if (!isCid) return 0
@@ -88,7 +95,7 @@ export function cffOutlines(view: DataView, table: number): (glyph: number) => n
     return (glyph) => {
         const program = programs[glyph]
         if (!program) return []
-        const locals = fonts[fontOf(glyph)] ?? []
+        const locals = localsFor(fontOf(glyph))
         const contours: number[][] = []
         const stack: number[] = []
         let ring: number[] | null = null

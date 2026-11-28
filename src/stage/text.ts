@@ -1,4 +1,4 @@
-import { fallbackGlyph, fontFor, glyphPath, type FontFamily, type FontWeight, type LoadedFont } from './font'
+import { capAscent, fallbackGlyph, fontFor, glyphPath, type FontFamily, type FontWeight, type LoadedFont } from './font'
 import { Node } from './node'
 import { pathBounds, polyPath, reverseRing, transformPath, type Path } from './geometry'
 import { toPaint, type ColorInput } from './color'
@@ -192,7 +192,7 @@ export function text(content: string, options: TextOptions = {}): TextNode {
         for (const placed of line.glyphs) {
             let path = glyphPath(placed.font, placed.glyph, size)
             // A font can have no box for the characters that it does not have. A lost character must be seen.
-            if (path.length === 0 && placed.glyph === 0 && /[^\p{Z}\p{C}]/u.test(placed.char)) path = missingBox(placed.font.advance(0) * size / placed.font.unitsPerEm, size)
+            if (path.length === 0 && placed.glyph === 0 && /[^\p{Z}\p{Cc}\p{Cf}]/u.test(placed.char)) path = missingBox(placed.font.advance(0) * size / placed.font.unitsPerEm, size)
             if (path.length === 0) continue
             const shape = centered(path)
             const leaf = new Node(shape.path).at(start + placed.x + shape.x, row * leading + shape.y)
@@ -209,7 +209,7 @@ export function text(content: string, options: TextOptions = {}): TextNode {
         }
     })
     // Put the anchor of the block on the node's origin, so `.at(x, y)` places that point: the middle by default.
-    const ascent = font.ascent * scale
+    const ascent = capAscent(font) * scale
     const height = (lines.length - 1) * leading
     const anchor = options.anchor ?? 'center'
     node.base.px = anchor === 'left' ? 0 : anchor === 'right' ? blockWidth : blockWidth / 2
