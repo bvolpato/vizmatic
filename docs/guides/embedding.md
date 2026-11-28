@@ -79,3 +79,5 @@ Because a frame is computed when it is needed, a film can read from your page. P
 ## Fonts
 
 In the browser, the engine fetches TrueType fonts from an `assets/fonts` folder beside its module. Call `setAssetBase(url)` if they live elsewhere.
+
+A [font of your own](text-and-math.md#a-font-of-your-own) is at the address that the film gives to `registerFont`. With `new URL('./fonts/Anton-Regular.ttf', import.meta.url)`, this address is relative to the published film module. Publish the font file in that place. A bundler such as Vite does this for you. A plain esbuild bundle of the film needs a copy of the `fonts` folder beside it. A font on another host needs a CORS header, as each font of a page does.
