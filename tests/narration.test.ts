@@ -314,6 +314,47 @@ describe('narration', () => {
     })
 })
 
+describe('the times of captions', () => {
+    const at = (text: string, start: number) => ({ text, start, end: start + 0.2 })
+    const cues = async (say: string, words: { text: string; start: number; end: number }[], duration = 10, captionLength?: number) => {
+        const compiled = await compileFilm(film({ fps: 10 }, (s) => { narration(s, { lead: 1, scenes: [{ id: 'one', beats: [{ say, duration, words }] }] }, captionLength ? { captionLength } : {}) }))
+        return compiled.captions.map((cue) => [cue.text, Math.round((cue.t0 - 1) * 100) / 100, Math.round((cue.t1 - 1) * 100) / 100])
+    }
+
+    it('changes a caption on the word that the next line starts with, and covers the beat', async () => {
+        expect(await cues('No. This one sentence is a very long one.', [at('No.', 0.3), at('This', 4), at('one', 4.4), at('sentence', 4.8), at('is', 5.2), at('a', 5.4), at('very', 5.6), at('long', 6), at('one.', 6.4)]))
+            .toEqual([['No.', 0, 4], ['This one sentence is a very long one.', 4, 10]])
+        // A line that is too long breaks at a word, and the next line starts with that word and not with an equal one.
+        expect(await cues('the cat and the dog and the bird', ['the', 'cat', 'and', 'the', 'dog', 'and', 'the', 'bird'].map((word, i) => at(word, i)), 10, 12))
+            .toEqual([['the cat and', 0, 3], ['the dog and', 3, 6], ['the bird', 6, 10]])
+    })
+
+    it('finds the word where the voice says what the script writes in another way', async () => {
+        // "800" is two spoken words, and "AMD" is three.
+        expect(await cues('It costs less. 800 people left.', [at('It', 0), at('costs', 0.5), at('less.', 1), at('eight', 2), at('hundred', 2.4), at('people', 3), at('left.', 3.5)]))
+            .toEqual([['It costs less.', 0, 2], ['800 people left.', 2, 10]])
+        expect(await cues('It was 2005. People left.', [at('It', 0), at('was', 0.5), at('two', 1), at('thousand', 1.4), at('five.', 1.8), at('People', 3), at('left.', 3.5)]))
+            .toEqual([['It was 2005.', 0, 3], ['People left.', 3, 10]])
+        expect(await cues('AMD. 27B.', [at('A', 0), at('M', 0.5), at('D', 1), at('twenty seven B', 3)])).toHaveLength(2)
+        // A dash has no word of its own. One timed word can hold several spoken ones.
+        expect(await cues('Yes - no. Twenty seven B decides.', [at('Yes', 0), at('no.', 1), at('twenty seven B', 2), at('decides.', 4)]))
+            .toEqual([['Yes - no.', 0, 2], ['Twenty seven B decides.', 2, 10]])
+        expect(await cues("Don't. It's 3.5, déjà vu.", [at('Don’t.', 0), at("It's", 2), at('3.5,', 3), at('DÉJÀ', 4), at('vu.', 5)])).toEqual([["Don't.", 0, 2], ["It's 3.5, déjà vu.", 2, 10]])
+    })
+
+    it('shares the time by length when the words have no times, and gives each caption a time of its own', async () => {
+        expect(await cues('Four. Eight of it.', [])).toEqual([['Four.', 0, 2.94], ['Eight of it.', 2.94, 10]])
+        // Two lines that start with words at one time, or at the end of the beat.
+        for (const words of [[at('One.', 0), at('Two.', 0), at('Three.', 0)], [at('One.', 5), at('Two.', 5), at('Three.', 5)], [at('Quite', 1), at('different', 2)]]) {
+            const found = await cues('One. Two. Three.', words, 5)
+            expect(found.map((cue) => cue[0])).toEqual(['One.', 'Two.', 'Three.'])
+            expect(found[0]![1]).toBe(0)
+            expect(found[2]![2]).toBe(5)
+            found.forEach((cue) => expect(cue[2] as number).toBeGreaterThan(cue[1] as number))
+        }
+    })
+})
+
 describe('chapters and captions in an MP4', () => {
     it('writes chapters that start at zero and end where the next one starts', () => {
         const meta = chapterMetadata('A = B; a film', [{ title: 'Second', time: 4 }, { title: 'First', time: 0.3 }, { title: 'Too late', time: 12 }], 10)

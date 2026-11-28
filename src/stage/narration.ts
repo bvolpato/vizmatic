@@ -71,7 +71,7 @@ export interface NarrationOptions {
     lead?: number
     /** Seconds of silence between scenes, for the picture to change. Defaults to 0.4. */
     gap?: number
-    /** Write a caption for each spoken line. On by default. */
+    /** Write a caption for each spoken line. It changes on the word that the next line starts with. On by default. */
     captions?: boolean
     /** Longest caption line, in characters. Defaults to 74. */
     captionLength?: number
@@ -113,6 +113,67 @@ export function captionLines(text: string, length = 74): string[] {
     }
     return lines
 }
+
+/** The letters and the digits of a word. A voice and a script write the rest in different ways. */
+const spelled = (word: string): string => word.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+
+/**
+ * The spoken word that each printed word is, or -1. The two lists say the same thing, and a list can have words
+ * that the other one writes in another way: the script has "800" where the voice says "eight hundred". The longest
+ * list of words that both have, in one order, ties the two together.
+ */
+function sameWords(printed: readonly string[], spoken: readonly string[]): number[] {
+    const rows = printed.length, columns = spoken.length
+    const longest = Array.from({ length: rows + 1 }, () => new Uint16Array(columns + 1))
+    for (let i = rows - 1; i >= 0; i--) for (let j = columns - 1; j >= 0; j--) {
+        longest[i]![j] = printed[i] === spoken[j] ? longest[i + 1]![j + 1]! + 1 : Math.max(longest[i + 1]![j]!, longest[i]![j + 1]!)
+    }
+    const found = new Array<number>(rows).fill(-1)
+    for (let i = 0, j = 0; i < rows && j < columns;) {
+        if (printed[i] === spoken[j]) found[i++] = j++
+        else if (longest[i + 1]![j]! >= longest[i]![j + 1]!) i++
+        else j++
+    }
+    return found
+}
+
+/**
+ * When each caption line of a beat starts, in seconds from the start of the beat. A line starts with the spoken word
+ * that it starts with. Without the times of words, a line gets a share of the spoken time that matches its length.
+ */
+export function captionStarts(lines: readonly string[], words: readonly NarrationWord[], duration: number): number[] {
+    const total = lines.reduce((sum, line) => sum + line.length, 0)
+    let before = 0
+    const shares = lines.map((line) => { const at = duration * before / total; before += line.length; return at })
+    const spoken = words.flatMap((word) => word.text.split(/\s+/).map(spelled).filter(Boolean).map((text) => ({ text, start: word.start })))
+    const printed = lines.map((line) => line.split(/\s+/).map(spelled).filter(Boolean))
+    const found = sameWords(printed.flat(), spoken.map((word) => word.text))
+    if (!found.some((at) => at >= 0)) return shares
+    // Captions follow each other, and each one has a time of its own.
+    const least = Math.min(CAPTION_LEAST, duration / (2 * lines.length))
+    let first = 0, last = 0
+    return lines.map((_, index) => {
+        const at = first
+        first += printed[index]!.length
+        if (index === 0) return 0
+        let start: number | undefined
+        if (printed[index]!.length > 0) {
+            // A word that the voice says in another way starts with the spoken word after the word before it. Several
+            // such words in a row share the words that the voice says in their place.
+            let known = at
+            while (known >= 0 && found[known]! < 0) known--
+            let next = at
+            while (next < found.length && found[next]! < 0) next++
+            const from = known >= 0 ? found[known]! : -1, to = next < found.length ? found[next]! : spoken.length
+            const step = at === known ? 0 : 1 + Math.floor((at - known - 1) * (to - from - 1) / (next - known - 1))
+            start = spoken[Math.min(from + step, spoken.length - 1)]?.start
+        }
+        return last = Math.min(Math.max(start ?? shares[index]!, last + least), duration - least * (lines.length - index))
+    })
+}
+
+/** The least seconds of one caption line. */
+const CAPTION_LEAST = 0.05
 
 /** Seconds before the first word of a scene at which a picture changes hands. See `SceneClock.keep`. */
 export const HANDOVER = 0.3
@@ -893,14 +954,8 @@ export class Narration {
             if (options.captions !== false) {
                 for (const beat of beats) {
                     const lines = captionLines(beat.text, options.captionLength)
-                    const total = lines.reduce((sum, line) => sum + line.length, 0)
-                    let t0 = beat.start
-                    for (const line of lines) {
-                        // Each line gets a share of the spoken time that matches its length.
-                        const t1 = t0 + (beat.end - beat.start) * line.length / total
-                        stage.captions.push({ t0, t1, text: line })
-                        t0 = t1
-                    }
+                    const starts = captionStarts(lines, beat.words, beat.end - beat.start)
+                    lines.forEach((text, index) => stage.captions.push({ t0: beat.start + starts[index]!, t1: index + 1 < lines.length ? beat.start + starts[index + 1]! : beat.end, text }))
                 }
             }
         })
