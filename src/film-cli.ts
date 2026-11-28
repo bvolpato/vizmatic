@@ -77,6 +77,7 @@ export interface FilmOutputRecord {
     backend?: 'cpu' | 'gpu'
     backendReason?: string
     gpuDevice?: string
+    gpuPrecision?: 'half-float' | 'byte'
     encoder?: string
 }
 
@@ -391,7 +392,7 @@ async function renderOneLook(
             format, path: shown(video.outputPath), look, width: video.width, height: video.height, bytes: video.bytes,
             frameCount: video.frameCount, fps: video.fps, duration: video.duration / 1000, codec: video.codec,
             quality: args.quality, motionBlur: video.motionBlur, workers: video.workers,
-            backend: video.backend, backendReason: video.backendReason, gpuDevice: video.gpuDevice, encoder: video.h264Encoder ?? 'libvpx-vp9',
+            backend: video.backend, backendReason: video.backendReason, gpuDevice: video.gpuDevice, gpuPrecision: video.gpuPrecision, encoder: video.h264Encoder ?? 'libvpx-vp9',
             renderSeconds: Math.round(seconds * 100) / 100, renderFps: Math.round((video.frameCount / seconds) * 10) / 10,
         })
         say(`rendered ${shown(video.outputPath)} (${video.frameCount} frames at ${video.width}x${video.height}, ${formatBytes(video.bytes)}, ${(video.frameCount / seconds).toFixed(1)} render fps)`)

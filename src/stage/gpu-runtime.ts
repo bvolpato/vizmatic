@@ -43,9 +43,15 @@ function context2d(target: HTMLCanvasElement, wanted: boolean): CanvasRenderingC
 
 interface FilmSource { overrides: CompileOverrides; expected: Record<string, unknown> }
 
+/** Say what comes next. The answer is there before the work starts, because a film can hold the page for a long time. */
+async function say(step: string): Promise<void> {
+    await fetch('./step', { method: 'POST', body: step })
+}
+
 async function prepareFilm(source: FilmSource): Promise<CompiledFilm> {
     const engineUrl = new URL('./engine/stage.js', location.href).href
     const filmUrl = new URL('./film.js', location.href).href
+    await say('load the engine')
     const engine = await import(engineUrl) as typeof Engine
     engine.setAssetBase(new URL('./assets/', location.href).href)
     engine.readFontsWith(async (file) => {
@@ -53,14 +59,17 @@ async function prepareFilm(source: FilmSource): Promise<CompiledFilm> {
         if (!response.ok) throw new Error(`The film in Node has no font file ${file}`)
         return response.arrayBuffer()
     })
+    await say('load the film')
     const module = await import(filmUrl)
     const definition = [module.default, module.default?.default, module.film].find(engine.isFilm)
     if (!definition) throw new Error('The GPU source module does not export a film')
+    await say('compile the film')
     const compiled = await engine.compileFilm(definition, source.overrides)
     for (const [key, value] of Object.entries(source.expected)) {
         if (compiled[key as keyof CompiledFilm] !== value) throw new Error(`GPU film metadata differs from the CPU film: ${key}`)
     }
     // A frame can be the first one to use a font. One that the page cannot get stops here, so Node prepares the frames.
+    await say('load the fonts of the film')
     await engine.loadOwnFonts()
     return compiled
 }

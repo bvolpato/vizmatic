@@ -34,7 +34,7 @@ The bloom dither is for soft light on a dark look. Without it, the halo of a bri
 | Frames per second of the export | 8% to 25% fewer | 1% to 11% fewer |
 | Size of the MP4 | 7% smaller to 27% larger | 2% to 20% larger |
 
-`--dither` turns the dither on at any quality, and `--no-dither` turns it off. From code, the option is `dither: true` or `dither: false`. A film in a look with no bloom, such as `paper`, has no dither to turn on. [Bloom](#bloom) says what each output format keeps of the grain.
+`--dither` turns the dither on at any quality, and `--no-dither` turns it off. From code, the option is `dither: true` or `dither: false`. A film in a look with no bloom, such as `paper`, has no dither to turn on, except in [half floats](#half-floats). [Bloom](#bloom) says what each output format keeps of the grain.
 
 MP4 files stay at H.264 level 4.2 at 1080p60, so they play in QuickTime, Quick Look, and on Apple devices. To join another clip to a film without encoding it again, encode the clip with `filmEncoderSettings(quality)` from `vizmatic/stage/export`. QuickTime reads one set of decoder settings from the start of a file, and it stops at a clip that uses different ones.
 
@@ -114,7 +114,7 @@ export async function render(): Promise<void> {
 
 Bloom is part of a look, and export applies it after rasterizing. Pass `bloom` on the film to change it. Set it to `0` for line art that needs exact colors.
 
-Bloom is smooth light over a few of the 256 levels of a channel. Cut to whole levels, it shows contour lines on a dark page. So the export dithers the bloom: a fixed pattern rounds each pixel up or down, and a line becomes fine grain of one level. A pixel that the light does not reach keeps its exact color. A pixel with alpha 0 gets no grain. The pattern depends on the place of a pixel only, so a still picture has the same grain in every frame and on every run. With motion blur, the dither comes once, after the average of the shutter samples.
+Bloom is smooth light over a few of the 256 levels of a channel. Cut to whole levels, it shows contour lines on a dark page. So the export dithers the bloom: a fixed pattern rounds each pixel up or down, and a line becomes fine grain of one level. A pixel that the light does not reach keeps its exact color, except in [half floats](#half-floats), where the dither is over the whole picture. A pixel with alpha 0 gets no grain. The pattern depends on the place of a pixel only, so a still picture has the same grain in every frame and on every run. With motion blur, the dither comes once, after the average of the shutter samples.
 
 Each output keeps a different part of the grain:
 
@@ -124,6 +124,7 @@ Each output keeps a different part of the grain:
 | MP4 at `high`, `master` | Dithered, unless the option turns it off. The encoder keeps the grain in the flat dark parts, and not every pixel of it. |
 | MP4 at `draft`, `standard` | Cut to whole levels, unless the option turns the dither on. |
 | WebM | Dithered or not as an MP4 of the same quality. The VP9 encoder keeps part of the grain, less than H.264 does. |
+| MP4 and WebM in [half floats](#half-floats) | The whole picture is dithered, in each look. |
 | GIF | Cut to whole levels, with any option. A palette of 256 colors cannot hold the grain. |
 | Preview in the browser | Cut to whole levels. |
 
@@ -131,13 +132,21 @@ With the settings of a film alone, the H.264 encoder drops the grain and leaves 
 
 A PNG still with bloom was about three times as large with the dither. A `draft` with the dither was about half as large again.
 
+## Half floats
+
+`--backend gpu` with the dither paints in half floats. The dither is on with `--dither`, and with the qualities `high` and `master` unless you pass `--no-dither`. With the other exports, each layer of soft light is rounded to a byte before the next layer comes. The rounding errors of many layers add up to contour lines and a wrong brightness, which the dither of the bloom cannot remove. In half floats, only the dithered write at the end rounds to a byte. Use it for a film with many halos, rays, or gradients.
+
+The dither at the end is over the whole picture, in each look, also with no bloom. A gradient and a translucent panel get fine grain of one level. An opaque flat color keeps its exact color. An MP4 also gets the encoder settings that keep the grain, so its default encoder is `libx264`.
+
+Before the export, three sample frames must match the CPU renderer. Where they differ, the check composes the frame on the CPU a second time, in floats. The difference from the CPU picture in bytes is what the CPU rounds, and the check takes it out of that picture. Then the bloom of the CPU over the half floats must give the frame that the export paints. If a check fails, the browser has no canvas in half floats, or the frame is too large, the export paints in bytes, with the usual check. If that check fails too, the export stops, and the message gives the reason for half floats. It also says when a mark has a coordinate that is NaN or infinite, because the two renderers draw such a mark in different ways.
+
+The line about the renderer says which of the two the export used, and why. In `--json`, the manifest, and the result of `renderFilmVideo`, `gpuPrecision` is `half-float` or `byte`.
+
 ## Speed
 
 With the CPU backend, each frame compiles to SVG on the main thread and rasterizes on a worker. The exporter chooses the thread count from your CPU count and frame size. Use `--workers` to change it. See the [benchmarks](../benchmarks.html) for measured numbers from the component renderer.
 
-Movie exports default to `--backend auto`. Automatic GPU probing requires at least 300 output frames and at least 1280 × 720 pixels per frame. It also requires at least one of these conditions: more than one motion-blur sample, at least 3840 × 2160 pixels per frame, or fewer than eight planned CPU workers. It probes an installed Chrome, Edge, or Chromium, checks sample pixels against the CPU renderer, and measures frame rendering and delivery. Otherwise automatic mode uses CPU. CI disables GPU rendering, including explicit requests. `--backend cpu` forces software rendering; `--backend gpu` requires hardware acceleration and matching samples. Set `VIZMATIC_BROWSER_EXECUTABLE_PATH` to select a browser executable. If the browser cannot initialize the film source, Node prepares frames and sends them to the GPU. The same pixel checks apply to both GPU paths. A GPU failure during an export fails that export without replacing an existing output file.
-
-`--backend gpu` with the dither paints in half floats. The dither is on with `--dither`, and with the qualities `high` and `master` unless you pass `--no-dither`. With the other exports, each layer of soft light is rounded to a byte before the next layer comes. The rounding errors of many layers add up to contour lines, which the dither of the bloom cannot remove. In half floats, the picture is rounded one time, by the dithered write at the end. Use it for a film with many halos, rays or gradients. The picture check allows a smooth offset from the CPU picture, which has the rounding errors, and checks that the bloom adds the same light. If the check fails, the browser has no canvas in half floats, or the frame is too large, the export paints in bytes, with the usual check. The line about the renderer says which of the two it used, and why.
+Movie exports default to `--backend auto`. Automatic GPU probing requires at least 300 output frames and at least 1280 × 720 pixels per frame. It also requires at least one of these conditions: more than one motion-blur sample, at least 3840 × 2160 pixels per frame, or fewer than eight planned CPU workers. It probes an installed Chrome, Edge, or Chromium, checks sample pixels against the CPU renderer, and measures frame rendering and delivery. Otherwise automatic mode uses CPU. CI disables GPU rendering, including explicit requests. `--backend cpu` forces software rendering; `--backend gpu` requires hardware acceleration and matching samples, and with the dither it paints in [half floats](#half-floats). Set `VIZMATIC_BROWSER_EXECUTABLE_PATH` to select a browser executable. If the browser cannot initialize the film source, Node prepares frames and sends them to the GPU. The same pixel checks apply to both GPU paths. The browser has 60 seconds for each step to load and compile a film, such as one that builds large meshes. A GPU failure during an export fails that export without replacing an existing output file.
 
 Automatic mode compares each sampled frame with the frame just before it in the export. The CPU estimate includes the cost of building every frame and discounts raster work for the share of sampled frames the CPU can reuse. GPU sample time must be more than 15% lower than this estimate, with projected savings exceeding the full elapsed probe, including startup, warmup, sampling, and pixel checks. Probing adds wall time even when CPU wins; compare complete exports on your workload.
 
