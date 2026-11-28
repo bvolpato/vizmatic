@@ -61,6 +61,6 @@ export {
     lerpArray,
     type SoftmaxMass,
 } from '../teaching-math'
-export { sheet, loft, tube, capsule, lathe, ball, block, extrude, merge, pose, mulPose, STILL, type Mesh, type Pose } from './three/mesh'
-export { solid3d, solid, rig, drawSolids, Solid, Solid3D, type Solid3DOptions, type SolidMaterial, type SolidPicture } from './three/solid'
+export { mesh3d, pose3d, type Mesh3D, type Pose3D, type Pose3DOptions } from './three/mesh'
+export { solid3d, part3d, rig3d, Part3D, Solid3D, type Solid3DOptions, type SolidMaterial, type SolidPicture } from './three/solid'
 export * from './three/index'
