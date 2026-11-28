@@ -7,7 +7,7 @@ import {
 import { contrast, isGradient, over, sampleStops, toPaint, type ColorInput, type Paint, type Rgba } from './color'
 import { worldPaint } from './display'
 import { clock, Track } from './track'
-import { Node, type NodeProps, type PropName } from './node'
+import { Node, writeBy, type NodeProps, type PropName } from './node'
 import { Block, nodeOrPoint, nodesFor, oneNode } from './layout'
 import { matchKeys, pathMixer } from './morph'
 import { Pictogram } from './objects/pictograms'
@@ -215,6 +215,17 @@ function drawLeaf(leaf: Node, t0: number, t1: number, ease: Ease, outline: numbe
 
 function drawAnim(label: string, target: Target, options: AnimOptions, defaults: { lag: number; duration: number; outline: number }): Anim {
     const nodes = list(target)
+    const count = drawable(nodes).length
+    // A handwriting has no outline that shows. A hand writes it, and one text after the other.
+    const hands = nodes.flatMap((node) => node.all()).filter((node) => node[writeBy])
+    if (hands.length > 0) {
+        const written = hands.length === 1 ? hands[0]![writeBy]!(options) : retime(seq(...hands.map((node) => node[writeBy]!({ ease: options.ease }))), options)
+        return count === 0 ? { ...written, label } : par(drawOutlines(label, nodes, options, defaults), written)
+    }
+    return drawOutlines(label, nodes, options, defaults)
+}
+
+function drawOutlines(label: string, nodes: readonly Node[], options: AnimOptions, defaults: { lag: number; duration: number; outline: number }): Anim {
     const count = drawable(nodes).length
     const lag = options.lag ?? defaults.lag
     const natural = options.duration ?? (count <= 1 ? defaults.duration : Math.min(defaults.duration * 2.4, defaults.duration + count * 0.035))
