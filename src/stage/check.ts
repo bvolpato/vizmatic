@@ -3,11 +3,11 @@ import type { DrawOp, Frame, PathOp } from './display'
 import { imageOpBounds } from './display'
 import { imageHasVisiblePixels, ImageAssetError } from './image'
 import { CURVE_PIECES, encloses, pieces } from './enclose'
-import { apply, invert, pathBounds, polyPath, signedArea, type Bounds, type Path } from './geometry'
+import { apply, invert, mul, pathBounds, polyPath, signedArea, transformPath, type Bounds, type Mat, type Path } from './geometry'
 import type { Node } from './node'
 import { isFilm, isSuspend, Stage, type CompiledFilm, type CompileOverrides, type FilmDefinition } from './stage'
 
-export type FilmDiagnosticCode = 'film.off_canvas' | 'film.text_edge' | 'film.text_crowded' | 'film.text_overlap' | 'film.text_crossed' | 'film.text_brief' | 'film.text_small' | 'film.empty_space' | 'film.missing_glyph' | 'film.blank' | 'film.image_asset'
+export type FilmDiagnosticCode = 'film.off_canvas' | 'film.text_edge' | 'film.text_crowded' | 'film.text_overlap' | 'film.text_crossed' | 'film.text_brief' | 'film.text_small' | 'film.text_contrast' | 'film.empty_space' | 'film.missing_glyph' | 'film.blank' | 'film.image_asset'
 
 export interface FilmDiagnostic {
     code: FilmDiagnosticCode
@@ -238,6 +238,9 @@ const MIN_STROKE_CONTRAST = 1.6
 // with no border is not a mark.
 const MARK_CONTRAST = 1.2
 const OPAQUE = 0.9
+// The least contrast of text with a material behind it. It is the contrast that WCAG asks for large text: a film shows
+// no text that is smaller on the screen of its viewer than the large text of a page.
+const MATERIAL_CONTRAST = 3
 
 function solid(paint: Paint): Rgba {
     return isGradient(paint) ? sampleStops(paint.stops, 0.5) : paint as Rgba
@@ -589,9 +592,36 @@ function restingMoments(film: CompiledFilm, samples: number): number[] {
     return [...times].sort((a, b) => a - b)
 }
 
+/**
+ * What a letter on a material says to the check: `data.letter` of the node that draws it as a picture. The check reads
+ * no pixels, so it looks at the outline of the letter, in its color.
+ */
+interface LetterMark {
+    readonly leaf: Node
+    readonly matrix: Mat
+    readonly color: Rgba
+}
+
+/** A frame in which each letter on a material is a letter, and not a picture. So all rules for text judge it as text. */
+function withLetters(frame: Frame): Frame {
+    if (!frame.ops.some((op) => op.kind === 'image' && op.node?.data['letter'])) return frame
+    return { ...frame, ops: frame.ops.map((op): DrawOp => {
+        const letter = op.kind === 'image' ? op.node?.data['letter'] as LetterMark | undefined : undefined
+        if (op.kind !== 'image' || !letter) return op
+        // The picture starts at the place of its part, and the letter has the matrix of its node.
+        const [a, b, cc, d] = op.matrix, x = op.node!.data['part'] as readonly [number, number]
+        const matrix: Mat = [a, b, cc, d, op.matrix[4] - a * x[0] - cc * x[1], op.matrix[5] - b * x[0] - d * x[1]]
+        const path = transformPath(letter.leaf.get('path') ?? [], mul(matrix, letter.matrix))
+        return {
+            kind: 'path', path, strokePath: path, fill: letter.color, fillAlpha: op.alpha, stroke: null, strokeAlpha: 0, strokeWidth: 0, cap: 'round', join: 'round', dash: null, dashOffset: 0,
+            glow: 0, glowColor: null, blend: op.blend ?? 'normal', node: letter.leaf, ...(op.clips ? { clips: op.clips } : {}),
+        }
+    }) }
+}
+
 function frameAt(film: CompiledFilm, time: number): Frame | Promise<Frame> {
     try {
-        return film.frame(time)
+        return withLetters(film.frame(time))
     } catch (error) {
         if (!isSuspend(error)) throw error
         return error.promise.then(() => frameAt(film, time))
@@ -900,6 +930,51 @@ function bodies(block: TextBlock, size: number): Bounds[] {
         const left = first.x + first.width * GLYPH_INSET, right = last.x + last.width * (1 - GLYPH_INSET)
         return { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, (foot - top) * (1 - BEHIND_BAND)) }
     })
+}
+
+/** A material that is drawn in a frame. */
+interface MaterialBehind {
+    order: number
+    box: Bounds
+    /** From the frame to the picture, and the place of the picture on the material. */
+    back: Mat
+    x: number
+    y: number
+    /** How bright a part of the material is: `data.tone` of its node. */
+    tone: (x0: number, y0: number, x1: number, y1: number) => { low: number; mean: number; high: number }
+    node: Node
+}
+
+/**
+ * `film.text_contrast`: text on a material that is near to the text in brightness. A material has no one color. So the
+ * rule takes the brightness of the material behind each letter, with its spread, on the side that is nearer to the text.
+ */
+function faintText(blocks: readonly TextBlock[], surfaces: readonly MaterialBehind[], plates: readonly Plate[], time: number): Finding[] {
+    const findings: Finding[] = []
+    for (const block of blocks) {
+        let sum = 0, count = 0, behind: MaterialBehind | null = null
+        for (const { box, op, order } of block.glyphs) {
+            // A letter that fades in is judged when it is there.
+            // A cut or a raised letter is a light and a shade, and not a color.
+            if (!op.fill || op.fillAlpha < OPAQUE || op.node?.data['relief']) continue
+            const under = surfaces.filter((surface) => surface.order < order && contains(surface.box, box)).pop()
+            if (!under || plates.some((plate) => plate.order > under.order && plate.order < order && contains(plate.bounds, box))) continue
+            const [x0, y0] = apply(under.back, box.x, box.y), [x1, y1] = apply(under.back, box.x + box.width, box.y + box.height)
+            const { low, mean, high } = under.tone(Math.min(x0, x1) + under.x, Math.min(y0, y1) + under.y, Math.max(x0, x1) + under.x, Math.max(y0, y1) + under.y)
+            const own = luminance(solid(op.fill)), near = own > mean ? high : low
+            sum += (Math.max(own, near) + 0.05) / (Math.min(own, near) + 0.05)
+            count++
+            behind = under
+        }
+        if (!behind || count === 0 || sum / count >= MATERIAL_CONTRAST) continue
+        const words = JSON.stringify(block.source), ratio = Math.floor(sum / count * 10) / 10
+        findings.push({
+            key: `film.text_contrast:${block.source}`,
+            code: 'film.text_contrast', severity: 'warning', time, box: block.bounds, text: block.source,
+            message: `Text ${words} has a contrast of ${ratio} with the material behind it${whoOf(behind.node)}. Give ${MATERIAL_CONTRAST} or more: take a color that is much lighter or much darker than the material, or put a plate behind the text.`,
+        })
+    }
+    return findings
 }
 
 let looks = 0
@@ -1272,6 +1347,7 @@ function inspect(frame: Frame, time: number, zoomed: boolean, bleed: boolean, li
     // The faces of a 3D scene. They are one surface for this rule, and not a mark each.
     const faces: { path: Path; bounds: Bounds }[] = []
     const tints: Tint[] = []
+    const surfaces: MaterialBehind[] = []
     const off = new Map<string, Finding>()
     let outsideMarks = 0
 
@@ -1282,11 +1358,18 @@ function inspect(frame: Frame, time: number, zoomed: boolean, bleed: boolean, li
             if (!box) return
             const outside = box.x < -EDGE_TOLERANCE || box.y < -EDGE_TOLERANCE
                 || box.x + box.width > width + EDGE_TOLERANCE || box.y + box.height > height + EDGE_TOLERANCE
-            if (outside && !zoomed && !bleed) findings.push({
+            // A wall that goes past the frame on two sides is a backdrop. A loose brick and a shadow go where they go.
+            const backdrop = !!op.image.pixels?.half && ((box.x <= 0 && box.x + box.width >= width) || (box.y <= 0 && box.y + box.height >= height) || !!op.node?.data['decoration'])
+            if (outside && !zoomed && !bleed && !backdrop) findings.push({
                 key: `film.off_canvas:image:${ownerKey(op.node)}`,
                 code: 'film.off_canvas', severity: 'warning', time, box,
                 message: `Image ${JSON.stringify(op.image.asset?.id ?? op.node?.label ?? 'image')} runs off the canvas.`,
             })
+            const tone = op.node?.data['tone']
+            if (typeof tone === 'function' && op.alpha >= PLATE) {
+                const [x, y] = op.node!.data['part'] as readonly [number, number]
+                surfaces.push({ order, box, back: invert(op.matrix), x, y, tone: tone as MaterialBehind['tone'], node: op.node! })
+            }
             if (limits.gap > 0) {
                 // A picture is a mark as a filled shape is. Its outline is the edge of the picture, with the parts that are clear.
                 const corners = ([[0, 0], [op.image.width, 0], [op.image.width, op.image.height], [0, op.image.height]] as const).map(([x, y]) => apply(op.matrix, x, y))
@@ -1456,6 +1539,7 @@ function inspect(frame: Frame, time: number, zoomed: boolean, bleed: boolean, li
         return hit
     }
 
+    if (surfaces.length > 0) findings.push(...faintText(list, surfaces, plates, time))
     if (limits.gap > 0) findings.push(...crowdedText({ time, width, height, background, blocks: list, outlines, plates, faces, tints, crossing, limits }))
     for (let i = 0; i < list.length; i++) {
         const a = list[i]!

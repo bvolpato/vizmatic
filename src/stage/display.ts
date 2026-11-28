@@ -7,7 +7,7 @@ import { clock } from './track'
 import type { BlendMode, Node, StageImage } from './node'
 import { imageHasVisiblePixels, ImageAssetError } from './image'
 import { drawnDim } from './light'
-import { pixelDataUri } from './pixels'
+import { pixelDataUri, pixelLevel, type PixelImage } from './pixels'
 
 const clockNow = () => clock.now
 
@@ -347,8 +347,17 @@ function escapeAttr(value: string): string {
     return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
 }
 
-/** Serialize a frame to standalone SVG. Text is already outlines, so no fonts are needed. */
-export function frameToSvg(frame: Frame, options: { scale?: number; transparent?: boolean } = {}): string {
+/** The pixels of the output for each texel of a texture, when a frame is `scale` times its own size. */
+export function texelScale(op: ImageOp, pixels: PixelImage, scale: number): number {
+    return matScale(op.matrix) * op.image.width / pixels.width * scale
+}
+
+/**
+ * Serialize a frame to standalone SVG. Text is already outlines, so no fonts are needed. `detail` is the pixels of
+ * the output for each pixel of the frame, for a rasterizer that enlarges the SVG. `texture` gives a reference in
+ * place of the bytes of a texture.
+ */
+export function frameToSvg(frame: Frame, options: { scale?: number; transparent?: boolean; detail?: number; texture?: (pixels: PixelImage) => string } = {}): string {
     const scale = options.scale ?? 1
     const w = frame.width, h = frame.height
     const defs: string[] = []
@@ -384,7 +393,11 @@ export function frameToSvg(frame: Frame, options: { scale?: number; transparent?
             const m = op.matrix
             const { image } = op, crop = image.crop
             if (crop && !image.asset) throw new ImageAssetError('Cropped image SVG needs a prepared image asset.')
-            const picture = `<image href="${escapeAttr(image.pixels ? pixelDataUri(image.pixels) : image.src)}" width="${crop ? image.asset!.width : image.width}" height="${crop ? image.asset!.height : image.height}" preserveAspectRatio="none"/>`
+            const texture = image.pixels?.half ? pixelLevel(image.pixels, texelScale(op, image.pixels, options.detail ?? scale)) : null
+            const href = texture ? (options.texture?.(texture) ?? pixelDataUri(texture)) : image.pixels ? pixelDataUri(image.pixels) : image.src
+            // The rasterizer moves a picture that it does not scale in whole pixels, and a pan would go in steps. So a texture always has a scale that is not 1.
+            const wide = texture ? image.width * (1 + 1e-6) : image.width
+            const picture = `<image href="${escapeAttr(href)}" width="${crop ? image.asset!.width : wide}" height="${crop ? image.asset!.height : image.height}" preserveAspectRatio="none"/>`
             const content = crop
                 ? `<svg width="${fmt(image.width)}" height="${fmt(image.height)}" viewBox="${[crop.x, crop.y, crop.width, crop.height].map(fmt).join(' ')}" preserveAspectRatio="none" overflow="hidden">${picture}</svg>`
                 : picture

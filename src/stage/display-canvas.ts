@@ -2,8 +2,8 @@ import { pathBounds, type Path, type Ring } from './geometry'
 import { css, isGradient, sampleStops, type Gradient, type Paint, type Rgba } from './color'
 import type { BlendMode, StageImage } from './node'
 import { browserImageSource, ImageAssetError } from './image'
-import { pixelCanvas } from './pixels'
-import { glowBounds, glowOf, glowProfile, type Frame } from './display'
+import { pixelCanvas, pixelLevel, type PixelImage } from './pixels'
+import { glowBounds, glowOf, glowProfile, texelScale, type Frame } from './display'
 
 // ── Canvas backend ──────────────────────────────────────────────────────────
 
@@ -64,9 +64,9 @@ const dimCopies = new WeakMap<object, { key: string; copy: CanvasImageSource }>(
  * A copy of a picture, or of its crop, with each pixel mixed toward the backdrop. It paints the backdrop
  * over the picture and keeps the alpha of the picture, which is what the color matrix of the SVG does.
  */
-function dimCopy(source: CanvasImageSource, image: StageImage, dim: number, backdrop: Rgba): CanvasImageSource {
+function dimCopy(source: CanvasImageSource, image: StageImage, dim: number, backdrop: Rgba, texture: PixelImage | null): CanvasImageSource {
     const crop = image.crop
-    const width = Math.max(1, Math.ceil(crop?.width ?? image.asset?.width ?? image.width)), height = Math.max(1, Math.ceil(crop?.height ?? image.asset?.height ?? image.height))
+    const width = Math.max(1, Math.ceil(texture?.width ?? crop?.width ?? image.asset?.width ?? image.width)), height = Math.max(1, Math.ceil(texture?.height ?? crop?.height ?? image.asset?.height ?? image.height))
     const key = [dim, backdrop[0], backdrop[1], backdrop[2], crop?.x, crop?.y, width, height].join(' ')
     const kept = dimCopies.get(source)
     if (kept?.key === key) return kept.copy
@@ -142,15 +142,18 @@ function paintFrameContents(ctx: Canvas2D, frame: Frame, scale: number, images?:
                 }
             }
             if (op.kind === 'image') {
-                const source = op.image.pixels ? pixelCanvas(op.image.pixels, op.dim !== undefined && op.dim < 1 ? undefined : op.node) : images?.(op.image) ?? browserImageSource(op.image.asset)
+                const texture = op.image.pixels?.half ? pixelLevel(op.image.pixels, texelScale(op, op.image.pixels, scale)) : null
+                // A texture does not change, so all that show it share one canvas. One that is for one frame writes to the canvas of its node.
+                const source = texture ? pixelCanvas(texture, texture.brief && !(op.dim !== undefined && op.dim < 1) ? op.node : undefined) : op.image.pixels ? pixelCanvas(op.image.pixels, op.dim !== undefined && op.dim < 1 ? undefined : op.node) : images?.(op.image) ?? browserImageSource(op.image.asset)
                 if (!source) throw new ImageAssetError('Image pixels are unavailable. Await image preparation and provide an ImageLookup outside the browser.')
                 const m = op.matrix
                 ctx.save()
                 ctx.transform(m[0], m[1], m[2], m[3], m[4], m[5])
                 ctx.globalAlpha = op.alpha
                 ctx.globalCompositeOperation = BLEND[op.blend ?? 'normal']
+                if (texture) ctx.imageSmoothingQuality = 'high'
                 const crop = op.image.crop
-                if (op.dim !== undefined && op.dim < 1 && op.backdrop) ctx.drawImage(dimCopy(source, op.image, op.dim, op.backdrop), 0, 0, op.image.width, op.image.height)
+                if (op.dim !== undefined && op.dim < 1 && op.backdrop) ctx.drawImage(dimCopy(source, op.image, op.dim, op.backdrop, texture), 0, 0, op.image.width, op.image.height)
                 else if (crop) ctx.drawImage(source, crop.x, crop.y, crop.width, crop.height, 0, 0, op.image.width, op.image.height)
                 else ctx.drawImage(source, 0, 0, op.image.width, op.image.height)
                 ctx.restore()

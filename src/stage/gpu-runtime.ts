@@ -6,6 +6,7 @@ import type { Frame } from './display'
 import type { Path } from './geometry'
 import { decodeGpuJob, type GpuFrameJob } from './gpu-wire'
 import type { StageImage } from './node'
+import type { PixelImage } from './pixels'
 import { isSuspend, type CompiledFilm, type CompileOverrides } from './stage'
 import type * as Engine from './browser'
 
@@ -88,7 +89,8 @@ function sameFrame(a: Frame, b: Frame): boolean {
         const oa = a.ops[i]!, ob = b.ops[i]!
         if (oa.kind !== ob.kind) return false
         if (oa.kind === 'image' && ob.kind === 'image') {
-            if (oa.image.pixels || ob.image.pixels) return false
+            // A texture does not change. Any other picture from pixels can change in place.
+            if (oa.image.pixels !== ob.image.pixels || (oa.image.pixels && !oa.image.pixels.half)) return false
             if (oa.alpha !== ob.alpha || oa.blend !== ob.blend || oa.dim !== ob.dim
                 || !samePaint(oa.backdrop, ob.backdrop) || !sameClips(oa.clips, ob.clips)
                 || !sameCrop(oa.image.crop, ob.image.crop)
@@ -270,12 +272,13 @@ async function run(): Promise<void> {
     try {
         let next = fetch('./next', { signal })
         const pending: Promise<void>[] = []
+        const textures = new Map<number, PixelImage>()
         for (;;) {
             const response = await next
             if (response.status === 204) { await Promise.all(pending); return }
             if (!response.ok) throw new Error(`GPU frame transport returned HTTP ${response.status}`)
             const id = response.headers.get('x-frame-id')!
-            const decoded = decodeGpuJob(await response.arrayBuffer())
+            const decoded = decodeGpuJob(await response.arrayBuffer(), textures)
             next = fetch('./next', { signal })
             next.catch(() => {})
             const job: GpuFrameJob = 'times' in decoded ? { ...decoded, frames: await Promise.all(decoded.times.map(sample)) } : decoded
