@@ -152,7 +152,7 @@ export default narrated({
 
 It does what every film needs, so no scene types a time for it:
 
-- It lays the measured voice on the stage, with the captions and the chapters.
+- It lays the measured voice on the stage, with the captions and the chapters. A caption changes on the spoken word that its next line starts with.
 - It sets the text font of the film once: text-serif, which stays readable at the size of a phone. `font: 'sans'` names another. Every text with no `font` has it: the labels of the kit, a `text()` of a scene, and the labels that an object draws.
 - It draws the title card from the title, for the `intro` seconds of the script. `intro: { title: 'A cache', subtitle: 'in two scenes' }` gives the card other words, `intro: (s, film) => { ... }` draws a card of your own, and `intro: false` shows none.
 - To show an object on frame zero, set `intro: false` and `firstSceneTransition: 'cut'`, then add the object with `s.add` at the start of the first scene. The shell preserves its authored opacity and animations. Later scenes keep their entrance fades.
@@ -265,7 +265,7 @@ Give all times as finite numbers in seconds. Each word starts at or after zero a
 | `scenes[].id` | The name of the scene. The film has one function with this name. |
 | `scenes[].title` | The chapter title. Optional: a scene with none starts no chapter. |
 | `scenes[].start` | The film time of the first word of the scene. Optional. Without it, the scene starts one gap after the scene before it. |
-| `beats[].say` | The text of the beat. The captions show it. |
+| `beats[].say` | The text of the beat. The captions show it, and they change on the times of `words`. |
 | `beats[].duration` | The length of the voice of the beat, more than 0. |
 | `beats[].hold` | The silence after the beat. Optional, 0 by default. |
 | `beats[].words` | Each word that the voice says, with its `start` and its `end` from the start of the beat. A cue needs them. |
@@ -782,7 +782,7 @@ Then read the whole film as contact sheets, for its pace: `npx vizmatic narrated
 
 ## After the render
 
-1. `npx vizmatic narrated probe .` prints the streams, the chapters, and the caption count, and says what a narrated film has and this movie does not. A film of 1080p at 60 frames per second must report level 42 or lower, because QuickTime can refuse a higher level.
+1. `npx vizmatic narrated probe .` prints the streams, the chapters, and the caption count, and says what a narrated film has and this movie does not. A film of 1080p at 60 frames per second must report H.264 level 42 or lower, because QuickTime can refuse a higher level. A larger picture may have the level that it needs: a film of 3840x2160 at 60 frames per second needs level 52.
 2. `npx vizmatic narrated sync .` compares the timing that the picture was rendered with and the timing of now, scene by scene. Then it transcribes the movie and compares the voice with the timeline. `lag` gives the lag of each take to a sample. Each one fails, and says why in its last line, when the movie is not in step.
 3. Extract frames of the movie around each change of scene, and read them. An encoded movie can show a blank frame that a scan of the source missed.
 4. Write the README of the film: its status, what it covers, how to build it, what was checked, and what was not checked. Record the hash of the movie with each review.

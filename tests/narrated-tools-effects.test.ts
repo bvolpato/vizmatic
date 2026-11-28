@@ -317,19 +317,25 @@ print(json.dumps({
         const late = await run({ level: -20.5, carve: 0 }, '0.1*sin(2*PI*800*t)*if(between(t\\,9.1\\,10.6)\\,1\\,0.05)', 12)
         const said = late.said.join('\n')
         expect(Number(/the music ([\d.]+) dB under the voice in the band/.exec(said)![1])).toBeGreaterThan(18)
-        expect(said).toMatch(/ dB in close\/3, where it is nearest\..*the music covers the voice.* quieter in close\/3,/)
+        expect(said).toMatch(/ dB in close\/3, where it is nearest\..*the music covers the voice in close\/3\. Lower mix\.music\.level or raise mix\.music\.duck by [\d.]+ dB/)
         expect(late.stdout).toMatch(/1 of 13 beats .*: close\/3/)
+        // What the advice says is enough, also for a level of one beat that the average hides.
+        const less = Number(/mix\.music\.duck by ([\d.]+) dB/.exec(said)![1])
+        expect((await run({ level: -20.5 - less, carve: 0 }, '0.1*sin(2*PI*800*t)*if(between(t\\,9.1\\,10.6)\\,1\\,0.05)', 12)).said.join('\n')).not.toContain('the music covers the voice')
         // Music that is a little too near all the time is too near, with no beat where it is much nearer.
         const steady = (await run({ level: -16, carve: 0 }, '0.1*sin(2*PI*800*t)*if(lt(t\\,3)\\,0.05\\,1)')).said.join('\n')
         expect(Number(/and ([\d.]+) dB in close\/0, where it is nearest/.exec(steady)![1])).toBeGreaterThan(11)
-        expect(steady).toContain('quieter under the voice')
+        expect(steady).toMatch(/the music covers the voice\. Lower mix\.music\.level/)
+        // A beat of one channel counts as a beat of both.
+        const right = (await run({ level: -12, carve: 0 }, '0|0.1*sin(2*PI*800*t)')).said.join('\n')
+        expect(right).toContain('the music covers the voice')
         // A wide score has no middle to carve. What the advice says is enough, and not more than enough.
         const wide = '0.1*sin(2*PI*800*t)|-0.1*sin(2*PI*800*t)'
         const near = (await run({ level: -12, duck: 0 }, wide)).said.join('\n')
         expect(near).not.toContain('carve')
-        const more = Number(/Make the score ([\d.]+) dB quieter/.exec(near)![1])
+        const more = Number(/mix\.music\.duck by ([\d.]+) dB/.exec(near)![1])
         expect((await run({ level: -12, duck: more - 0.5 }, wide)).said.join('\n')).toContain('the music covers the voice')
-        expect((await run({ level: -12, duck: more + 0.1 }, wide)).said.join('\n')).not.toContain('the music covers the voice')
+        expect((await run({ level: -12, duck: more }, wide)).said.join('\n')).not.toContain('the music covers the voice')
     }, 240_000)
 
     it('says when a score does not have the length of the film, and cuts it with no click', async () => {

@@ -17,6 +17,7 @@ writes the voice alone, the pad alone, and the mix before the loudness pass unde
 Usage: mix.py <folder>"""
 import hashlib
 import io
+import math
 import re
 import subprocess
 from pathlib import Path
@@ -412,9 +413,11 @@ def conclude(found, line, voice, bed, spoke, music):
     if short <= 0:
         return film.verdict(f"{summary} {clear}")
     wrong = f"under {CLEAR_VOICE} dB on average, or {CLEAR_BEAT} dB in a beat, the music covers the voice"
-    place = "under the voice" if under < CLEAR_VOICE else "in " + ", ".join(f"{beat.scene}/{beat.index}" for gap, beat in beats if gap < CLEAR_BEAT)
-    # More carve does not help a score that is loud at its sides. The level and the duck help each score.
-    film.verdict(f"{summary} That is too near: {wrong}. Make the score {short:.1f} dB quieter {place}, or lower mix.music.level or raise mix.music.duck by as much, and mix again.")
+    place = "" if under < CLEAR_VOICE else " in " + ", ".join(f"{beat.scene}/{beat.index}" for gap, beat in beats if gap < CLEAR_BEAT)
+    # More carve does not help a score that is loud at its sides, and the mix sets the level of a score again after an
+    # edit of it. The level and the duck help each score. The number is rounded up, so that following it is enough.
+    need = math.ceil((short + 0.02) * 10) / 10
+    film.verdict(f"{summary} That is too near: {wrong}{place}. Lower mix.music.level or raise mix.music.duck by {need:.1f} dB, and mix again.")
 
 
 if __name__ == "__main__":
