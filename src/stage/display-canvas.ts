@@ -342,7 +342,7 @@ function drawSoft(to: Canvas2D, from: Picture, width: number, height: number, x:
 function paintLayer(ctx: Canvas2D, op: LayerOp, sheet: Sheet): void {
     const { frame, scale } = sheet
     const tail = BLUR_REACH * op.blur, room = sheet.room + tail
-    const ink = op.ground && frame.background ? { x: 0, y: 0, width: frame.width, height: frame.height } : marksBounds(op.ops)
+    const ink = op.under !== undefined && frame.background ? { x: 0, y: 0, width: frame.width, height: frame.height } : marksBounds(op.ops)
     if (!ink) return
     // The part of the frame that the picture reaches, in whole device pixels.
     const x0 = Math.floor(Math.max(ink.x - tail, -room) * scale), y0 = Math.floor(Math.max(ink.y - tail, -room) * scale)
@@ -355,7 +355,7 @@ function paintLayer(ctx: Canvas2D, op: LayerOp, sheet: Sheet): void {
         made.ctx.save()
         try {
             made.ctx.setTransform(scale, 0, 0, scale, -x0, -y0)
-            if (name === 'layer' && op.ground && frame.background) {
+            if (name === 'layer' && op.under !== undefined && frame.background) {
                 made.ctx.fillStyle = frame.background
                 made.ctx.fillRect(0, 0, frame.width, frame.height)
             }

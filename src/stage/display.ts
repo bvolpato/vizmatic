@@ -62,8 +62,11 @@ export interface LayerOp {
     readonly blend: BlendMode
     /** The standard deviation of the blur in frame pixels. 0 is sharp. */
     readonly blur: number
-    /** The picture starts from the background of the frame, and not from nothing. */
-    readonly ground?: boolean
+    /**
+     * The picture starts from the background of the frame, and from this many marks that are a copy of the marks
+     * before the layer.
+     */
+    readonly under?: number
     /** The marks whose alpha cuts the picture. With `invert`, the picture shows where they are not. */
     readonly matte: { readonly ops: readonly DrawOp[]; readonly invert: boolean } | null
     /** The node that produced this layer, for checks and tools. */
@@ -292,21 +295,23 @@ function drawNode(node: Node, m: Mat, opacity: number, least: number, blend: Ble
             walk(child, m, opacity, least, blend, pass)
             continue
         }
-        // Neighbors that arrive or leave together are one picture. With nothing under it, the picture starts from the
-        // background of the film, so that a mark that blends looks in a fade as it looks at rest.
-        const { pictureOf } = child, alpha = pictureOf.get('opacity'), ground = ops.length === 0
+        // Neighbors that arrive or leave together are one picture. At full opacity they are drawn as they are.
+        const { pictureOf } = child, alpha = pictureOf.get('opacity')
         let end = i + 1
         while (end < ordered.length && ordered[end]!.pictureOf === pictureOf) end++
         const run = ordered.slice(i, end)
         i = end - 1
         if (alpha * opacity <= 0.002) continue
-        if (alpha >= 1 && ground) {
+        if (alpha >= 1) {
             for (const one of run) walk(one, m, opacity, least, blend, pass)
             continue
         }
-        const inner: DrawOp[] = []
+        // A mark that blends needs what is under it, so that it looks in a fade as it looks at rest. Then the picture
+        // starts from the background of the film and from a copy of the marks before it.
+        const inner: DrawOp[] = [...ops], under = ops.length
         for (const one of run) walk(one, m, 1, least, 'normal', { ...pass, ops: inner })
-        pushLayer({ kind: 'layer', ops: inner, alpha: alpha * opacity, blend, blur: 0, matte: null, node: pictureOf, ...(ground ? { ground } : {}) }, ops)
+        const own = inner.slice(under), blends = !own.every(plain)
+        pushLayer({ kind: 'layer', ops: blends ? inner : own, alpha: alpha * opacity, blend, blur: 0, matte: null, node: pictureOf, ...(blends && own.length > 0 ? { under } : {}) }, ops)
     }
 }
 
@@ -329,7 +334,7 @@ const plain = (op: DrawOp): boolean => (op.blend ?? 'normal') === 'normal' && (o
  * that is opaque, sharp, and whole are the same without the picture.
  */
 function pushLayer(op: LayerOp, ops: DrawOp[]): void {
-    if (op.ops.length === 0 || (op.matte && !op.matte.invert && op.matte.ops.length === 0)) return
+    if (op.ops.length === (op.under ?? 0) || (op.matte && !op.matte.invert && op.matte.ops.length === 0)) return
     const matte = op.matte && op.matte.ops.length > 0 ? op.matte : null
     if (!matte && op.blur === 0 && op.blend === 'normal' && op.alpha >= 1 && op.ops.every(plain)) {
         for (const inner of op.ops) ops.push(inner)
@@ -363,7 +368,7 @@ export function flatOps(ops: readonly DrawOp[]): readonly (PathOp | ImageOp)[] {
                     if (!box) continue
                     own.push(rectPath(box.x, box.y, box.width, box.height))
                 }
-                visit(op.ops, alpha * op.alpha, own, covers)
+                visit(op.ops.slice(op.under ?? 0), alpha * op.alpha, own, covers)
             } else if (covered.some((mark) => hides(mark.path, op))) continue
             else if (alpha === 1 && clips.length === 0) out.push(op)
             else {
@@ -595,7 +600,8 @@ export function frameToSvg(frame: Frame, options: { scale?: number; transparent?
         let out = ''
         for (let i = 0; i < parts.length;) {
             let end = i + 1
-            while (parts[i]!.blend === 'normal' && parts[end]?.blend === 'normal') end++
+            // The blur of a glow and a mark in one group with a clip can stop resvg.
+            while (!(glow && i === 0) && parts[i]!.blend === 'normal' && parts[end]?.blend === 'normal') end++
             const run = parts.slice(i, end)
             out += clipped(op.clips, run[0]!.blend, (style) => run.map((part) => part.mark(style)).join(''))
             i = end
@@ -607,7 +613,7 @@ export function frameToSvg(frame: Frame, options: { scale?: number; transparent?
         const tail = Math.max(0, Math.min(BLUR_REACH * op.blur, 0.4 * Math.min(w, h) - room)), reach = room + tail
         const marked = marks(op.ops, reach)
         if (!marked) return ''
-        const content = op.ground && frame.background && !options.transparent ? `<rect width="${w}" height="${h}" fill="${frame.background}"/>${marked}` : marked
+        const content = op.under !== undefined && frame.background && !options.transparent ? `<rect width="${w}" height="${h}" fill="${frame.background}"/>${marked}` : marked
         let attrs = op.alpha < 1 ? ` opacity="${fmt(op.alpha)}"` : ''
         const ink = marksBounds(op.ops)
         if (!ink) return ''
@@ -616,7 +622,7 @@ export function frameToSvg(frame: Frame, options: { scale?: number; transparent?
         const x = Math.max(ink.x - tail - 2, -reach), y = Math.max(ink.y - tail - 2, -reach)
         const wide = Math.min(ink.x + ink.width + tail + 2, w + reach) - x, tall = Math.min(ink.y + ink.height + tail + 2, h + reach) - y
         if (wide <= 0 || tall <= 0) return ''
-        const region = op.ground ? `x="${fmt(-reach)}" y="${fmt(-reach)}" width="${fmt(w + 2 * reach)}" height="${fmt(h + 2 * reach)}"` : `x="${fmt(x)}" y="${fmt(y)}" width="${fmt(wide)}" height="${fmt(tall)}"`
+        const region = op.under !== undefined ? `x="${fmt(-reach)}" y="${fmt(-reach)}" width="${fmt(w + 2 * reach)}" height="${fmt(h + 2 * reach)}"` : `x="${fmt(x)}" y="${fmt(y)}" width="${fmt(wide)}" height="${fmt(tall)}"`
         // resvg counts that frame from the corner of the picture that a group is in. A mark that starts outside the
         // frame moves the corner, and the region of a filter holds it. The filter changes no pixel.
         const far = ink.x < -room - w / 8 || ink.y < -room - h / 8

@@ -608,7 +608,7 @@ export class Node {
     matte(shape: Node | null, options: { invert?: boolean } = {}): this {
         if (shape !== null && !(shape instanceof Node)) throw new Error(`matte: the shape is ${isBlock(shape) ? 'a block of the layout' : notNode(shape)}. Give a node, such as a circle or a text, or null for no matte`)
         for (let up: Node | null = this; shape && up; up = up.parent) if (up === shape) throw new Error('matte: the shape holds the node that it is the matte of. Give a shape of its own')
-        if (this.mounted || clock.capture) throw new Error('matte: the node is on the stage, and a matte holds for the whole film. Set it before s.add or the first play. To wipe or to reveal, move the shape of the matte')
+        if (this.mounted) throw new Error('matte: the node is on the stage, and a matte holds for the whole film. Set it before s.add or the first play. To wipe or to reveal, move the shape of the matte')
         if (this.matteNode && this.matteNode !== shape) this.drop(this.matteNode)
         this.matteInvert = options.invert ?? false
         if (!shape || this.matteNode === shape) return this
