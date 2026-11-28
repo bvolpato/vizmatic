@@ -6,6 +6,7 @@
 - The build function runs once and may run again while fonts or math load. Keep it free of side effects and randomness that is not seeded.
 - Use `font: 'text-serif'` for sentences, labels, and numbers. Use `font: 'serif'` only for short titles at a large size, because its fine strokes fade at phone size.
 - Set the font once for the whole film: `film({ font: 'text-serif' }, (s) => { ... })`. Every `text()` with no `font` has it, and so has each label, title, caption and axis number that an object draws. Code, values, addresses and ids stay in mono, and `tex` stays in the math font. A text or an object with its own `font` keeps it. Make each node inside the callback: the fonts load while the callback runs, so a text at the top of a film file fails when the file loads.
+- For a font of your own, call `const poster = registerFont('poster', new URL('./fonts/Anton-Regular.ttf', import.meta.url))` at the top of the film file, and give it to a text, an object, a kit or a film: `text('IMPOSSIBLE', { font: poster })`. It reads `.ttf` and `.otf` files, and not WOFF. A family is `{ 400: file, 700: file, italic: file }`. Keep the files in a folder beside the film, with their licenses. In a film of several files, export the font from `scenes/kit.ts`.
 - `s.add(node)` puts a node on stage now. `s.play(...)` writes animation and moves time forward. `s.wait(seconds)` holds.
 - Reveal verbs such as `write`, `draw`, and `fadeIn` also add the node, so `s.add` is optional before them.
 - Setters such as `.at`, `.fill`, and `.scale` apply at the current time. On a node that is not on stage, they set its initial state.
@@ -404,6 +405,17 @@ const said = quote('the agent loop lives in Temporal rather than on the VM itsel
 }).at(-550, -120)
 s.play(said.enter())
 s.wait(readingSeconds(said.reading))
+```
+
+For a letter, a signature or a note that a person writes, use `handwriting` with a script font that the film brings with `registerFont`. The pen writes each letter stroke by stroke as a hand does, so do not fade the words in or wipe a mask over them. `note.range(words)` is the part of the writing that some words are, and a motion of `note.progress` to its ends follows the voice. Give it a `size` of 40 or more, and check its size and place by eye: the film check does not read it as a text.
+
+```ts
+const script = registerFont('script', new URL('./fonts/script.ttf', import.meta.url))
+const note = handwriting('I am an enthusiast, but not a crank', { font: script, size: 70 }).hold(dipPen())
+const crank = note.range('not a crank')
+s.play(note.progress.to(crank.from, { duration: 4 }))
+s.wait(1)
+s.play(note.write())
 ```
 
 Use `passage` for prose that a viewer follows through an edit. Name a span by its words. Mark a claim with `mark(words, kind)`, connect it to its source with `link()`, and call `break()` on the link when the source contradicts the claim. Each kind has a color and a distinct sign. `diff(next)` displays the revision and `accept()` removes the deleted words.
