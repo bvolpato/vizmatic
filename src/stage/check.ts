@@ -1,10 +1,10 @@
 import { isGradient, luminance, over, parseColor, sampleStops, type Paint, type Rgba } from './color'
-import type { DrawOp, Frame, PathOp } from './display'
-import { imageOpBounds } from './display'
+import type { Frame, ImageOp, PathOp } from './display'
+import { flatOps, imageOpBounds } from './display'
 import { imageHasVisiblePixels, ImageAssetError } from './image'
 import { CURVE_PIECES, encloses, pieces } from './enclose'
 import { apply, invert, pathBounds, polyPath, signedArea, type Bounds, type Path } from './geometry'
-import type { Node } from './node'
+import { allWithMattes, type Node } from './node'
 import { isFilm, isSuspend, Stage, type CompiledFilm, type CompileOverrides, type FilmDefinition } from './stage'
 
 export type FilmDiagnosticCode = 'film.off_canvas' | 'film.text_edge' | 'film.text_crowded' | 'film.text_overlap' | 'film.text_crossed' | 'film.text_brief' | 'film.text_small' | 'film.empty_space' | 'film.missing_glyph' | 'film.blank' | 'film.image_asset'
@@ -1194,11 +1194,22 @@ function clipBounds(box: Bounds, clips?: readonly Path[]): Bounds | null {
     return current
 }
 
+const flatFrames = new WeakMap<Frame, readonly (PathOp | ImageOp)[]>()
+
+/** The marks of a frame, with the marks of its layers. The check judges marks, and not the pictures that layers make of them. */
+function marksOf(frame: Frame): readonly (PathOp | ImageOp)[] {
+    let marks = flatFrames.get(frame)
+    if (!marks) flatFrames.set(frame, marks = flatOps(frame.ops))
+    return marks
+}
+
 /** True when two frames carry identical draw operations by reference and paint values. */
 function sameFrameOps(a: Frame, b: Frame): boolean {
-    if (a.ops.length !== b.ops.length || a.width !== b.width || a.height !== b.height || a.background !== b.background) return false
-    for (let i = 0; i < a.ops.length; i++) {
-        const oa = a.ops[i]!, ob = b.ops[i]!
+    if (a.width !== b.width || a.height !== b.height || a.background !== b.background) return false
+    const first = marksOf(a), second = marksOf(b)
+    if (first.length !== second.length) return false
+    for (let i = 0; i < first.length; i++) {
+        const oa = first[i]!, ob = second[i]!
         if (oa.kind !== ob.kind || oa.node !== ob.node || oa.clips?.length !== ob.clips?.length) return false
         if (oa.clips && ob.clips) {
             for (let c = 0; c < oa.clips.length; c++) if (oa.clips[c] !== ob.clips[c]) return false
@@ -1225,7 +1236,8 @@ function staticSchedule(compiled: CompiledFilm): { spans: [number, number][]; st
     if (stage.updaters.length > 0) return null
     const spans: [number, number][] = []
     const steps: number[] = []
-    for (const node of [stage.camera, ...stage.root.all()]) {
+    const nodes = [stage.camera, ...allWithMattes(stage.root)]
+    for (const node of new Set([...nodes, ...nodes.flatMap((node) => node.pictureOf ?? [])])) {
         if (node.draw !== null || node.rawOps !== null) return null
         if (!node.tracks) continue
         for (const track of node.tracks.values()) {
@@ -1261,7 +1273,7 @@ function unchangedBetween(schedule: { spans: [number, number][]; steps: number[]
 function inspect(frame: Frame, time: number, zoomed: boolean, bleed: boolean, limits: Limits): Finding[] {
     const { margin } = limits
     const findings: Finding[] = []
-    const { width, height, ops } = frame
+    const { width, height } = frame, ops = marksOf(frame)
     const background = frame.background ? parseColor(frame.background) : (frame.dark ? [0, 0, 0, 1] as Rgba : [255, 255, 255, 1] as Rgba)
     const canvas: Bounds = { x: 0, y: 0, width, height }
     const blocks = new Map<Node, TextBlock>()
@@ -1276,7 +1288,7 @@ function inspect(frame: Frame, time: number, zoomed: boolean, bleed: boolean, li
     let outsideMarks = 0
     const outsideOwners = new Set<string>()
 
-    ops.forEach((op: DrawOp, order) => {
+    ops.forEach((op, order) => {
         if (op.kind === 'image') {
             if (op.alpha < MIN_ALPHA || !imageHasVisiblePixels(op.image.asset, op.image.crop)) return
             const box = clipBounds(imageOpBounds(op), op.clips)
@@ -1510,7 +1522,7 @@ function inspect(frame: Frame, time: number, zoomed: boolean, bleed: boolean, li
 
 /** True when a frame holds something a viewer can see at or below `top`. */
 function hasContent(frame: Frame, top: number): boolean {
-    return frame.ops.some((op: DrawOp) => {
+    return marksOf(frame).some((op) => {
         if (op.kind === 'image') {
             const box = clipBounds(imageOpBounds(op), op.clips)
             return box !== null && op.alpha >= BLANK_ALPHA && imageHasVisiblePixels(op.image.asset, op.image.crop)
@@ -1567,7 +1579,7 @@ function occupied(frame: Frame): boolean[] {
         }
         for (const r of path) for (let o = 0; o + 7 < r.p.length; o += 6) pieces(r, o, along)
     }
-    for (const op of frame.ops as DrawOp[]) {
+    for (const op of marksOf(frame)) {
         if (op.kind === 'image') {
             if (op.alpha < BLANK_ALPHA || !imageHasVisiblePixels(op.image.asset, op.image.crop)) continue
             const box = clipBounds(imageOpBounds(op), op.clips), asset = op.image.asset
@@ -1725,7 +1737,7 @@ function charactersOf(source: string, glyphs: number): number {
 function shownTexts(frame: Frame, names: WeakMap<Node, { source: string; words: string } | null>): Map<string, ShownText> {
     const blocks = new Map<Node, ShownText>()
     const canvas: Bounds = { x: 0, y: 0, width: frame.width, height: frame.height }
-    for (const op of frame.ops) {
+    for (const op of marksOf(frame)) {
         if (op.kind !== 'path' || op.path.length === 0 || !isGlyph(op)) continue
         const alpha = Math.max(op.fillAlpha, op.strokeAlpha)
         if (alpha < MIN_ALPHA) continue

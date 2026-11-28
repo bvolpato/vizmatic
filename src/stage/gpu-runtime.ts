@@ -2,7 +2,7 @@ import { paintFrame } from './display-canvas'
 import { paintCanvasBloom, type CanvasBloom } from './bloom-canvas'
 import { createWebGLBloomPresenter, supportsWebGLBloom, WebGLSubframeAccumulator, type WebGLBloomPresenter } from './bloom-webgl'
 import { parseColor } from './color'
-import type { Frame } from './display'
+import type { DrawOp, Frame, ImageOp } from './display'
 import type { Path } from './geometry'
 import { decodeGpuJob, type GpuFrameJob } from './gpu-wire'
 import type { StageImage } from './node'
@@ -10,9 +10,11 @@ import { isSuspend, type CompiledFilm, type CompileOverrides } from './stage'
 import type * as Engine from './browser'
 
 const canvas = document.createElement('canvas')
-const context = canvas.getContext('2d', { willReadFrequently: false })!
+let context: CanvasRenderingContext2D
 const accumulated = document.createElement('canvas')
-const average = accumulated.getContext('2d', { willReadFrequently: false })!
+let average: CanvasRenderingContext2D
+/** The picture is painted in half floats, and the dithered write at the end is the only one that rounds. */
+let float = false
 const bloomCanvas = document.createElement('canvas')
 let bloomPresenter: WebGLBloomPresenter | null | undefined
 let bloomBgKey: string | null | undefined
@@ -82,12 +84,19 @@ function sameClips(a?: readonly Path[], b?: readonly Path[]): boolean {
 
 function sameFrame(a: Frame, b: Frame): boolean {
     if (a === b) return true
-    if (a.width !== b.width || a.height !== b.height || a.background !== b.background
-        || a.bloom !== b.bloom || a.dark !== b.dark || a.ops.length !== b.ops.length) return false
-    for (let i = 0; i < a.ops.length; i++) {
-        const oa = a.ops[i]!, ob = b.ops[i]!
+    return a.width === b.width && a.height === b.height && a.background === b.background
+        && a.bloom === b.bloom && a.dark === b.dark && sameMarks(a.ops, b.ops)
+}
+
+function sameMarks(a: readonly DrawOp[], b: readonly DrawOp[]): boolean {
+    if (a.length !== b.length) return false
+    for (let i = 0; i < a.length; i++) {
+        const oa = a[i]!, ob = b[i]!
         if (oa.kind !== ob.kind) return false
-        if (oa.kind === 'image' && ob.kind === 'image') {
+        if (oa.kind === 'layer' && ob.kind === 'layer') {
+            if (oa.alpha !== ob.alpha || oa.blend !== ob.blend || oa.blur !== ob.blur || oa.under !== ob.under || !sameClips(oa.clips, ob.clips) || oa.matte?.invert !== ob.matte?.invert
+                || !sameMarks(oa.ops, ob.ops) || !sameMarks(oa.matte?.ops ?? [], ob.matte?.ops ?? [])) return false
+        } else if (oa.kind === 'image' && ob.kind === 'image') {
             if (oa.image.pixels || ob.image.pixels) return false
             if (oa.alpha !== ob.alpha || oa.blend !== ob.blend || oa.dim !== ob.dim
                 || !samePaint(oa.backdrop, ob.backdrop) || !sameClips(oa.clips, ob.clips)
@@ -116,6 +125,13 @@ function sameJobFrames(job: GpuFrameJob): boolean {
     if (prev.frames.length !== job.frames.length) return false
     for (let i = 0; i < job.frames.length; i++) if (!sameFrame(prev.frames[i]!, job.frames[i]!)) return false
     return true
+}
+
+/** A 2D context, in half floats when the export asks for them and the browser has them. */
+function context2d(target: HTMLCanvasElement, wanted: boolean): CanvasRenderingContext2D | null {
+    const made = target.getContext('2d', { willReadFrequently: false, ...(wanted ? { colorType: 'float16' } : {}) } as CanvasRenderingContext2DSettings)
+    if (made && wanted && (made.getContextAttributes() as { colorType?: string }).colorType !== 'float16') throw new Error('this browser has no canvas in half floats')
+    return made
 }
 
 interface FilmSource { overrides: CompileOverrides; expected: Record<string, unknown> }
@@ -152,9 +168,18 @@ async function sample(time: number) {
     }
 }
 
+/** The pictures of a list of marks that come from a file, with the ones in layers. */
+function* filePictures(ops: readonly DrawOp[]): Generator<ImageOp> {
+    for (const op of ops) {
+        if (op.kind === 'layer') {
+            yield* filePictures(op.ops)
+            if (op.matte) yield* filePictures(op.matte.ops)
+        } else if (op.kind === 'image' && !op.image.pixels) yield op
+    }
+}
+
 async function prepareImages(job: GpuFrameJob): Promise<void> {
-    for (const frame of job.frames) for (const op of frame.ops) {
-        if (op.kind !== 'image' || op.image.pixels) continue
+    for (const frame of job.frames) for (const op of filePictures(frame.ops)) {
         const source = op.image.asset?.src ?? op.image.src
         if (images.has(source)) continue
         if (!/^data:image\/(png|jpeg|gif);base64,/.test(source)) throw new Error('GPU image assets must contain embedded image bytes')
@@ -184,7 +209,7 @@ async function paint(job: GpuFrameJob): Promise<{ repeat?: boolean; pixels: Prom
     const started = performance.now()
     let directSource: HTMLCanvasElement | null = null
     if (frames.length > 1) {
-        if (!floatAccum && typeof WebGLSubframeAccumulator === 'function') floatAccum = new WebGLSubframeAccumulator()
+        if (!floatAccum && typeof WebGLSubframeAccumulator === 'function') floatAccum = new WebGLSubframeAccumulator(float)
         if (floatAccum?.begin(canvas)) {
             let ok = true
             for (let i = 0; i < frames.length; i++) {
@@ -230,15 +255,18 @@ async function paint(job: GpuFrameJob): Promise<{ repeat?: boolean; pixels: Prom
     const bloomStart = performance.now()
     const last = frames[frames.length - 1]
     let outputCanvas: HTMLCanvasElement = target
-    if (last.dark && last.bloom > 0) {
+    if (float || (last.dark && last.bloom > 0)) {
         if (bloomBgKey !== last.background) {
             bloomBgKey = last.background
             bloomBgRgb = parseColor(last.background ?? '#000000')
         }
-        if (bloomPresenter === undefined) bloomPresenter = createWebGLBloomPresenter(bloomCanvas)
-        if (bloomPresenter && bloomPresenter.paint(target, last.bloom, bloomBgRgb, dither)) {
+        if (bloomPresenter === undefined) bloomPresenter = createWebGLBloomPresenter(bloomCanvas, undefined, float)
+        // In half floats, the frame of a light look and a frame with no bloom need the dithered write too.
+        if (bloomPresenter && bloomPresenter.paint(target, last.dark ? last.bloom : 0, bloomBgRgb, dither)) {
             // Direct WebGL2 bloom skips the WebGL2-to-Canvas2D drawImage roundtrip before VideoFrame capture.
             outputCanvas = bloomCanvas
+        } else if (float) {
+            throw new Error('the frame is too large for a write in half floats')
         } else {
             if (!targetCtx) {
                 average.resetTransform()
@@ -261,14 +289,18 @@ async function paint(job: GpuFrameJob): Promise<{ repeat?: boolean; pixels: Prom
     pixels.catch(() => {})
     lastRenderedJob = { width, height, dither, frames }
     // Keep only assets used by this frame. Generated pixel canvases use the painter's WeakMap.
-    const used = new Set(frames.flatMap(frame => frame.ops.flatMap(op => op.kind === 'image' && !op.image.pixels ? [op.image.asset?.src ?? op.image.src] : [])))
+    const used = new Set(frames.flatMap(frame => [...filePictures(frame.ops)].map(op => op.image.asset?.src ?? op.image.src)))
     for (const [source, bitmap] of images) if (!used.has(source)) { bitmap.close(); images.delete(source) }
     return { pixels, rasterMs, bloomMs, readbackStarted }
 }
 
 async function run(): Promise<void> {
-    if (!context || !average || !supportsWebGLBloom(canvas)) throw new Error('Hardware Canvas/WebGL bloom is unavailable')
-    const { source } = await (await fetch('./config')).json() as { source?: FilmSource }
+    const { source, float: wanted } = await (await fetch('./config')).json() as { source?: FilmSource; float?: boolean }
+    float = wanted === true
+    const main = context2d(canvas, float), sums = context2d(accumulated, float)
+    if (!main || !sums || !supportsWebGLBloom(canvas)) throw new Error('Hardware Canvas/WebGL bloom is unavailable')
+    context = main
+    average = sums
     // Node can prepare display frames when the browser cannot load the film or its local assets.
     if (source) film = await prepareFilm(source).catch(() => undefined)
     await fetch('./ready', { method: 'POST', headers: { 'x-film-source': film ? 'ready' : 'frames' } })

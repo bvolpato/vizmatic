@@ -155,7 +155,7 @@ It does what every film needs, so no scene types a time for it:
 - It sets the text font of the film once: text-serif, which stays readable at the size of a phone. `font: 'sans'` names another. Every text with no `font` has it: the labels of the kit, a `text()` of a scene, and the labels that an object draws.
 - It draws the title card from the title, for the `intro` seconds of the script. `intro: { title: 'A cache', subtitle: 'in two scenes' }` gives the card other words, `intro: (s, film) => { ... }` draws a card of your own, and `intro: false` shows none.
 - To show an object on frame zero, set `intro: false` and `firstSceneTransition: 'cut'`, then add the object with `s.add` at the start of the first scene. The shell preserves its authored opacity and animations. Later scenes keep their entrance fades.
-- It calls each scene at the moment that the picture of the scene opens, and fades in what the scene adds there.
+- It calls each scene at the moment that the picture of the scene opens, and fades in what the scene adds there. Each node fades by itself, so what is behind another node shows through it. For scenes with a sky, a wall or a photo behind other things, set `sceneFade: 'picture'`: a scene then arrives and leaves as one picture.
 - At the end of a scene, it fades out every node that the scene put on the stage. The picture of the last scene stays while the sound fades.
 
 More about the film:
@@ -596,6 +596,24 @@ ffmpeg -v error -i voice.flac -ar 24000 -c:a pcm_s16le -f wav pipe:1 |
 3. The new movie has every stream, the length, the chapters and the picture of the old one. Each run writes a file of its own, and one rename puts it in the place of the old movie.
 
 When the picture does not fit, build again: the build renders the picture with the new timing.
+
+### A score of your own
+
+A film can bring its own music in place of the pad. Save a mono or stereo WAV with the film source, and name it in `film.json`:
+
+```json
+{ "mix": { "polish": true, "music": { "wav": "assets/score.wav", "level": -11, "carve": 10 } } }
+```
+
+- The score starts with the film. It plays from its first sample, so compose it to the times in `timing.json`. Only the steps that mix need the WAV, so the voice can come first. A score that is longer than the film fades out over its last 2 seconds, and a shorter one leaves silence. The mix prints both lengths when they differ, because a new voice moves the times that the score was made to.
+- The score keeps its `level`, in decibels below the voice. While the voice speaks, the score makes room in the band of the voice, in the middle of the image: `carve` says how many decibels. `duck` lowers the whole score while the voice speaks, by 1.5 dB as a default. Raise it for a score that is busy from bass to air, or that plays at its sides.
+- The score does not come up between two sentences. It comes back only in a pause that is longer than `minPause` (2.5 seconds of silence): a little in a pause of 3 seconds, and all the way in a pause of 5. It comes back over `release` (3 seconds), and it makes room again over `attack` (2 seconds) before the next word. A take has about 0.75 seconds of silence of its own, so a beat with a `hold` of 2 has a pause of about 2.8 seconds.
+- Make the large moments in the score. Where the picture speaks and the voice does not, raise the score before you save it, and bring it back before the next words. Put a sound that the viewer must hear in a short pause, such as the ring of a phone, in `effects`: the mix makes no room in them.
+- `"polish": true` gives the voice the chain of a studio, with a small room. `"loudness": -14` is for a copy that goes to a video site. The mix says so when its peaks keep it more than 0.5 LU from the loudness.
+- `effects` and `chimes` add their sounds to the score. Without them, a film with a score has no bell. `seed`, `levels` and `swells` shape the pad, so they stop the build beside `music`.
+- An edit of the WAV makes the mix again on the next build.
+
+The last line of `mix` says how far the music is under the voice, and in which beat it is nearest. Then `npx vizmatic narrated sync .` transcribes the sound of the movie. Read what it finds: a word that the transcript misses is a word that the score covers.
 
 ## Check before a full render
 
