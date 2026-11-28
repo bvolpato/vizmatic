@@ -216,8 +216,13 @@ interface Pass {
 function dimOps(ops: DrawOp[], first: number, dim: number, backdrop: Rgba): void {
     for (let i = first; i < ops.length; i++) {
         const op = ops[i]!
-        // A layer is the marks of children, which were dimmed as they were drawn.
-        if (op.kind === 'layer') continue
+        // A layer here is the marks of this node, such as a material that fades. The marks of its children come later.
+        if (op.kind === 'layer') {
+            const inner = [...op.ops]
+            dimOps(inner, 0, dim, backdrop)
+            ops[i] = { ...op, ops: inner }
+            continue
+        }
         ops[i] = op.kind === 'image' ? { ...op, dim, backdrop } : {
             ...op,
             fill: op.fill && dimPaint(op.fill, dim, backdrop),

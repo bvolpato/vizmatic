@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { decode } from 'fast-png'
 import { Resvg } from '@resvg/resvg-js'
 import { describe, expect, it } from 'vitest'
-import { checkFilm, circle, compileFilm, contactShadow, dynamic, fadeOut, film, frameToSvg, group, grow, innerShadow, layer, line, material, MATERIAL_KINDS, morph, popIn, rect, rectPath, reverseRing, rotate, scalarField, shift, spotlight, text, type Frame, type ImageOp, type LayerOp, type Stage } from '../src/stage/index'
+import { checkFilm, circle, compileFilm, contactShadow, dynamic, fadeOut, film, flatOps, frameToSvg, group, grow, innerShadow, layer, line, material, MATERIAL_KINDS, morph, popIn, rect, rectPath, reverseRing, rotate, scalarField, shift, spotlight, text, vignette, type Frame, type ImageOp, type LayerOp, type Stage } from '../src/stage/index'
 import { develop, lightNear, type Surface } from '../src/stage/materials/surface'
 import { paintFrame } from '../src/stage/display'
 import { sameFrame } from '../src/stage/gpu-same'
@@ -589,6 +589,28 @@ describe('textures in the renderers', () => {
         // The pixels of a scalar field can change in place.
         const field = await scene((s) => { s.add(scalarField(() => 1, { x: [0, 1], y: [0, 1], domain: [0, 1], colors: ['#000000', '#ffffff'], resolution: 4 })); s.wait(1) })
         expect(sameFrame(field.frame(0.2), field.frame(0.2))).toBe(false)
+    })
+
+    it('stays dim beside a spotlight while it fades', async () => {
+        const dims = async (opacity: number) => {
+            const compiled = await scene((s) => {
+                const c = circle(20, { fill: '#ffffff' }), wall = material('brick', { width: 480, height: 270, detail: 1 })
+                wall.write('AB', { size: 90 })
+                s.add(wall.opacity(opacity), c)
+                s.play(spotlight(c, { duration: 0 }))
+                s.wait(1)
+            })
+            return flatOps(compiled.frame(0.5).ops).flatMap((op) => (op.kind === 'image' ? [op.dim] : []))
+        }
+        const whole = await dims(1)
+        expect(whole.length).toBeGreaterThan(1)
+        expect(whole.every((dim) => dim! < 0.5)).toBe(true)
+        expect(await dims(0.9)).toEqual(whole)
+    })
+
+    it('keeps the bloom of the look off a wall that a light lies over', async () => {
+        const bloom = async (add: (s: Stage) => void) => (await scene((s) => { s.add(material('paper', { width: 480, height: 270, detail: 1 })); add(s); s.wait(1) }, { bloom: undefined })).frame(0).bloom
+        expect(await bloom((s) => s.add(vignette()))).toBe(await bloom(() => {}))
     })
 
     it('sends both sizes of a texture that shows between them, and looks into layers', async () => {
