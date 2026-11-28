@@ -602,34 +602,23 @@ interface LetterMark {
     readonly color: Rgba
 }
 
-/**
- * A frame in which each letter on a material is a letter, and not a picture. So all rules for text judge it as text. A
- * material that lets the film through has its letters in its own picture, and it names them in `data.letters`.
- */
+/** A frame in which each letter on a material is a letter, and not a picture. So all rules for text judge it as text. */
 function withLetters(frame: Frame): Frame {
-    if (!flatOps(frame.ops).some((op) => op.kind === 'image' && (op.node?.data['letter'] || op.node?.data['letters']))) return frame
-    const marksOf = (op: DrawOp): DrawOp[] => {
-        if (op.kind === 'layer') {
-            // The first marks of some layers are copies of the marks before it.
-            const under = op.ops.slice(0, op.under ?? 0).flatMap(marksOf)
-            return [{ ...op, ops: [...under, ...op.ops.slice(op.under ?? 0).flatMap(marksOf)], ...(op.under === undefined ? {} : { under: under.length }) }]
-        }
-        if (op.kind !== 'image' || !op.node) return [op]
-        const own = op.node.data['letter'] as LetterMark | undefined, listed = (op.node.data['letters'] as ((image: ImageOp['image']) => readonly (LetterMark & { alpha: number })[] | undefined) | undefined)?.(op.image)
-        if (!own && !listed?.length) return [op]
-        // The picture starts at the place of its part, and the letters have the matrix of their node.
-        const [a, b, c, d, e, f] = op.matrix, [x, y] = op.node.data['part'] as readonly [number, number]
+    if (!flatOps(frame.ops).some((op) => op.kind === 'image' && op.node?.data['letter'])) return frame
+    const markOf = (op: DrawOp): DrawOp => {
+        if (op.kind === 'layer') return { ...op, ops: op.ops.map(markOf) }
+        const letter = op.kind === 'image' ? op.node?.data['letter'] as LetterMark | undefined : undefined
+        if (op.kind !== 'image' || !letter) return op
+        // The picture starts at the place of its part, and the letter has the matrix of its node.
+        const [a, b, c, d, e, f] = op.matrix, [x, y] = op.node!.data['part'] as readonly [number, number]
         const matrix: Mat = [a, b, c, d, e - a * x - c * y, f - b * x - d * y]
-        const letterOf = (letter: LetterMark, alpha: number): DrawOp => {
-            const path = transformPath(letter.leaf.get('path') ?? [], mul(matrix, letter.matrix)), dimmed = op.dim !== undefined && op.dim < 1 && op.backdrop ? dimPaint(letter.color, op.dim, op.backdrop) : letter.color
-            return {
-                kind: 'path', path, strokePath: path, fill: dimmed, fillAlpha: op.alpha * alpha, stroke: null, strokeAlpha: 0, strokeWidth: 0, cap: 'round', join: 'round', dash: null, dashOffset: 0,
-                glow: 0, glowColor: null, blend: op.blend ?? 'normal', node: letter.leaf, ...(op.clips ? { clips: op.clips } : {}),
-            }
+        const path = transformPath(letter.leaf.get('path') ?? [], mul(matrix, letter.matrix)), color = op.dim !== undefined && op.dim < 1 && op.backdrop ? dimPaint(letter.color, op.dim, op.backdrop) : letter.color
+        return {
+            kind: 'path', path, strokePath: path, fill: color, fillAlpha: op.alpha, stroke: null, strokeAlpha: 0, strokeWidth: 0, cap: 'round', join: 'round', dash: null, dashOffset: 0,
+            glow: 0, glowColor: null, blend: op.blend ?? 'normal', node: letter.leaf, ...(op.clips ? { clips: op.clips } : {}),
         }
-        return own ? [letterOf(own, 1)] : [op, ...listed!.map((letter) => letterOf(letter, letter.alpha))]
     }
-    return { ...frame, ops: frame.ops.flatMap(marksOf) }
+    return { ...frame, ops: frame.ops.map(markOf) }
 }
 
 function frameAt(film: CompiledFilm, time: number): Frame | Promise<Frame> {

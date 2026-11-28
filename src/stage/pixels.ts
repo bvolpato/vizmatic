@@ -37,7 +37,7 @@ const DENSE_BRIEF = [1.3, 1.7] as const
 /** The steps of a mix of two sizes in one picture. */
 const MIX_STEPS = 8
 
-/** One size of a texture, and how much of it lies over the size before it. */
+/** One size of a texture, and the alpha that it is drawn with. */
 export interface TextureLayer {
     readonly pixels: PixelImage
     readonly alpha: number
@@ -60,16 +60,17 @@ export function textureLevel(pixels: PixelImage, scale: number): { level: PixelI
 }
 
 /**
- * The pictures that show a texture. Between two sizes, both show, so that a zoom does not switch from one to the other
- * in one frame. A texture that is `plain` and has no clear texel is two pictures, one over the other. Any other texture
- * is one picture that mixes the two, because a picture over another one covers more than each of them.
+ * The pictures that show a texture with an alpha. Between two sizes, both show, so that a zoom does not switch from one
+ * to the other in one frame. A texture with no clear texel is two pictures, one over the other, and the alpha of the
+ * first is such that the two cover what one would. Any other texture is one picture that mixes the two, because its
+ * clear texels would be more covered, and so is one with a blend.
  */
-export function textureLayers(pixels: PixelImage, scale: number, plain: boolean): readonly TextureLayer[] {
+export function textureLayers(pixels: PixelImage, scale: number, alpha: number, plain: boolean): readonly TextureLayer[] {
     const { level, share } = textureLevel(pixels, scale)
-    if (share < 0.004) return [{ pixels: level, alpha: 1 }]
-    if (plain && level.opaque) return [{ pixels: level, alpha: 1 }, { pixels: level.half!, alpha: share }]
+    if (share < 0.004) return [{ pixels: level, alpha }]
+    if (plain && level.opaque) return [{ pixels: level, alpha: alpha * (1 - share) / (1 - alpha * share) }, { pixels: level.half!, alpha: alpha * share }]
     const step = Math.round(share * MIX_STEPS)
-    return [{ pixels: step === 0 ? level : step === MIX_STEPS ? level.half! : mixedLevel(level, step), alpha: 1 }]
+    return [{ pixels: step === 0 ? level : step === MIX_STEPS ? level.half! : mixedLevel(level, step), alpha }]
 }
 
 const mixes = new WeakMap<PixelImage, Map<number, PixelImage>>()
@@ -78,10 +79,17 @@ function mixedLevel(level: PixelImage, step: number): PixelImage {
     if (!list) mixes.set(level, list = new Map())
     let found = list.get(step)
     if (!found) {
-        let made: Uint8ClampedArray | undefined
+        let made: Uint8ClampedArray | null = null
         list.set(step, found = {
             width: level.width, height: level.height, half: level.half, brief: level.brief, opaque: level.opaque,
-            get data() { return made ??= mixTexels(level, step / MIX_STEPS) },
+            get data() {
+                if (made) useBytes(this, 'texels')
+                else {
+                    made = mixTexels(level, step / MIX_STEPS)
+                    holdBytes(this, 'texels', made.length, () => { made = null })
+                }
+                return made
+            },
         })
     }
     return found
@@ -260,7 +268,10 @@ export function storedPng(pixels: PixelImage, make: (size: number) => Uint8Array
 
 export function pixelDataUri(pixels: PixelImage): string {
     const cached = encoded.get(pixels)
-    if (cached) return cached
+    if (cached) {
+        useBytes(pixels, 'uri')
+        return cached
+    }
     validatePixels(pixels)
     // Level 1 deflate avoids slow level-6 search on ephemeral per-frame scalar fields while keeping compact payloads.
     const bytes = encode({ width: pixels.width, height: pixels.height, data: pixels.data, channels: 4, depth: 8 }, { zlib: { level: 1 } })
@@ -274,6 +285,7 @@ export function pixelDataUri(pixels: PixelImage): string {
     }
     const uri = `data:image/png;base64,${base64}`
     encoded.set(pixels, uri)
+    if (pixels.half) holdBytes(pixels, 'uri', uri.length, (owner) => encoded.delete(owner))
     return uri
 }
 

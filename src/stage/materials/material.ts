@@ -1,6 +1,6 @@
 import { contrast, isGradient, luminance, toPaint, type ColorInput, type Rgba } from '../color'
 import { matScale, mul, pathBounds, rectPath, reverseRing, transformPath, type Mat, type Path, type Vec } from '../geometry'
-import { mountTree, Node, objectName, rebindCloneParts, type BlendMode, type StageImage } from '../node'
+import { mountTree, Node, objectName, rebindCloneParts, type BlendMode, type NodeProps, type PropName, type StageImage } from '../node'
 import type { DrawOp } from '../display'
 import { clock } from '../track'
 import { text, TextNode, type TextOptions } from '../text'
@@ -233,10 +233,22 @@ function pushPicture(ops: DrawOp[], node: Node, image: StageImage, part: Part, m
     ops.push({ kind: 'image', image, matrix: [a, b, c, d, e + a * x + c * y, f + b * x + d * y], alpha, blend, node, ...(clips ? { clips } : {}) })
 }
 
+/** Draw marks as one picture. One picture needs no layer. */
+function pushTogether(ops: DrawOp[], node: Node, marks: DrawOp[], alpha: number, blend: BlendMode, clips?: readonly Path[]): void {
+    if (marks.length === 0 || alpha <= 0.002) return
+    const [only] = marks
+    if (alpha >= 1 && blend === 'normal' && !clips) ops.push(...marks)
+    else if (marks.length === 1 && only!.kind !== 'path') ops.push({ ...only!, alpha: only!.alpha * alpha, blend, ...(clips ? { clips: [...clips, ...(only!.clips ?? [])] } : {}) })
+    else ops.push({ kind: 'layer', ops: marks, alpha, blend, blur: 0, matte: null, node, ...(clips ? { clips } : {}) })
+}
+
 const blendOf = (node: Node, inherited: BlendMode | undefined): BlendMode => {
     const own = node.get('blend')
     return own !== 'normal' ? own : inherited ?? 'normal'
 }
+
+/** From this z to the next whole one, a brick takes its place among the bricks by how far it went. */
+const LOOSE_Z = 1
 
 /** One brick of a wall, with its own piece of the picture. While it is at its place, the wall draws it, so the wall has no seam. */
 export class Brick extends Node {
@@ -250,16 +262,22 @@ export class Brick extends Node {
         super(rectPath(left, top, right - left, bottom - top))
         this.at(place.x, place.y)
         // A loose brick is in front of the wall and of what is on it.
-        this.base.z = 1
+        this.base.z = LOOSE_Z
         this.data['decoration'] = true
         this.data['picture'] = 'a brick of a wall'
         objectName(this, 'brick')
         this.rawOps = function (this: Brick, matrix, alpha, ops, blend) {
-            if (this.wall.draws(this) || matScale(matrix) < 1e-6) return
+            if (this.atRest() || matScale(matrix) < 1e-6) return
             this.wall.shadeBrick(this, alpha, ops)
             const { pixels, part } = this.wall.cutBrick(this)
             pushPicture(ops, this, imageOf(pixels, part), part, matrix, alpha, blendOf(this, blend), undefined, part.x - this.place.x, part.y - this.place.y)
         }
+    }
+    /** A brick that went farther is in front, so a brick that flies stays in front of one that starts to move. */
+    override get<K extends PropName>(prop: K): NodeProps[K] {
+        const value = super.get(prop)
+        if (prop !== 'z' || !((value as number) >= LOOSE_Z && (value as number) < LOOSE_Z + 1)) return value
+        return LOOSE_Z + Math.min(this.away(), 9999) / 10000 as NodeProps[K]
     }
     /** True while the brick is where the mason laid it. */
     atRest(): boolean {
@@ -289,8 +307,6 @@ export interface LetterMark {
 
 /** One letter on a material: its own piece of the picture, with the mark in it. */
 class Letter extends Node {
-    /** The words of a letter for the film check. @internal */
-    mark: LetterMark | null = null
     constructor(path: Path, readonly piece: Piece) {
         super(path)
         this.data['picture'] = 'a letter on a material'
@@ -300,7 +316,7 @@ class Letter extends Node {
             const how = blendOf(this, blend), wall = wallOf(this)
             if (!wall) return
             const flat = wall.flat(this)
-            if (flat && wall.flattened) return
+            if (flat && wall.layered) return
             // A letter that a film moves is not on the bricks that were under it.
             const around = flat ? wall.around(matrix, this) : null
             if (around !== 'none') pushPiece(ops, this, this.piece, wall.lamp?.light() ?? null, matrix, alpha * wall.mortarShows(), how, around ? [...(wall.clips ?? []), around] : wall.clips)
@@ -387,15 +403,13 @@ export class Material extends Node {
     private readonly beds = new Map<Brick, { lit: PixelImage; image: StageImage; part: Part }>()
     private readonly faces = new Map<string, Shape>()
     /** @internal */ state: WallState | null = null
-    /** What the frame that is drawn now has: where the wall is, its cut, and if the letters are in its picture. @internal */
+    /** What the frame that is drawn now has: where the wall is, its cut, and if the letters are in its layer. @internal */
     matrix: Mat | null = null
     /** @internal */ clips: readonly Path[] | undefined = undefined
-    /** @internal */ flattened = false
-    private whole: { from: readonly Placed[]; image: StageImage } | null = null
+    /** @internal */ layered = false
     private bedded: Surface | null = null
     private tones: { width: number; height: number; far: Float32Array; own: Float32Array } | null = null
     private readonly lamps = new WeakMap<StageImage, NearLight>()
-    private readonly written = new WeakMap<StageImage, readonly (LetterMark & { alpha: number })[]>()
 
     constructor(readonly kind: MaterialKind, readonly options: MaterialOptions = {}) {
         super()
@@ -456,14 +470,12 @@ export class Material extends Node {
     /** A copy has bricks, letters and a lamp of its own, so it must not use what the first one found in this frame. */
     protected override [rebindCloneParts](copy: this): void {
         copy.state = null
-        copy.whole = null
         copy.tell()
     }
 
-    /** What the film check asks: how bright a part is, and which letters a picture of the wall holds. */
+    /** What the film check asks: how bright a part is. */
     private tell(): void {
         this.data['tone'] = (image: StageImage, x0: number, y0: number, x1: number, y1: number) => this.tone(x0, y0, x1, y1, this.lamps.get(image) ?? null)
-        this.data['letters'] = (image: StageImage) => this.written.get(image)
     }
 
     /** The outline of a material is not its path with a paint. */
@@ -505,45 +517,46 @@ export class Material extends Node {
         this.matrix = matrix
         this.clips = clips
         // A letter is a picture over the picture of the wall. Where the wall lets the film through, the two would cover
-        // more than one of them does, so they are one picture then.
-        this.flattened = alpha < 0.999 || blend !== 'normal' || mortar < 1
-        if (mortar <= 0.002) return
-        const own: Placed = { pixels: this.piece.under(lamp), part: this.piece.part, alpha: 1 }
-        const beds = loose.map((brick) => ({ brick, open: brick.get('visible') ? clamp(brick.away() / 3 + (1 - brick.get('opacity'))) : 1 })).filter(({ open }) => open > 0.002)
-        if (this.flattened) {
-            const marks: (LetterMark & { alpha: number })[] = []
-            const from = [own, ...this.letters((letter) => { if (letter.mark) marks.push({ ...letter.mark, alpha: shownOf(letter) }) }),
-                ...beds.map(({ brick, open }): Placed => { const { image, part } = this.bedOf(brick, lamp); return { pixels: image.pixels!, part, alpha: Math.round(open * 16) / 16 } })]
-            const image = from.length === 1 ? imageOf(own.pixels, own.part) : this.wholePicture(from)
-            if (lamp) this.lamps.set(image, lamp)
-            this.written.set(image, marks)
-            pushPicture(ops, this, image, own.part, matrix, alpha * mortar, blend, clips)
-            return
-        }
-        const image = imageOf(own.pixels, own.part)
+        // more than one of them does, so they are one layer then.
+        this.layered = alpha < 0.999 || blend !== 'normal' || mortar < 1
+        const image = imageOf(this.piece.under(lamp), this.piece.part)
         if (lamp) this.lamps.set(image, lamp)
-        pushPicture(ops, this, image, own.part, matrix, alpha, blend, clips)
         // The bed that each loose brick left.
-        for (const { brick, open } of beds) {
-            const { image: bed, part } = this.bedOf(brick, lamp)
-            pushPicture(ops, brick, bed, part, matrix, alpha * open, blend, clips)
-        }
-    }
-
-    /** The letters that lie on the wall as a film wrote them, as pictures. A letter that a film moves, or blends in its own way, is not one of them. */
-    private letters(each: (letter: Letter) => void): Placed[] {
-        const lamp = this.lamp?.light() ?? null, out: Placed[] = []
-        for (const child of this.children) {
-            if (!(child instanceof Lettering) || !child.get('visible')) continue
-            for (const letter of child.chars) {
-                if (!(letter instanceof Letter) || !letter.get('visible') || !this.flat(letter)) continue
-                const alpha = Math.round(shownOf(letter) * 64) / 64
-                if (alpha === 0) continue
-                out.push({ pixels: letter.piece.under(lamp), part: letter.piece.part, alpha })
-                each(letter)
+        const beds = (to: DrawOp[], cut?: readonly Path[]): void => {
+            for (const brick of loose) {
+                const open = brick.get('visible') ? clamp(brick.away() / 3 + (1 - brick.get('opacity'))) : 1
+                if (open <= 0.002) continue
+                const bed = this.bedOf(brick, lamp)
+                pushPicture(to, brick, bed.image, bed.part, matrix, open, 'normal', cut)
             }
         }
-        return out
+        if (!this.layered) {
+            pushPicture(ops, this, image, this.piece.part, matrix, alpha, blend, clips)
+            beds(ops, clips)
+            return
+        }
+        const wall: DrawOp[] = [], whole: DrawOp[] = []
+        if (mortar > 0.002) {
+            pushPicture(wall, this, image, this.piece.part, matrix, 1, 'normal')
+            for (const letter of this.letters()) pushPiece(wall, letter, letter.piece, lamp, matrix, shownOf(letter), 'normal')
+            beds(wall)
+        }
+        pushTogether(whole, this, wall, mortar, 'normal', clips)
+        // With the mortar gone in part, the wall draws the bricks that are at their place, under all that are loose.
+        if (mortar < 1) {
+            for (const brick of this.list ?? []) {
+                if (!brick.atRest()) continue
+                const { pixels, part } = this.cutBrick(brick)
+                pushPicture(whole, brick, imageOf(pixels, part), part, matrix, 1, 'normal')
+            }
+        }
+        pushTogether(ops, this, whole, alpha, blend)
+    }
+
+    /** The letters that lie on the wall as a film wrote them. A letter that a film moves, or blends in its own way, is not one of them. */
+    private letters(): Letter[] {
+        return this.children.flatMap((child) => (child instanceof Lettering && child.get('visible') ? child.chars : []))
+            .filter((letter): letter is Letter => letter instanceof Letter && letter.get('visible') && shownOf(letter) > 0.002 && this.flat(letter))
     }
 
     /** True for a letter that is where it was written. @internal */
@@ -553,13 +566,6 @@ export class Material extends Node {
             if (a !== 1 || b !== 0 || c !== 0 || d !== 1 || e !== 0 || f !== 0 || up.get('blend') !== 'normal' || up.get('dim') !== 1) return false
         }
         return true
-    }
-
-    private wholePicture(from: readonly Placed[]): StageImage {
-        if (this.whole && sameParts(this.whole.from, from)) return this.whole.image
-        const image = imageOf(flatten(from[0]!, from[0]!.part, this.texels, null, from.slice(1)), from[0]!.part)
-        this.whole = { from, image }
-        return image
     }
 
     /** The shadow that a loose brick throws on the wall, on its paint, and on the bricks that are drawn before it. @internal */
@@ -587,11 +593,6 @@ export class Material extends Node {
         return this.state = { frame: clock.frame, time: clock.now, mortar, loose: this.list.filter((brick) => !brick.atRest()) }
     }
 
-    /** True while the picture of the wall shows a brick. @internal */
-    draws(brick: Brick): boolean {
-        return this.mortarShows() === 1 && brick.atRest()
-    }
-
     /** How much of the mortar shows. @internal */
     mortarShows(): number {
         return this.now().mortar
@@ -600,8 +601,9 @@ export class Material extends Node {
     /** The picture of a brick out of the picture of the wall, with the paint that is on it. @internal */
     cutBrick(brick: Brick): Placed {
         const lamp = this.lamp?.light() ?? null, { x, y, width, height } = brick.place, part = this.cell(brick.place, 3)
-        const from: Placed[] = [{ pixels: this.piece.under(lamp), part: this.piece.part, alpha: 1 }, ...this.letters(() => {}).filter(({ part: own }) =>
-            own.x <= x + width / 2 && own.y <= y + height / 2 && own.x + own.width >= x - width / 2 && own.y + own.height >= y - height / 2)]
+        const over = this.letters().map((letter): Placed => ({ pixels: letter.piece.under(lamp), part: letter.piece.part, alpha: Math.round(shownOf(letter) * 64) / 64 })).filter(({ part: own }) =>
+            own.x <= x + width / 2 && own.y <= y + height / 2 && own.x + own.width >= x - width / 2 && own.y + own.height >= y - height / 2)
+        const from: Placed[] = [{ pixels: this.piece.under(lamp), part: this.piece.part, alpha: 1 }, ...over]
         if (brick.cut && sameParts(brick.cut.from, from)) return brick.cut.placed
         const pixels = flatten(from[0]!, part, this.texels, brickCut(this.bricksPlan!, brick.place, 0), from.slice(1))
         brick.cut = { from, placed: { pixels, part, alpha: 1 } }
@@ -723,7 +725,7 @@ export class Material extends Node {
             char.data['char'] = leaf.data['key']
             leaf.data['written'] = true
             if (relief && color === undefined) leaf.data['relief'] = true
-            if (leaf.data['key'] !== undefined) char.data['letter'] = char.mark = { leaf, matrix, color: [r, g, b, 1] }
+            if (leaf.data['key'] !== undefined) char.data['letter'] = { leaf, matrix, color: [r, g, b, 1] } satisfies LetterMark
             out.chars.push(char)
             out.add(char)
         }

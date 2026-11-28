@@ -59,7 +59,7 @@ class ContactShadow extends Node {
     private shape(size: number): Shape | null {
         const list = outlineOf(this.target, [size, 0, 0, size, 0, 0])
         if (list.length === 0) return null
-        const key = `${size} ${list.map(({ leaf, matrix, shape }) => `${idOf(leaf.get('path') ?? [])}:${matrix.map((v) => Math.round(v * 256)).join(',')}:${shape.fills.length}:${shape.strokes.map(({ width }) => Math.round(width * 64)).join()}:${shape.strokes.length > 0 ? [leaf.get('trimFrom'), leaf.get('trimTo'), leaf.get('dashOffset')].join() : ''}`).join(' ')}`
+        const key = `${size} ${list.map(({ leaf, matrix, shape }) => `${idOf(leaf.get('path') ?? [])}:${matrix.join(',')}:${shape.fills.length}:${shape.strokes.map(({ width }) => width).join()}:${shape.strokes.length > 0 ? [leaf.get('trimFrom'), leaf.get('trimTo'), leaf.get('dashOffset')].join() : ''}`).join(' ')}`
         let found = this.shapes.get(key)
         if (!found) {
             if (this.shapes.size > 160) this.shapes.clear()

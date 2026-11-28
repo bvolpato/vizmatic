@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { decode } from 'fast-png'
 import { Resvg } from '@resvg/resvg-js'
 import { describe, expect, it } from 'vitest'
-import { checkFilm, circle, compileFilm, contactShadow, dynamic, film, frameToSvg, group, grow, innerShadow, line, material, MATERIAL_KINDS, morph, popIn, rect, rectPath, reverseRing, scalarField, shift, spotlight, text, type Frame, type ImageOp, type Stage } from '../src/stage/index'
+import { checkFilm, circle, compileFilm, contactShadow, dynamic, fadeOut, film, frameToSvg, group, grow, innerShadow, layer, line, material, MATERIAL_KINDS, morph, popIn, rect, rectPath, reverseRing, rotate, scalarField, shift, spotlight, text, type Frame, type ImageOp, type LayerOp, type Stage } from '../src/stage/index'
 import { develop, lightNear, type Surface } from '../src/stage/materials/surface'
 import { paintFrame } from '../src/stage/display'
 import { sameFrame } from '../src/stage/gpu-same'
@@ -58,9 +58,18 @@ describe('materials', () => {
         const bloom = async (width: number, own?: number) => (await scene((s) => { s.add(material('paper', { width, height: 270, detail: 1 })); s.wait(1) }, own === undefined ? { bloom: undefined } : { bloom: own })).frame(0).bloom
         const [none, some, full] = [(await scene((s) => { s.wait(1) }, { bloom: undefined })).frame(0).bloom, await bloom(48), await bloom(480)]
         expect(none).toBeGreaterThan(0)
-        expect(some).toBeCloseTo(none / 2, 2)
+        expect(Math.abs(some - none / 2)).toBeLessThan(none * 0.04)
         expect(full).toBe(0)
         expect(await bloom(480, 0.4)).toBe(0.4)
+    })
+
+    it('counts for the bloom only what shows of it: not a wall behind a card, and not the hole of a ring', async () => {
+        const bloom = async (build: (s: Stage) => void) => (await scene((s) => { build(s); s.wait(1) }, { bloom: undefined })).frame(0).bloom
+        const none = await bloom(() => {}), wall = () => material('wood', { width: 480, height: 270, detail: 1 })
+        expect(await bloom((s) => { s.add(wall(), rect(480, 270, { fill: '#0b0c10', stroke: null })) })).toBeCloseTo(none, 6)
+        expect(await bloom((s) => { s.add(rect(480, 270, { fill: '#0b0c10', stroke: null }), wall()) })).toBe(0)
+        expect(await bloom((s) => { s.add(material('brushed-metal', { shape: [...rectPath(-120, -120, 240, 240), ...rectPath(-116, -116, 232, 232).map(reverseRing)], detail: 1 })) })).toBeGreaterThan(none * 0.8)
+        expect(await bloom((s) => { s.add(layer(wall()).opacity(0.5)) })).toBe(0)
     })
 
     it('makes a texture one time for two films with the same options, and draws nothing new in a frame with no change', async () => {
@@ -202,6 +211,63 @@ describe('the bricks of a wall', () => {
         }
     })
 
+    it('draws a loose brick over the bricks that are at their place, while the mortar goes', async () => {
+        const wallX = material('brick', options).brickAt(180, 0).place.x
+        const compiled = await scene((s) => {
+            const wall = material('brick', options)
+            // The wall is white, and one brick of it has black paint.
+            wall.write(rect(110, 30, { fill: '#000000', stroke: null }), { color: '#000000', wear: 0, style: 'paint' })
+            s.add(wall)
+            // It goes up and down over its neighbors, which come after and before it in the order of the wall.
+            s.update(wall.brickAt(0, 0), (node, time) => { if (time > 0.1) node.shift(0, time < 0.5 ? 41 : -41) })
+            s.update(wall.brickAt(180, 0), (node, time) => { if (time > 0.1) node.shift(0, 84) })
+            // The bricks under it are loose too, but they only start to move.
+            for (const x of [-50, 50]) s.update(wall.brickAt(x, 41), (node, time) => { if (time > 0.1) node.shift(0.5, 0) })
+            s.update(wall.mortar, (node, time) => { if (time > 0.1) node.opacity(0.6) })
+            s.wait(1)
+        })
+        const mean = (time: number, y: number) => { const px = pixelsOf(compiled.frame(time)); let sum = 0; for (let x = 210; x < 270; x++) sum += px[(y * 480 + x) * 4]!; return sum / 60 }
+        expect(mean(0, 135 + 41)).toBeGreaterThan(80)
+        expect(mean(0.3, 135 + 41)).toBeLessThan(60)
+        expect(mean(0.8, 135 - 41)).toBeLessThan(60)
+        // The bed that a brick left is dark in the mortar that is left.
+        const gone = (time: number) => pixelsOf(compiled.frame(time))[(135 * 480 + 240 + Math.round(wallX)) * 4]!
+        expect(gone(0)).toBeGreaterThan(80)
+        expect(gone(0.8)).toBeLessThan(45)
+    })
+
+    it('keeps the texture of a wall while its mortar goes and its bricks fly, and while it fades', async () => {
+        const compiled = await scene((s) => {
+            const wall = material('brick', { ...options, seed: 12 })
+            const words = wall.write('NO', { size: 100 })
+            s.add(wall)
+            wall.bricks.slice(0, 30).forEach((brick) => s.update(brick, (node, time) => { node.shift(0, time * 200) }))
+            s.update(wall.mortar, (node, time) => { node.opacity(1 - time * 0.5) })
+            s.update(words.chars[0]!, (node, time) => { node.opacity(1 - time) })
+            s.wait(1)
+            s.play(fadeOut(wall), { duration: 1 })
+        })
+        const textures = (time: number) => new Set(framesToJob([compiled.frame(time)], 480, background).textures!.map(([href]) => href))
+        const first = textures(0.5)
+        // The brick that has a piece of the letter that fades has a picture of its own for each step of it.
+        for (const time of [0.6, 0.9, 1.3, 1.6]) expect([...textures(time)].filter((href) => !first.has(href)).length).toBeLessThan(12)
+    })
+
+    it('shows a loose brick and its bed in the light of the lamp now', async () => {
+        const compiled = await scene((s) => {
+            const wall = material('brick', { ...options, lamp: { at: [-200, 0], reach: 80, strength: 6 } })
+            s.add(wall)
+            s.update(wall.brickAt(0, 0), (node) => { node.shift(0, 41) })
+            s.update(wall.lamp!, (node, time) => { node.at(time < 0.5 ? -200 : 0, 20) })
+            s.wait(1)
+        })
+        const own = (time: number) => pictures(compiled.frame(time)).filter((op) => op.image.width < 200 && op.image.pixels!.width > 60)
+        const [bed, brick] = [own(0.2)[0]!, own(0.2).at(-1)!], sum = (op: ImageOp) => op.image.pixels!.data.reduce((a, b) => a + b)
+        expect(own(0.8)[0]!.image).not.toBe(bed.image)
+        expect(sum(own(0.8)[0]!)).toBeGreaterThan(sum(bed) * 1.02)
+        expect(sum(own(0.8).at(-1)!)).toBeGreaterThan(sum(brick) * 1.1)
+    })
+
     it('throws the shadow of a loose brick on the wall and on the paint', async () => {
         const compiled = await scene((s) => {
             const wall = material('brick', { ...options, color: '#d8d2c4', mortar: '#d8d2c4' })
@@ -261,6 +327,10 @@ describe('letters on a material', () => {
             s.wait(1)
         }, { })
         const full = pixelsOf((await build(true)).frame(0)), plain = pixelsOf((await build(false)).frame(0))
+        // A letter that is half there is half there in a wall that fades too.
+        const letters = async (opacity: number) => pixelsOf((await scene((s) => { const m = material('slate', { width: 300, height: 180, detail: 1 }); for (const letter of m.write('III', { size: 120, weight: 700, style: 'paint', color: '#ffffff', wear: 0 }).chars) letter.opacity(opacity); m.opacity(0.5); s.add(m); s.wait(1) })).frame(0)).reduce((a, b) => a + b)
+        const [none, half, all] = [await letters(0), await letters(0.5), await letters(1)]
+        expect((half - none) / (all - none)).toBeCloseTo(0.5, 1)
         // Each pixel is the half of what it is with no fade, and the half of the background.
         let most = 0
         for (let y = 50; y < 220; y++) for (let x = 100; x < 380; x++) { const i = (y * 480 + x) * 4; most = Math.max(most, Math.abs(full[i]! - (plain[i]! + 0x20) / 2)) }
@@ -327,7 +397,7 @@ describe('letters on a material', () => {
 describe('shadows', () => {
     const order = async (build: (s: Stage) => void, time: number) => {
         const asked = await scene(build), fresh = await scene(build)
-        for (const t of [0, 1, 1.02, 1.1, 1.4]) pixelsOf(asked.frame(t))
+        for (let t = 1; t < 1.95; t += 0.02) pixelsOf(asked.frame(t))
         return Buffer.compare(pixelsOf(asked.frame(time)), pixelsOf(fresh.frame(time)))
     }
 
@@ -338,6 +408,7 @@ describe('shadows', () => {
         expect(await order(alone((s) => { const a = card(); s.add(contactShadow(a, { height: 20 })); s.play(popIn(a, { scale: 0.2 }), { duration: 1 }) }), 1.95)).toBe(0)
         expect(await order(alone((s) => { const a = card(); s.add(contactShadow(a, { height: 20 })); s.play(grow(a), { duration: 1 }) }), 1.95)).toBe(0)
         expect(await order(alone((s) => { const a = card(), b = circle(30, { fill: '#ffffff', stroke: null }), g = group(a, b); s.add(contactShadow(g, { height: 20 }), g); s.play(shift(b, 120, 0), { duration: 1 }) }), 1.95)).toBe(0)
+        expect(await order(alone((s) => { const a = rect(420, 18, { fill: '#ffffff', stroke: null }), g = group(a); s.add(contactShadow(g, { height: 3 }), g); s.play(rotate(a, 0.12), { duration: 1, ease: (t) => t }) }), 1.95)).toBe(0)
         expect(await order(alone((s) => { const a = card(); s.add(contactShadow(a, { height: 20 }), a); s.play(morph(a, circle(90, { fill: '#ffffff', stroke: null })), { duration: 1 }) }), 1.6)).toBe(0)
     })
 
@@ -352,6 +423,16 @@ describe('shadows', () => {
         expect(dark(0, 240, 148)).toBeGreaterThan(3)
         expect(dark(0, 254, 190)).toBe(0)
         expect(dark(0.8, 254, 190)).toBeGreaterThan(3)
+        // A path that changes, with no move.
+        const grown = await scene((s) => {
+            const card = rect(40, 40, { fill: '#202226', stroke: null })
+            s.add(contactShadow(card, { height: 8, from: 'left' }), card)
+            s.update(card, (node, time) => { if (time > 0.5) node.set('path', rectPath(-20, -90, 40, 180)) })
+            s.wait(1)
+        })
+        const under = (time: number) => 0x20 - pixelsOf(grown.frame(time))[((135 + 70) * 480 + 240 + 24) * 4]!
+        expect(under(0.2)).toBe(0)
+        expect(under(0.8)).toBeGreaterThan(3)
     })
 
     it('follows its object and fades with it', async () => {
@@ -396,12 +477,16 @@ describe('textures in the renderers', () => {
         const flat: PixelImage = { width: 8, height: 8, data: new Uint8ClampedArray(256) }
         expect(textureLevel(flat, 0.01).level).toBe(flat)
         // The share of the half goes up with no step, for two pictures, and for one picture that mixes the two.
-        const shares = Array.from({ length: 41 }, (_, k) => textureLayers(pixels, 1 / (2 + k * 0.035), true)).map((layers) => (layers[0]!.pixels === pixels ? layers[1]?.alpha ?? 0 : 1))
+        const shares = Array.from({ length: 41 }, (_, k) => textureLayers(pixels, 1 / (2 + k * 0.035), 1, true)).map((layers) => (layers[0]!.pixels === pixels ? layers[1]?.alpha ?? 0 : 1))
         expect(shares[0]).toBe(0)
         expect(shares.at(-1)).toBe(1)
         shares.forEach((share, i) => { if (i > 0) expect(share - shares[i - 1]!).toBeGreaterThanOrEqual(0); if (i > 0) expect(share - shares[i - 1]!).toBeLessThan(0.1) })
-        const [mixed] = textureLayers(pixels, 1 / 2.7, false), at = (texture: PixelImage, x: number, y: number) => texture.data[(y * texture.width + x) * 4]!
-        expect(mixed!.alpha).toBe(1)
+        const [mixed] = textureLayers(pixels, 1 / 2.7, 0.5, false), at = (texture: PixelImage, x: number, y: number) => texture.data[(y * texture.width + x) * 4]!
+        expect(mixed!.alpha).toBe(0.5)
+        // Two pictures over each other cover what one picture with the alpha would: here a half, with the two sizes in their shares.
+        const [lower, upper] = textureLayers(pixels, 1 / 2.7, 0.5, true), through = (1 - lower!.alpha) * (1 - upper!.alpha)
+        expect(through).toBeCloseTo(0.5, 6)
+        expect(upper!.alpha).toBeCloseTo(0.25, 6)
         const middle = (at(pixels, 40, 20) + (at(pixels.half!, 20, 10) * 9 + at(pixels.half!, 19, 10) * 3 + at(pixels.half!, 20, 9) * 3 + at(pixels.half!, 19, 9)) / 16) / 2
         expect(Math.abs(at(mixed!.pixels, 40, 20) - middle)).toBeLessThan(2)
     })
@@ -430,8 +515,18 @@ describe('textures in the renderers', () => {
         owners.forEach((owner, i) => holdBytes(owner, 'test', 1e12, () => { gone.push(names[i]!) }))
         for (let k = 0; k < 4; k++) { useBytes(owners[2]!, 'test'); frameDone(1.5e12) }
         expect(gone).toEqual(['a', 'b'])
+        for (let k = 0; k < 6; k++) { useBytes(owners[2]!, 'test'); frameDone(0) }
+        expect(gone).toEqual(['a', 'b'])
         for (let k = 0; k < 6; k++) frameDone(0)
         expect(gone).toEqual(['a', 'b', 'c'])
+    })
+
+    it('counts a mix of two sizes as any texture, and makes it again', async () => {
+        const [mixed] = textureLayers(await still('slate', { seed: 55 }), 1 / 2.7, 1, false), before = mixed!.pixels.data, copy = before.slice()
+        expect(mixed!.pixels.data).toBe(before)
+        for (let k = 0; k < 6; k++) frameDone(0)
+        expect(mixed!.pixels.data).not.toBe(before)
+        expect(mixed!.pixels.data).toEqual(copy)
     })
 
     it('makes a texture again after its bytes went', async () => {
@@ -474,6 +569,9 @@ describe('textures in the renderers', () => {
             expect(two.map(([width]) => width)).toEqual([960, 480])
             expect(two[1]![1]).toBeGreaterThan(0.3)
             expect(two[1]![1]).toBeLessThan(0.7)
+            const half = await scene((s) => { s.add(material('wood', { width: 480, height: 270, detail: 2 }).opacity(0.5)); s.wait(1) }), faded = paint(half.frame(0), 0.75)
+            expect((1 - faded[0]![1]) * (1 - faded[1]![1])).toBeCloseTo(0.5, 1)
+            expect(faded[0]![1]).toBeLessThan(0.5)
             const lit = await scene((s) => { const c = circle(20, { fill: '#ffffff' }); s.add(material('wood', { width: 480, height: 270, detail: 2 }), c); s.play(spotlight(c, { duration: 0 })); s.wait(1) })
             sizes.length = 0
             paint(lit.frame(0.5), 1)
@@ -491,6 +589,34 @@ describe('textures in the renderers', () => {
         // The pixels of a scalar field can change in place.
         const field = await scene((s) => { s.add(scalarField(() => 1, { x: [0, 1], y: [0, 1], domain: [0, 1], colors: ['#000000', '#ffffff'], resolution: 4 })); s.wait(1) })
         expect(sameFrame(field.frame(0.2), field.frame(0.2))).toBe(false)
+    })
+
+    it('sends both sizes of a texture that shows between them, and looks into layers', async () => {
+        const compiled = await scene((s) => { s.add(layer(material('wood', { width: 480, height: 270, detail: 2 }), circle(20, { fill: '#ffffff' })).opacity(0.5)); s.wait(1) })
+        const frame = compiled.frame(0)
+        expect(frame.ops.map(({ kind }) => kind)).toEqual(['layer'])
+        const open = (width: number) => ((decodeGpuJob(encodeGpuJob({ frames: [frame], width, height: width * 9 / 16, dither: false }).buffer as ArrayBuffer) as GpuFrameJob).frames[0]!.ops[0] as LayerOp).ops[0] as ImageOp
+        const two = open(360).image.pixels!
+        expect([two.width, two.half!.width, two.half!.data.length]).toEqual([960, 480, 480 * two.half!.height * 4])
+        expect(textureLevel(two, 360 / 480 / 2).share).toBeGreaterThan(0)
+        const one = open(480).image.pixels!
+        expect(one.half).toBe(one)
+        expect(framesToJob([frame], 360, background).textures).toHaveLength(2)
+        expect(sameFrame(frame, compiled.frame(0.5))).toBe(true)
+        const other = await scene((s) => { s.add(layer(material('wood', { width: 480, height: 270, detail: 2, seed: 2 }), circle(20, { fill: '#ffffff' })).opacity(0.5)); s.wait(1) })
+        expect(sameFrame(frame, other.frame(0))).toBe(false)
+    })
+
+    it('rasterizes a texture in a layer, and in the matte of one', async () => {
+        const build = (s: Stage) => { s.add(layer(material('brick', { width: 480, height: 270, detail: 1 })).matte(material('slate', { shape: circle(60), detail: 1 }))); s.wait(1) }
+        const compiled = await scene(build), pool = new RasterPool(1)
+        try {
+            const job = framesToJob([compiled.frame(0)], 480, background, 270), px = await pool.run(job)
+            expect(px[(135 * 480 + 240) * 4]).toBeGreaterThan(60)
+            expect(px[(135 * 480 + 60) * 4]).toBe(0x20)
+        } finally {
+            await pool.close()
+        }
     })
 
     it('sends a texture to the page one time', async () => {

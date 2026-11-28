@@ -536,8 +536,7 @@ export function texelScale(op: ImageOp, pixels: PixelImage, scale: number): numb
 export function texturesOf(op: ImageOp, scale: number): readonly TextureLayer[] | null {
     const { pixels } = op.image
     if (!pixels?.half) return null
-    const plain = op.alpha >= 1 && (op.blend ?? 'normal') === 'normal' && !(op.dim !== undefined && op.dim < 1)
-    return textureLayers(pixels, texelScale(op, pixels, scale), plain)
+    return textureLayers(pixels, texelScale(op, pixels, scale), op.alpha, (op.blend ?? 'normal') === 'normal')
 }
 
 /**
@@ -579,6 +578,8 @@ export function frameToSvg(frame: Frame, options: { scale?: number; transparent?
         }
         return open + mark('') + close
     }
+    // The rasterizer resolves no reference of a picture in a mask, so a texture in one has its bytes in the SVG.
+    let inMask = false
     const imageMark = (op: ImageOp, style: string): string => {
         const m = op.matrix
         const { image } = op, crop = image.crop
@@ -586,7 +587,7 @@ export function frameToSvg(frame: Frame, options: { scale?: number; transparent?
         const textures = texturesOf(op, options.detail ?? scale)
         // The rasterizer moves a picture that it does not scale in whole pixels, and a pan would go in steps. So a texture always has a scale that is not 1.
         const picture = textures
-            ? textures.map((layer) => `<image href="${escapeAttr(options.texture?.(layer.pixels) ?? pixelDataUri(layer.pixels))}" width="${image.width * (1 + 1e-6)}" height="${image.height}" preserveAspectRatio="none"${layer.alpha < 1 ? ` opacity="${exact(layer.alpha)}"` : ''}/>`).join('')
+            ? textures.map((layer) => `<image href="${escapeAttr((inMask ? undefined : options.texture?.(layer.pixels)) ?? pixelDataUri(layer.pixels))}" width="${image.width * (1 + 1e-6)}" height="${image.height}" preserveAspectRatio="none"${textures.length > 1 && layer.alpha < 1 ? ` opacity="${exact(layer.alpha)}"` : ''}/>`).join('')
             : `<image href="${escapeAttr(image.pixels ? pixelDataUri(image.pixels) : image.src)}" width="${crop ? image.asset!.width : image.width}" height="${crop ? image.asset!.height : image.height}" preserveAspectRatio="none"/>`
         const content = crop
             ? `<svg width="${fmt(image.width)}" height="${fmt(image.height)}" viewBox="${[crop.x, crop.y, crop.width, crop.height].map(fmt).join(' ')}" preserveAspectRatio="none" overflow="hidden">${picture}</svg>`
@@ -600,7 +601,7 @@ export function frameToSvg(frame: Frame, options: { scale?: number; transparent?
             filter = ` filter="url(#${id})"`
         }
         // A thousandth of the scale of a wall is two pixels at its edge, which shows as steps in a slow zoom.
-        return `<g transform="matrix(${m.map((value, i) => (textures && i < 4 ? exact(value) : fmt(value))).join(' ')})"${op.alpha < 1 ? ` opacity="${fmt(op.alpha)}"` : ''}${filter}${style}>${content}</g>`
+        return `<g transform="matrix(${m.map((value, i) => (textures && i < 4 ? exact(value) : fmt(value))).join(' ')})"${op.alpha < 1 && !(textures && textures.length > 1) ? ` opacity="${fmt(op.alpha)}"` : ''}${filter}${style}>${content}</g>`
     }
     const pathMark = (op: PathOp, room: number): string => {
         const { fill, stroke, glow } = visibleParts(op, frame, room)
@@ -654,7 +655,10 @@ export function frameToSvg(frame: Frame, options: { scale?: number; transparent?
             attrs += ` filter="url(#${id})"`
         }
         if (op.matte) {
+            const outer = inMask
+            inMask = true
             const cut = marks(op.matte.ops, room)
+            inMask = outer
             if (!cut && !op.matte.invert) return ''
             if (cut) {
                 const id = `m${matteCount++}`

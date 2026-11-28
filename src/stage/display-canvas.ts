@@ -184,7 +184,7 @@ function paintMarks(ctx: Canvas2D, ops: readonly DrawOp[], sheet: Sheet): void {
                 const m = op.matrix
                 ctx.save()
                 ctx.transform(m[0], m[1], m[2], m[3], m[4], m[5])
-                ctx.globalAlpha = op.alpha
+                ctx.globalAlpha = textures ? textures[0]!.alpha : op.alpha
                 ctx.globalCompositeOperation = BLEND[op.blend ?? 'normal']
                 if (textures) ctx.imageSmoothingQuality = 'high'
                 const crop = op.image.crop
@@ -193,8 +193,9 @@ function paintMarks(ctx: Canvas2D, ops: readonly DrawOp[], sheet: Sheet): void {
                 else ctx.drawImage(source, 0, 0, op.image.width, op.image.height)
                 // The next size of a texture, over the first one.
                 if (textures?.[1]) {
-                    ctx.globalAlpha = op.alpha * textures[1].alpha
-                    ctx.drawImage(pixelCanvas(textures[1].pixels), 0, 0, op.image.width, op.image.height)
+                    const second = pixelCanvas(textures[1].pixels)
+                    ctx.globalAlpha = textures[1].alpha
+                    ctx.drawImage(dimmed && op.backdrop ? dimCopy(second, op.image, op.dim!, op.backdrop, textures[1].pixels) : second, 0, 0, op.image.width, op.image.height)
                 }
                 if (textures) sheet.textures.painted = true
                 ctx.restore()
