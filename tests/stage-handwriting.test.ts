@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { describe, expect, it } from 'vitest'
-import { boxOf, checkFilm, circle, circlePath, compileFilm, dipPen, film, glyphPath, group, handwriting, parseFont, pathBounds, recolor, rectPath, ring, seq, text, write, type CompiledFilm, type Handwriting, type LoadedFont, type Path, type PathOp } from '../src/stage'
+import { boxOf, checkFilm, circle, circlePath, compileFilm, dipPen, film, glyphPath, group, handwriting, parseFont, pathBounds, recolor, rectPath, ring, text, write, type CompiledFilm, type Handwriting, type LoadedFont, type Path, type PathOp } from '../src/stage'
 import { signedArea } from '../src/stage/geometry'
 import { penWay, slantOf } from '../src/stage/penmanship'
 import type { PenStroke } from '../src/stage/centerline'

@@ -119,10 +119,22 @@ function inside(folder: string, file: string): boolean {
     return way !== '' && !way.startsWith('..') && !isAbsolute(way)
 }
 
+/** The address of a module of the film. The page has one module, so each module of the film gets its own variable. */
+const MODULE_URL = '__vizmatic_module_url'
+const MODULE_URL_LINE = new RegExp(`^var ${MODULE_URL} = location\\.origin \\+ "(?:[^"\\\\]|\\\\.)*"; `)
+
+/** Put the address before the first statement, on its line, so that the line of an error stays right. */
+function withModuleUrl(source: string, address: string): string {
+    const start = source.startsWith('#!') ? source.indexOf('\n') + 1 || source.length : 0
+    return `${source.slice(0, start)}var ${MODULE_URL} = location.origin + ${JSON.stringify(address)}; ${source.slice(start)}`
+}
+
 function formatBuildError(file: string, errors: readonly EsbuildMessage[]): string {
     return errors.map((error) => {
         if (!error.location) return error.text
-        const { file: at, line, column, lineText } = error.location
+        const { file: at, line } = error.location
+        const added = MODULE_URL_LINE.exec(error.location.lineText)?.[0].length ?? 0
+        const column = Math.max(0, error.location.column - added), lineText = error.location.lineText.slice(added)
         const caret = `${' '.repeat(column)}^`
         return `${at}:${line}:${column + 1}: ${error.text}\n\n    ${lineText}\n    ${caret}`
     }).join('\n\n') || `Could not build ${file}.`
@@ -194,6 +206,7 @@ export async function startPreview(options: PreviewOptions): Promise<PreviewHand
         sourcemap: 'inline',
         logLevel: 'silent',
         jsx: 'automatic',
+        define: { 'import.meta.url': MODULE_URL },
         plugins: [{
             name: 'vizmatic-preview',
             setup(build: {
@@ -202,11 +215,9 @@ export async function startPreview(options: PreviewOptions): Promise<PreviewHand
             }) {
                 // `new URL('./fonts/Anton.ttf', import.meta.url)` is a file beside the module, and the page has one module.
                 build.onLoad({ filter: /\.[mc]?[jt]sx?$/ }, async (args) => {
-                    if (args.path.includes('node_modules')) return undefined
                     const source = await readFile(args.path, 'utf8')
-                    if (!source.includes('import.meta.url')) return undefined
-                    const address = JSON.stringify(`${FILM_FILES}${version + 1}${pathToFileURL(args.path).pathname}`)
-                    return { contents: source.replaceAll('import.meta.url', `(location.origin + ${address})`), loader: /\.[mc]?tsx?$/.test(args.path) ? (args.path.endsWith('x') ? 'tsx' : 'ts') : args.path.endsWith('x') ? 'jsx' : 'js' }
+                    if (!source.includes('import.meta')) return undefined
+                    return { contents: withModuleUrl(source, `${FILM_FILES}${version + 1}${pathToFileURL(args.path).pathname}`), loader: /\.[mc]?tsx?$/.test(args.path) ? (args.path.endsWith('x') ? 'tsx' : 'ts') : args.path.endsWith('x') ? 'jsx' : 'js' }
                 })
                 // Films share the page's engine, because the engine's clock is module state.
                 build.onResolve({ filter: /^vizmatic\/stage$/ }, () => ({ path: '/stage/stage.js', external: true }))
@@ -316,13 +327,19 @@ export async function startPreview(options: PreviewOptions): Promise<PreviewHand
             let target: string | null = null
             try { target = address ? fileURLToPath(new URL(`file://${address}`)) : null } catch { target = null }
             const type = target && TYPES[extname(target).toLowerCase()]
-            const allowed = target && type?.startsWith('font/') && [...inputs].some((input) => inside(dirname(input), target))
+            const isFont = type?.startsWith('font/')
+            const allowed = isFont && [...inputs].some((input) => inside(dirname(input), target!))
             const bytes = allowed ? await readFile(target!).catch(() => null) : null
-            if (bytes) {
+            // A font that is not there yet builds the film again when it comes.
+            if (allowed && existsSync(dirname(target!))) {
                 read.add(target!)
                 syncWatchers()
-                respond(response, 200, type!, bytes)
-            } else respond(response, 404, 'text/plain; charset=utf-8', `Font not found in the folder of the film: ${address ?? path}`)
+            }
+            if (bytes) respond(response, 200, type!, bytes)
+            else {
+                const reason = allowed ? 'The file is not there' : isFont ? 'The preview serves a font from the folder of the film, or from a folder in it. Move this font there' : 'The preview serves .ttf and .otf files'
+                respond(response, 404, 'text/plain; charset=utf-8', `${reason}: ${target ?? path}`)
+            }
         } else if (path.includes('/assets/fonts/')) {
             const name = basename(path)
             const bytes = await readFile(join(fonts, name)).catch(() => null)
