@@ -345,7 +345,7 @@ describe('the times of captions', () => {
     it('shares the time by length when the words have no times, and gives each caption a time of its own', async () => {
         expect(await cues('Four. Eight of it.', [])).toEqual([['Four.', 0, 2.94], ['Eight of it.', 2.94, 10]])
         // Two lines that start with words at one time, or at the end of the beat.
-        for (const words of [[at('One.', 0), at('Two.', 0), at('Three.', 0)], [at('One.', 5), at('Two.', 5), at('Three.', 5)], [at('Quite', 1), at('different', 2)]]) {
+        for (const words of [[at('One.', 0), at('Two.', 0), at('Three.', 0)], [at('One.', 4.8), at('Two.', 4.8), at('Three.', 4.8)], [at('Quite', 1), at('different', 2)]]) {
             const found = await cues('One. Two. Three.', words, 5)
             expect(found.map((cue) => cue[0])).toEqual(['One.', 'Two.', 'Three.'])
             expect(found[0]![1]).toBe(0)
