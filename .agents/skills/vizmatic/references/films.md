@@ -157,6 +157,28 @@ typesetting:
 tex(String.raw`\ce{C2H4 + H2 ->[Ni] C2H6}`)
 ```
 
+### Real surfaces
+
+A drawn wall, sheet or plate looks drawn. `material(kind)` is a picture with grain, relief and light: `brick`, `concrete`, `plaster`, `paper`, `newsprint`, `old-paper`, `wood`, `brushed-metal`, `slate`, `leather`, `fabric` or `sand`. The first call with no options fills the frame.
+
+```ts
+const wall = material('brick', { lamp: { at: [-1000, -80], height: 140 } })
+const word = wall.write('IMPOSSIBLE', { size: 260, weight: 700 })
+s.add(wall)
+s.play(shift(wall.lamp!, 2000, 0), { duration: 4 })
+const sheet = material('old-paper', { width: 620, height: 760 })
+sheet.write('Dear friend,', { size: 72, font: 'serif', at: [0, -250] })
+s.play(fadeIn([contactShadow(sheet), sheet]))
+```
+
+- Put words on it with `write`, and not with `text` over it: the marks take the relief, and a node gives its lines too. The style follows the material (paint, ink, chalk, a cut), and `style` changes it. Each letter is in `word.chars`.
+- `shape` cuts the material to a path or a node, and `edge` is its round edge. `contactShadow(node)` goes before the object, and `innerShadow(path)` goes on the floor of a hollow.
+- `wall.bricks` and `wall.brickAt(x, y)` are nodes. A wall at rest has no seam. `fadeOut(wall.mortar)` leaves only the bricks.
+- `light: { from, elevation }` is in radians: 0.2 rakes over the relief, 0.56 is the default. `lamp` makes the wall dark and gives `wall.lamp` to move.
+- `morph` stops on a material, because a material is a picture. Use `fadeOut` and `fadeIn`.
+- The bloom of the look goes away while materials fill a fifth of the frame or more. A film that sets `bloom` keeps it, and bloom makes dark ink gray.
+- A texture that fills the frame takes 1 to 3 seconds to make, one time. A lamp that moves costs about 70 ms for each frame at 1080p and 300 ms at 4K.
+
 ### Scientific fields and models
 
 Use `axes({ x: [1, 100], xScale: 'log', yScale: 'symlog' })` for numerical scales, including
@@ -701,12 +723,32 @@ s.play(fade(logo, 1, { duration: 0.4 }))
 
 Use `fromSvg` for a company mark supplied as SVG paths. For catalog imports, PNG artwork, and sizing, see the [company logo example](https://bvolpato.github.io/vizmatic/docs/objects.html#company-logos).
 
+### Light and particles
+
+Each call has a look with no options. Lights add to what is behind them, and on a background or a sky that is nearly white they are a thin wash of color.
+
+```ts
+s.add(sky('night'), particles('stars'), horizon().at(0, 400), vignette())        // also sky(), 'dusk', 'dawn', 'day', or colors from top to bottom
+const lamp = s.add(beam({ length: 1100 }).at(0, -520)), air = s.add(particles('dust', { lit: lamp }))
+const light = spark().at(-900, 300), embers = particles('embers', { follow: light, count: 300 })
+s.play(embers.start(), along(light, path, { duration: 2 }))
+s.play(embers.stop(), impact([320, 20]))                                          // flash, rays, ring and sparks. shockwave() is the ring alone
+const sparks = particles('sparks').at(0, 200)
+s.play(sparks.fire())                                                             // confetti waits for fire() too
+```
+
+- `halo`, `rays`, `spark`, `beam` and `horizon` are lights. `.scale([1, 0.3])` makes a halo a pool of light on a floor. Use `sky` and `halo` in place of a wide shape with a gradient: they have no bands.
+- Dust, snow, rain, stars, mist and speed lines fill the picture, also when the camera moves. `start()` and `stop()` are the ends of rain. Dust that is `lit` by a lamp shows where the light is, so the lamp must be on the stage. In a `dynamic` drawing, give `fire: time` or `stream: [from, to]`.
+- `dots`, `segments` and `polygons` draw thousands of marks as one node. `hash(i)` and `noise(x, y)` give random numbers that stay the same on each frame.
+- The check does not take light and particles as marks. Keep the light of a picture behind its text, and keep one thing the brightest.
+
 ## Check codes
 
 - `film.off_canvas`: a mark leaves the frame. Text that is clipped is an error. Other marks are warnings. A mark that spans the whole frame, such as a grid line, is not reported.
 - `film.text_edge`: text is nearer to an edge of the frame than 2% of the shorter side, which is 22 px at 1080p. It is a warning, and only the moments at rest are checked. While the camera is zoomed, only pinned text is checked. `--text-margin <px>` sets the distance, and 0 turns the rule off.
 - `film.text_crowded`: text has no room. It is nearer to a line, a shape, or an image than a part of its font size, a line touches its letters, it starts on a filled shape and leaves it, such as a label that is wider than its dot, or a shape in front of it covers a part of it. The message names the mark: its kind, the object that drew it, and its side of the text. The rule is off by default. Turn it on with `--text-gap 0.3` for a film of cards, boxes and captions, and judge its findings in a film of plots, where a curve may pass a label on purpose. It is a warning. The moments at rest are checked, and with `--motion` also a text and a mark that stay too near for one second while they move, or while other things move. A mark that passes a text for a moment is not reported: the same mark must be too near for one second. Move the text, make it smaller, or give the shape more padding. Inside a shape that holds it, such as a cell, a pill, or a `zone`, text needs half of the distance. A backing hides the part of a mark that is behind it, so make a backing larger than the text by the distance. A mark counts when its contrast with what a viewer sees behind it is 1.2 or more: the rule of a table in the `grid` color counts, and a `surface` panel with no border does not. The rule does not judge a distance that the library sets: a label that an object places beside its own marks, such as the numbers of `axes` or the title of a `card`, a line or an arrow of the film that passes a label of a plot, the end of a `connector`, a `callout`, or a `braceLabel` at its target, and a box from `surroundingBox` or a mark from `highlightSweep`. A label of an object is judged against the marks of every other object, as text of the film is: a legend that the film puts on the axis of a chart is reported. Text that the film places is judged, also in a `group`, in the figure of a `card`, and in a `zone`. A strike, which is a thin filled bar through the middle of the letters, is not reported. An underline, which is a thin level line just under the base line and not longer than the text, is not reported.
 - `film.text_small`: text is under a size on the screen. The rule is off by default. Turn it on with `--text-size 26` for a lesson that people watch on a phone: the value is for a frame that is 1080 high. The size is the font size with the scale of the node and the zoom of the camera. The texts of one size are one finding, and the labels of one object are one finding that names the object. Many objects have labels under 26 px by default, such as the numbers of a chart (18 to 20 px), the label of a `connector` (12 px) and a `legend` (13 px): give each one a larger `labelSize` or `size`.
+- `film.text_contrast`: text on a material, such as a brick wall, has a contrast under 3 with the part of the material behind it. Take a color that is much lighter or much darker, or put a plate behind the text. The rule is on by default. It does not know the colors of a photo.
 - `film.empty_space`: a rectangle of the frame stays empty for 4 seconds or more. The rule is off by default. Turn it on with `--empty-space 0.5`: the value is the largest part of the frame that may stay empty in one piece. With 0.5, a picture in the middle of the frame is never reported, and a picture that sits in one half or one corner is. Make the picture larger, or use the part for what the picture explains.
 - `film.text_overlap`: two text blocks share pixels.
 - `film.text_crossed`: a stroke passes through text. A strong stroke is an error. An opaque shape between the stroke and the text prevents this report, so give a label a backing when it must sit on a line.

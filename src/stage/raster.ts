@@ -11,6 +11,7 @@ import { frameToSvg, type DrawOp, type Frame } from './display'
 import { isImageAsset } from './image'
 import parseCssColor from 'parse-css-color'
 import { createBloom } from './bloom-kernel.mjs'
+import { frameDone, holdBytes, storedPng, useBytes, type PixelImage } from './pixels'
 
 // Only this serializer can admit a job for reuse. A copy of a job, or a job whose SVG changed, must
 // not share the pixels of a file or a URL whose bytes can change between two equal jobs.
@@ -27,7 +28,7 @@ function embeddedMark(op: DrawOp): boolean {
     if (op.kind === 'layer') return op.ops.every(embeddedMark) && (op.matte === null || op.matte.ops.every(embeddedMark))
     if (op.kind === 'image') {
         const { asset, src, width, height } = op.image
-        return (!!op.image.pixels || (isImageAsset(asset) && src === asset.src)) && typeof width === 'number' && typeof height === 'number'
+        return (!!op.image.pixels || !!op.image.light || (isImageAsset(asset) && src === asset.src)) && typeof width === 'number' && typeof height === 'number'
     }
     return ['round', 'butt', 'square'].includes(op.cap) && ['round', 'miter', 'bevel'].includes(op.join)
 }
@@ -45,8 +46,19 @@ const { parentPort, workerData } = require('node:worker_threads')
 const { Resvg } = require(workerData.resvgPath)
 
 ${BLOOM_SOURCE}
+// The textures of a job, by the reference in its SVG. The bytes are in memory that all threads share.
+let textures = null
+function load(svg, width) {
+  const tree = new Resvg(svg, { fitTo: { mode: 'width', value: width }, font: { loadSystemFonts: false } })
+  if (textures) for (const href of tree.imagesToResolve()) {
+    const png = textures.get(href)
+    if (png) tree.resolveImage(href, Buffer.from(png.buffer, png.byteOffset, png.byteLength))
+  }
+  return tree
+}
+
 function raster(svg, width, height) {
-  const image = new Resvg(svg, { fitTo: { mode: 'width', value: width }, font: { loadSystemFonts: false } }).render()
+  const image = load(svg, width).render()
   // Each read of the pixels makes a copy of the whole image, so read them once.
   const pixels = image.pixels
   if (image.height === height) return pixels
@@ -141,6 +153,7 @@ function average(svgs, width, height, clock) {
 
 parentPort.on('message', (job) => {
   try {
+    textures = job.textures ? new Map(job.textures) : null
     // The time of each step goes back with the pixels, for the export benchmark.
     const clock = { rasterMs: 0 }
     const started = performance.now()
@@ -179,6 +192,31 @@ export interface RasterJob {
      * hold the grain, and for a movie at `draft` or `standard` that does not ask for it.
      */
     dither?: boolean
+    /** The textures that the SVGs refer to, as PNG bytes in shared memory. A texture can be larger than all the rest of a frame. */
+    textures?: readonly (readonly [href: string, png: Uint8Array])[]
+}
+
+interface Texture {
+    readonly href: string
+    readonly png: Uint8Array
+}
+
+const sharedTextures = new WeakMap<PixelImage, Texture>()
+// A texture has one reference, also when its bytes went and came back, so that two equal frames have one SVG.
+const textureRefs = new WeakMap<PixelImage, string>()
+let textureCount = 0
+
+/** The bytes of a texture, one time for all frames and all workers. The reference has no address, so nothing can load it from a network. */
+function textureOf(pixels: PixelImage): Texture {
+    let found = sharedTextures.get(pixels)
+    if (!found) {
+        const png = storedPng(pixels, (size) => new Uint8Array(new SharedArrayBuffer(size)))
+        const href = textureRefs.get(pixels) ?? `https://texture.invalid/${++textureCount}`
+        textureRefs.set(pixels, href)
+        sharedTextures.set(pixels, found = { href, png })
+        holdBytes(pixels, 'png', png.length, (owner) => sharedTextures.delete(owner))
+    } else useBytes(pixels, 'png')
+    return found
 }
 
 interface Pending {
@@ -355,13 +393,22 @@ export function defaultPoolSize(): number {
 export function framesToJob(frames: readonly Frame[], width: number, parseBackground: (color: string | null) => readonly [number, number, number], height?: number, dither = true): RasterJob {
     const first = frames[0]!
     const scale = width / first.width
+    const textures = new Map<string, Uint8Array>()
+    const texture = (pixels: PixelImage): string => {
+        const { href, png } = textureOf(pixels)
+        textures.set(href, png)
+        return href
+    }
+    const svgs = frames.map((frame) => frameToSvg(frame, { detail: scale, texture }))
+    if (textures.size > 0) frameDone()
     const job: RasterJob = {
-        svgs: frames.map((frame) => frameToSvg(frame)),
+        svgs,
         width,
         height: height ?? Math.round(first.height * scale),
         bloom: first.dark ? first.bloom : 0,
         background: parseBackground(first.background),
         dither,
+        ...(textures.size > 0 ? { textures: [...textures] } : {}),
     }
     if (frames.every(embeddedResources)) embeddedJobs.set(job, job.svgs.slice())
     return job

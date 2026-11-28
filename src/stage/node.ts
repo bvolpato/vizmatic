@@ -10,6 +10,7 @@ import type { DrawOp } from './display'
 import type { ImageAsset, ImageCrop } from './image'
 import type { Block } from './layout'
 import type { Anim, AnimOptions } from './anim'
+import type { LightPicture } from './light-picture'
 import type { PixelImage } from './pixels'
 
 /** Internal hook used by stage objects that store state outside their child nodes. */
@@ -73,6 +74,8 @@ export interface StageImage {
     readonly asset?: ImageAsset
     /** Generated scientific fields, with no external image to load. */
     readonly pixels?: PixelImage
+    /** A soft light. The painter makes its picture at the size of the output, so the same light is smooth at 4K. */
+    readonly light?: LightPicture
 }
 
 export type PropName = keyof NodeProps
@@ -404,6 +407,8 @@ export class Node {
         const b = this.bounds()
         return [b.x + b.width / 2, b.y + b.height / 2]
     }
+    /** The point that it turns and grows around, where a verb gives no other point. */
+    get pivot(): [number, number] { return this.center }
     get top(): [number, number] {
         const b = this.bounds()
         return [b.x + b.width / 2, b.y]
@@ -479,7 +484,7 @@ export class Node {
     /** Scale around the center, or around a given stage point. */
     scale(factor: number | Vec, about?: Vec): this {
         const [fx, fy] = typeof factor === 'number' ? [factor, factor] : factor
-        this.pivotAt(about ?? this.center)
+        this.pivotAt(about ?? this.pivot)
         this.set('sx', this.get('sx') * fx)
         this.set('sy', this.get('sy') * fy)
         return this
@@ -487,7 +492,7 @@ export class Node {
 
     /** Rotate around the center, or around a given stage point. */
     rotate(radians: number, about?: Vec): this {
-        this.pivotAt(about ?? this.center)
+        this.pivotAt(about ?? this.pivot)
         this.set('rotation', this.get('rotation') + radians)
         return this
     }

@@ -1,13 +1,13 @@
-import { isGradient, luminance, over, parseColor, sampleStops, type Paint, type Rgba } from './color'
-import type { Frame, ImageOp, PathOp } from './display'
+import { dimPaint, isGradient, luminance, over, parseColor, sampleStops, type Paint, type Rgba } from './color'
+import type { DrawOp, Frame, ImageOp, PathOp } from './display'
 import { flatOps, imageOpBounds } from './display'
 import { imageHasVisiblePixels, ImageAssetError } from './image'
 import { CURVE_PIECES, encloses, pieces } from './enclose'
-import { apply, invert, pathBounds, polyPath, signedArea, type Bounds, type Path } from './geometry'
+import { apply, invert, mul, pathBounds, polyPath, signedArea, transformPath, type Bounds, type Mat, type Path } from './geometry'
 import { allWithMattes, type Node } from './node'
 import { isFilm, isSuspend, Stage, type CompiledFilm, type CompileOverrides, type FilmDefinition } from './stage'
 
-export type FilmDiagnosticCode = 'film.off_canvas' | 'film.text_edge' | 'film.text_crowded' | 'film.text_overlap' | 'film.text_crossed' | 'film.text_brief' | 'film.text_small' | 'film.empty_space' | 'film.missing_glyph' | 'film.blank' | 'film.image_asset'
+export type FilmDiagnosticCode = 'film.off_canvas' | 'film.text_edge' | 'film.text_crowded' | 'film.text_overlap' | 'film.text_crossed' | 'film.text_brief' | 'film.text_small' | 'film.text_contrast' | 'film.empty_space' | 'film.missing_glyph' | 'film.blank' | 'film.image_asset'
 
 export interface FilmDiagnostic {
     code: FilmDiagnosticCode
@@ -238,6 +238,9 @@ const MIN_STROKE_CONTRAST = 1.6
 // with no border is not a mark.
 const MARK_CONTRAST = 1.2
 const OPAQUE = 0.9
+// The least contrast of text with a material behind it. It is the contrast that WCAG asks for large text: a film shows
+// no text that is smaller on the screen of its viewer than the large text of a page.
+const MATERIAL_CONTRAST = 3
 
 function solid(paint: Paint): Rgba {
     return isGradient(paint) ? sampleStops(paint.stops, 0.5) : paint as Rgba
@@ -589,9 +592,38 @@ function restingMoments(film: CompiledFilm, samples: number): number[] {
     return [...times].sort((a, b) => a - b)
 }
 
+/**
+ * What a letter on a material says to the check: `data.letter` of the node that draws it as a picture. The check reads
+ * no pixels, so it looks at the outline of the letter, in its color.
+ */
+interface LetterMark {
+    readonly leaf: Node
+    readonly matrix: Mat
+    readonly color: Rgba
+}
+
+/** A frame in which each letter on a material is a letter, and not a picture. So all rules for text judge it as text. */
+function withLetters(frame: Frame): Frame {
+    if (!flatOps(frame.ops).some((op) => op.kind === 'image' && op.node?.data['letter'])) return frame
+    const markOf = (op: DrawOp): DrawOp => {
+        if (op.kind === 'layer') return { ...op, ops: op.ops.map(markOf) }
+        const letter = op.kind === 'image' ? op.node?.data['letter'] as LetterMark | undefined : undefined
+        if (op.kind !== 'image' || !letter) return op
+        // The picture starts at the place of its part, and the letter has the matrix of its node.
+        const [a, b, c, d, e, f] = op.matrix, [x, y] = op.node!.data['part'] as readonly [number, number]
+        const matrix: Mat = [a, b, c, d, e - a * x - c * y, f - b * x - d * y]
+        const path = transformPath(letter.leaf.get('path') ?? [], mul(matrix, letter.matrix)), color = op.dim !== undefined && op.dim < 1 && op.backdrop ? dimPaint(letter.color, op.dim, op.backdrop) : letter.color
+        return {
+            kind: 'path', path, strokePath: path, fill: color, fillAlpha: op.alpha, stroke: null, strokeAlpha: 0, strokeWidth: 0, cap: 'round', join: 'round', dash: null, dashOffset: 0,
+            glow: 0, glowColor: null, blend: op.blend ?? 'normal', node: letter.leaf, ...(op.clips ? { clips: op.clips } : {}),
+        }
+    }
+    return { ...frame, ops: frame.ops.map(markOf) }
+}
+
 function frameAt(film: CompiledFilm, time: number): Frame | Promise<Frame> {
     try {
-        return film.frame(time)
+        return withLetters(film.frame(time))
     } catch (error) {
         if (!isSuspend(error)) throw error
         return error.promise.then(() => frameAt(film, time))
@@ -645,6 +677,7 @@ interface Mark {
  * What the objects of the library tell this rule, in the `data` of a node:
  * - `ownLayout` and `ownLabel`: an object and the labels that it places. See `ownLabels`.
  * - `decoration`: a box or a highlight that an object draws around a text. It is not a mark for any text.
+ * - `atmosphere`: a light, a sky or particles, on the node that draws them. No rule of text or of the frame judges them.
  * - `attached`: the nodes that an object is tied to, such as the two ends of a connector or the target of a
  *   callout. The distance between the object and such a node is the layout of the object.
  * - `line`: a filled shape that draws a line, such as an arrow or a brace. It may pass a label of a plot.
@@ -900,6 +933,72 @@ function bodies(block: TextBlock, size: number): Bounds[] {
         const left = first.x + first.width * GLYPH_INSET, right = last.x + last.width * (1 - GLYPH_INSET)
         return { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, (foot - top) * (1 - BEHIND_BAND)) }
     })
+}
+
+/** A material that is drawn in a frame. */
+interface MaterialBehind {
+    order: number
+    box: Bounds
+    op: ImageOp
+    /** From the frame to the picture, and the place of the picture on the material. */
+    back: Mat
+    x: number
+    y: number
+    /** How bright a part of the material is, as it is lit, and with no light: `data.tone` of its node. */
+    tone: (image: ImageOp['image'], x0: number, y0: number, x1: number, y1: number) => { lit: Tones; bare: Tones }
+    node: Node
+}
+interface Tones { low: number; mean: number; high: number }
+
+/** A fill that lies over a material and lets some of it through. */
+interface Veil { order: number; bounds: Bounds; path: Path; color: Rgba; alpha: number; box?: boolean }
+
+/** The luminance of a mark of luminance `top` over one of luminance `low`. The colors mix as bytes, which are near to the root of the light. */
+const overLuminance = (top: number, alpha: number, low: number): number => (Math.sqrt(top) * alpha + Math.sqrt(low) * (1 - alpha)) ** 2
+
+/**
+ * `film.text_contrast`: text on a material that is near to the text in brightness. A material has no one color. So the
+ * rule takes the brightness of the material behind each letter, with its spread, on the side that is nearer to the text.
+ */
+function faintText(blocks: readonly TextBlock[], surfaces: readonly MaterialBehind[], plates: readonly Plate[], veils: readonly Veil[], time: number): Finding[] {
+    const findings: Finding[] = []
+    for (const block of blocks) {
+        let sum = 0, count = 0, behind: MaterialBehind | null = null
+        for (const { box, op, order } of block.glyphs) {
+            // A letter that fades in is judged when it is there.
+            // A cut or a raised letter is a light and a shade, and not a color.
+            if (!op.fill || op.fillAlpha < OPAQUE || op.node?.data['relief']) continue
+            const middleX = box.x + box.width / 2, middleY = box.y + box.height / 2
+            const under = surfaces.filter((surface) => surface.order < order && contains(surface.box, box) && (surface.op.clips ?? []).every((clip) => encloses(clip, middleX, middleY))).pop()
+            if (!under || plates.some((plate) => plate.order > under.order && plate.order < order && contains(plate.bounds, box))) continue
+            const [x0, y0] = apply(under.back, box.x, box.y), [x1, y1] = apply(under.back, box.x + box.width, box.y + box.height)
+            const { lit, bare } = under.tone(under.op.image, Math.min(x0, x1) + under.x, Math.min(y0, y1) + under.y, Math.max(x0, x1) + under.x, Math.max(y0, y1) + under.y)
+            // A mark on the material has its light, so the two are compared with no light. A text over it has none.
+            const tones = op.node?.data['written'] ? bare : lit, { dim, backdrop } = under.op
+            const shown = (value: number): number => {
+                let light = dim !== undefined && dim < 1 && backdrop ? overLuminance(luminance(backdrop), 1 - dim, value) : value
+                for (const veil of veils) if (veil.order > under.order && veil.order < order && covers(veil, middleX, middleY)) light = overLuminance(luminance(veil.color), veil.alpha * veil.color[3], light)
+                return light
+            }
+            const low = shown(tones.low), mean = shown(tones.mean), high = shown(tones.high)
+            const ratio = (color: Rgba): number => {
+                const own = luminance(color), near = own > mean ? high : low
+                return (Math.max(own, near) + 0.05) / (Math.min(own, near) + 0.05)
+            }
+            // A line around the letters makes them as clear as it is.
+            sum += Math.max(ratio(solid(op.fill)), op.stroke && op.strokeAlpha >= OPAQUE && op.strokeWidth > 0 ? ratio(solid(op.stroke)) : 0)
+            count++
+            behind = under
+        }
+        if (!behind || count === 0 || sum / count >= MATERIAL_CONTRAST) continue
+        const words = JSON.stringify(block.source), ratio = Math.floor(sum / count * 10) / 10
+        findings.push({
+            key: `film.text_contrast:${block.source}`,
+            code: 'film.text_contrast', severity: 'warning', time, box: block.bounds, text: block.source,
+            message: `Text ${words} has a contrast of ${ratio} with the material behind it${whoOf(behind.node)}. Give ${MATERIAL_CONTRAST} or more: take a color that is much lighter or much darker than the material, or put a plate behind the text.`,
+        })
+    }
+    return findings
 }
 
 let looks = 0
@@ -1284,23 +1383,35 @@ function inspect(frame: Frame, time: number, zoomed: boolean, bleed: boolean, li
     // The faces of a 3D scene. They are one surface for this rule, and not a mark each.
     const faces: { path: Path; bounds: Bounds }[] = []
     const tints: Tint[] = []
+    const surfaces: MaterialBehind[] = []
+    const veils: Veil[] = []
     const off = new Map<string, Finding>()
     let outsideMarks = 0
     const outsideOwners = new Set<string>()
 
     ops.forEach((op, order) => {
+        // Light and particles are the air of the picture. They run past the frame and over the text on purpose.
+        if (op.node?.data['atmosphere']) return
         if (op.kind === 'image') {
             if (op.alpha < MIN_ALPHA || !imageHasVisiblePixels(op.image.asset, op.image.crop)) return
             const box = clipBounds(imageOpBounds(op), op.clips)
             if (!box) return
             const outside = box.x < -EDGE_TOLERANCE || box.y < -EDGE_TOLERANCE
                 || box.x + box.width > width + EDGE_TOLERANCE || box.y + box.height > height + EDGE_TOLERANCE
-            if (outside && !zoomed && !bleed) findings.push({
+            // A wall that goes past the frame on two sides is a backdrop. A loose brick and a shadow go where they go.
+            const backdrop = !!op.image.pixels?.half && ((box.x <= 0 && box.x + box.width >= width) || (box.y <= 0 && box.y + box.height >= height) || !!op.node?.data['decoration'])
+            if (outside && !zoomed && !bleed && !backdrop) findings.push({
                 key: `film.off_canvas:image:${ownerKey(op.node)}`,
                 code: 'film.off_canvas', severity: 'warning', time, box,
-                message: `Image ${JSON.stringify(op.image.asset?.id ?? op.node?.label ?? 'image')} runs off the canvas.`,
+                message: typeof op.node?.data['picture'] === 'string' ? `The picture of ${op.node.data['picture']} runs off the canvas.` : `Image ${JSON.stringify(op.image.asset?.id ?? op.node?.label ?? 'image')} runs off the canvas.`,
             })
-            if (limits.gap > 0) {
+            const tone = op.node?.data['tone']
+            if (typeof tone === 'function' && op.alpha >= PLATE) {
+                const [x, y] = op.node!.data['part'] as readonly [number, number]
+                surfaces.push({ order, box, op, back: invert(op.matrix), x, y, tone: tone as MaterialBehind['tone'], node: op.node! })
+            }
+            // A loose brick and a shadow are a part of the picture of their material, and not a mark or a cover.
+            if (limits.gap > 0 && !(op.image.pixels?.half && op.node?.data['decoration'])) {
                 // A picture is a mark as a filled shape is. Its outline is the edge of the picture, with the parts that are clear.
                 const corners = ([[0, 0], [op.image.width, 0], [op.image.width, op.image.height], [0, op.image.height]] as const).map(([x, y]) => apply(op.matrix, x, y))
                 const path = polyPath(corners, true)
@@ -1371,6 +1482,7 @@ function inspect(frame: Frame, time: number, zoomed: boolean, bleed: boolean, li
         } else if (!glyph) {
             if (op.fill && op.fillAlpha >= OPAQUE && solid(op.fill)[3] >= OPAQUE && op.path.some((r) => r.closed)) fills.push({ order, bounds: shape })
             const opaque = !!op.fill && op.fillAlpha * solid(op.fill)[3] >= PLATE && op.path.some((r) => r.closed)
+            if (op.fill && surfaces.length > 0) veils.push({ order, bounds: shape, path: op.path, color: solid(op.fill), alpha: op.fillAlpha })
             // A face of a 3D scene has no node. A scene sorts its own faces, so a face is not a backing.
             if (opaque && op.node) plates.push({ order, bounds: shape, path: op.path, node: op.node, image: false })
             const stroked = !!op.stroke && op.strokeAlpha >= MIN_ALPHA && op.strokePath.length > 0
@@ -1474,6 +1586,7 @@ function inspect(frame: Frame, time: number, zoomed: boolean, bleed: boolean, li
         return hit
     }
 
+    if (surfaces.length > 0) findings.push(...faintText(list, surfaces, plates, veils, time))
     if (limits.gap > 0) findings.push(...crowdedText({ time, width, height, background, blocks: list, outlines, plates, faces, tints, crossing, limits }))
     for (let i = 0; i < list.length; i++) {
         const a = list[i]!
@@ -1580,6 +1693,8 @@ function occupied(frame: Frame): boolean[] {
         for (const r of path) for (let o = 0; o + 7 < r.p.length; o += 6) pieces(r, o, along)
     }
     for (const op of marksOf(frame)) {
+        // A light, a sky and the air of a scene are behind the content of a frame, so they do not use its room.
+        if (op.node?.data['atmosphere']) continue
         if (op.kind === 'image') {
             if (op.alpha < BLANK_ALPHA || !imageHasVisiblePixels(op.image.asset, op.image.crop)) continue
             const box = clipBounds(imageOpBounds(op), op.clips), asset = op.image.asset

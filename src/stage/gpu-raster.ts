@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { GpuBrowser } from './gpu-browser'
-import { encodeGpuJob, type GpuJob } from './gpu-wire'
+import { encodeGpuJob, TextureLedger, type GpuJob } from './gpu-wire'
 import { bundleGpuFilm, type GpuFilmSource } from './gpu-source'
 
 export class GpuUnavailableError extends Error {
@@ -68,6 +68,7 @@ export class GpuRasterizer {
     private readonly queue: Pending[] = []
     private poll: ServerResponse | undefined
     private serial = 0
+    private readonly textures = new TextureLedger()
     private lastPixels: Uint8Array | undefined
     private lastPixelsId = -1
     private failure: Error | undefined
@@ -210,7 +211,7 @@ export class GpuRasterizer {
     run(job: GpuJob): Promise<Uint8Array> {
         if (this.failure) return Promise.reject(this.failure)
         if (this.closing) return Promise.reject(new GpuUnavailableError('The GPU renderer is closed'))
-        const packet = encodeGpuJob(job), id = this.serial++
+        const packet = encodeGpuJob(job, this.textures), id = this.serial++
         return new Promise((resolve, reject) => {
             const timer = setTimeout(() => this.fail(new GpuUnavailableError('The GPU renderer timed out while painting a frame')), 30_000)
             const pending = { id, packet, bytes: job.width * job.height * 4, resolve, reject, timer }

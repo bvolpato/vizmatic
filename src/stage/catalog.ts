@@ -18,6 +18,7 @@ const THREE = '3D'
 const BRIDGE = 'Bring in existing work'
 const LAYOUT = 'Layout'
 const CAMERA = 'Camera'
+const AIR = 'Light and particles'
 
 export const FILM_OBJECTS: readonly FilmObjectEntry[] = [
     { name: 'text', group: TEXT, usage: "text('Hello', { font: 'serif', size: 72, color: 'ink' }): vector glyphs you can write and morph. With no font, it takes the font of the film: film({ font: 'text-serif' }, (s) => { ... }) sets it for every text and every label of an object that names none" },
@@ -44,6 +45,9 @@ export const FILM_OBJECTS: readonly FilmObjectEntry[] = [
     { name: 'svgPath', group: SHAPES, usage: "svgPath('M0 0C...', style): any SVG path data" },
     { name: 'brace', group: SHAPES, usage: 'brace(from, to, { depth: 24 }): a curly brace beside a span' },
     { name: 'group', group: SHAPES, usage: 'group(a, b, c): nodes that move, turn and scale together. To lay nodes out, use row, column and grid' },
+    { name: 'material', group: SHAPES, usage: "material('brick', { color: '#8b5240', age: 0.4, light: { from: 'top-left', elevation: 0.5 } }): a surface that looks real, as a picture: brick, concrete, plaster, paper, newsprint, old-paper, wood, brushed-metal, slate, leather, fabric or sand. shape cuts it to a path or a node. m.write('IMPOSSIBLE', { size: 260 }) puts paint, ink, chalk or a cut on it that has its relief, also from a node with lines. wall.bricks gives each brick as a node, wall.mortar fades the mortar, and lamp: true gives m.lamp, a light that a film moves" },
+    { name: 'contactShadow', group: SHAPES, usage: "s.add(contactShadow(card, { from: 'top-left', height: 12 }), card): the soft shadow of an object on the surface under it, which follows the object" },
+    { name: 'innerShadow', group: SHAPES, usage: "innerShadow(rectPath(-200, -100, 400, 200, 20), { depth: 14 }): the shadow in a hollow, on top of its floor" },
     { name: 'layer', group: SHAPES, usage: "layer(sky, wall, sign): a group that is one picture, so a fade shows nothing through it. layer(...).blur(12) puts it out of focus, .matte(text('WORD')) shows it only where a shape is, and .set('blend', 'screen') blends the picture" },
     { name: 'dynamic', group: SHAPES, usage: 'dynamic(() => line(p(v.value), q)): rebuilt every frame from timeline values' },
     { name: 'axes', group: MATH, usage: "axes({ x: [-1, 4], y: [0, 9], grid: true }). plot(f), world(x, y), dotAt(x, y), guides(x, y). plot takes a function or the points of a series, plot(points, { to: () => t.value }) draws it up to a value, marker({ x: () => t.value, label: 'now' }) draws a line across the plot with a label at its end, and x: () => [t.value - 8, t.value + 4] is a window that moves, which every mark on the axes follows" },
@@ -194,10 +198,25 @@ export const FILM_OBJECTS: readonly FilmObjectEntry[] = [
     { name: 'delay', group: TIMING, usage: 'delay(anim, 0.5)' },
     { name: 'retime', group: TIMING, usage: 'retime(anim, { duration: 2, ease: smoother })' },
     { name: 'call', group: TIMING, usage: 'call(() => ...): run code at a moment on the timeline' },
+    { name: 'sky', group: AIR, usage: "sky('night'), also 'dusk', 'dawn', 'day', or colors from top to bottom: a backdrop of the whole frame with no bands, behind everything. sky() is the background of the look with a little depth" },
+    { name: 'horizon', group: AIR, usage: "horizon({ color: 'orange' }).at(0, 300): the light along a horizon" },
+    { name: 'halo', group: AIR, usage: "halo({ radius: 420, color: 'gold' }).at(x, y): soft light around a point, with no edge and no bands. .scale([1, 0.3]) makes it a pool of light on a floor. .glow(radius) is for the light around one shape" },
+    { name: 'spark', group: AIR, usage: "spark({ size: 14 }).at(x, y): a point of light with a white core and the flare of a lens. Move it with along(light, path)" },
+    { name: 'rays', group: AIR, usage: "rays({ radius: 900 }): rays from a point that drift on their own. from and to give a fan, such as a sunrise" },
+    { name: 'beam', group: AIR, usage: "beam({ length: 900, angle: 0.55 }).at(0, -500): a cone of light from a lamp. particles('dust', { lit: lamp }) puts dust in it" },
+    { name: 'vignette', group: AIR, usage: 'vignette(): a soft shade at the edges of the frame, over everything' },
+    { name: 'particles', group: AIR, usage: "particles('dust'), also 'snow', 'rain', 'stars', 'mist' and 'speed', which fill the picture, and 'embers', 'smoke', 'sparks' and 'confetti', which leave a point. s.play(sparks.fire()) is a burst, start() and stop() are a stream, { follow: node } leaves a trail. Options: count, area, size, speed, life, direction, spread, gravity, wind, color, twinkle, seed" },
+    { name: 'impact', group: AIR, usage: "impact([x, y]): a white flash, rays, a shockwave and sparks in one call, for a hit or an arrival" },
+    { name: 'shockwave', group: AIR, usage: "shockwave([x, y], { radius: 420 }): a ring of light with a sharp front. flat: 0.35 puts it on a floor" },
+    { name: 'dots', group: AIR, usage: "dots([[x, y], [x, y, 0.5]], { radius: 4, fill: 'yellow' }): thousands of points as one node. A third number is a share of the radius" },
+    { name: 'segments', group: AIR, usage: "segments([[a, b], [c, d]], { stroke: 'blue', width: 2 }): thousands of lines as one node" },
+    { name: 'polygons', group: AIR, usage: "polygons([[a, b, c], [d, e, f]], { fill: 'teal' }): many closed shapes of one color as one node" },
+    { name: 'noise', group: AIR, usage: 'noise(time * 2), noise(x / 80, y / 80): smooth noise from 0 to 1, the same on each machine' },
+    { name: 'hash', group: AIR, usage: 'hash(i), hash(i, 1): a random number from 0 up to 1 that belongs to a number, the same on each frame' },
     { name: 'indicate', group: EMPHASIS, usage: "indicate([ring, number], { color: 'yellow', scale: 1.14 }): swell and tint for a moment, then return. A fill and what is on it never take the tint together: on a dark panel the border and the text light up, and on a light panel the panel lights up under its dark text. Pass a shape with what is on it. fill: true tints every paint" },
     { name: 'circumscribe', group: EMPHASIS, usage: 'circumscribe(node): trace a line around it' },
-    { name: 'flash', group: EMPHASIS, usage: 'flash([x, y]): a radial burst' },
-    { name: 'ripple', group: EMPHASIS, usage: 'ripple([x, y]): an expanding ring' },
+    { name: 'flash', group: EMPHASIS, usage: 'flash([x, y]): a radial burst of short lines. impact is the large one' },
+    { name: 'ripple', group: EMPHASIS, usage: 'ripple([x, y]): an expanding ring. shockwave is the strong one' },
     { name: 'pulse', group: EMPHASIS, usage: 'pulse(line): a lit segment travels along a line' },
     { name: 'flowStream', group: EMPHASIS, usage: "flowStream(edge, { count: 4, color: 'teal' }): send a staggered stream of glowing signal pulses along a connector or path" },
     { name: 'shake', group: EMPHASIS, usage: 'shake(node): a small oscillation' },
