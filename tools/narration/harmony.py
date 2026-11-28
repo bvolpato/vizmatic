@@ -31,11 +31,19 @@ PROGRESSIONS = {
 }
 CHORD = re.compile(r"([A-G])([#b]?)([A-Za-z0-9]*)(?:/([A-G])([#b]?))?\Z")
 NUMERAL = re.compile(r"([#b]?)(VII|VI|IV|V|III|II|I|vii|vi|iv|v|iii|ii|i)(maj7|maj9|m7b5|dim7|dim|aug|add9|sus2|sus4|sus|7sus4|7|9|6)?\Z")
-KEY = re.compile(r"([A-G])([#b]?)\s*(major|minor|maj|min|m)?\Z")
+KEY = re.compile(r"([A-G])([#b]?)\s*((?i:major|minor|maj|min)|m)?\Z")
 
 
 class Wrong(ValueError):
-    """A key or a chord that cannot be read. The message says what can."""
+    """A key or a chord that cannot be read: what is wrong, and what can be read."""
+
+    @property
+    def wrong(self):
+        return self.args[0]
+
+    @property
+    def allowed(self):
+        return self.args[1]
 
 
 def hz(note):
@@ -50,8 +58,8 @@ def key_of(text):
     """A key as its first note and its scale: "D major", "F# minor", "Bb"."""
     found = KEY.match(text.strip()) if isinstance(text, str) else None
     if not found:
-        raise Wrong('is not a key. Give a note and its mode, such as "D major" or "F# minor"')
-    return pitch(found[1], found[2]), MINOR if found[3] in ("minor", "min", "m") else MAJOR
+        raise Wrong("is not a key", 'Give a note and its mode, such as "D major" or "F# minor"')
+    return pitch(found[1], found[2]), MINOR if (found[3] or "").lower() in ("minor", "min", "m") else MAJOR
 
 
 class Chord:
@@ -60,6 +68,8 @@ class Chord:
     def __init__(self, name, root, kind, bass=None):
         self.name, self.root, self.kind = name, root, kind
         self.notes = tuple((root + step) % 12 for step in KINDS[kind])
+        # The fifth of this chord, which a bass can play. It is not always a perfect one.
+        self.fifth = next(((root + step) % 12 for step in (7, 6, 8) if step in KINDS[kind]), root)
         self.bass = root if bass is None else bass
         # The notes in their order from the root up, for a run and for a tune.
         self.ladder = sorted((note - root) % 12 for note in self.notes)
@@ -81,7 +91,7 @@ def chord(text, key=None):
             kind = {"": "m", "7": "m7", "9": "m9", "6": "m6", "add9": "madd9", "maj7": "m7", "maj9": "m9"}.get(kind, kind)
         root = (tonic + scale[NUMERALS[found[2].lower()]] + (found[1] == "#") - (found[1] == "b")) % 12
         return Chord(NAMES[root] + kind, root, kind)
-    raise Wrong(f'"{text}" is not a chord. Give names such as D, F#m7, Gmaj7, Dadd9, Asus4 and D/F#, numerals such as vi and IVmaj7, or a progression: {", ".join(PROGRESSIONS)}')
+    raise Wrong(f'"{text}" is not a chord', f'Give names such as D, F#m7, Gmaj7, Dadd9, Asus4 and D/F#, numerals such as vi and IVmaj7, or a progression: {", ".join(PROGRESSIONS)}')
 
 
 def chords(given, key):
@@ -90,8 +100,25 @@ def chords(given, key):
         given = PROGRESSIONS[given][key[1] is MINOR]
     names = given.split() if isinstance(given, str) else given
     if not names:
-        raise Wrong(f"has no chord. Give chords such as \"D A Bm G\", or a progression: {', '.join(PROGRESSIONS)}")
-    return [chord(name, key) if isinstance(name, str) else chord(str(name), key) for name in names]
+        raise Wrong("has no chord", f"Give chords such as \"D A Bm G\", or a progression: {', '.join(PROGRESSIONS)}")
+    return [chord(name, key) for name in names]
+
+
+def key_for(rows):
+    """The key of a plan that names chords and no key: the one that has most of their notes, and then the one whose home
+    chord they start on or end on. Returns its name, or None when no chord has a name of its own."""
+    named = [[chord(name) for name in row if CHORD.match(name)] for row in rows]
+    named = [row for row in named if row]
+    if not named:
+        return None
+    best = None
+    for tonic, (mode, scale, third) in itertools.product(range(12), (("major", MAJOR, 4), ("minor", MINOR, 3))):
+        notes = {(tonic + step) % 12 for step in scale}
+        home = lambda now: now.root == tonic and (tonic + third) % 12 in now.notes
+        score = sum(note in notes for row in named for now in row for note in now.notes) + sum(1.5 * home(row[0]) + home(row[-1]) for row in named)
+        if best is None or score > best[0]:
+            best = score, f"{NAMES[tonic]} {mode}"
+    return best[1]
 
 
 def near(note, target):
@@ -110,6 +137,9 @@ def _voicings(notes, low, high, count):
         # No cluster low down, no hole in the middle, and each note that makes the chord what it is.
         if any(gap > 12 or (gap < 3 and a < 62) or (gap < 5 and a < 52) for gap, a in zip(gaps, voicing)):
             continue
+        # A half step at the top of a chord is what a listener hears first.
+        if gaps and gaps[-1] == 1:
+            continue
         if not wanted <= {p % 12 for p in voicing}:
             continue
         out.append(voicing)
@@ -126,6 +156,8 @@ def voicing(now, before, low, high, count):
         # A root or a fifth that two voices share is better than a third that two voices share.
         doubled = sum(1 for p in option if p % 12 == notes[1]) - 1
         spread = abs(sum(option) / len(option) - middle) * 0.35 + max(0, doubled) * 1.5
+        # Two voices a half step apart rub against each other for as long as they hold.
+        spread += 8 * sum(b - a == 1 for a, b in zip(option, option[1:]))
         if before is None or len(before) != len(option):
             return spread
         moved = sum(abs(a - b) for a, b in zip(option, before))

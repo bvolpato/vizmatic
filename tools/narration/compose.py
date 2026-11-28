@@ -68,7 +68,9 @@ TUNES = {
         [[(0, 2, 2, 0), (2, 0.5, 1, 1), (2.5, 0.5, 1, 0)], [(0, 3, 1, 0)], [(0, 2, 3, 0), (2, 0.5, 2, 1), (2.5, 0.5, 2, 0)], [(0, 3, 2, 0)]],
     ],
 }
-RUNS = [(0, 2, 1, 3, 2, 4, 3, 1), (0, 1, 2, 4, 3, 2, 1, 2), (0, 3, 1, 4, 2, 3, 1, 2), (0, 2, 4, 3, 1, 3, 2, 4)]
+RUNS = [(0, 2, 1, 3, 2, 4, 3, 1), (0, 1, 2, 4, 3, 2, 1, 2), (0, 3, 1, 4, 2, 3, 1, 2), (0, 2, 4, 3, 1, 3, 2, 4), (2, 0, 3, 1, 4, 2, 3, 0), (4, 3, 2, 0, 1, 2, 3, 2), (0, 4, 2, 4, 1, 3, 2, 3)]
+# Where a run rests, in one bar of sixteenths and in one of eighths.
+RESTS = {4: ("x" * 16, "xxx.xxx.xxx.xxx.", "x.xxx.xxx.xxx.xx", "xxxx.xx.xxxx.xx.", "x..xx..xx.x.xxxx"), 2: ("x" * 8, "xx.xxx.x", "xxx.xxx.", "x.xxx.xx", "xxxx.xxx")}
 
 
 @dataclass(frozen=True)
@@ -108,6 +110,13 @@ class Section:
     home: object = None      # For the last section: the last chord, and the chord that leads to it.
     leads: object = None
 
+    def may(self, part):
+        """The author has the last word on what plays. An open hat is a part of the hats."""
+        part = "hats" if part == "openhat" else part
+        if part in self.given.get("without", ()):
+            return False
+        return "instruments" not in self.given or part in self.given["instruments"] or part in self.given.get("add", ())
+
     def power(self, beat):
         a, b = self.energy
         return a + (b - a) * min(1.0, max(0.0, (beat - self.start) / max(1, self.end - self.start)))
@@ -118,7 +127,9 @@ class Speech:
 
     def __init__(self, beats, total, pause=PAUSE):
         self.total, self.phrases = total, []
-        for a, b in sorted((beat.start + word["start"], beat.start + word["end"]) for beat in beats for word in beat.take["words"]):
+        # A take whose words have no times is speech from its start to its end.
+        spoken = [(beat.start + a, beat.start + b) for beat in beats for a, b in [(word["start"], word["end"]) for word in beat.take["words"]] or [(0.0, beat.take["duration"])]]
+        for a, b in sorted(spoken):
             if self.phrases and a - self.phrases[-1][1] < pause:
                 self.phrases[-1][1] = max(b, self.phrases[-1][1])
             else:
@@ -138,8 +149,10 @@ class Composer:
         self.key, self.speech, self.total, self.seed = harmony.key_of(plan["key"]), speech, total, seed
         self.sections, self.moments = sections, moments
         self.notes = [[] for _ in sections]
-        self.before = {}
-        self.tune = random.Random(f"{seed}/tune").choice(TUNES[self.meter])
+        self.before, self.turns, self.sung = {}, {}, 0
+        # The film has a tune, and a second one that comes after some pauses.
+        self.tunes = random.Random(f"{seed}/tune").sample(TUNES[self.meter], 2)
+        self.scale = {(self.key[0] + step) % 12 for step in self.key[1]}
 
     # ── Help for the parts ──
 
@@ -171,7 +184,22 @@ class Composer:
             power += 0.1
         return power >= section.parts[part]
 
-    def put(self, section, part, beat, beats, note=0, level=1.0, shift=0.0, **how):
+    def turn(self, section, part, beat, count, bars=4):
+        """Which of `count` ways a part plays this phrase. The first phrase has the first way, and after that no phrase
+        has the way of the two before it, so a long section does not go around in a circle."""
+        row = self.turns.setdefault((section.index, part, count, bars), [0])
+        phrase = max(0, (beat - section.start) // (bars * self.meter))
+        while len(row) <= phrase:
+            options = [k for k in range(count) if k not in row[-2 if count > 2 else -1:]]
+            row.append(random.Random(f"{self.seed}/{section.index}/{part}/turn {len(row)}").choice(options))
+        return row[phrase]
+
+    def play(self, section, note, named=False):
+        """Add a note, when its section may play the part. What a plan names itself always plays."""
+        if named or note.part in EFFECTS or section.may(note.part):
+            self.notes[section.index].append(note)
+
+    def put(self, section, part, beat, beats, note=0, level=1.0, shift=0.0, named=False, **how):
         """Add a note. A note in the break before a blow is not played, and one that reaches into it stops there."""
         last = section.end - section.cut
         if part in BREAKS and beat >= last - 1e-6:
@@ -180,7 +208,7 @@ class Composer:
         if beat + beats > last and section.cut and part not in EFFECTS:
             seconds = self.seconds(max(0.1, last - beat))
             how["fall"] = min(how.get("fall") or 0.3, 0.3)
-        self.notes[section.index].append(Note(part, max(0.0, self.seconds(beat) + shift), max(0.04, seconds), note, level, **how))
+        self.play(section, Note(part, max(0.0, self.seconds(beat) + shift), max(0.04, seconds), note, level, **how), named)
 
     def bars(self, section):
         beat = section.start
@@ -190,7 +218,7 @@ class Composer:
 
     def chord_at(self, section, beat):
         for start, beats, chord in section.slots:
-            if start <= beat < start + beats:
+            if beat < start + beats:
                 return chord
         return section.slots[-1][2]
 
@@ -209,8 +237,10 @@ class Composer:
         rows, before = [], self.before.get(part)
         if before is not None and len(before) != count:
             before = None
-        for _, _, chord in active:
-            before = harmony.voicing(chord, before, low, high, count)
+        for beat, _, chord in active:
+            # Every eight bars, the same chords come in another place of the keyboard.
+            drift = (0, 3, -3, 5)[self.turn(section, part, beat, 4, 8)]
+            before = harmony.voicing(chord, before, low + drift, high + drift, count)
             rows.append(before)
         self.before[part] = before
         rng = self.rng(section, part)
@@ -243,7 +273,7 @@ class Composer:
         self.held(section, "choir", 60, 79, 3, rise=0.7, fall=1.2)
 
     def strings(self, section):
-        """High strings on the chord, and a cello line that moves once in a bar."""
+        """High strings on the chord, and a cello line that moves once in a bar or more."""
         tense = section.mood == "tense"
         if section.mood != "intimate" and section.mood != "calm":
             self.held(section, "strings", 62 if not tense else 69, 84 if not tense else 86, 3, level=0.9, rise=0.45, fall=0.7)
@@ -251,26 +281,35 @@ class Composer:
         for beat, beats, chord in section.slots:
             if not self.plays(section, "strings", beat):
                 continue
-            steps = [chord.bass, chord.notes[1], chord.notes[-1]] if beats >= 2 * self.meter else [chord.bass, chord.notes[1]] if beats >= self.meter else [chord.bass]
-            size = beats / len(steps)
-            for k, note in enumerate(steps):
+            third, top = chord.notes[1], chord.notes[-1]
+            way = self.turn(section, "cello", beat, 5)
+            steps = ((chord.bass, third), (third, chord.fifth), (chord.fifth, chord.bass), (chord.bass, third, top), (top, third, chord.bass))[way]
+            steps = steps[:1] if beats < self.meter else steps[:2] if beats < 2 * self.meter and self.meter == 4 else steps
+            shares = [1 / len(steps)] * len(steps) if way % 2 == 0 or len(steps) != 2 else [0.75, 0.25]
+            at = beat
+            for note, share in zip(steps, shares):
                 pitch = near(note, last if last is not None else 50)
                 pitch = pitch + 12 if pitch < 45 else pitch - 12 if pitch > 58 else pitch
-                self.put(section, "strings", beat + k * size, size, pitch, 1.0, light=(self.light(section, beat), self.light(section, beat, 0.12)), rise=0.22, fall=0.5)
-                last = pitch
+                self.put(section, "strings", at, beats * share, pitch, 1.0, light=(self.light(section, beat), self.light(section, beat, 0.12)), rise=0.22, fall=0.5)
+                at, last = at + beats * share, pitch
 
     def horns(self, section):
         last = None
         for beat, beats, chord in section.slots:
             if not self.plays(section, "horns", beat):
                 continue
-            row = harmony.voicing(chord, last, 50, 66, 3)
+            drift = (0, 2, -2)[self.turn(section, "horns", beat, 3, 8)]
+            row = harmony.voicing(chord, last, 50 + drift, 66 + drift, 3)
             last = row
-            size = self.meter
-            for at in range(0, beats, size):
-                push = section.power(beat) > 0.8 and at + size < beats
-                for note in row:
-                    self.put(section, "horns", beat + at, min(size, beats - at) - (0.5 if push else 0.1), note, 0.9, light=(0.35 + 0.4 * section.power(beat), 0.25 + 0.2 * section.power(beat)), rise=0.07 if at or section.blow else 0.16, fall=0.35)
+            power = section.power(beat)
+            for at in range(0, beats, self.meter):
+                size = min(self.meter, beats - at)
+                # One long breath, two, or a push into the next bar.
+                way = self.turn(section, "breath", beat + at, 3) if power > 0.6 else 0
+                cuts = ((0, size),) if way == 0 or size < 3 else ((0, size / 2), (size / 2, size)) if way == 1 else ((0, size - 1), (size - 0.5, size))
+                for start, end in cuts:
+                    for note in row:
+                        self.put(section, "horns", beat + at + start, end - start - 0.1, note, 0.9, light=(0.35 + 0.4 * power, 0.25 + 0.2 * power), rise=0.07 if at or start or section.blow else 0.16, fall=0.35)
 
     def drone(self, section):
         tonic = self.key[0] if section.mood != "tense" or self.key[1] is harmony.MINOR else section.chosen[0].root
@@ -278,46 +317,74 @@ class Composer:
         length = section.end - section.start
         for at in range(0, length, 8 * self.meter):
             beats = min(8 * self.meter, length - at)
-            for note, level in ((low, 1.0), (low + 7, 0.6), (low + 12, 0.75), (low + 19, 0.4), (low + 24, 0.32)):
+            third = low + (15 if (low + 3) % 12 in self.scale else 16)
+            rows = (((7, 0.6), (12, 0.75), (19, 0.4), (24, 0.32)), ((12, 0.8), (third - low, 0.4), (24, 0.3)), ((7, 0.7), (12, 0.5), (third - low, 0.35), (19, 0.4)), ((12, 0.9), (19, 0.6), (24, 0.4)))
+            for step, level in ((0, 1.0), *rows[self.turn(section, "drone", section.start + at, 4, 8)]):
+                note = low + step
                 self.put(section, "drone", section.start + at, beats, note, level, light=(self.light(section, section.start + at), self.light(section, section.start + at + beats, 0.1)), rise=0.05 if section.blow > 0.5 and not at else 1.2, fall=1.6)
         # One thin high note of strings, far away.
         if "strings" in section.parts and section.energy[1] < section.parts["strings"]:
             for at in range(self.meter if length >= 4 * self.meter else 0, length, 8 * self.meter):
                 beats = min(8 * self.meter, length - at)
-                self.put(section, "strings", section.start + at, beats, near(tonic + 7, 81), 0.8, light=(0.1, 0.35), rise=2.0, fall=1.6)
-        # A half step over the fifth that comes and goes: nothing is said, and nothing is safe.
+                note = (tonic + 7, tonic, tonic + 7, tonic + 12)[self.turn(section, "far", section.start + at, 4, 8)]
+                self.put(section, "strings", section.start + at, beats, near(note, 81), 0.8, light=(0.1, 0.35), rise=2.0, fall=1.6)
+        # A half step over the fifth that comes and goes, where the key has it: nothing is said, and nothing is safe.
         rng = self.rng(section, "dread")
         for beat, beats in self.bars(section):
-            if (beat - section.start) // self.meter % 4 == 2 and section.power(beat) > 0.25:
-                self.put(section, "drone", beat + rng.choice((0, 1)), beats * 1.6, low + 20, 0.22, light=(0.1, 0.3), rise=1.1, fall=1.2)
+            bar = (beat - section.start) // self.meter
+            if bar % 4 == 2 and section.power(beat) > 0.25 and (low + 20) % 12 in self.scale and rng.random() < 0.8:
+                self.put(section, "drone", beat + rng.choice((0, 1)), beats * rng.choice((1.0, 1.6, 2.4)), low + 20, 0.22, light=(0.1, 0.3), rise=1.1, fall=1.2)
 
     def sub(self, section):
         for beat, beats, chord in section.slots:
-            if self.plays(section, "sub", beat):
-                self.put(section, "sub", beat, beats, near(chord.bass, 33), 1.0, rise=0.04 if section.blow and beat == section.start else 0.12, fall=0.22)
+            if not self.plays(section, "sub", beat):
+                continue
+            low = near(chord.bass, 33)
+            rise = 0.04 if section.blow and beat == section.start else 0.12
+            way = self.turn(section, "sub", beat, 3)
+            # It holds, or it starts again in the middle, or it goes to the fifth before the next chord.
+            cuts = ((0, beats, low),) if way == 0 or beats < self.meter else ((0, beats / 2, low), (beats / 2, beats, low)) if way == 1 else ((0, beats - 1, low), (beats - 1, beats, near(chord.fifth, low - 3)))
+            for start, end, note in cuts:
+                self.put(section, "sub", beat + start, end - start, note, 1.0, rise=rise, fall=0.22)
 
     # ── What moves ──
 
+    def pedal(self, section, chord, beat):
+        """The note that a tense section stands on: the root of its first chord, where that does not rub against this one."""
+        root = section.chosen[0].root
+        # In some phrases of a long section it walks with the chords.
+        return chord.bass if self.turn(section, "pedal", beat, 3) == 1 or any((note - root) % 12 in (1, 11) for note in (*chord.notes, chord.bass)) else root
+
     def bass(self, section):
         rng = self.rng(section, "bass")
+        four = self.meter == 4
+        rhythms = ((0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5), (0, 0.5, 1, 2, 2.5, 3, 3.5), (0, 0.75, 1.5, 2, 2.75, 3.5), (0, 0.5, 1.5, 2, 2.5, 3.5), (0, 1, 1.5, 2, 3, 3.5)) if four else ((0, 0.5, 1, 1.5, 2, 2.5), (0, 0.5, 1.5, 2, 2.5), (0, 0.75, 1.5, 2.25), (0, 1, 1.5, 2), (0, 1, 2, 2.5))
         for beat, beats, chord in section.slots:
             low = near(chord.bass, 35)
-            for at in range(beats):
+            fifth = near(chord.fifth, low + 5)
+            for at in range(0, beats, self.meter):
                 now = beat + at
-                if not self.plays(section, "bass", now):
-                    continue
+                size, closing = min(self.meter, beats - at), at + self.meter >= beats and beats >= self.meter
                 power = section.power(now)
-                bar = at % self.meter
-                turn = at == beats - 1 and beats >= self.meter
                 if section.mood == "tense":
-                    for k in range(2):
-                        self.put(section, "bass", now + k / 2, 0.42, near(section.chosen[0].root, 35) if rng.random() < 0.9 else low, (0.95 if bar == 0 and not k else 0.72) * rng.uniform(0.93, 1.05), force=0.2 + 0.3 * power)
+                    floor = near(self.pedal(section, chord, now), 35)
+                    marks = rhythms[self.turn(section, "bass", now, 5)]
+                    for k in marks:
+                        if k < size and self.plays(section, "bass", now + int(k)):
+                            self.put(section, "bass", now + k, 0.42, floor, (0.95 if k == 0 else 0.72) * rng.uniform(0.93, 1.05), force=0.2 + 0.3 * power)
                 elif section.mood in ("drive", "triumph"):
-                    for k in range(2):
-                        up = 12 if turn and k and power > 0.45 else 7 if bar == self.meter - 2 and k and rng.random() < 0.35 else 0
-                        self.put(section, "bass", now + k / 2, 0.44, low + up, ((1.0 if bar == 0 else 0.9) if not k else 0.74) * rng.uniform(0.93, 1.05), force=0.35 + 0.5 * power)
-                elif bar == 0 or (bar == self.meter - 1 and rng.random() < 0.4 + 0.3 * power):
-                    self.put(section, "bass", now, 0.9 if bar else self.meter - 1.2, low if bar == 0 else low + 7 - 12 * (low > 36), 0.95 if bar == 0 else 0.7, force=0.2 + 0.3 * power)
+                    way = self.turn(section, "bass", now, 6)
+                    bounce = way == 5
+                    for k in rhythms[way % 5]:
+                        if k >= size or not self.plays(section, "bass", now + int(k)):
+                            continue
+                        off = k != int(k)
+                        note = low + 12 if off and (bounce or (closing and k >= size - 1 and power > 0.45)) else fifth if off and k >= size - 2 and rng.random() < 0.2 else low
+                        self.put(section, "bass", now + k, 0.44, note, ((1.0 if k == 0 else 0.9) if not off else 0.74) * rng.uniform(0.93, 1.05), force=0.35 + 0.5 * power)
+                elif self.plays(section, "bass", now):
+                    self.put(section, "bass", now, size - 1.2 if size > 2 else size, low, 0.95, force=0.2 + 0.3 * power)
+                    if size == self.meter and rng.random() < 0.4 + 0.3 * power:
+                        self.put(section, "bass", now + size - 1, 0.9, fifth - 12 * (fifth > 43), 0.7, force=0.2 + 0.3 * power)
 
     def ladder(self, chord, center, count):
         """The notes of a chord from a place up, for a run."""
@@ -330,29 +397,29 @@ class Composer:
         """An arpeggio. Under the voice it keeps its rhythm, and loses its edge and its top."""
         rng = self.rng(section, "pluck")
         drive = section.mood in ("drive", "triumph")
-        run = rng.choice(RUNS)
-        other = rng.choice([r for r in RUNS if r is not run])
-        accents = (0, 3, 6, 8, 11, 14) if drive else (0, 4, 8, 12)
+        center = 64 if drive else 69 if section.mood == "wonder" else 62
+        first = rng.randrange(len(RUNS))
         for beat, beats, chord in section.slots:
+            ladder = self.ladder(chord, center - 4, 10)
             for at in range(beats):
                 now = beat + at
                 if not self.plays(section, "pluck", now):
                     continue
                 power = section.power(now)
                 fine = 4 if power >= (0.5 if drive else 0.6) else 2
-                center = 64 if drive else 69 if section.mood == "wonder" else 62
-                notes = self.ladder(chord, center, 6)
-                phrase = (now - section.start) // (4 * self.meter)
-                order = other if phrase % 3 == 2 else run
+                order = RUNS[(first + self.turn(section, "pluck", now, len(RUNS))) % len(RUNS)]
+                # The same run from another note of the chord is its inversion, and a rest in it is another rhythm.
+                from_ = (1, 0, 2, 3)[self.turn(section, "register", now, 4)]
+                rests = RESTS[fine][self.turn(section, "rests", now, len(RESTS[fine]))]
+                accents = ((0, 3, 6, 8, 11, 14), (0, 4, 8, 12), (0, 6, 8, 12), (0, 3, 8, 10, 14))[self.turn(section, "accents", now, 4)] if drive else (0, 4, 8, 12)
                 for k in range(fine):
                     place = (at % self.meter) * fine + k
+                    if rests[place % len(rests)] == ".":
+                        continue
                     time = now + k / fine
                     busy = self.speech.busy(self.seconds(time), self.beat)
-                    if busy < 0.5 and fine == 2 and section.mood == "wonder" and rng.random() < 0.12:
-                        continue
                     strong = place * (4 // fine) % 16 in accents
-                    index = order[place % 8] + (1 if place >= 8 and not drive else 0)
-                    note = notes[min(index, len(notes) - 1)]
+                    note = ladder[min(order[place % 8] + from_ + (1 if place >= 8 and not drive else 0), len(ladder) - 1)]
                     level = (1.0 if strong else 0.66) * rng.uniform(0.86, 1.08) * (1 - 0.26 * busy)
                     force = min(1.0, max(0.05, (0.2 + 0.65 * power) * (1 if strong else 0.75) - 0.2 * busy))
                     self.put(section, "pluck", time, 0.6 if fine == 2 else 0.4, note, level, self.late(rng, 4), pan=0.5 * (1 if place % 2 else -1) * rng.uniform(0.6, 1), force=round(force * 4) / 4)
@@ -360,23 +427,28 @@ class Composer:
     def spiccato(self, section):
         rng = self.rng(section, "spiccato")
         tense = section.mood == "tense"
-        accents = (0, 3, 6) if self.meter == 4 else (0, 3)
+        shapes = ((0, 3, 6), (0, 2, 5), (0, 4, 6), (0, 3, 5, 7), (0, 1, 4, 6)) if self.meter == 4 else ((0, 3), (0, 2, 4), (0, 4), (0, 1, 3), (0, 3, 5))
         for beat, beats, chord in section.slots:
-            root = near(section.chosen[0].root if tense else chord.bass, 48)
-            fifth = near(chord.notes[-1] if len(chord.notes) < 4 else chord.notes[3], 55)
+            root = near(self.pedal(section, chord, beat) if tense else chord.bass, 48)
+            weak = (root, near(chord.fifth, 55), near(chord.notes[1], 55)) if tense else (near(chord.fifth, 55), root, near(chord.notes[1], 55))
             for at in range(beats):
                 now = beat + at
                 if not self.plays(section, "spiccato", now):
                     continue
                 power = section.power(now)
                 fine = 4 if power > 0.8 else 2
+                accents = shapes[self.turn(section, "bows", now, len(shapes))]
+                low = weak[self.turn(section, "strings short", now, 3)]
+                rests = self.turn(section, "short rests", now, 3)
                 grow = 0.72 + 0.28 * (((now - section.start) % (4 * self.meter)) / (4 * self.meter))
                 for k in range(fine):
                     half = (at % self.meter) * 2 + k * 2 / fine
                     strong = half in accents
+                    if not strong and (rests == 1 and half % 2 or rests == 2 and half == int(half) and half % 4 == 2):
+                        continue
                     busy = self.speech.busy(self.seconds(now + k / fine), self.beat)
                     level = (1.0 if strong else 0.58 if half == int(half) else 0.42) * grow * rng.uniform(0.88, 1.06) * (1 - 0.22 * busy)
-                    row = (root, root + 12) if strong else (root if tense else fifth,)
+                    row = (root, root + 12) if strong else (low,)
                     for note in row:
                         self.put(section, "spiccato", now + k / fine, 0.3, note, level * (0.8 if len(row) > 1 else 1), self.late(rng, 5), force=round(min(1, 0.25 + 0.6 * power) * (1 if strong else 0.7) * 4) / 4)
 
@@ -385,7 +457,8 @@ class Composer:
         rng = self.rng(section, "keys")
         last = None
         for beat, beats, chord in section.slots:
-            row = harmony.voicing(chord, last, 57, 74, 4)
+            drift = (0, 4, -3, 2)[self.turn(section, "keys", beat, 4, 8)]
+            row = harmony.voicing(chord, last, 57 + drift, 74 + drift, 4)
             last = row
             for at in range(0, beats, self.meter):
                 now = beat + at
@@ -400,8 +473,12 @@ class Composer:
                 soft = lambda level: level * lean * rng.uniform(0.82, 1.1)
                 self.put(section, "keys", now, ring, low, soft(0.85), self.late(rng, 6), force=0.4)
                 if section.mood in ("wonder", "drive", "triumph"):
-                    for k, note in enumerate(row):
-                        self.put(section, "keys", now, ring, note, soft(0.6), self.late(rng, 4) + 0.012 * k, force=0.35 + 0.3 * power)
+                    # The chord at once, in two, in three that do not fall on the beat, or note by note.
+                    way = self.turn(section, "hands", now, 4)
+                    for start in ((0,), (0, size / 2), (0, 1.5, 2.5), (0,))[way]:
+                        for k, note in enumerate(row):
+                            if start < size:
+                                self.put(section, "keys", now + start + (k * 0.5 if way == 3 and size >= 2 else 0), ring - start, note, soft(0.6 if start == 0 else 0.48), self.late(rng, 4) + 0.012 * k, force=0.35 + 0.3 * power)
                     continue
                 shape = rng.choice(((0, 1, 2, 3, 2, 1), (0, 2, 1, 3, 1, 2), (1, 2, 3, 2, 1, 2), (0, 1, 3, 2, 3, 1)))
                 places = [0.5 * k for k in range(1, 2 * size)]
@@ -416,7 +493,7 @@ class Composer:
     def bells(self, section):
         """Small lights over the chord. More of them where the voice is silent."""
         rng = self.rng(section, "bells")
-        if section.mood not in ("wonder", "triumph"):
+        if section.mood not in ("wonder", "triumph") and "bells" not in (*section.given.get("instruments", ()), *section.given.get("add", ())):
             return
         for beat, beats in self.bars(section):
             if not self.plays(section, "bells", beat):
@@ -431,132 +508,158 @@ class Composer:
 
     # ── Drums ──
 
+    def kicks(self, section, now, at, power):
+        """Where the kick is in one beat, as (time, level, force). Each phrase of a long section has a way of its own."""
+        meter, large = self.meter, section.mood in ("drive", "triumph")
+        bar = (now - section.start) // meter
+        way = self.turn(section, "kick", now, 4)
+        if section.mood == "tense":
+            # A heart: two beats near each other.
+            beats = ((0, 2), (0,), (0, 1), (0, 3))[way] if meter == 4 else ((0,), (0, 1), (0, 2), (2,))[way]
+            return [(0, 0.72, 0.3), (0.5, 0.45, 0.2)] if at in beats else []
+        if not large:
+            if at == 0 or (meter == 4 and at == 2 and power > 0.7):
+                return [(0, 0.75, 0.3)] + ([(0.5, 0.4, 0.2)] if at == 2 or (power > 0.75 and meter == 4) or way == 2 else [])
+            return [(0.5, 0.4, 0.2)] if way == 3 and at == meter - 2 else []
+        force = 0.5 + 0.4 * power
+        if meter == 3:
+            return [(0, 1.0, force)] if at == 0 else [(0.5, 0.6, 0.5)] if at == 2 and (power > 0.6 or way == 1) and way != 2 else [(0.5, 0.55, 0.5)] if at == 1 and way == 2 else []
+        if power < 0.5:
+            return [(0, 1.0 if at == 0 else 0.9, force)] if at in (0, 2) else [(0.5, 0.6, 0.4)] if at == 1 and way in (1, 2) else []
+        # On each beat, or with a push, or broken, or with two bars that breathe first.
+        if way == 2:
+            return {0: [(0, 1.0, force), (0.75, 0.6, 0.5)], 1: [(0.5, 0.75, force)], 2: [(0, 0.7, force), (0.5, 0.85, force)], 3: [(0.75, 0.6, 0.5)]}[at]
+        if way == 3 and bar % 4 < 2 and at % 2:
+            return []
+        push = at == meter - 1 and bar % 2 and (power > 0.75 or way == 1)
+        return [(0, 1.0 if at == 0 else 0.9, force)] + ([(0.75, 0.6, 0.5)] if push else [])
+
     def drums(self, section):
         rng = self.rng(section, "drums")
         on = lambda part, beat: self.plays(section, part, beat)
         hit = lambda part, beat, level, spread=2.0, note=0, **how: self.put(section, part, beat, 0.5, note, level, self.late(rng, spread), **how)
         mood, meter = section.mood, self.meter
+        large = mood in ("drive", "triumph")
         for beat, beats in self.bars(section):
             power = section.power(beat)
             count = (beat - section.start) // meter
-            ending = beat + meter >= section.end or count % 4 == 3
             closing = beat + meter >= section.end
-            busy = self.speech.busy(self.seconds(beat), self.beat * beats)
-            air = 1 - 0.2 * busy
+            ending = closing or count % 4 == 3
+            air = 1 - 0.2 * self.speech.busy(self.seconds(beat), self.beat * beats)
+            way = {part: self.turn(section, part, beat, ways) for part, ways in (("clap", 3), ("hats", 4), ("shaker", 3), ("taiko", 4), ("toms", 3), ("tick", 4), ("kick", 4))}
             for at in range(beats):
                 now = beat + at
-                middle = at == meter // 2 if meter == 4 else False
                 if on("kick", now):
-                    if mood == "tense":
-                        if at % 2 == 0 and meter == 4 or at == 0:
-                            hit("kick", now, 0.72, 1, force=0.3)
-                            hit("kick", now + 0.5, 0.45, 1, force=0.2)
-                    elif mood in ("drive", "triumph") and meter == 3:
-                        if at == 0:
-                            hit("kick", now, 1.0, 0.6, force=0.5 + 0.4 * power)
-                        elif at == 2 and power > 0.6:
-                            hit("kick", now + 0.5, 0.6, 1, force=0.5)
-                    elif mood in ("drive", "triumph") and (power >= 0.5 or at in (0, meter // 2)):
-                        hit("kick", now, 1.0 if at == 0 else 0.9, 0.6, force=0.5 + 0.4 * power)
-                        if power > 0.75 and at == meter - 1 and count % 2:
-                            hit("kick", now + 0.75, 0.6, 1, force=0.5)
-                    elif mood not in ("drive", "triumph") and (at == 0 or (meter == 4 and at == 2 and power > 0.7)):
-                        hit("kick", now, 0.75, 1, force=0.3)
-                        if at == 2 or (power > 0.75 and meter == 4 and at == 0):
-                            hit("kick", now + 0.5, 0.4, 1, force=0.2)
-                back = at in (1, 3) if meter == 4 and mood in ("drive", "triumph") else at == 2
-                if on("clap", now) and back:
-                    hit("clap", now, 0.95 * air, 2, force=0.5 + 0.4 * power)
+                    for late, level, force in self.kicks(section, now, at, power):
+                        hit("kick", now + late, level, 0.6 if late == 0 and large else 1, force=force)
+                back = at in (1, 3) if meter == 4 and large and not (way["clap"] == 2 and way["kick"] == 2) else at == 2
+                if on("clap", now):
+                    if back:
+                        hit("clap", now, 0.95 * air, 2, force=0.5 + 0.4 * power)
+                    elif large and way["clap"] == 1 and at == meter - 1 - (meter == 4) and count % 2:
+                        hit("clap", now + 0.75, 0.4 * air, 3, force=0.3)
                 if on("snap", now) and (at == 2 or (meter == 4 and mood == "intimate" and at == 1 and count % 2)):
                     hit("snap", now, 0.8 * air, 4)
                 if on("tick", now):
-                    for k in range(2):
-                        hit("tick", now + k / 2, (0.8 if at == 0 and not k else 0.5) * air, 1.5, pan=0.35 * (-1) ** k)
+                    for k in ((0, 0.5), (0,), (0, 0.75), (0.5,))[way["tick"]]:
+                        hit("tick", now + k, (0.8 if at == 0 and not k else 0.5) * air, 1.5, pan=0.35 if k else -0.35)
                 if on("hats", now):
-                    if mood == "tense":
-                        for k in range(4):
-                            hit("hats", now + k / 4, (0.55 if k == 0 else 0.28) * air, 2, pan=0.25, force=0.3)
-                    else:
-                        fine = 4 if power > 0.62 else 2
-                        for k in range(fine):
-                            place = k / fine
-                            level = (0.95 if place == 0.5 else 0.5 if place == 0 else 0.36) * rng.uniform(0.85, 1.1)
-                            hit("hats", now + place, level * air, 2.5, pan=0.22 if k % 2 else 0.1, force=0.4 + 0.4 * (place == 0.5))
-                        if ending and at == meter - 1:
-                            hit("openhat", now + 0.5, 0.8 * air, 2, pan=-0.2)
-                if on("shaker", now):
+                    self.hats(section, now, at, power, way["hats"], air, hit, rng)
+                    if ending and at == meter - 1 and mood != "tense":
+                        hit("openhat", now + 0.5, 0.8 * air, 2, pan=-0.2)
+                if on("shaker", now) and not (way["shaker"] == 2 and count % 4 < 2):
                     for k in range(4):
+                        if way["shaker"] == 1 and k % 2:
+                            continue
                         # A shaker starts to move before the beat that it plays.
                         level = (0.9 if k == 2 else 0.7 if k == 0 else 0.45) * rng.uniform(0.85, 1.1) * air
                         self.put(section, "shaker", now + k / 4, 0.5, 0, level, self.late(rng, 4) - (0.06 if k % 2 else 0.04), pan=-0.35, force=float(k % 2))
                 if on("taiko", now):
-                    if at == 0:
-                        hit("taiko", now, 1.0, 2, force=0.5 + 0.4 * power)
-                    if mood == "triumph" and meter == 4:
-                        if at == 1:
-                            hit("taiko", now + 0.5, 0.5, 3, pan=-0.25, force=0.4)
-                        if at == 2:
-                            hit("taiko", now, 0.68, 3, pan=0.2, force=0.5)
-                        if at == 3 and count % 2:
-                            hit("taiko", now + 0.5, 0.45, 3, pan=-0.2, force=0.4)
-                            hit("taiko", now + 0.75, 0.55, 3, pan=0.25, force=0.4)
-                    elif at == meter - 1 and count % 2:
-                        hit("taiko", now + 0.5, 0.42, 3, pan=0.2, force=0.3)
+                    self.taikos(section, now, at, count, power, way["taiko"], hit)
                 if on("toms", now) and not (ending and at == meter - 1):
-                    shape = (1, 0, 0, 0.55, 0, 0, 0.75, 0, 0, 0.5, 0, 0, 0.8, 0, 0.4, 0) if meter == 4 else (1, 0, 0, 0.5, 0, 0.6, 0.7, 0, 0.45, 0.6, 0, 0)
+                    shapes = ((1, 0, 0, 0.55, 0, 0, 0.75, 0, 0, 0.5, 0, 0, 0.8, 0, 0.4, 0), (1, 0, 0.5, 0, 0, 0.6, 0, 0, 0.8, 0, 0, 0.5, 0, 0.6, 0, 0), (1, 0, 0, 0, 0.6, 0, 0, 0.5, 0, 0, 0.75, 0, 0.5, 0, 0, 0.6))
                     for k in range(4):
-                        level = shape[at * 4 + k]
+                        level = shapes[way["toms"]][at * 4 + k]
                         if level:
                             hit("toms", now + k / 4, level * 0.8 * air, 3, pan=0.5 * (-1) ** (at + k), note=self.tom(at * 4 + k), force=0.3 + 0.4 * power)
-                if middle and on("clap", now) and mood == "triumph" and power > 0.85:
-                    hit("taiko", now, 0.6, 2, force=0.6)
             if ending and (on("toms", beat) or on("taiko", beat)) and beats == meter and (not closing or section.swell):
                 self.fill(section, beat + meter - (2 if closing and section.swell else 1), beat + meter, 0.62 + 0.3 * power)
+
+    def hats(self, section, now, at, power, way, air, hit, rng):
+        if section.mood == "tense":
+            for k in ((0, 1, 2, 3), (0, 2), (0, 2, 3), (0, 1, 2))[way]:
+                hit("hats", now + k / 4, (0.55 if k == 0 else 0.28) * air, 2, pan=0.25, force=0.3)
+            return
+        fine = 4 if power > 0.62 else 2
+        for k in range(fine):
+            place = k / fine
+            # All of them, or the ones between the beats, or with a rest, or with the accent on the beat.
+            if (way == 1 and place not in (0.5, 0.75)) or (way == 2 and place == 0.75 and at % 2 == 0) or (way == 2 and place == 0.25):
+                continue
+            accent = 0.0 if way == 3 else 0.5
+            level = (0.95 if place == accent else 0.5 if place in (0, 0.5) else 0.36) * rng.uniform(0.85, 1.1)
+            hit("hats", now + place, level * air, 2.5, pan=0.22 if k % 2 else 0.1, force=0.4 + 0.4 * (place == accent))
+
+    def taikos(self, section, now, at, count, power, way, hit):
+        if at == 0:
+            hit("taiko", now, 1.0, 2, force=0.5 + 0.4 * power)
+        if section.mood == "triumph" and self.meter == 4:
+            rows = (((1.5, 0.5), (2, 0.68), (3.5, 0.45), (3.75, 0.55)), ((0.75, 0.5), (2.5, 0.68), (3.5, 0.5)), ((1.5, 0.55), (2.25, 0.4), (2.5, 0.6), (3.75, 0.5)), ((2, 0.7), (2.75, 0.45), (3.25, 0.45), (3.5, 0.6)))[way]
+            for place, level in rows:
+                if int(place) == at and (place < 3 or count % 2):
+                    hit("taiko", now + place - at, level, 3, pan=-0.25 if place % 1 else 0.2, force=0.4 + 0.15 * (place == 2))
+        elif at == self.meter - 1 and (count + (way == 1)) % 2:
+            hit("taiko", now + 0.5, 0.42, 3, pan=0.2, force=0.3)
+        elif at == self.meter - 2 and way == 2 and count % 4 == 1:
+            hit("taiko", now + 0.5, 0.36, 3, pan=-0.2, force=0.3)
 
     def tom(self, k):
         return near(self.key[0] + (0, 7, 12, 5)[k % 4], 46)
 
-    def fill(self, section, start, end, level):
-        """Drums that go down, into the next bar."""
+    def fill(self, section, start, end, level, named=False):
+        """Drums that go down, into the next bar. The drums of the section play it, or the ones that it may play."""
+        part = next((part for part in ("toms", "taiko") if part in section.parts), None) or next((part for part in (("toms", "taiko") if section.mood in ("drive", "triumph") else ("taiko", "toms")) if named or section.may(part)), None)
         steps = int((end - start) * 4)
-        part = "toms" if "toms" in section.parts or section.mood in ("drive", "triumph") else "taiko"
-        for k in range(1 if steps <= 4 else 0, steps):
+        for k in range(1 if steps <= 4 else 0, steps if part else 0):
             note = near(self.key[0] + (12, 12, 7, 7, 5, 0, 0, 0)[k * 8 // steps], 48)
-            self.put(section, part, start + k / 4, 0.5, note, level * (0.5 + 0.5 * k / steps), 0, pan=0.55 - 1.1 * k / steps, force=0.35 + 0.5 * k / steps)
+            self.put(section, part, start + k / 4, 0.5, note, level * (0.5 + 0.5 * k / steps), 0, named, pan=0.55 - 1.1 * k / steps, force=0.35 + 0.5 * k / steps)
 
     # ── The tune, and the answers in the pauses ──
 
-    def tune_notes(self, section, start, end, center, bar_zero):
+    def tune_notes(self, section, start, end, center, bar_zero, way=0):
         """The tune over the chords, between two beats: (beat, beats, note). A phrase starts at its own place. After that,
-        each bar starts on the note of its chord that is nearest to the note before it, so the tune can be sung."""
+        each bar starts on the note of its chord that is nearest to the note before it, so the tune can be sung. `way`
+        is how it comes this time: from its third bar, with its steps turned over, in another place, or as the second tune."""
         out, last = [], None
-        scale = {(self.key[0] + step) % 12 for step in self.key[1]}
+        tune = self.tunes[way // 4 % 2]
+        skip, turned, up = (0, 2, 0, 3)[way % 4], way % 4 == 2, way % 4 == 3
         for bar in range((end - bar_zero + self.meter - 1) // self.meter):
             first = None
-            for at, beats, step, beside in self.tune[bar % len(self.tune)]:
+            for at, beats, step, beside in tune[(bar + skip) % len(tune)]:
                 beat = bar_zero + bar * self.meter + at
                 if not start <= beat < end - 0.45:
                     continue
                 chord = self.chord_at(section, beat)
                 rungs = sorted({near(note, center) + 12 * octave for note in chord.notes[:3] for octave in (-1, 0, 1, 2)})
                 if first is None or first[2] is not chord:
-                    if last is None or (first is None and bar % len(self.tune) == 0):
+                    if last is None or (first is None and bar % len(tune) == 0):
                         root = min(range(len(rungs)), key=lambda k: (rungs[k] % 12 != chord.root, abs(rungs[k] - (center - 4))))
-                        at_rung = root + step
+                        at_rung = root + step + up
                     else:
                         at_rung = min(range(len(rungs)), key=lambda k: (abs(rungs[k] - last) + 12 * (not center - 8 <= rungs[k] <= center + 13), rungs[k]))
                     first = (at_rung, step, chord)
-                note = rungs[max(0, min(len(rungs) - 1, first[0] + step - first[1]))]
+                move = (step - first[1]) * (-1 if turned else 1)
+                note = rungs[max(0, min(len(rungs) - 1, first[0] + move))]
                 while beside:
-                    note += 1 if beside > 0 else -1
-                    if note % 12 in scale:
+                    note += 1 if (beside > 0) != turned else -1
+                    if note % 12 in self.scale:
                         beside -= 1 if beside > 0 else -1
                 out.append((beat, min(beats, end - beat - 0.15), note))
                 last = note
         return out
 
     def answers(self, section):
-        """What plays where the voice does not, and under it only a low line of the tune where the music is large."""
+        """What plays where the voice does not, and under it a low line of the tune where the music is large."""
         rng = self.rng(section, "answers")
         mood = MOODS[section.mood]
         stop = int(section.end - section.cut)
@@ -567,80 +670,86 @@ class Composer:
                 continue
             power = section.power(first)
             whole = section.start + -(-(first - section.start) // self.meter) * self.meter
-            large = self.plays(section, "lead", first) and last - whole >= self.meter
-            if large:
-                for beat, beats, note in self.tune_notes(section, whole, last, 74, whole):
+            if self.plays(section, "lead", first) and last - whole >= self.meter:
+                for beat, beats, note in self.tune_notes(section, whole, last, 74, whole, self.sung):
                     self.put(section, "lead", beat, beats, note, 1.0, self.late(rng, 6), light=(0.45 + 0.3 * power, 0.55 + 0.3 * power), rise=0.05, fall=0.4)
+                self.sung += 1
                 continue
-            if mood.answer == "drone" or a <= 0.01 and section.mood in ("tense",):
+            if mood.answer == "drone" or a <= 0.01 and section.mood == "tense":
                 continue
             chord = self.chord_at(section, first)
-            part = mood.answer if mood.answer in section.parts else "bells" if "bells" in section.parts else "keys" if "keys" in section.parts else "pluck"
-            if part not in section.parts:
+            # A pause that is too short for the tune gets a run of some notes. A long bow does not play a run.
+            part = next((part for part in ("bells" if mood.answer == "lead" else mood.answer, "bells", "keys", "pluck") if part in section.parts), None)
+            if part is None:
                 continue
             if part == "keys" or last - first >= self.meter and section.mood in ("calm", "intimate", "wonder"):
-                # The head of the tune, played alone.
+                # A part of the tune, played alone.
                 zero = whole if last - whole >= self.meter else first
                 part = "keys" if "keys" in section.parts else part
-                for beat, beats, note in self.tune_notes(section, zero, min(last, zero + 2 * self.meter), 76 if part == "keys" else 79, zero):
+                for beat, beats, note in self.tune_notes(section, zero, min(last, zero + 2 * self.meter), 76 if part == "keys" else 79, zero, self.sung):
                     self.put(section, part, beat, max(beats, 1.5) + 0.8, note, 0.82 * rng.uniform(0.92, 1.05), self.late(rng, 8), force=0.5, pan=0.1)
+                self.sung += 1
             else:
                 notes = self.ladder(chord, 76 if part == "pluck" else 79, 4)
                 fine = 4 if part == "pluck" else 2
-                for k in range(min(4, int((last - first) * fine))):
-                    self.put(section, part, first + (k + 1) / fine, 2, notes[min(k, len(notes) - 1)], 0.7 + 0.08 * k, self.late(rng, 4), pan=-0.3 + 0.2 * k, force=0.75)
+                shape = ((0, 1, 2, 3), (3, 1, 2, 0), (0, 2, 1, 3), (2, 3, 1), (1, 0, 2, 3), (3, 2, 1, 0))[self.sung % 6]
+                self.sung += 1
+                for k, step in enumerate(shape[:int((last - first) * fine)]):
+                    self.put(section, part, first + (k + 1) / fine, 2, notes[min(step, len(notes) - 1)], 0.7 + 0.08 * k, self.late(rng, 4), pan=-0.3 + 0.2 * k, force=0.75)
         if "lead" in section.parts and section.energy[1] >= 0.75:
-            for a, b in self.speech.phrases:
-                first = section.start + -(-(int(a / self.beat) + 1 - section.start) // self.meter) * self.meter
-                first = max(first, section.start)
+            for k, (a, b) in enumerate(self.speech.phrases):
+                first = max(section.start, section.start + -(-(int(a / self.beat) + 1 - section.start) // self.meter) * self.meter)
                 last = min(stop, int(b / self.beat))
-                for beat, beats, note in self.tune_notes(section, first, last, 60, section.start):
+                for beat, beats, note in self.tune_notes(section, first, last, 60, section.start, k):
                     if beats >= 1 and self.plays(section, "strings", beat):
                         self.put(section, "strings", beat, beats, note, 0.8, light=(0.35, 0.5), rise=0.12, fall=0.4)
 
     # ── Moments, and what leads into a section ──
 
     def effect(self, section, name, at, level=1.0, seconds=0.0, notes=(), force=0.7):
-        self.notes[section.index].append(Note(name, at, seconds, 0, level, force=force, notes=notes))
+        self.play(section, Note(name, at, seconds, 0, level, force=force, notes=notes))
 
     def accents(self, section, moments):
         """The sound of a moment: what its mood does, or what the plan names."""
         for place in moments:
             # The accent of a moment without a grid belongs to the end of a word or to a picture, so the author names it.
-            kind = place.given.get("accent", MOODS[section.mood].accent if place.exact else "none")
+            kind, named = place.given.get("accent", MOODS[section.mood].accent if place.exact else "none"), "accent" in place.given
             at = self.seconds(place.beat) if place.exact else place.spoken
             beat = at / self.beat
             power = section.power(beat)
             chord = self.chord_at(section, beat)
             high = self.ladder(chord, 79, 4)
+            play = lambda part, late, seconds, note, level, force: self.play(section, Note(part, at + late, seconds, note, level, force=force), named)
             if kind == "bell":
                 for note, level, late in ((high[1], 0.9, 0), (high[0] - 12, 0.5, 0.004)):
-                    self.notes[section.index].append(Note("bells", at + late, 2.5, note, level, force=0.6))
+                    play("bells", late, 2.5, note, level, 0.6)
             elif kind == "hit":
                 for note in harmony.voicing(chord, None, 55, 76, 4):
-                    self.notes[section.index].append(Note("spiccato", at, 0.4, note, 0.6, force=1.0))
+                    play("spiccato", 0, 0.4, note, 0.6, 1.0)
                 if power > 0.2:
-                    self.notes[section.index].append(Note("kick", at, 0.4, 0, 0.9, force=0.8))
+                    play("kick", 0, 0.4, 0, 0.9, 0.8)
             elif kind == "taiko":
-                self.notes[section.index].append(Note("taiko", at, 1, 0, 1.0, force=0.6))
+                play("taiko", 0, 1, 0, 1.0, 0.6)
                 for note in (near(chord.bass, 36), near(chord.bass, 48)):
-                    self.notes[section.index].append(Note("spiccato", at, 0.5, note, 0.6, force=1.0))
+                    play("spiccato", 0, 0.5, note, 0.6, 1.0)
             elif kind == "impact":
                 self.effect(section, "impact", at, 0.45 + 0.35 * power, force=0.6)
                 self.effect(section, "crash", at, 0.5 * power)
             elif kind == "drop":
                 self.effect(section, "drop", at, 0.8)
             elif kind == "snap":
-                self.notes[section.index].append(Note("snap", at, 0.3, 0, 1.0))
+                play("snap", 0, 0.3, 0, 1.0, 0.6)
 
     def lead_in(self, section, before):
         """What leads into a section, and what marks its start. A riser is softer under the voice."""
-        at = self.seconds(section.start)
+        at, named = self.seconds(section.start), "into" in section.given
         power = section.power(section.start)
         room = at - self.seconds(before.start) if before else at
         chord = section.slots[0][2]
         notes = tuple(harmony.voicing(chord, None, 57, 74, 4))
         for name in section.lead_in:
+            if name in ("riser", "reverse") and room < self.beat:
+                continue
             if name == "riser":
                 seconds = min(room * 0.8, self.seconds(2 * self.meter) if self.seconds(self.meter) < 2.6 else self.seconds(self.meter), 5.0)
                 # A riser is whole beats long, so that it starts where the ear expects a start.
@@ -650,10 +759,10 @@ class Composer:
                 seconds = min(room * 0.8, max(1.2, self.seconds(2)), 2.6)
                 self.effect(section, "reverse", at - seconds, 0.75, seconds, notes)
             elif name == "fill" and before:
-                self.fill(before, section.start - min(2, section.start - before.start), section.start, 0.7)
+                self.fill(before, section.start - min(2, section.start - before.start), section.start, 0.7, named)
             elif name == "impact":
                 # A small step up is a soft blow. The author who names a blow gets all of it.
-                size = 1.0 if before is None or "into" in section.given else min(1.0, max(0.35, 3.2 * (power - before.energy[1])))
+                size = 1.0 if before is None or named else min(1.0, max(0.35, 3.2 * (power - before.energy[1])))
                 self.effect(section, "impact", at, size * (0.35 + 0.65 * power), force=power * size)
                 if power > 0.45:
                     self.effect(section, "crash", at, size * (0.4 + 0.6 * power))
@@ -663,9 +772,10 @@ class Composer:
                 self.effect(section, "drop", at, 0.5 + 0.5 * power)
             elif name == "bell":
                 high = self.ladder(chord, 79, 3)
-                self.notes[section.index] += [Note("bells", at, 3, high[0], 0.85, force=0.5), Note("bells", at + 0.01, 3, high[0] - 12, 0.5, force=0.4)]
+                for note, level, late in ((high[0], 0.85, 0.0), (high[0] - 12, 0.5, 0.01)):
+                    self.play(section, Note("bells", at + late, 3, note, level, force=0.5), named)
             elif name == "taiko":
-                self.notes[section.index].append(Note("taiko", at, 1, 0, 1.0, force=0.6))
+                self.play(section, Note("taiko", at, 1, 0, 1.0, force=0.6), named)
 
     def ending(self, section):
         """The last chord: the home of the key, and time to hear it go."""
@@ -673,7 +783,7 @@ class Composer:
         seconds = min(6.0, max(0.8, self.total - at - 0.35))
         power = section.energy[1]
         chord = section.home
-        put = lambda part, note=0, level=1.0, late=0.0, **how: self.notes[section.index].append(Note(part, at + late, seconds, note, level, **how))
+        put = lambda part, note=0, level=1.0, late=0.0, **how: self.play(section, Note(part, at + late, seconds, note, level, **how))
         has = lambda part: part in section.parts
         glow = (self.light(section, beat - 1, 0.1), 0.1)
         strong = power >= 0.55
@@ -687,7 +797,8 @@ class Composer:
             for note in (near(chord.root, 37), near(chord.root, 37) + 12, near(chord.root, 37) + 7):
                 put("drone", note, 0.8, light=glow, rise=0.1, fall=0.5)
         if has("sub") or has("bass"):
-            put("sub", near(chord.root, 33), 1.0, rise=0.03, fall=0.5)
+            # A bass that plucks cannot hold the last chord, so the sub does, where it may play.
+            put("sub" if section.may("sub") else "bass", near(chord.root, 33), 1.0, rise=0.03, fall=0.5)
         if has("keys"):
             for k, note in enumerate((near(chord.root, 38), near(chord.root, 50), *harmony.voicing(chord, None, 57, 74, 3))):
                 put("keys", note, 0.8, 0.03 * k, force=0.4)
@@ -713,8 +824,9 @@ class Composer:
                 self.drone(section)
             self.drums(section)
             self.answers(section)
-            inside = [m for m in self.moments if section.start <= m.beat < (self.sections[k + 1].start if k + 1 < len(self.sections) else 10 ** 9) and not (m.exact and m.beat == section.start and section.lead_in and "accent" not in m.given)]
-            self.accents(section, inside)
+            # A moment before the first section has the chord and the key of that section.
+            first, last = section.start if k else 0, self.sections[k + 1].start if k + 1 < len(self.sections) else 10 ** 9
+            self.accents(section, [m for m in self.moments if first <= m.beat < last and not (m.exact and m.beat == section.start and section.lead_in and "accent" not in m.given)])
             self.lead_in(section, before)
             if k == len(self.sections) - 1:
                 self.ending(section)

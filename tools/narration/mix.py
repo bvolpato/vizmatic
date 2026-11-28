@@ -36,6 +36,7 @@ BELL = (659.25, 987.77, 1318.51)     # E5, B5, E6.
 LOW_BELL = (329.63, 493.88, 659.25)  # The same bell, one octave lower.
 CLEAR_VOICE = 18.0                   # Decibels that the pad must stay under the voice while the voice speaks.
 CLEAR_BEAT = 10.0                    # The least for a score in one beat. A score has quiet passages and loud ones.
+ROOM = 1.0                           # Decibels more than these two that a composed score leaves, when no level is given.
 
 
 def word_start(beat, word, last, where):
@@ -373,6 +374,12 @@ def main(found, _words, _options):
         pad = studio.carve(pad, studio.room(speaking, music["attack"], music["release"], music["minPause"]), RATE, music["carve"], music["duck"])
         level = np.full(samples, 10 ** (music["level"] / 20), dtype=np.float32)
     bed = pad * (level * 10 ** (soundbed.decibels(voice[spoke]) / 20))[:, None]
+    if found.plan is not None and "level" not in found.given.get("mix", {}).get("music", {}):
+        # A composed score has the largest level that leaves the voice clear: on average, and in the nearest beat.
+        under = studio.band_level(voice, spoke, RATE) - studio.band_level(bed, spoke, RATE)
+        more = float(np.clip(min(under - CLEAR_VOICE, nearness(voice, bed, spoke, line)[0][0] - CLEAR_BEAT) - ROOM, -7, 7))
+        bed = (bed * 10 ** (more / 20)).astype(np.float32)
+        print(f"music level {music['level'] + more:.1f}, which leaves the voice clear. Give mix.music.level to choose another")
 
     named = settings["effects"] is not None
     if named:

@@ -5,12 +5,14 @@ silence longer, until the moment of the plan is on a beat or on a bar. The silen
 hold before the take, in timing.json. It starts each time from the holds of script.json, which belong to the author,
 so it gives the same timing however many times it runs, and script.json never changes.
 
-This module has no dependency."""
+This module has no dependency but harmony.py, which has none."""
 import copy
 import re
 from dataclasses import dataclass
 
-TEMPO, METER, MOST, KEY, MOOD = 100.0, 4, 2.0, "D major", "wonder"
+import harmony
+
+TEMPO, METER, MAX_WAIT, KEY, MOOD = 100.0, 4, 2.0, "D major", "wonder"
 NEAR = 0.03    # Seconds. A moment that is nearer to the grid than this is on it: nobody hears the difference.
 TICK = 0.0005  # Seconds. Less than this is the rounding of the times.
 
@@ -46,10 +48,16 @@ class Score:
 def filled(plan, scenes):
     """A plan with its defaults. Without sections, each scene of the film is one."""
     return {
-        "tempo": float(plan.get("tempo", TEMPO)), "meter": plan.get("meter", METER), "most": float(plan.get("most", MOST)),
-        "key": plan.get("key", KEY), "mood": plan.get("mood", MOOD), "arc": not plan.get("sections"),
+        "tempo": float(plan.get("tempo", TEMPO)), "meter": plan.get("meter", METER), "maxWait": float(plan.get("maxWait", MAX_WAIT)),
+        "key": plan.get("key") or key_of_chords(plan) or KEY, "mood": plan.get("mood", MOOD), "arc": not plan.get("sections"),
         "sections": plan.get("sections") or [{"scene": scene["id"]} for scene in scenes], "moments": plan.get("moments", []),
     }
+
+
+def key_of_chords(plan):
+    """The key of a plan that names chords and no key."""
+    rows = [given["chords"].split() if isinstance(given["chords"], str) else given["chords"] for given in plan.get("sections") or [] if "chords" in given]
+    return harmony.key_for(rows)
 
 
 def authored(header, scenes, measured):
@@ -72,10 +80,9 @@ def offset_of(anchor, take):
     spoken = [(part, word) for word in take["words"] for part in words_of(word["text"])]
     wanted = words_of(anchor["word"])
     found = [at for at in range(len(spoken) - len(wanted) + 1) if [part for part, _ in spoken[at:at + len(wanted)]] == wanted]
-    nth = anchor.get("nth", 0)
-    if not -len(found) <= nth < len(found):
+    if not found:
         return None
-    at = found[nth]
+    at = found[-1 if anchor.get("last") else 0]
     return spoken[at + len(wanted) - 1][1]["end"] if late else spoken[at][1]["start"]
 
 
@@ -129,9 +136,12 @@ def align(base, plan):
                 step, zero = (beat * meter, origin * beat) if bar and not inside else (beat, 0.0)
                 wait = round(-(now + offset - zero) % step, 3)
                 wait = 0.0 if wait > step - TICK - 0.0005 else wait
-                if wait > plan["most"]:
-                    problems.append((f"{kind}[{at}]", f"{label_of(anchor)} needs {wait:.2f} s of silence before its take to reach the next {'bar' if bar else 'beat'}, and \"most\" allows {plan['most']:g} s",
-                                     f'Give "grid": "beat", shorten the hold before the take, change the tempo, or raise "most"'))
+                if wait > plan["maxWait"] and kind == "sections" and "grid" not in anchor:
+                    # The author did not ask for the beat here, so the music starts on the nearest one.
+                    first, wait = None, 0.0
+                elif wait > plan["maxWait"]:
+                    problems.append((f"{kind}[{at}]", f"{label_of(anchor)} needs {wait:.2f} s of silence before its take to reach the next {'bar' if bar else 'beat'}, and \"maxWait\" allows {plan['maxWait']:g} s",
+                                     f"Raise \"maxWait\" to {wait:.2f} or more, change the tempo, or give \"grid\": {'"beat" or "none"' if bar else '"none"'}"))
             for offset, kind, at, anchor in here:
                 spoken = now + wait + offset
                 on = round(spoken / beat)
@@ -148,7 +158,7 @@ def align(base, plan):
                         if first[1:3] != (kind, at):
                             problems.append((entry.field, f"{entry.label} cannot reach the grid: {first[1]}[{first[2]}] is in the same take, and the silence before a take can put one moment on the grid",
                                              'Keep one of the two, split the take in script.json, or give this one "grid": "none" to play its accent at its own time'))
-                        elif wait <= plan["most"]:
+                        elif wait <= plan["maxWait"]:
                             problems.append((entry.field, f"{entry.label} cannot reach a bar: a section starts in the same take, and its bars are {'a beat' if (on - origin) % meter == 1 else f'{(on - origin) % meter} beats'} away from the word", 'Give "grid": "beat", or start the section on this word'))
             if wait:
                 where, key = silence
@@ -158,6 +168,10 @@ def align(base, plan):
             silence = take, "hold"
         now += timing["gap"]
     total = now + timing["tail"]
+    if plan["arc"]:
+        # The scenes are the sections. A scene that is shorter than a beat has no music of its own.
+        sections = [entry for index, entry in enumerate(sections) if index == 0 or (entry.beat > max(before.beat for before in sections[:index]) and entry.beat * beat <= total - 1)]
+        ends = [None] * len(sections)
     placed = [entry for entry in sections if entry]
     for index, (a, b) in enumerate(zip(placed, placed[1:])):
         if b.beat <= a.beat:
@@ -180,11 +194,6 @@ def align(base, plan):
 def waits(measured):
     """The silence that a plan added to a timing, in seconds: one number for the lead, and one for each take."""
     return [measured.get("wait", 0), *(take.get("wait", 0) for scene in measured["scenes"] for take in scene["beats"])]
-
-
-def moved(before, after):
-    """The takes that start at another time now: how many, and by how much at most."""
-    return sum(a != b for a, b in zip(waits(before), waits(after)))
 
 
 def on_the_beat(header, scenes, measured, plan):

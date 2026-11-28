@@ -1,9 +1,8 @@
 import { spawnSync } from 'child_process'
-import { existsSync } from 'fs'
-import { mkdir, readFile, rm, writeFile } from 'fs/promises'
+import { copyFile, readFile, rm, writeFile } from 'fs/promises'
 import { join } from 'path'
 import { describe, expect, it } from 'vitest'
-import { audioSamples, bare, ffmpeg, filmFolder, loudness, plain, ready, SCRIPT, TIMING, tool, twoTakes } from './narrated-tools-support'
+import { audio, audioSamples, bare, ffmpeg, filmFolder, loudness, plain, ready, record, SCRIPT, TIMING, tinyMovie, tool, twoTakes } from './narrated-tools-support'
 
 const FILM = { output: 'Tiny-Film', mix: { music: { wav: 'assets/score.wav' }, effects: [] } }
 type Timing = typeof TIMING & { wait?: number; scenes: { beats: { hold: number; wait?: number }[] }[] }
@@ -48,9 +47,13 @@ base, given = json.loads(sys.argv[1]), json.loads(sys.argv[2])
 score, plan = tempo.align(base, given), tempo.filled(given, base["scenes"])
 line = film.place(score.timing)
 sections, notes, speech = compose.compose(plan, score, line, int(sys.argv[3]))
-print(json.dumps({"total": line.total, "phrases": speech.phrases, "sections": [[s.start, s.end, [c.name for _, _, c in s.slots], list(s.lead_in)] for s in sections],
+import harmony
+tonic, scale = harmony.key_of(plan["key"])
+print(json.dumps({"total": line.total, "phrases": speech.phrases, "scale": [(tonic + step) % 12 for step in scale],
+    "sections": [[s.start, s.end, [c.name for _, _, c in s.slots], list(s.lead_in)] for s in sections], "energies": [s.energy[0] for s in sections],
+    "slots": [[[at, beats, [*c.notes, c.bass]] for at, beats, c in s.slots] for s in sections],
     "notes": [[[n.part, n.at, n.seconds, n.note, n.level] for n in own] for own in notes]}))`, JSON.stringify(base), JSON.stringify(plan), String(seed)) as {
-    total: number; phrases: [number, number][]; sections: [number, number, string[], string[]][]; notes: [string, number, number, number, number][][]
+    total: number; phrases: [number, number][]; scale: number[]; energies: number[]; sections: [number, number, string[], string[]][]; slots: [number, number, number[]][][]; notes: [string, number, number, number, number][][]
 }
 
 describe.skipIf(!ready)('narration tools: the beat of a score', () => {
@@ -106,17 +109,42 @@ describe.skipIf(!ready)('narration tools: the beat of a score', () => {
         expect(plain('verify', folder, '--step', 'check').status).toBe(0)
     }, 120_000)
 
+    it('writes the silence of the plan with the voice, and composes again when the voice only starts later', async () => {
+        const folder = await filmFolder()
+        await twoTakes(folder, FILM)
+        // The takes of the script are on the disk, so the step loads no voice model.
+        const names = python(`
+import voice, checks
+print(json.dumps([voice.take_key(checks.voice_of({}), say) for say in json.loads(sys.argv[1])]))`, JSON.stringify(SCRIPT.scenes.map((scene) => scene.beats[0]!.say))) as string[]
+        for (const [at, scene] of TIMING.scenes.entries()) {
+            const take = scene.beats[0]!, name = `${scene.id}-0-${names[at]}`
+            await copyFile(join(folder, 'audio', take.wav), join(folder, 'audio', `${name}.wav`))
+            await writeFile(join(folder, 'audio', `${name}.json`), JSON.stringify({ words: take.words, duration: take.duration }))
+        }
+        await planned(folder, { tempo: 90, moments: [{ scene: 'close', word: 'plan' }] })
+        const spoken = plain('voice', folder)
+        expect(spoken.status, spoken.stderr).toBe(0)
+        expect(spoken.said.join('\n')).toContain('Next: vizmatic narrated score')
+        expect(offBeat(wordAt(await timingOf(folder), 1, 2), 60 / 90)).toBeLessThan(0.001)
+        expect(tool('score', folder).status).toBe(0)
+        expect(state(folder).score).toMatchObject({ current: true })
+        // Two beats more before the first word: the silence of the plan is the same, and the music is not.
+        await writeFile(join(folder, 'script.json'), JSON.stringify({ ...SCRIPT, timeline: { ...SCRIPT.timeline, pause: 0.5 + 120 / 90 } }))
+        expect(plain('voice', folder).status).toBe(0)
+        expect(state(folder).score).toMatchObject({ current: false, moves: false, why: 'the timing or score.json changed after the last score' })
+    }, 120_000)
+
     it('puts a section that names a word on the beat, starts the first one with the film, and counts a bar from the start of a section', () => {
-        const base = takes([2, 0.5, { go: 0.33 }], [2, 0.5, { now: 0.41 }], [2, 0.5, { last: 0.9 }])
+        const base = takes([2, 1, { go: 0.33 }], [2, 0.5, { now: 0.41 }], [2, 0.5, { last: 0.9 }])
         const { sections, moments, timing, problems } = align(base, { tempo: 120, sections: [{ scene: 'one' }, { scene: 'one', beat: 1, word: 'now' }], moments: [{ scene: 'one', beat: 2, word: 'last', grid: 'bar' }] })
         expect(problems).toEqual([])
         // The first take is where the author put it: the music starts with the film.
         expect(timing.lead).toBe(1)
         expect(sections[0][1]).toBe(0)
-        expect(sections[1]).toEqual([4, 8, expect.closeTo(0.09, 5)])
-        expect(timing.scenes[0].beats[0]).toMatchObject({ hold: 0.59, wait: 0.09 })
-        // The bars of the second section start at its first beat: 8, 12, 16.
-        expect((moments[0][1] - 8) % 4).toBe(0)
+        expect(sections[1]).toEqual([4.5, 9, expect.closeTo(0.09, 5)])
+        expect(timing.scenes[0].beats[0]).toMatchObject({ hold: 1.09, wait: 0.09 })
+        // The bars of the second section start at its first beat: 9, 13, 17. They are not the bars of the film.
+        expect((moments[0][1] - 9) % 4).toBe(0)
         expect(moments[0][0]).toBeCloseTo(moments[0][1] * 0.5, 3)
     })
 
@@ -127,8 +155,13 @@ describe.skipIf(!ready)('narration tools: the beat of a score', () => {
         // A word that is on the grid with the first one needs no silence of its own, and an accent with no grid moves nothing.
         expect(align(takes([4, 0.5, { go: 0.3, stop: 1.3 }]), { tempo: 120, moments: [{ scene: 'one', word: 'go' }, { scene: 'one', word: 'stop' }] }).problems).toEqual([])
         expect(align(base, { tempo: 120, moments: [{ scene: 'one', word: 'go' }, { scene: 'one', word: 'stop', grid: 'none' }] }).problems).toEqual([])
-        const far = align(base, { tempo: 50, most: 1, moments: [{ scene: 'one', beat: 1, word: 'now', grid: 'bar' }] })
-        expect(far.problems[0]).toMatch(/^moments\[0\]: one\/1 "now" needs \d\.\d\d s of silence before its take to reach the next bar, and "most" allows 1 s/)
+        const far = align(base, { tempo: 50, maxWait: 1, moments: [{ scene: 'one', beat: 1, word: 'now', grid: 'bar' }] })
+        expect(far.problems[0]).toMatch(/^moments\[0\]: one\/1 "now" needs \d\.\d\d s of silence before its take to reach the next bar, and "maxWait" allows 1 s: Raise "maxWait" to \d\.\d\d or more, change the tempo, or give "grid": "beat" or "none"/)
+        // A section that asks for nothing starts on the nearest beat, and stops no film. Short scenes are no sections.
+        const soft = align(base, { tempo: 50, maxWait: 0.05, sections: [{ scene: 'one' }, { scene: 'one', beat: 1, word: 'now' }] })
+        expect([soft.problems, soft.sections[1][2]]).toEqual([[], 0])
+        const scenes = { ...base, scenes: ['a', 'b', 'c'].map((id, at) => ({ id, beats: [{ duration: at === 1 ? 0.2 : 3, hold: 0, words: [] }] })) }
+        expect(align(scenes, { tempo: 40, maxWait: 0.1 }).problems).toEqual([])
         const late = align(base, { sections: [{ scene: 'one', beat: 1 }, { scene: 'one' }] })
         expect(late.problems.join('\n')).toMatch(/sections\[1\]: starts at .* so the two overlap: Give the sections in the order of the film/)
         const ends = align(base, { sections: [{ scene: 'one', until: { scene: 'one', beat: 1, edge: 'end' } }, { scene: 'one', beat: 1 }] })
@@ -143,8 +176,8 @@ describe.skipIf(!ready)('narration tools: the beat of a score', () => {
             [{ sections: [{ scene: 'outro' }] }, 'score.json: sections[0].scene: the script has no scene "outro". The scenes are: hook, close'],
             [{ sections: [{ scene: 'hook', beat: 3 }] }, 'score.json: sections[0].beat: the scene "hook" has 1 beats, and 3 is not one of them'],
             [{ moments: [{ scene: 'close', word: 'never' }] }, 'score.json: moments[0].word: the beat close/0 does not say "never". It says: "Have a plan."'],
-            [{ moments: [{ scene: 'hook', word: 'Will' }] }, 'score.json: moments[0].word: the beat hook/0 says "Will" 2 times. Add "nth"'],
-            [{ moments: [{ scene: 'hook', word: 'Will', nth: 4 }] }, 'score.json: moments[0].nth'],
+            [{ moments: [{ scene: 'hook', word: 'Will' }] }, 'score.json: moments[0].word: the beat hook/0 says "Will" 2 times. Add "last": true for the last time, or "last": false for the first'],
+            [{ moments: [{ scene: 'hook', word: 'Will', last: 1 }] }, 'score.json: moments[0].last: 1 is not true or false'],
             [{ moments: [{ scene: 'hook', grid: 'half' }] }, 'score.json: moments[0].grid: "half" is not a grid. Give "beat", "bar", or "none"'],
             [{ moments: [{ scene: 'hook', accent: 'boom' }] }, 'score.json: moments[0].accent: "boom" is not an accent'],
             [{ sections: [{ scene: 'hook', chords: 'D Hm' }] }, 'score.json: sections[0].chords: "Hm" is not a chord. Give names such as D, F#m7'],
@@ -158,7 +191,8 @@ describe.skipIf(!ready)('narration tools: the beat of a score', () => {
             [{ sections: [] }, 'score.json: sections: is empty'],
             [{ tempo: 400 }, 'score.json: tempo: 400 is not a tempo. Give beats in one minute, from 40 to 200'],
             [{ meter: 5 }, 'score.json: meter: 5 beats in a bar cannot be composed. Give 4, or 3 for a waltz'],
-            [{ key: 'H major' }, 'score.json: key: "H major". Is not a key. Give a note and its mode'],
+            [{ key: 'H major' }, 'score.json: key: "H major" is not a key. Give a note and its mode'],
+            [{ maxWait: 0 }, 'score.json: maxWait: 0 is not a time'],
             [{ seed: -1 }, 'score.json: seed: -1 is not a seed'],
         ]
         for (const [plan, message] of invalid) {
@@ -168,10 +202,23 @@ describe.skipIf(!ready)('narration tools: the beat of a score', () => {
             expect(checked.said.join('\n')).toContain(message)
             expect(checked.stderr).not.toContain('Traceback')
         }
-        // A plan with no WAV to write to.
-        await planned(folder, { mood: 'calm' })
+        await writeFile(join(folder, 'score.json'), '{ "meter": 4.0 }')
+        expect(plain('verify', folder, '--step', 'build').said.join('\n')).toContain('score.json: meter: 4.0 beats in a bar cannot be composed')
+        // A film with a plan names no WAV, and the settings of the pad do nothing in it.
+        await planned(folder, { mood: 'calm', key: 'D MAJOR' })
         await writeFile(join(folder, 'film.json'), JSON.stringify({ output: 'Tiny-Film' }))
-        expect(plain('verify', folder, '--step', 'build').said.join('\n')).toContain('film.json: mix.music: is missing, and score.json composes the score of this film')
+        expect(plain('verify', folder, '--step', 'build').status).toBe(0)
+        await writeFile(join(folder, 'film.json'), JSON.stringify({ output: 'Tiny-Film', mix: { seed: 7 } }))
+        expect(plain('verify', folder, '--step', 'build').said.join('\n')).toContain('film.json: mix.seed: shapes the pad, and the score of score.json takes its place. Remove "seed" here, and give it in score.json')
+        // The starts of another tool cannot move with the takes.
+        await twoTakes(folder, FILM)
+        await writeFile(join(folder, 'timing.json'), JSON.stringify({ ...TIMING, scenes: TIMING.scenes.map((scene, at) => ({ ...scene, start: at * 4 + 1.5 })) }))
+        for (const step of ['build', 'score', 'check']) expect(plain('verify', folder, '--step', step).said.join('\n')).toContain('timing.json: scenes[0].start: is a start of its own')
+        // An author who corrects a plan can read the words, whatever the plan is.
+        await twoTakes(folder, FILM)
+        await planned(folder, { tempo: 96, moments: [{ scene: 'hook', word: 'run' }, { scene: 'hook', word: 'it', last: true }] })
+        expect(tool('score', folder).said.join('\n')).toContain('cannot reach the grid')
+        expect(plain('beats', folder).status).toBe(0)
         await rm(join(folder, 'score.json'))
         expect(plain('verify', folder, '--step', 'score').said.join('\n')).toContain('score.json: the file: is missing')
     }, 120_000)
@@ -209,6 +256,86 @@ describe.skipIf(!ready)('narration tools: the notes of a score', () => {
         }
     })
 
+    it('plays notes of the chord or of the key only, with the bass and the fifth that a chord has', () => {
+        const MOODS = ['calm', 'intimate', 'wonder', 'tense', 'drive', 'triumph']
+        const PITCHED = ['pad', 'drone', 'strings', 'choir', 'horns', 'lead', 'keys', 'pluck', 'bells', 'spiccato', 'bass', 'sub']
+        for (const mood of MOODS) {
+            for (const [key, chords, tempo] of [['D major', undefined, 120], ['A minor', undefined, 120], ['D major', 'D A/C# Bm7 Gmaj7', 120], ['A minor', 'Am E7 Bm7b5 Faug', 60]] as const) {
+                const { notes, slots, scale } = composed(base, { tempo, key, sections: [{ scene: 'one', mood, energy: 0.9, ...(chords ? { chords } : {}) }] })
+                let checked = 0
+                for (const [part, at, , note] of notes[0]!) {
+                    const beat = at * tempo / 60 + 0.06
+                    const slot = slots[0]!.find(([from, beats]) => from <= beat && beat < from + beats)
+                    if (!PITCHED.includes(part) || !slot) continue
+                    checked++
+                    // A bass leads nowhere but to its chord. A tune and a counterpoint can pass through the key.
+                    const free = part === 'lead' || part === 'strings' || part === 'keys' || part === 'bells' || mood === 'tense'
+                    expect([...slot[2], ...(free ? scale : [])], `${mood} in ${key}: ${part} plays ${note} at ${at}`).toContain(note % 12)
+                }
+                expect(checked, mood).toBeGreaterThan(40)
+            }
+        }
+    })
+
+    it('never holds a half step at the top of a chord', () => {
+        for (const mood of ['calm', 'intimate', 'wonder']) {
+            for (const key of ['F major', 'D major', 'A minor']) {
+                const { notes, slots } = composed(takes([8, 1, { one: 0 }], [8, 1, { one: 0 }], [8, 1, { one: 0 }]), { tempo: 100, key, sections: [{ scene: 'one', mood, energy: 0.6 }] })
+                for (const part of ['pad', 'choir']) {
+                    for (const [from, beats] of slots[0]!) {
+                        const held = notes[0]!.filter(([name, at, seconds]) => name === part && at <= (from + beats / 2) * 0.6 && at + seconds > (from + beats / 2) * 0.6).map(([, , , note]) => note).sort((a, b) => a - b)
+                        if (held.length > 1) expect(held.at(-1)! - held.at(-2)!, `${mood} in ${key}`).toBeGreaterThan(1)
+                    }
+                }
+            }
+        }
+    })
+
+    it('plays more with more energy, plays softer under the voice, and gives a film of scenes a rise', () => {
+        const parts = (energy: number) => new Set(composed(base, { tempo: 120, sections: [{ scene: 'one', mood: 'drive', energy, into: 'none' }] }).notes[0]!.map(([part]) => part))
+        expect([...parts(0.95)]).toEqual(expect.arrayContaining([...parts(0.2), 'spiccato', 'shaker', 'toms']))
+        for (const part of ['spiccato', 'shaker', 'toms']) expect(parts(0.2).has(part)).toBe(false)
+        const { notes, phrases } = composed(base, { tempo: 120, sections: [{ scene: 'one', mood: 'drive', energy: 0.6 }] })
+        const plucks = notes[0]!.filter(([part]) => part === 'pluck')
+        const mean = (list: typeof plucks) => list.reduce((sum, [, , , , level]) => sum + level, 0) / list.length
+        const under = (at: number) => phrases.some(([a, b]) => at > a && at < b - 0.5), open = (at: number) => phrases.every(([a, b]) => at < a - 0.6 || at > b + 0.2)
+        expect(mean(plucks.filter(([, at]) => open(at))) / mean(plucks.filter(([, at]) => under(at)))).toBeGreaterThan(1.15)
+        const scene = (id: string) => ({ id, beats: [{ duration: 8, hold: 1, words: [{ text: 'one', start: 0, end: 7 }] }] })
+        const { energies } = composed({ ...base, scenes: ['a', 'b', 'c', 'd', 'e'].map(scene) }, { tempo: 120, mood: 'wonder' })
+        expect(energies[2]! - energies[0]!).toBeGreaterThan(0.1)
+        expect(energies[4]! - energies[3]!).toBeGreaterThan(0.2)
+    })
+
+    it('obeys what a section names, and takes a take with no word times as speech', () => {
+        const only = (given: object) => new Set(composed(base, { tempo: 100, sections: [{ scene: 'one', mood: 'triumph', energy: 0.95, into: 'none', ...given }] }).notes[0]!.map(([part]) => (part === 'openhat' ? 'hats' : part)))
+        for (const part of ['taiko', 'toms', 'sub', 'bells']) expect(only({ without: [part] }).has(part), part).toBe(false)
+        for (const mood of ['tense', 'calm', 'drive']) expect([...only({ mood, instruments: ['bells'] })], mood).toEqual(['bells'])
+        expect([...only({ instruments: ['clap'] })].filter((part) => !['impact', 'crash'].includes(part))).toEqual(['clap'])
+        // Nor does the sound of a moment play what the section leaves out, unless the moment names it.
+        const bells = (accent?: string) => composed(base, { tempo: 100, sections: [{ scene: 'one', mood: 'calm', without: ['bells'] }], moments: [{ scene: 'one', beat: 1, word: 'two', ...(accent ? { accent } : {}) }] }).notes[0]!.filter(([part]) => part === 'bells').length
+        expect([bells(), bells('bell')]).toEqual([0, 2])
+        // A moment can come before the first section, and its accent plays there.
+        const early = composed(base, { tempo: 120, sections: [{ scene: 'one', beat: 2, mood: 'drive' }], moments: [{ scene: 'one', beat: 1, word: 'two', accent: 'impact' }] })
+        expect(early.notes[0]!.some(([part, at]) => part === 'impact' && at < early.sections[0]![0] / 2 - 3)).toBe(true)
+        const silent = { ...base, scenes: base.scenes.map((scene) => ({ ...scene, beats: scene.beats.map((beat) => ({ ...beat, words: [] })) })) }
+        const { notes, phrases } = composed(silent, { tempo: 120, sections: [{ scene: 'one', mood: 'triumph', energy: 0.9 }] })
+        expect(phrases).toHaveLength(2)
+        for (const [part, at] of notes[0]!) if (part === 'lead') for (const [a, b] of phrases) expect(at < a || at > b - 0.05).toBe(true)
+    })
+
+    it('does not go around in a circle in a scene of minutes', () => {
+        const long = takes(...Array.from({ length: 24 }, () => [8, 0.6, { one: 0, two: 4, three: 7.5 }] as [number, number, Record<string, number>]))
+        for (const mood of ['wonder', 'drive', 'triumph']) {
+            const { notes, sections } = composed(long, { tempo: 100, sections: [{ scene: 'one', mood }] })
+            const blocks: Set<string>[] = []
+            for (let from = sections[0]![0]; from + 16 <= sections[0]![1]; from += 16) blocks.push(new Set(notes[0]!.filter(([, at]) => at / 0.6 >= from - 0.1 && at / 0.6 < from + 15.9).map(([part, at, , note]) => `${part} ${note} ${Math.round((at / 0.6 - from) * 4)}`)))
+            const alike = (a: Set<string>, b: Set<string>) => [...a].filter((note) => b.has(note)).length / new Set([...a, ...b]).size
+            const nearest = blocks.slice(1).map((block, at) => Math.max(...blocks.slice(0, at + 1).map((before) => alike(block, before))))
+            expect(nearest.length).toBeGreaterThan(15)
+            expect(nearest.reduce((a, b) => a + b, 0) / nearest.length, mood).toBeLessThan(0.75)
+        }
+    })
+
     it('moves the voices of a pad by small steps, and holds a note that two chords share', () => {
         const { notes } = composed(base, { tempo: 120, key: 'D major', sections: [{ scene: 'one', mood: 'drive', energy: 0.5, chords: 'D Bm G A', instruments: ['pad'] }] })
         const pad = notes[0]!.filter(([part, , , note]) => part === 'pad' && note >= 52)
@@ -241,6 +368,7 @@ describe.skipIf(!ready)('narration tools: the notes of a score', () => {
         // The parts stop before the blow, and the riser ends on it.
         const blow = a.sections[1]![0] / 2
         expect(a.notes[0]!.filter(([part, at]) => ['kick', 'tick', 'bass'].includes(part) && at > blow - 0.45)).toEqual([])
+        expect(a.notes[0]!.filter(([part, at, seconds]) => part === 'drone' && at + seconds > blow - 0.45)).toEqual([])
         const riser = a.notes[1]!.find(([part]) => part === 'riser')!
         expect(riser[1] + riser[2]).toBeCloseTo(blow, 5)
         const b = composed(base, plan({ mood: 'drive', energy: 0.2, instruments: ['pad', 'kick'], into: 'none' }))
@@ -283,11 +411,71 @@ describe.skipIf(!ready)('narration tools: the sound of a score', () => {
         // The last section plays its kicks alone, at 120 beats in one minute: the sound is at the start of each beat.
         const power = (from: number) => { let sum = 0; for (let i = Math.round(from * 48000) * 2; i < Math.round((from + 0.06) * 48000) * 2; i++) sum += samples[i]! ** 2; return sum }
         const bar = Math.ceil((start + 2) * 2) / 2
-        for (const beat of [0, 0.5, 1]) expect(power(bar + beat)).toBeGreaterThan(5 * power(bar + beat + 0.36))
+        for (const beat of [0, 0.5, 1]) {
+            expect(power(bar + beat)).toBeGreaterThan(5 * power(bar + beat + 0.36))
+            // To the hundredth of a second: the first sample that is a third of the hit.
+            const window = samples.slice(Math.round((bar + beat - 0.1) * 48000) * 2, Math.round((bar + beat + 0.15) * 48000) * 2).map(Math.abs)
+            const loudest = window.reduce((a, b) => Math.max(a, b), 0)
+            expect(Math.abs(window.findIndex((value) => value > loudest / 3) / 2 / 48000 - 0.1)).toBeLessThan(0.01)
+        }
     }, 240_000)
 
-    it('keeps its level between two sentences', async () => {
+    it('plays in tune, balances the parts by what they sound like, and has its floor in the middle', () => {
+        const desk = audio(`
+import sys, json
+from types import SimpleNamespace as of
+import numpy as np
+import compose, desk, instruments
+from harmony import hz
+def pitch(x, rate):
+    x = x.mean(axis=1); x = x[: rate // 2 * 2]; f = np.fft.rfftfreq(1 << 18, 1 / rate); power = np.abs(np.fft.rfft(x * np.hanning(len(x)), 1 << 18))
+    near = (f > want / 1.12) & (f < want * 1.12); return float(f[near][power[near].argmax()] / want)
+out = {"pitch": {}}
+for note in (50, 69):
+    want = hz(note)
+    for name, play in desk.STAYS.items():
+        out["pitch"][f"{name} {note}"] = pitch(play(note, 2.0, "k"), instruments.SLOW)
+    kit = instruments.Kit(3)
+    for name, what in (("keys", (0.5,)), ("pluck", (0.5, 0.6)), ("bell", (0.5,)), ("spiccato", (0.5,)), ("bass", (8, 0.5))):
+        out["pitch"][f"{name} {note}"] = pitch(kit.take(name, note, *what), instruments.RATE)
+section = of(index=0, mood="calm")
+player = desk.Player(kit, 3)
+def level(part, count):
+    notes = [compose.Note(part, 0.5, 3.0, 57 + 4 * k, 1.0) for k in range(count)]
+    x = desk.part_track(part, notes, section, 0.0, 4 * desk.RATE, player, None)
+    return float(20 * np.log10(desk.sounding(x, desk.RATE, False)) - desk.CHANNELS[part].level - desk.BALANCE["calm"].get(part, 0))
+out["levels"] = [level("pad", 1), level("pad", 4), level("keys", 1), level("keys", 4)]
+t = np.arange(desk.RATE) / desk.RATE
+for f in (60, 1000):
+    tone = np.sin(2 * np.pi * f * t).astype(np.float32)
+    x = desk.centered(np.stack([tone, -tone], axis=1))[4800:-4800]
+    out[f"side {f}"] = float(np.abs(x[:, 0] - x[:, 1]).max() / 2)
+speech = of(total=40.0, windows=[(5.0, 7.2), (12.0, 18.0)])
+dull = desk.band(np.random.RandomState(1).normal(size=(4 * desk.RATE, 2)), 100, 1200).astype(np.float32)
+out["correction"] = [float(g) for g in desk.correction(dull, 0.5)]
+strong, weak = of(start=0, end=80, energy=(0.9, 0.9), blow=0.0), of(start=0, end=80, energy=(0.4, 0.4), blow=0.0)
+for name, section in (("strong", strong), ("weak", weak)):
+    rise = desk.lift([section], speech, 0.5, 40.0)
+    out[name] = [float(rise[500:720].max()), float(rise[1200:1800].max()), float(rise[1830:].max())]
+print(json.dumps(out))`) as { pitch: Record<string, number>; levels: number[]; correction: number[]; strong: number[]; weak: number[] } & Record<string, number>
+        for (const [name, ratio] of Object.entries(desk.pitch)) expect(Math.abs(ratio - 1), name).toBeLessThan(0.012)
+        // One note or a chord of four, a pad or a piano: each part has its level beside the others.
+        for (const level of desk.levels) expect(Math.abs(level + 20)).toBeLessThan(1)
+        // A dull section gets more top, by some decibels and no more.
+        expect(desk.correction.at(-3)).toBeGreaterThan(1.5)
+        expect(Math.max(...desk.correction.map(Math.abs))).toBeLessThanOrEqual(4)
+        expect(desk['side 60']).toBeLessThan(0.1)
+        expect(desk['side 1000']).toBeGreaterThan(0.95)
+        // A strong section comes up in a long pause only, and is back after it.
+        expect(desk.strong[0]).toBe(0)
+        expect(desk.strong[1]).toBeGreaterThan(1.5)
+        expect(desk.strong[2]).toBe(0)
+        expect(desk.weak).toEqual([0, 0, 0])
+    }, 120_000)
+
+    it('keeps its level between two sentences, in the WAV of a film that names none, and gets a level that leaves the voice clear', async () => {
         const folder = await film({ tempo: 100, mood: 'calm' })
+        await writeFile(join(folder, 'film.json'), JSON.stringify({ output: 'Tiny-Film', mix: { effects: [], music: { carve: 4 } } }))
         // The hook says its words two times, with a pause of 0.9 seconds between them.
         const beat = timing.scenes[0]!.beats[0]!
         const double = { ...timing, scenes: [{ ...timing.scenes[0]!, beats: [{ ...beat, hold: 0.9 }, { ...beat, hold: 6 }] }, timing.scenes[1]!] }
@@ -295,13 +483,19 @@ describe.skipIf(!ready)('narration tools: the sound of a score', () => {
         await writeFile(join(folder, 'timing.json'), JSON.stringify(double))
         const result = tool('score', folder)
         expect(result.status, result.stderr).toBe(0)
-        const wav = join(folder, 'assets', 'score.wav')
+        const wav = join(folder, 'audio', 'score.wav')
         // The first words end at 2.4, and the second start at 3.5.
         const pause = decibels(loudness(wav, 2.45, 3.4)), around = (decibels(loudness(wav, 1.5, 2.4)) + decibels(loudness(wav, 3.5, 4.4))) / 2
         expect(Math.abs(pause - around)).toBeLessThan(3)
+        const mixed = tool('mix', folder)
+        expect(mixed.status, mixed.stderr).toBe(0)
+        expect(mixed.stdout).toMatch(/music level -\d+\.\d, which leaves the voice clear/)
+        // It leaves 1 dB more than the mix asks for: 19 dB on average, or 11 dB in the nearest beat.
+        const [, average, nearest] = /the music ([\d.]+) dB under .* and ([\d.]+) dB in/.exec(mixed.said.join('\n'))!
+        expect(Math.min(Number(average) - 19, Number(nearest) - 11)).toBeCloseTo(0, 0)
     }, 240_000)
 
-    it('does not mix a score of another timing, and does not write over a WAV that is not its own', async () => {
+    it('mixes and resounds no score of another timing, and leaves a WAV that is not its own', async () => {
         const folder = await film({ tempo: 110, mood: 'intimate' })
         expect(tool('mix', folder).said.join('\n')).toContain('timing.json: the beat: does not have the beat of score.json')
         expect(tool('score', folder).status).toBe(0)
@@ -313,17 +507,27 @@ describe.skipIf(!ready)('narration tools: the sound of a score', () => {
         expect(stale.status).not.toBe(0)
         expect(stale.said.join('\n')).toContain('assets/score.wav is not the score of this film: the timing or score.json changed after the last score. Compose it first: vizmatic narrated score')
         expect(state(folder).score).toMatchObject({ current: false, moves: false })
-        // Somebody put a WAV of their own there.
-        ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=440:duration=1:sample_rate=48000', join(folder, 'assets', 'score.wav'))
-        const own = await readFile(join(folder, 'assets', 'score.wav'))
-        const refused = tool('score', folder)
-        expect(refused.status).not.toBe(0)
-        expect(refused.said.join('\n')).toContain('it is not a file that the score step wrote, so it is left as it is')
-        expect((await readFile(join(folder, 'assets', 'score.wav'))).equals(own)).toBe(true)
-        await rm(join(folder, 'assets'), { recursive: true })
-        await mkdir(join(folder, 'assets'))
+        expect(state(folder).mix).toMatchObject({ current: false, why: 'the score is not current, and is composed first: the timing or score.json changed after the last score' })
+        const movie = await tinyMovie(folder, 18.5)
+        await record(folder, movie)
+        expect(tool('resound', folder).said.join('\n')).toContain('the score is not current, and is composed first')
         expect(tool('score', folder).status).toBe(0)
-        expect(existsSync(join(folder, 'assets', 'score.wav'))).toBe(true)
-        expect(tool('mix', folder).status).toBe(0)
+        // The mark is in the WAV, so a clone that has the WAV and none of the takes knows it.
+        const composed = await readFile(join(folder, 'assets', 'score.wav'))
+        expect(composed.toString('latin1', 0, 200)).toContain('vizmatic narrated score ')
+        expect(tool('score', folder).said.join('\n')).toContain('is the score of this timing and of this score.json')
+        // An edit of it, or a WAV of somebody else, is the music that the author chose: the step keeps the beat, and the mix plays it.
+        const edited = Buffer.from(composed)
+        edited.fill(0, edited.length - 6000)
+        for (const own of [edited, (ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=440:duration=18:sample_rate=48000', join(folder, 'own.wav')), await readFile(join(folder, 'own.wav')))]) {
+            await writeFile(join(folder, 'assets', 'score.wav'), own)
+            await planned(folder, { tempo: own === edited ? 117 : 126, mood: 'wonder' })
+            const left = tool('score', folder)
+            expect(left.status, left.stderr).toBe(0)
+            expect(left.said.join('\n')).toContain('assets/score.wav is a file of your own, so it is left as it is')
+            expect((await readFile(join(folder, 'assets', 'score.wav'))).equals(own)).toBe(true)
+            expect(state(folder).score).toMatchObject({ current: true, moves: false })
+            expect(tool('mix', folder).status).toBe(0)
+        }
     }, 240_000)
 })

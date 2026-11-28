@@ -7,6 +7,7 @@ dependencies are."""
 import hashlib
 import json
 import os
+import struct
 import subprocess
 import sys
 import zlib
@@ -52,6 +53,9 @@ class Film:
     @property
     def mix(self):
         mix = self.given.get("mix", {})
+        if self.plan is not None:
+            # The score step makes the music of a film with a plan, so the film names a WAV only when it wants another place.
+            mix = {**mix, "music": {"wav": checks.COMPOSED, **mix.get("music", {})}}
         return {
             # Two films must not share their chords, so the default seed comes from the name of the film.
             "seed": mix.get("seed", zlib.crc32(self.output.encode()) % 1000),
@@ -68,7 +72,7 @@ class Film:
     @property
     def score_wav(self):
         """The WAV that the score step writes, as a path relative to film.json."""
-        return self.given["mix"]["music"]["wav"]
+        return self.mix["music"]["wav"]
 
     @property
     def score_seed(self):
@@ -276,6 +280,10 @@ def write_mix_record(found, wav_hashes=None):
 
 def mix_state(found):
     """Is narration.wav the mix of this timing and of the mix that film.json asks for? Returns the answer, and why."""
+    if found.plan is not None:
+        composed, why = score_state(found)
+        if not composed:
+            return False, f"the score is not current, and is composed first: {why}"
     sound = found.root / "narration.wav"
     if not sound.exists():
         return False, "narration.wav is missing"
@@ -296,13 +304,10 @@ def mix_state(found):
     return True, "narration.wav is the mix of this timing and of this film.json"
 
 
-# ── The record of a score: what the WAV of mix.music was composed from ───────────────────────────
+# ── The mark of a score: what the WAV of mix.music was composed from ─────────────────────────────
 
 SCORE_TOOLS = ("score.py", "compose.py", "harmony.py", "instruments.py", "desk.py", "tempo.py", "studio.py")
-
-
-def score_record(root):
-    return root / "audio" / "score.json"
+MARK = "vizmatic narrated score"
 
 
 def score_inputs(found):
@@ -313,28 +318,58 @@ def score_inputs(found):
     return hashlib.sha256(json.dumps([heard, found.plan, found.score_seed, tools], sort_keys=True).encode()).hexdigest()[:16]
 
 
-def written_score(found):
-    """The record of the score when its WAV is the one that the score step wrote, or None."""
+def write_score(path, samples, rate, inputs):
+    """Write the samples of a score, stereo in 24 bits, with a comment that says what they were composed from. The mark
+    is in the file, so it stays with the file in another clone. It has the hash of the samples, so a WAV that somebody
+    edited is not a file of the score step any more."""
+    comment = f"{MARK} {inputs} {hashlib.sha256(samples).hexdigest()[:16]}".encode() + b"\0"
+    comment += b"\0" * (len(comment) % 2)
+    said = b"INFOICMT" + struct.pack("<I", len(comment)) + comment
+    head = b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 2, rate, rate * 6, 6, 24) + b"LIST" + struct.pack("<I", len(said)) + said + b"data" + struct.pack("<I", len(samples))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(f".{path.name}.{os.getpid()}")
+    with open(part, "wb") as file:
+        file.write(b"RIFF" + struct.pack("<I", len(head) + len(samples)) + head)
+        file.write(samples)
+    os.replace(part, path)
+
+
+def score_mark(path):
+    """What the score step wrote a WAV from, or None for a WAV of somebody else or one that was edited."""
+    comment = sound = None
     try:
-        record = json.loads(score_record(found.root).read_text())
-        return record if record["sound"] == file_hash(found.root / found.score_wav) else None
-    except (OSError, ValueError, KeyError, TypeError):
+        with open(path, "rb") as file:
+            if file.read(12)[8:] != b"WAVE":
+                return None
+            while len(head := file.read(8)) == 8:
+                kind, size = head[:4], struct.unpack("<I", head[4:])[0]
+                if kind == b"data":
+                    digest = hashlib.sha256()
+                    for at in range(0, size, 1 << 20):
+                        digest.update(file.read(min(1 << 20, size - at)))
+                    sound = digest.hexdigest()[:16]
+                    file.seek(size % 2, 1)
+                else:
+                    content = file.read(size + size % 2)
+                    found = content.find(b"ICMT") if kind == b"LIST" else -1
+                    if found >= 0:
+                        comment = content[found + 8:].split(b"\0")[0].decode("ascii", "replace")
+    except OSError:
         return None
-
-
-def write_score_record(found):
-    write_json(score_record(found.root), {"inputs": score_inputs(found), "sound": file_hash(found.root / found.score_wav)})
+    words = (comment or "").rsplit(" ", 2)
+    return words[1] if len(words) == 3 and words[0] == MARK and words[2] == sound else None
 
 
 def score_state(found):
-    """Is the WAV of mix.music the score of this timing and of this plan? Returns the answer, and why."""
+    """Is the WAV of mix.music the score of this timing and of this plan? Returns the answer, and why. A WAV that the
+    step did not write is the music that the author chose, so the step leaves it."""
     name = found.score_wav
     if not (found.root / name).exists():
         return False, f"{name} is missing"
-    record = written_score(found)
-    if record is None:
-        return False, f"{name} is not a file that the score step wrote"
-    if record.get("inputs") != score_inputs(found):
+    mark = score_mark(found.root / name)
+    if mark is None:
+        return True, f"{name} is a file of your own, so the score step leaves it as it is"
+    if mark != score_inputs(found):
         return False, "the timing or score.json changed after the last score"
     return True, f"{name} is the score of this timing and of this score.json"
 

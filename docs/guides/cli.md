@@ -184,7 +184,7 @@ npx vizmatic narrated stills my-film --scene answer
 |---|---|
 | `build` | The one command of a film. It brings the voice, the score of a film with a `score.json`, the sound mix, the beat list, the layout check with motion, and the movie up to date, runs only the steps that have work to do, and says why it runs or skips each one. `--draft` writes `<name>-draft.mp4` and no file of the delivered movie. `--draft --scene <id,...>` makes a draft of those scenes alone. `--quality`, `--workers`, `--dither` and `--no-dither` set the render. A finding of the check stops the build, unless you pass `--allow-findings`. |
 | `voice`, `mix` | The voice of the script, made on this machine, and the sound mix. |
-| `score` | Compose the score of `score.json`, locked to the words of the voice. It puts the moments of the plan on the beat, says how far each one moved, and writes the WAV that `mix.music` names. |
+| `score` | Compose the score of `score.json`, locked to the words of the voice. It puts the moments of the plan on the beat, says how far each one moved, and writes the WAV of the music. |
 | `draft` | A timing with estimated times and no sound. It never replaces a measured timing. |
 | `check` | The layout check, with `--motion`, `--json`, `--content-top`, `--text-margin`, `--reading-speed` and `--stepped`. |
 | `stills`, `sheet` | One full-size still for each beat, and contact sheets. `--scene <id,...>` builds only those scenes. |

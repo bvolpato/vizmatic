@@ -17,7 +17,7 @@ from studio import _bell as bell, _shelf as shelf
 
 STAYS = {"pad": instruments.pad, "drone": instruments.drone, "strings": instruments.strings, "choir": instruments.choir, "horns": instruments.horns, "lead": instruments.lead}
 BEFORE, AFTER = 6.0, 5.5     # Seconds of a section before its start, for what leads into it, and after its end.
-QUIET, LOUD = -31.0, -12.5   # The loudness of a section with no energy, and of one with all of it, in LUFS.
+QUIET, LOUD = -26.0, -12.5   # The loudness of a section with no energy, and of one with all of it, in LUFS.
 PEAK = -1.5                  # The true peak of the score, in decibels.
 MOST = -15.5                 # The loudness of the score at most, in LUFS.
 KEPT = 1.5                   # Decibels that the bus compressor takes at most from a loud passage.
@@ -202,17 +202,19 @@ def stem(part, notes, section, start, samples, player):
 
 def channel(x, rate, how, pump):
     """The channel of one part: its filter, its equalizer, its width, and the breath for the kick."""
-    x = sosfilt(butter(2, how.low, "high", fs=rate, output="sos"), x, axis=0)
-    for f, gain, q in how.eq:
-        x = np.stack([bell(x[:, side], rate, f, gain, q) for side in range(2)], axis=1)
-    if how.air:
-        x = np.stack([shelf(x[:, side], rate, 8000, how.air) for side in range(2)], axis=1)
+    for side in range(2):
+        # One side at a time: a filter works in double precision, and a long film has many samples.
+        x[:, side] = sosfilt(butter(2, how.low, "high", fs=rate, output="sos"), x[:, side])
+        for f, gain, q in how.eq:
+            x[:, side] = bell(x[:, side], rate, f, gain, q)
+        if how.air:
+            x[:, side] = shelf(x[:, side], rate, 8000, how.air)
     if how.width != 1.0:
         middle, side = (x[:, 0] + x[:, 1]) / 2, (x[:, 0] - x[:, 1]) / 2 * how.width
-        x = np.stack([middle + side, middle - side], axis=1)
+        x[:, 0], x[:, 1] = middle + side, middle - side
     if how.pump and pump is not None:
-        x = x * (1 - how.pump * pump[:: RATE // rate][: len(x)])[:, None]
-    return x.astype(np.float32)
+        x *= (1 - how.pump * pump[:: RATE // rate][: len(x)])[:, None]
+    return x
 
 
 def pumping(kicks, start, samples):
@@ -275,7 +277,9 @@ def equalizer(gain):
 
 
 def filtered(x, kernel):
-    return np.stack([oaconvolve(x[:, side], kernel, mode="full")[2048 : 2048 + len(x)] for side in range(2)], axis=1).astype(np.float32)
+    """Filter a track in its place."""
+    for side in range(2):
+        x[:, side] = oaconvolve(x[:, side], kernel, mode="full")[2048 : 2048 + len(x)]
 
 
 def air(body, power):
@@ -290,75 +294,82 @@ def air(body, power):
 
 def shine(x):
     """The octave over a sound, made from the sound: it follows the music, so it is not a hiss."""
-    source, made = band(x, 3600, 8000), np.empty_like(x)
+    made = np.empty_like(x)
     for side in range(2):
+        source = band(x[:, side], 3600, 8000)
         # A running sum can end a little under zero, so it is held at zero.
-        level = np.sqrt(np.maximum(0, uniform_filter1d(np.square(source[:, side], dtype=np.float64), RATE // 50))) + 1e-5
-        made[:, side] = band(source[:, side] * np.abs(source[:, side]) / level, 7600, 17000)
+        level = np.sqrt(np.maximum(0, uniform_filter1d(source * source, RATE // 50))) + 1e-5
+        made[:, side] = band(source * np.abs(source) / level, 7600, 17000)
     return made
 
 
-def section_stems(section, notes, player, beat, total):
-    """The parts of a section, balanced against each other, and the sounds that mark it. Each one is stereo, at the rate
-    of the score. The parts together have the loudness that the energy asks for."""
-    start = max(0.0, section.start * beat - BEFORE)
+BUSES = {"dry": lambda how: 1.0, "hall": lambda how: how.hall, "room": lambda how: how.room, "echo": lambda how: how.echo}
+
+
+def part_track(part, notes, section, start, samples, player, pump):
+    """One part of a section through its channel, at its level beside the other parts, in stereo at the rate of the score."""
+    raw, rate = stem(part, notes, section, start, samples, player)
+    how = CHANNELS[part]
+    x = channel(raw, rate, how, pump)
+    gain = 0.1 * 10 ** ((how.level + BALANCE.get(section.mood, {}).get(part, 0.0)) / 20)
+    if part in SUSTAINED:
+        level = sounding(x, rate, part in ("bass", "sub", "drone"))
+        # A part that plays two notes is not pulled up to the level of a part that plays all the time.
+        gain *= min(1 / level, 40.0) if level > 1e-6 else 0.0
+    if rate != RATE:
+        x = resample_poly(x, RATE // rate, 1, axis=0)
+    out = np.zeros((samples, 2), dtype=np.float32)
+    out[: min(samples, len(x))] = x[:samples]
+    out *= np.float32(gain)
+    return out
+
+
+def section_mix(section, notes, player, beat, total):
+    """One section: its sound without a space and what it sends to each space, as buses from a time of the film. The parts
+    are summed as they are made, and each one is let go: a section can be a film of fifteen minutes."""
+    if not notes:
+        return None
+    start = max(0.0, min(section.start * beat - BEFORE, min(note.at for note in notes) - 0.5))
     stop = max([section.end * beat, *(n.at + min(n.seconds, 4.0) for n in notes)]) + AFTER
     samples = int((min(stop, total + 1.0) - start) * RATE) // 2 * 2
     by_part = {}
     for note in notes:
         by_part.setdefault(note.part, []).append(note)
     pump = pumping(by_part.get("kick"), start, samples)
-    parts, marks = {}, {}
-    for part, own in sorted(by_part.items()):
-        raw, rate = stem(part, own, section, start, samples, player)
-        how = CHANNELS[part]
-        x = channel(raw, rate, how, pump)
-        gain = 0.1 * 10 ** ((how.level + BALANCE.get(section.mood, {}).get(part, 0.0)) / 20)
-        if part in SUSTAINED:
-            level = sounding(x, rate, part in ("bass", "sub", "drone"))
-            # A part that plays two notes is not pulled up to the level of a part that plays all the time.
-            gain *= min(1 / level, 40.0) if level > 1e-6 else 0.0
-        x = resample_poly(x, RATE // rate, 1, axis=0) if rate != RATE else x
-        x = np.pad(x[:samples], ((0, max(0, samples - len(x))), (0, 0))).astype(np.float32) * np.float32(gain)
-        (marks if part in MARKS else parts)[part] = x
-    a, b = int((section.start * beat - start) * RATE), int((section.end * beat - start) * RATE)
-    body = sum((x[a:b] for x in parts.values()), np.zeros((max(0, b - a), 2), dtype=np.float32))
-    middle = sum(section.energy) / 2
-    if parts and len(body) > RATE // 8:
-        ramp = np.full(samples, target(middle) + section.level - loudness(body), dtype=np.float32)
+    buses = {name: np.zeros((samples, 2), dtype=np.float32) for name in BUSES}
+
+    def add(part, x):
+        for name, share in BUSES.items():
+            if share(CHANNELS[part]):
+                buses[name] += x * np.float32(share(CHANNELS[part]))
+
+    for part in sorted(set(by_part) - set(MARKS)):
+        add(part, part_track(part, by_part[part], section, start, samples, player, pump))
+    a, b = max(0, int((section.start * beat - start) * RATE)), int((section.end * beat - start) * RATE)
+    body, power = buses["dry"][a:b], sum(section.energy) / 2
+    if len(body) > RATE // 8 and body.any():
+        shown = 0.0
+        if len(body) > RATE // 2:
+            # The balance comes before the level, because the one changes the other.
+            kernel = equalizer(correction(body, power))
+            for x in buses.values():
+                filtered(x, kernel)
+            shown = air(body, power)
+        level = loudness(body)
+        if shown:
+            buses["dry"] += shine(buses["dry"]) * np.float32(shown)
+        ramp = np.full(samples, target(power) + section.level - level, dtype=np.float32)
         if section.energy[0] != section.energy[1]:
             # A section that grows gets a part of its growth from more parts, and the rest from here.
-            ramp += (LOUD - QUIET) * 0.55 * (np.interp((np.arange(samples) / RATE + start) / beat, (section.start, section.end), section.energy) - middle).astype(np.float32)
-        for x in parts.values():
-            x *= (10 ** (ramp / 20))[:, None]
-    # What marks the start of a section goes with the energy of the start.
-    edge = 10 ** ((target(max(section.energy[0], 0.25)) + 0.5 * section.level + 20) / 20)
-    for x in marks.values():
-        x *= np.float32(edge)
-    return start, (a, b), parts, marks
-
-
-def section_mix(section, notes, player, beat, total):
-    """One section: its sound without a space, what it sends to each space, and where it starts."""
-    start, (a, b), parts, marks = section_stems(section, notes, player, beat, total)
-    everything = {**parts, **marks}
-    if not everything:
-        return None
-    buses = {name: sum((x * np.float32(share(part)) for part, x in everything.items() if share(part)), np.zeros_like(next(iter(everything.values()))))
-             for name, share in (("dry", lambda part: 1.0), ("hall", lambda part: CHANNELS[part].hall), ("room", lambda part: CHANNELS[part].room), ("echo", lambda part: CHANNELS[part].echo))}
-    if parts and b - a > RATE // 2:
-        body, power = sum(x[a:b] for x in parts.values()), sum(section.energy) / 2
-        gain = correction(body, power)
-        kernel = equalizer(gain)
-        done = filtered(body, kernel)
-        level = np.float32(10 ** ((loudness(body) - loudness(done)) / 20))
-        buses = {name: filtered(x, kernel) * level for name, x in buses.items()}
-        shown = air(done * level, power)
-        if shown:
-            buses["dry"] += (shine(buses["dry"]) * shown).astype(np.float32)
-    else:
-        gain = np.zeros(len(CENTERS))
-    return start, buses, {"balance": gain.round(1), "levels": {part: round(float(loudness(x[a:b])), 1) for part, x in parts.items()}}
+            ramp += (LOUD - QUIET) * 0.55 * (np.interp((np.arange(samples) / RATE + start) / beat, (section.start, section.end), section.energy) - power).astype(np.float32)
+        ramp = (10 ** (ramp / 20))[:, None]
+        for x in buses.values():
+            x *= ramp
+    # What leads into the section and what marks its start goes with the energy of the start, and not with its balance.
+    edge = np.float32(10 ** ((target(max(section.energy[0], 0.25)) + 0.5 * section.level + 20) / 20))
+    for part in sorted(set(by_part) & set(MARKS)):
+        add(part, part_track(part, by_part[part], section, start, samples, player, pump) * edge)
+    return start, buses
 
 
 # ── The spaces ───────────────────────────────────────────────────────────────────────────────────
@@ -475,23 +486,32 @@ def lift(sections, speech, beat, total):
     return out
 
 
+def centered(x):
+    """The floor of a record is in the middle: under 120 hertz there are no sides."""
+    floor = sosfiltfilt(butter(2, 120, "low", fs=RATE, output="sos"), (x[:, 0] - x[:, 1]) / 2).astype(np.float32)
+    x[:, 0] -= floor
+    x[:, 1] += floor
+    return x
+
+
 def mix(sections, notes, speech, beat, total, seed, tonic):
-    """The whole score, as stereo samples at 48 kHz, and what the desk did to each section."""
+    """The whole score, as stereo samples at 48 kHz."""
     samples = int(round(total * RATE))
     size = samples + 2 * RATE
-    buses = {name: np.zeros((size, 2), dtype=np.float32) for name in ("dry", "hall", "room", "echo")}
+    buses = {name: np.zeros((size, 2), dtype=np.float32) for name in BUSES}
     player = Player(instruments.Kit(seed, tonic), seed)
-    raised, done = lift(sections, speech, beat, total), []
+    raised = lift(sections, speech, beat, total)
     for section, own in zip(sections, notes):
         result = section_mix(section, own, player, beat, total)
-        done.append(result[2] if result else None)
         if result is None:
             continue
         at = int(round(result[0] * RATE))
         n = min(len(result[1]["dry"]), size - at)
         gain = (10 ** (np.interp((at + np.arange(n)) * 100 / RATE, np.arange(len(raised)), raised) / 20)).astype(np.float32)[:, None]
         for name, x in result[1].items():
-            buses[name][at : at + n] += x[:n] * gain
+            x[:n] *= gain
+            buses[name][at : at + n] += x[:n]
+        del result, x, gain
     out, wet = buses.pop("dry"), echoes(buses.pop("echo"), 0.75 * beat if beat > 0.4 else 1.5 * beat)
     out += wet
     buses["hall"] += wet * np.float32(0.3)
@@ -500,17 +520,14 @@ def mix(sections, notes, speech, beat, total, seed, tonic):
         send, answer = buses.pop(name), space(seed, seconds, 200, 9500, predelay, 12)
         for side in range(2):
             # Each side hears a little of the other, as in a hall.
-            out[:, side] += oaconvolve(send[:, side] * 0.82 + send[:, 1 - side] * 0.18, answer[:, side], mode="full")[:size].astype(np.float32)
+            out[:, side] += oaconvolve(send[:, side] * np.float32(0.82) + send[:, 1 - side] * np.float32(0.18), answer[:, side], mode="full")[:size].astype(np.float32)
+        del send
     for side in range(2):
         out[:, side] = sosfilt(butter(2, 27, "high", fs=RATE, output="sos"), out[:, side])
-    # The floor is in the middle, as on a record: under 120 hertz there are no sides.
-    floor = sosfiltfilt(butter(2, 120, "low", fs=RATE, output="sos"), (out[:, 0] - out[:, 1]) / 2).astype(np.float32)
-    out[:, 0] -= floor
-    out[:, 1] += floor
-    out = glue(out[:samples])
+    out = glue(centered(out)[:samples])
     # The last chord has gone before the film ends, and the end is silent.
     out = fade(out, 0.01, min(1.4, total * 0.1))
     peak = np.percentile(true_peaks(out, RATE // 1000), 99.9)
     gain = min(10 ** ((PEAK + 2.0) / 20) / max(peak, 1e-9), 10 ** ((MOST - loudness(out)) / 20))
     # A little of the curve of a tape takes the tops first, so the limiter has less to do.
-    return limit(np.tanh(out * np.float32(gain * 0.8)) / np.float32(0.8), 10 ** (PEAK / 20)), done
+    return limit(np.tanh(out * np.float32(gain * 0.8)) / np.float32(0.8), 10 ** (PEAK / 20))

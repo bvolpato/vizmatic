@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12,<3.13"
-# dependencies = ["numpy", "scipy", "soundfile"]
+# dependencies = ["numpy", "scipy"]
 # ///
 """Compose the score of a film from score.json, locked to the words of timing.json.
 
@@ -15,7 +15,6 @@ Usage: score.py <folder>"""
 import dataclasses
 
 import numpy as np
-import soundfile as sf
 
 import checks
 import compose
@@ -37,10 +36,10 @@ def bar_of(beat, sections, meter):
     return f"{(beat - start) // meter + 1}.{(beat - start) % meter + 1}"
 
 
-def report_beat(score, plan, sections):
+def report_beat(score, plan, sections, keyed):
     """Where each moment is, and how far it moved. The takes after it move with it."""
     beat = 60.0 / plan["tempo"]
-    print(f"{plan['tempo']:g} beats in one minute, {plan['meter']} in a bar, {plan['key']}")
+    print(f"{plan['tempo']:g} beats in one minute, {plan['meter']} in a bar, {plan['key']}{'' if keyed else ', because score.json gives no key' if tempo.key_of_chords(plan) is None else ', from its chords'}")
     rows = [(place.beat, place) for place in (*score.sections, *score.moments) if place]
     for at, place in sorted(rows, key=lambda row: (row[0], row[1].field)):
         away = at * beat - place.spoken
@@ -72,9 +71,8 @@ def report_music(sections, notes, sound, speech, plan, line):
 
 
 def main(found, _words, _options):
-    target = found.root / found.score_wav
-    if target.exists() and film.written_score(found) is None:
-        film.fail(f"{found.score_wav} is there, and it is not a file that the score step wrote, so it is left as it is. Move it away, or name another WAV in mix.music.wav of film.json")
+    name, target = found.score_wav, found.root / found.score_wav
+    own = target.exists() and film.score_mark(target) is None
     base = tempo.authored(*checks.outline(found.script, found.voice), found.timing)
     plan = tempo.filled(found.plan, base["scenes"])
     score = tempo.align(base, found.plan)
@@ -83,20 +81,19 @@ def main(found, _words, _options):
         film.write_timing(found.root / "timing.json", score.timing)
     found = dataclasses.replace(found, timing=score.timing)
     line = film.place(score.timing)
-    current, _ = film.score_state(found)
     sections, notes, speech = compose.compose(plan, score, line, found.score_seed)
-    report_beat(score, plan, sections)
-    if current:
-        return film.verdict(f"{found.score_wav} is the score of this timing and of this score.json, so it is left as it is. Next: {found.next('mix')}")
-    sound, done = desk.mix(sections, notes, speech, 60.0 / plan["tempo"], line.total, found.score_seed, harmony.key_of(plan["key"])[0])
-    target.parent.mkdir(parents=True, exist_ok=True)
-    (found.root / "audio").mkdir(exist_ok=True)
-    part = target.with_name(f".{target.name}.part")
-    sf.write(part, sound, RATE, subtype="PCM_24", format="WAV")
-    part.replace(target)
-    film.write_score_record(found)
+    report_beat(score, plan, sections, "key" in found.plan)
+    beat = "timing.json has the new silence. " if moved else ""
+    if own:
+        return film.verdict(f"{name} is a file of your own, so it is left as it is. {beat}Move it away to compose a score. Next: {found.next('mix')}")
+    inputs = film.score_inputs(found)
+    if film.score_mark(target) == inputs:
+        return film.verdict(f"{name} is the score of this timing and of this score.json, so it is left as it is. {beat}Next: {found.next('mix')}")
+    sound = desk.mix(sections, notes, speech, 60.0 / plan["tempo"], line.total, found.score_seed, harmony.key_of(plan["key"])[0])
+    samples = np.clip(np.round(sound * 8388607.0), -8388608, 8388607).astype("<i4").view(np.uint8).reshape(-1, 4)[:, :3].tobytes()
+    film.write_score(target, samples, RATE, inputs)
     report_music(sections, notes, sound, speech, plan, line)
-    film.verdict(f"{found.score_wav} is written: {line.total:.2f} s, {len(sections)} sections, {sum(map(len, notes))} notes, {desk.loudness(sound):.1f} LUFS, peak {20 * np.log10(np.abs(sound).max() + 1e-9):.1f} dB. {'timing.json has the new silence. ' if moved else ''}Next: {found.next('mix')}")
+    film.verdict(f"{name} is written: {line.total:.2f} s, {len(sections)} sections, {sum(map(len, notes))} notes, {desk.loudness(sound):.1f} LUFS, peak {20 * np.log10(np.abs(sound).max() + 1e-9):.1f} dB. {beat}Next: {found.next('mix')}")
 
 
 if __name__ == "__main__":

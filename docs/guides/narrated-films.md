@@ -268,6 +268,7 @@ Give all times as finite numbers in seconds. Each word starts at or after zero a
 | `beats[].say` | The text of the beat. The captions show it, and they change on the times of `words`. |
 | `beats[].duration` | The length of the voice of the beat, more than 0. |
 | `beats[].hold` | The silence after the beat. Optional, 0 by default. |
+| `wait`, `beats[].wait` | The part of the lead or of the hold that a `score.json` added. The sound tools write it. Optional. |
 | `beats[].words` | Each word that the voice says, with its `start` and its `end` from the start of the beat. A cue needs them. |
 | `beats[].cues` | The cues that the script declares for the beat. Optional. |
 
@@ -620,11 +621,7 @@ The last line of `mix` says how far the music is under the voice, and in which b
 
 ### Compose a score
 
-The build composes a score from a short plan, `score.json`, beside `script.json`. The score is as long as the film, changes with the story, and has its beat on the words that you choose. Each sound is made on your machine, and no sample is read. The WAV goes to the name that `mix.music` of `film.json` gives:
-
-```json
-{ "mix": { "polish": true, "music": { "wav": "assets/score.wav" } } }
-```
+The build composes a score from a short plan, `score.json`, beside `script.json`. The score is as long as the film, changes with the story, and has its beat on the words that you choose. Each sound is made on your machine, and no sample is read.
 
 Three lines are a complete plan. Each scene is then one section of the music, and the sections rise to the end of the film:
 
@@ -635,6 +632,8 @@ Three lines are a complete plan. Each scene is then one section of the music, an
   "mood": "wonder"
 }
 ```
+
+`film.json` needs no line for it. The step writes `audio/score.wav`, which git ignores with the takes, and the mix plays it in place of the pad. The mix gives it the largest level that leaves the voice clear, and prints that level. The keys of `mix.music`, such as `level` and `carve`, choose another: `"mix": { "polish": true, "music": { "level": -11 } }`. Another `wav` is another place for the WAV. It has 17 MB for each minute, so tell git to ignore it.
 
 A plan with sections says where the music changes and how. A plan with moments says which words land on the beat:
 
@@ -658,11 +657,12 @@ A plan with sections says where the music changes and how. A plan with moments s
 
 A voice has no tempo, so the step moves the voice to the music: it makes the silence before a take longer, until the moment of the take is on a beat.
 
-- A moment and a section name a place: a `scene`, a `beat` (0 by default, and a negative one counts from the end), and a `word` or a phrase of that beat if you want. `nth` chooses between two times that the beat says the word: 0 is the first, and -1 is the last. `"edge": "end"` takes the end of the word, or of the voice of the beat.
+- A moment and a section name a place: a `scene`, a `beat` (0 by default, and a negative one counts from the end), and a `word` or a phrase of that beat if you want. A beat that says the word two times needs `"last"`: true for the last time, and false for the first. `"edge": "end"` takes the end of the word, or of the voice of the beat.
 - `grid` is `"beat"`, `"bar"` or `"none"`. The default is `"beat"`. A bar counts from the start of its section. With `"none"`, the silence stays as you wrote it, and the accent of a moment plays at its own time.
-- A section start is a moment too. The first section starts with the film when it names the first beat of the script.
+- A section start is a moment too, and it can also start on the nearest beat. The first section starts with the film when it names the first beat of the script.
 - The silence before a take can put one moment on the grid. A moment that you list comes first, then a section that starts on a word, then a section that starts with the take. The music of another section in that take starts on the nearest beat, and the step says how far that is. Another moment in that take is an error.
-- `most` is the most silence that the step may add before one take. The default is 2 seconds. A moment that needs more is an error that says what to change.
+- `maxWait` is the most silence that the step may add before one take. The default is 2 seconds. A moment that needs more is an error that says what to change.
+- A timing whose scenes have a `start` of their own comes from another tool, and cannot have a plan.
 
 The step writes the silence that it adds into `timing.json`, as the `wait` of a hold. Your holds in `script.json` do not change. The step starts from them each time, so a second run changes nothing, and another tempo never adds to the silence of the last one. The voice step and the draft step add the same silence. Without `score.json`, the next build takes it out again.
 
@@ -716,24 +716,25 @@ The keys of a section, beside its place. All are optional.
 | `energy` | A number from 0 to 1, or two numbers for a section that grows or fades. The default is the energy of the mood. |
 | `chords` | A line such as `"D A/C# Bm7 Gmaj7"`, numerals such as `"vi IV I V"`, a list, or a progression by name: `anthem`, `epic`, `hope`, `rise`, `ballad`, `drift`, `open`, `lament`, `shadow`, `vow`. |
 | `bars` | The bars for each chord. The default is about 2.4 to 4 seconds for a chord, by the mood. |
-| `instruments` | Exactly what plays: `pad`, `drone`, `strings`, `spiccato`, `choir`, `horns`, `lead`, `keys`, `pluck`, `bells`, `bass`, `sub`, `kick`, `clap`, `snap`, `hats`, `shaker`, `toms`, `taiko`, `tick`. An empty list is silence. |
+| `instruments` | Exactly what plays, beside what `into` and `accent` name: `pad`, `drone`, `strings`, `spiccato`, `choir`, `horns`, `lead`, `keys`, `pluck`, `bells`, `bass`, `sub`, `kick`, `clap`, `snap`, `hats`, `shaker`, `toms`, `taiko`, `tick`. The `lead` is the tune, and it plays in the pauses. An empty list is silence. |
 | `add`, `without` | Instruments beside those of the mood, and instruments that do not play. |
 | `into` | What leads into the section: `riser`, `reverse`, `fill`, `impact`, `drop`, `bell`, `taiko`, a list of them, or `"none"`. By default, the step chooses it from the change of energy. |
 | `until` | A place where the music of the section ends. It is silent until the next section. |
 | `level` | Decibels beside the level that the energy gives, from -12 to 6. |
 
-The keys of the plan: `tempo` (beats in one minute, 100 by default), `meter` (4, or 3 for a waltz), `key` (`"D major"` by default, and `"F# minor"` is one too), `mood`, `seed`, `most`, `sections` and `moments`. The `accent` of a moment is `bell`, `hit`, `taiko`, `impact`, `drop`, `snap` or `none`, and the mood chooses it by default. The seed chooses the chords of a mood, the tune and each small difference in time and level. Without a seed, the name of the film chooses it, so two films do not share their music.
+The keys of the plan: `tempo` (beats in one minute, 100 by default), `meter` (4, or 3 for a waltz), `key` (`"D major"` by default, and `"F# minor"` is one too), `mood`, `seed`, `maxWait`, `sections` and `moments`. A plan that names chords and no key gets the key of its chords, and the step prints it. The `accent` of a moment is `bell`, `hit`, `taiko`, `impact`, `drop`, `snap` or `none`, and the mood chooses it by default. The seed chooses the chords of a mood, the tune and each small difference in time and level. Without a seed, the name of the film chooses it, so two films do not share their music.
 
 What the step does without being asked:
 
-- **The voice.** A pause that is shorter than 2 seconds, from word to word, is a part of the speech, so no part comes and goes between two sentences. Under the voice, the arpeggio is softer and darker, and there is no tune. In a longer pause, the score answers, and a strong section plays its tune. In a pause of more than 2.5 seconds, a section with an energy of 0.55 or more also comes up, slowly, by 3 dB at most, and it is back before the next word.
+- **The voice.** A pause that is shorter than 2 seconds, from word to word, is a part of the speech, so no part comes and goes between two sentences. Under the voice, the arpeggio is softer and darker, and no tune plays over it. In a section with an energy of 0.75 or more, low strings play the tune softly under it. In a longer pause, the score answers, and a strong section plays its tune. In a pause of more than 2.5 seconds, a section with an energy of 0.55 or more also comes up, slowly, by 3 dB at most, and it is back before the next word.
+- **The variation.** Each phrase of four bars has another run, another rhythm or another place on the keyboard than the two before it, so a scene of minutes does not go around in a circle. The tune comes back in another way after each pause.
 - **The changes.** A step up in energy gets a riser, a fill, one beat of silence at most, and a blow. A small step gets a swell. A step down gets a low end and room.
 - **The end.** The chord before the last one leads home, and the last chord starts on a beat after the last word. Give it a `tail` of 3 seconds or more in `script.json`, or the last word covers it.
 - **The desk.** Each section gets the loudness of its energy, and a small correction to the balance of a record. The bass is in the middle of the image, and the true peak is -1.5 dB.
 
 Read the plan as a producer. A film needs two or three large moments, and quiet music before each one. Give a large moment a pause of 3 to 5 seconds in the script, because the music is free where the voice is silent. Keep the energy of a section that explains between 0.2 and 0.5.
 
-The step leaves a WAV that is the score of this timing and of this plan. It refuses to write over a WAV that it did not make. The mix refuses a score of another timing or of another plan. A score takes about one second for 6 seconds of film.
+The WAV has a comment that says what it was composed from. The step leaves a WAV that is the score of this timing and of this plan. The mix and `resound` refuse one of another timing or of another plan. A WAV with no such comment, or one that you edited, is music of your own: the step leaves it as it is, keeps the beat of the plan, and the mix plays it. To compose again, move it away. A score takes about one second for 5 seconds of film.
 
 All of it is synthesis. Pads, drums, plucks and bells are near to what a producer uses. Strings, horns and voices are a group of players and not a recording: they work under a voice and in a wide arrangement, and a solo line of them sounds synthetic.
 
