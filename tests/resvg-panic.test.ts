@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { Resvg } from '@resvg/resvg-js'
 import { expect, it } from 'vitest'
-import { circle, compileFilm, film, frameToSvg, line } from '../src/stage'
+import { circle, compileFilm, film, frameToSvg, image, line, polyline, rect, resolveImageAsset } from '../src/stage'
 
 it('contains clipped offscreen opacity panics and renders again in the same process', () => {
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><defs><clipPath id="c"><rect width="10" height="10"/></clipPath></defs><g clip-path="url(#c)"><path d="M15 -5L16 8" stroke="black" opacity=".5"/><path d="M-5 18L16 19" stroke="black" opacity=".5"/></g></svg>'
@@ -59,5 +59,49 @@ it('tests each part of a mark by itself: a stroke that is drawn in part, and a f
     // The glow stays, and the fill that it belongs to does not.
     expect(svg).toContain('stroke="rgb(0,255,0)"')
     expect(svg).not.toContain('fill="rgb(0,255,0)"')
+    expect(new Resvg(svg).render().width).toBe(200)
+})
+
+it('keeps a mark and an image that cross an edge of the frame, and leaves out the ones that are past it', async () => {
+    const dot = new Resvg('<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><rect width="2" height="2" fill="red"/></svg>').render().asPng()
+    const asset = await resolveImageAsset(`data:image/png;base64,${Buffer.from(dot).toString('base64')}`)
+    for (const [x, y, inside] of [[-100, 0, [5, 50]], [100, 0, [195, 50]], [0, -50, [100, 5]], [0, 50, [100, 95]]] as const) {
+        for (const make of [() => rect(60, 60, { fill: '#ff0000', stroke: null }), () => image(asset, { width: 60, height: 60 })]) {
+            const compiled = await compileFilm(film({ width: 200, height: 100, fps: 10, background: '#000000', bloom: 0 }, (s) => {
+                s.add(make().at(x, y), make().at(x * 6, y * 9))
+                s.wait(1)
+            }))
+            const svg = frameToSvg(compiled.frame(0.5)), drawn = new Resvg(svg).render()
+            const at = (inside[1] * 200 + inside[0]) * 4
+            expect([...drawn.pixels.subarray(at, at + 3)], `${x} ${y}`).toEqual([255, 0, 0])
+            expect(svg.match(/<image|fill="rgb\(255,0,0\)"/g), `${x} ${y}`).toHaveLength(1)
+        }
+    }
+})
+
+it('keeps what resvg draws past the place of a part: a thin line beside the frame, a join and a cap that reach in, and a path that is not finite', async () => {
+    const draw = async (add: Parameters<typeof film>[1]) => {
+        const compiled = await compileFilm(film({ width: 200, height: 100, fps: 10, background: '#000000', bloom: 0 }, (s) => {
+            add(s)
+            s.wait(1)
+        }))
+        return frameToSvg(compiled.frame(0.5))
+    }
+    expect(await draw((s) => { s.add(line([-90, -50.8], [90, -50.8], { stroke: '#ff0000', width: 1 })) })).toContain('255,0,0')
+    // The corner of this line is 90 under the frame, and its miter reaches the frame.
+    expect(await draw((s) => { s.add(polyline([[-20, 400], [0, 140], [20, 400]], { stroke: '#ff0000', width: 60 }).set('join', 'miter')) })).toContain('255,0,0')
+    expect(await draw((s) => { s.add(line([-430, -200], [-230, 0], { stroke: '#ff0000', width: 200 }).set('cap', 'square')) })).toContain('255,0,0')
+    expect(await draw((s) => { s.add(polyline([[-400, 0], [50, 0], [60, -Infinity]], { stroke: '#ff0000', width: 4 })) })).toContain('255,0,0')
+})
+
+it('leaves out a glow whose blur region has no part in the frame', async () => {
+    const compiled = await compileFilm(film({ width: 200, height: 100, fps: 10, background: '#000000', bloom: 0 }, (s) => {
+        s.add(circle(1, { fill: '#00ff00', stroke: null, glow: 10 }).at(0, 20).set('blend', 'screen'))
+        s.camera.set('sx', 60)
+        s.camera.set('sy', 60)
+        s.wait(1)
+    }))
+    const svg = frameToSvg(compiled.frame(0.5))
+    expect(svg).not.toContain('0,255,0')
     expect(new Resvg(svg).render().width).toBe(200)
 })

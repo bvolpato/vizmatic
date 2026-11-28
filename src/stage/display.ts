@@ -347,9 +347,23 @@ function escapeAttr(value: string): string {
     return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
 }
 
-/** Can anything inside these bounds, with this much room around them, put a pixel in the frame? */
+/**
+ * How far outside the frame a part of a mark is before the SVG leaves it out, in frame pixels. resvg draws a thin
+ * stroke wider than it is, and blends an edge into the pixel beside it, so a part that only just misses the frame
+ * stays. resvg stops with an error at two frame widths.
+ */
+const OUTSIDE = 16
+
+/** Can anything inside these bounds, with this much room around them, put a pixel in the frame? A place that is not a number stays. */
 function reaches(b: { x: number; y: number; width: number; height: number } | null, pad: number, frame: Frame): boolean {
-    return b !== null && b.x - pad <= frame.width && b.y - pad <= frame.height && b.x + b.width + pad >= 0 && b.y + b.height + pad >= 0
+    const room = pad + OUTSIDE
+    return b !== null && !(b.x - room > frame.width || b.y - room > frame.height || b.x + b.width + room < 0 || b.y + b.height + room < 0)
+}
+
+/** Does a path start in the frame? Most marks do, and this costs less than their bounds. */
+function startsInside(path: Path, frame: Frame): boolean {
+    const p = path[0]?.p
+    return p !== undefined && p[0]! >= 0 && p[0]! <= frame.width && p[1]! >= 0 && p[1]! <= frame.height
 }
 
 /**
@@ -361,17 +375,14 @@ function reaches(b: { x: number; y: number; width: number; height: number } | nu
  */
 function visibleParts(op: PathOp, frame: Frame): { fill: boolean; stroke: boolean; glow: { color: Rgba; path: Path; profile: ReturnType<typeof glowProfile>; bounds: NonNullable<ReturnType<typeof glowBounds>> } | null } {
     const fills = op.fill !== null && op.fillAlpha > 0, strokes = op.stroke !== null && op.strokeAlpha > 0 && op.strokePath.length > 0
-    const whole = fills || (strokes && op.strokePath === op.path) ? pathBounds(op.path) : null
     const pad = op.strokeWidth * (op.join === 'miter' ? 2 : 0.5) * (op.cap === 'square' ? 1.5 : 1)
-    const parts: ReturnType<typeof visibleParts> = {
-        fill: fills && reaches(whole, 0, frame),
-        stroke: strokes && reaches(op.strokePath === op.path ? whole : pathBounds(op.strokePath), pad, frame),
-        glow: null,
-    }
+    const shows = (path: Path, room: number) => startsInside(path, frame) || reaches(pathBounds(path), room, frame)
+    const parts: ReturnType<typeof visibleParts> = { fill: fills && shows(op.path, 0), stroke: strokes && shows(op.strokePath, pad), glow: null }
     const color = op.glow > 0 ? glowOf(op) : null
     if (color) {
         const path = op.strokePath.length ? op.strokePath : op.path, profile = glowProfile(op), bounds = glowBounds(path, profile.width, profile.sigma, frame)
-        if (bounds) parts.glow = { color, path, profile, bounds }
+        // The region of a glow has the room that its blur needs, and it can be outside the frame.
+        if (bounds && reaches(bounds, 0, frame)) parts.glow = { color, path, profile, bounds }
     }
     return parts
 }
