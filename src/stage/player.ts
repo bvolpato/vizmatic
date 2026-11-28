@@ -412,7 +412,7 @@ function samePaintedMarks(a: readonly DrawOp[], b: readonly DrawOp[]): boolean {
             for (let c = 0; c < oa.clips.length; c++) if (oa.clips[c] !== ob.clips[c]) return false
         }
         if (oa.kind === 'layer' && ob.kind === 'layer') {
-            if (oa.alpha !== ob.alpha || oa.blur !== ob.blur || oa.matte?.invert !== ob.matte?.invert
+            if (oa.alpha !== ob.alpha || oa.blur !== ob.blur || oa.ground !== ob.ground || oa.matte?.invert !== ob.matte?.invert
                 || !samePaintedMarks(oa.ops, ob.ops) || !samePaintedMarks(oa.matte?.ops ?? [], ob.matte?.ops ?? [])) return false
         } else if (oa.kind === 'image' && ob.kind === 'image') {
             if (oa.image !== ob.image || oa.alpha !== ob.alpha || oa.dim !== ob.dim) return false

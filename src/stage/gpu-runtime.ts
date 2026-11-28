@@ -92,7 +92,7 @@ function sameMarks(a: readonly DrawOp[], b: readonly DrawOp[]): boolean {
         const oa = a[i]!, ob = b[i]!
         if (oa.kind !== ob.kind) return false
         if (oa.kind === 'layer' && ob.kind === 'layer') {
-            if (oa.alpha !== ob.alpha || oa.blend !== ob.blend || oa.blur !== ob.blur || !sameClips(oa.clips, ob.clips) || oa.matte?.invert !== ob.matte?.invert
+            if (oa.alpha !== ob.alpha || oa.blend !== ob.blend || oa.blur !== ob.blur || oa.ground !== ob.ground || !sameClips(oa.clips, ob.clips) || oa.matte?.invert !== ob.matte?.invert
                 || !sameMarks(oa.ops, ob.ops) || !sameMarks(oa.matte?.ops ?? [], ob.matte?.ops ?? [])) return false
         } else if (oa.kind === 'image' && ob.kind === 'image') {
             if (oa.image.pixels || ob.image.pixels) return false

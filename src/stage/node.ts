@@ -165,7 +165,7 @@ export class Node {
     clipPath: Path | null = null
     /** Draw this node and everything in it as one picture. `layer` makes such a node. */
     isLayer = false
-    /** The child that says where the picture of this node shows. `matte` sets it, and it does not draw. */
+    /** The shape that says where the picture of this node shows. `matte` sets it. Its parent is this node, and it is not a child. */
     matteNode: Node | null = null
     /** True when the picture shows where the matte is not. */
     matteInvert = false
@@ -266,12 +266,12 @@ export class Node {
     drop(child: Node): this {
         const index = this.children.indexOf(child)
         if (index >= 0) this.children.splice(index, 1)
-        child.parent = null
         if (this.matteNode === child) this.matteNode = null
+        child.parent = null
         return this
     }
 
-    /** Self and all descendants, parents first. */
+    /** Self and all descendants, parents first. A matte is not a part of the picture, so it is not here: see `allWithMattes`. */
     all(): Node[] {
         const out: Node[] = []
         const visit = (node: Node) => {
@@ -282,15 +282,9 @@ export class Node {
         return out
     }
 
-    /** Descendants that draw something. A leaf group returns itself if it draws. A matte does not draw. */
+    /** Descendants that draw something. A leaf group returns itself if it draws. */
     leaves(): Node[] {
-        const drawn: Node[] = []
-        const visit = (node: Node) => {
-            drawn.push(node)
-            for (const child of node.children) if (child !== node.matteNode) visit(child)
-        }
-        visit(this)
-        return drawn.filter((node) => node.get('path') !== null || node.draw !== null || node.get('image') !== null)
+        return this.all().filter((node) => node.get('path') !== null || node.draw !== null || node.get('image') !== null)
     }
 
     /**
@@ -345,6 +339,10 @@ export class Node {
             next.parent = copy
             return next
         })
+        if (this.matteNode) {
+            copy.matteNode = this.matteNode.copyTree(copies)
+            copy.matteNode.parent = copy
+        }
         copies.set(this, copy)
         return copy
     }
@@ -383,7 +381,7 @@ export class Node {
             for (const child of list) result = unionBounds(result, child.boundsFrom(m))
         }
         for (const child of this.children) {
-            if (child !== this.matteNode && child.get('visible')) result = unionBounds(result, child.boundsFrom(m))
+            if (child.get('visible')) result = unionBounds(result, child.boundsFrom(m))
         }
         if (this.clipPath && result) {
             const clip = pathBounds(transformPath(this.clipPath, m))
@@ -598,20 +596,19 @@ export class Node {
      * Show this node only where `shape` is: a soft edge, a wipe, text filled with a picture. The shape is in the
      * coordinates of this node. Its alpha counts and its color does not, so a gradient from 'white' to a clear
      * color is a soft edge. The shape does not draw, and it can move during the film. With `invert`, the node shows
-     * where the shape is not. `matte(null)` removes the matte.
+     * where the shape is not. Set it before the node is on the stage: a matte holds for the whole film. To wipe, move
+     * the shape.
      */
     matte(shape: Node | null, options: { invert?: boolean } = {}): this {
         if (shape !== null && !(shape instanceof Node)) throw new Error(`matte: the shape is ${isBlock(shape) ? 'a block of the layout' : notNode(shape)}. Give a node, such as a circle or a text, or null for no matte`)
         for (let up: Node | null = this; shape && up; up = up.parent) if (up === shape) throw new Error('matte: the shape holds the node that it is the matte of. Give a shape of its own')
+        if (this.mounted || clock.capture) throw new Error('matte: the node is on the stage, and a matte holds for the whole film. Set it before s.add or the first play. To wipe or to reveal, move the shape of the matte')
         if (this.matteNode && this.matteNode !== shape) this.drop(this.matteNode)
         this.matteInvert = options.invert ?? false
         if (!shape || this.matteNode === shape) return this
         shape.parent?.drop(shape)
         shape.parent = this
-        this.children.push(shape)
         this.matteNode = shape
-        // A matte is a part of how the node looks, and not a thing that arrives, so it holds from the start.
-        if (this.mounted) for (const entry of shape.all()) entry.mounted = true
         return this
     }
 
@@ -666,10 +663,15 @@ export function direction(side: Side): Vec {
     return [0, 1]
 }
 
+/** A node and all that it draws with: its descendants, and their mattes. */
+export function allWithMattes(node: Node): Node[] {
+    return node.all().flatMap((entry) => (entry.matteNode ? [entry, ...allWithMattes(entry.matteNode)] : [entry]))
+}
+
 /** Mark a subtree as on stage. Future writes become keys on the timeline. */
 export function mountTree(node: Node, time: number): void {
     const wasVisible = node.base.visible
-    for (const entry of node.all()) entry.mounted = true
+    for (const entry of allWithMattes(node)) entry.mounted = true
     if (time > 0 || !wasVisible) {
         const track = node.track('visible')
         track.initial = false

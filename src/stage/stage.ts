@@ -2,7 +2,7 @@ import { getColorTokens, parseColor, setColorTokens, type Rgba } from './color'
 import { smooth, type Ease } from './ease'
 import { buildOps, frameToSvg, type DrawOp, type Frame } from './display'
 import { resolveLook, type Look, type LookName } from './look'
-import { Node, mountTree, type StageImage } from './node'
+import { Node, allWithMattes, mountTree, type StageImage } from './node'
 import { isImageAsset, resolveLegacyImage, validateStageImage, ImageAssetError, type ImageAsset } from './image'
 import { clock } from './track'
 import { fadeOut, stagger, Value, type Anim, type Target } from './anim'
@@ -473,7 +473,7 @@ export class CompiledFilm {
 
     /** Preload static and keyed images, including those not visible in the first frame. */
     async preloadImages(): Promise<void> {
-        for (const node of this.stage.root.all()) {
+        for (const node of allWithMattes(this.stage.root)) {
             const track = node.tracks?.get('image')
             const images = [node.base.image, track?.initial, ...(track?.keys.map(key => key.to) ?? [])] as (StageImage | null | undefined)[]
             for (const image of images) if (image) await this.prepareImage(image)
