@@ -134,6 +134,15 @@ export function bare(args: string[], env: NodeJS.ProcessEnv = {}) {
     return spawnSync('uv', ['run', '--no-project', '--python', '3.12', 'python', '-B', ...args], { encoding: 'utf8', env: mergedEnv })
 }
 
+/** Run Python code that imports the tools of the sound, and read the JSON that it prints. */
+export function audio(code: string, args: string[] = [], env: NodeJS.ProcessEnv = {}) {
+    const py = audioPython()
+    const [command, ...first] = py ? [py] : ['uv', 'run', '--no-project', '--python', '3.12', '--with', 'numpy', '--with', 'scipy', '--with', 'soundfile', 'python']
+    const result = spawnSync(command!, [...first, '-B', '-c', code, ...args], { encoding: 'utf8', env: { ...process.env, ...QUIET, PYTHONPATH: TOOLS, ...env } })
+    expect(result.status, result.stderr).toBe(0)
+    return JSON.parse(result.stdout)
+}
+
 /** A tool with the standard library alone, by its name: for the path of a tool that ends before it needs a package. */
 export function plain(name: string, folder: string, ...args: string[]) {
     const result = bare([join(TOOLS, `${name}.py`), folder, ...args])

@@ -3,7 +3,7 @@ import { build } from 'esbuild'
 import { chromium } from 'playwright'
 import { describe, expect, it } from 'vitest'
 import {
-    checkFilm, circle, compileFilm, fade, fadeIn, film, flatOps, frameToSvg, group, image, layer, narrated, radialGradient, rect, row, text, to,
+    checkFilm, circle, compileFilm, dynamic, fade, fadeIn, film, flatOps, frameToSvg, group, image, layer, narrated, radialGradient, rect, row, text, to,
     type CompiledFilm, type DrawOp, type LayerOp, type Stage,
 } from '../src/stage'
 import { decodeGpuJob, encodeGpuJob } from '../src/stage/gpu-wire'
@@ -117,7 +117,7 @@ describe('layer', () => {
         const spot = () => circle(10, { fill: '#fff', stroke: null })
         await expect(make((s) => { const node = red(); s.add(node); node.matte(spot()) })).rejects.toThrow('Set it before s.add or the first play')
         await expect(make((s) => { const node = red().matte(spot()); s.add(node); s.wait(1); node.matte(null) })).rejects.toThrow('a matte holds for the whole film')
-        await expect(make((s) => { const node = red(); s.play(to(node, (n) => n.matte(spot()))) })).rejects.toThrow('a matte holds for the whole film')
+        await expect(make((s) => { const node = red(); s.add(node); s.play(to(node, (n) => n.matte(spot()))) })).rejects.toThrow('a matte holds for the whole film')
         // A matte that brings its own motion is on the timeline with its node.
         const word = circle(10, { fill: '#fff', stroke: null }).opacity(0)
         const compiled = await make((s) => { s.add(red().matte(word)); s.play(fade(word, 1), { duration: 1 }) })
@@ -255,9 +255,30 @@ describe('sceneFade', () => {
             },
         }))
         const leaves = 0.5 + 1.5 - 0.24
+        // The marks under a scene that fades are not counted two times by a tool.
+        expect(flatOps(compiled.frame(leaves + 0.05).ops)).toHaveLength(2)
         near(draw(compiled, leaves - 0.001)(100, 50), [128, 0, 0])
         near(draw(compiled, leaves + 0.005)(100, 50), [128, 0, 0], 4)
         near(draw(compiled, 3.4)(20, 50), [0, 255, 0])
+    })
+
+    it('keeps the blend of a mark over a node that goes on from the scene before', async () => {
+        const build = (sceneFade: 'marks' | 'picture') => compileFilm(narrated({
+            width: W, height: H, fps: 20, background: '#e0c080', bloom: 0, intro: false, timing, sceneFade,
+            scenes: {
+                a: (s, c) => { const kept = circle(8, { fill: '#00ff00', stroke: null }).at(-90, 0); s.add(kept); c.keep(kept) },
+                b: (s, c) => { const taken = circle(8, { fill: '#00ff00', stroke: null }).at(-90, 0); s.add(taken); c.take(taken); s.add(rect(80, 60, { fill: '#0c0c0c', stroke: null }).set('blend', 'multiply')) },
+            },
+        }))
+        const picture = await build('picture'), marks = await build('marks')
+        expect(draw(picture, 3.2)(100, 50)).toEqual(draw(marks, 3.2)(100, 50))
+        expect(layersOf(picture, 3.2)).toHaveLength(0)
+        for (const compiled of [picture]) near(draw(compiled, 4.85)(100, 50), draw(compiled, 4.95)(100, 50), 30)
+    })
+
+    it('lets a verb change a drawing that has a matte', async () => {
+        const compiled = await compileFilm(film({ width: W, height: H, fps: 10, background: '#000000', bloom: 0 }, (s) => { const art = dynamic(() => red().matte(circle(15, { fill: '#fff', stroke: null }))); s.add(art); s.play(to(art, (n) => n.scale(1.3))); s.wait(1) }))
+        near(draw(compiled, 1.2)(100, 50), [255, 0, 0])
     })
 
     it('fades the title card as one picture', async () => {
