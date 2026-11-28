@@ -645,6 +645,7 @@ interface Mark {
  * What the objects of the library tell this rule, in the `data` of a node:
  * - `ownLayout` and `ownLabel`: an object and the labels that it places. See `ownLabels`.
  * - `decoration`: a box or a highlight that an object draws around a text. It is not a mark for any text.
+ * - `atmosphere`: a light, a sky or particles, on the node that draws them. No rule of text or of the frame judges them.
  * - `attached`: the nodes that an object is tied to, such as the two ends of a connector or the target of a
  *   callout. The distance between the object and such a node is the layout of the object.
  * - `line`: a filled shape that draws a line, such as an arrow or a brace. It may pass a label of a plot.
@@ -1289,6 +1290,8 @@ function inspect(frame: Frame, time: number, zoomed: boolean, bleed: boolean, li
     const outsideOwners = new Set<string>()
 
     ops.forEach((op, order) => {
+        // Light and particles are the air of the picture. They run past the frame and over the text on purpose.
+        if (op.node?.data['atmosphere']) return
         if (op.kind === 'image') {
             if (op.alpha < MIN_ALPHA || !imageHasVisiblePixels(op.image.asset, op.image.crop)) return
             const box = clipBounds(imageOpBounds(op), op.clips)
@@ -1580,6 +1583,8 @@ function occupied(frame: Frame): boolean[] {
         for (const r of path) for (let o = 0; o + 7 < r.p.length; o += 6) pieces(r, o, along)
     }
     for (const op of marksOf(frame)) {
+        // A light, a sky and the air of a scene are behind the content of a frame, so they do not use its room.
+        if (op.node?.data['atmosphere']) continue
         if (op.kind === 'image') {
             if (op.alpha < BLANK_ALPHA || !imageHasVisiblePixels(op.image.asset, op.image.crop)) continue
             const box = clipBounds(imageOpBounds(op), op.clips), asset = op.image.asset

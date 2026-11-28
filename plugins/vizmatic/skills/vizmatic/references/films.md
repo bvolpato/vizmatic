@@ -701,6 +701,25 @@ s.play(fade(logo, 1, { duration: 0.4 }))
 
 Use `fromSvg` for a company mark supplied as SVG paths. For catalog imports, PNG artwork, and sizing, see the [company logo example](https://bvolpato.github.io/vizmatic/docs/objects.html#company-logos).
 
+### Light and particles
+
+Each call has a look with no options. Lights add to what is behind them, and on a background or a sky that is nearly white they are a thin wash of color.
+
+```ts
+s.add(sky('night'), particles('stars'), horizon().at(0, 400), vignette())        // also sky(), 'dusk', 'dawn', 'day', or colors from top to bottom
+const lamp = s.add(beam({ length: 1100 }).at(0, -520)), air = s.add(particles('dust', { lit: lamp }))
+const light = spark().at(-900, 300), embers = particles('embers', { follow: light, count: 300 })
+s.play(embers.start(), along(light, path, { duration: 2 }))
+s.play(embers.stop(), impact([320, 20]))                                          // flash, rays, ring and sparks. shockwave() is the ring alone
+const sparks = particles('sparks').at(0, 200)
+s.play(sparks.fire())                                                             // confetti waits for fire() too
+```
+
+- `halo`, `rays`, `spark`, `beam` and `horizon` are lights. `.scale([1, 0.3])` makes a halo a pool of light on a floor. Use `sky` and `halo` in place of a wide shape with a gradient: they have no bands.
+- Dust, snow, rain, stars, mist and speed lines fill the picture, also when the camera moves. `start()` and `stop()` are the ends of rain. Dust that is `lit` by a lamp shows where the light is, so the lamp must be on the stage. In a `dynamic` drawing, give `fire: time` or `stream: [from, to]`.
+- `dots`, `segments` and `polygons` draw thousands of marks as one node. `hash(i)` and `noise(x, y)` give random numbers that stay the same on each frame.
+- The check does not take light and particles as marks. Keep the light of a picture behind its text, and keep one thing the brightest.
+
 ## Check codes
 
 - `film.off_canvas`: a mark leaves the frame. Text that is clipped is an error. Other marks are warnings. A mark that spans the whole frame, such as a grid line, is not reported.
