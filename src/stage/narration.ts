@@ -219,23 +219,26 @@ export type Showable = Node | Block | Anim | readonly Showable[]
 
 /** The words of a text with the glyphs of each, in their order. A letter that draws nothing has no glyph. Null when the glyphs do not follow the letters. */
 function wordGlyphs(node: TextNode): { text: string; glyphs: Node[] }[] | null {
-    const drawn = node.chars.filter((glyph) => String(glyph.data['key']).trim() !== '')
-    const follow = (source: string) => {
+    const words = node.source.split(/\s+/).filter(Boolean)
+    const follow = (spelled: readonly string[]) => {
         let at = 0
-        const words = source.split(/\s+/).filter(Boolean).map((text) => {
+        const out = spelled.map((letters, index) => {
             const glyphs: Node[] = []
-            for (const char of text) {
-                const glyph = drawn[at]
-                if (!glyph || glyph.data['key'] !== char) continue
-                glyphs.push(glyph)
+            // A space that draws, such as the box of a tab, comes with the word before it.
+            const spaces = () => { while (at < node.chars.length && String(node.chars[at]!.data['key']).trim() === '') { glyphs.push(node.chars[at]!); at += 1 } }
+            spaces()
+            for (const char of letters) {
+                if (node.chars[at]?.data['key'] !== char) continue
+                glyphs.push(node.chars[at]!)
                 at += 1
             }
-            return { text, glyphs }
+            spaces()
+            return { text: words[index]!, glyphs }
         })
-        return at === drawn.length ? words : null
+        return at === node.chars.length ? out : null
     }
-    // `uppercase` changes the glyphs and not the source, and it can make two letters from one.
-    return follow(node.source) ?? follow(node.source.toUpperCase())
+    // `uppercase` changes the glyphs and not the source, and it can make more letters from one.
+    return follow(words) ?? follow(node.source.toUpperCase().split(/\s+/).filter(Boolean))
 }
 
 const isAnim = (item: unknown): item is Anim => typeof item === 'object' && item !== null && typeof (item as Anim).schedule === 'function'
@@ -374,10 +377,11 @@ export class SceneClock {
         if (found.length > 1) {
             const said = found.map((one) => `in beat ${one.beat} at ${stamp(time(one).start)}`)
             const times = `${said.slice(0, -1).join(', ')} and ${said[said.length - 1]}`
-            const apart = new Set(found.map((one) => one.beat)).size === found.length
             if (what === 'text') {
                 // A longer phrase is another text on the screen, so only the beat can pick one.
-                throw new Error(`narration: scene "${this.id}": showWords: the voice says ${JSON.stringify(phrase)} ${found.length} times: ${times}. ${apart ? 'Name the beat, such as { beat: ' + found[0]!.beat + ' }' : 'Take the time of each word from c.words, and play the text with s.at'}`)
+                const once = found.filter((one) => found.filter((other) => other.beat === one.beat).length === 1)
+                const pick = once.length > 0 ? `Name the beat, such as { beat: ${once[0]!.beat} }` : `Take the time of each word from c.words(${found[0]!.beat}), and play the text with s.at`
+                throw new Error(`narration: scene "${this.id}": showWords: the voice says ${JSON.stringify(phrase)} ${found.length} times: ${times}. ${pick}`)
             }
             // A longer phrase picks one place. With more words after it, the phrase starts at the same word, so the
             // cue keeps its time. With words before it, the phrase starts earlier: the message says by how much.
@@ -398,7 +402,7 @@ export class SceneClock {
             })
             const picks = longer.filter((words): words is string => words !== null)
             const alone = found.filter((_, index) => longer[index] === null).map((one) => stamp(time(one).start))
-            const byBeat = beat === undefined && apart
+            const byBeat = beat === undefined && new Set(found.map((one) => one.beat)).size === found.length
             const ways = [
                 picks.length > 0 ? `Use a longer phrase: ${picks.join('; ')}` : 'No longer phrase picks one of them',
                 picks.length > 0 && alone.length > 0 ? `No longer phrase picks the one at ${alone.join(' or at ')}` : '',
@@ -722,7 +726,7 @@ export class SceneClock {
             const first = changes.reduce((one, other) => (other.at < one.at ? other : one))
             const where = `narration: scene "${this.id}": ${first.what}`
             if (first.kind === 'show' && seenAt(node, first.at - 1e-4) > SEEN_LEAST) {
-                throw new Error(`${where}: ${describe(node)} shows already at ${first.cue}: the scene puts it on the stage, with s.add or with a play of its own. A node shows one time. Leave it out of the list, or out of s.add. With { skipShown: true }, call s.add before the cue`)
+                throw new Error(`${where}: ${describe(node)} shows already at ${first.cue}: the scene puts it on the stage, with s.add or with a play of its own. A node shows one time. ${first.what === 'showWords' ? 'Remove that play: showWords puts the text on the stage' : 'Leave it out of the list, or out of s.add. With { skipShown: true }, call s.add before the cue'}`)
             }
             if (first.kind === 'hide' && seenAt(node, first.at + 1e-4) <= SEEN_LEAST) {
                 throw new Error(`${where}: ${describe(node)} is not on the screen at ${first.cue}. Put it on the stage before the cue, with s.add or with c.show, or leave it out of the list`)
