@@ -342,6 +342,25 @@ describe('the times of captions', () => {
         expect(await cues("Don't. It's 3.5, déjà vu.", [at('Don’t.', 0), at("It's", 2), at('3.5,', 3), at('DÉJÀ', 4), at('vu.', 5)])).toEqual([["Don't.", 0, 2], ["It's 3.5, déjà vu.", 2, 10]])
     })
 
+    it('takes the place with the fewest breaks, and the longest pause between two words that the voice says in another way', async () => {
+        expect(await cues('It uses DMA. A value.', ['It', 'uses', 'D', 'M', 'A.', 'A', 'value.'].map((word, i) => at(word, i)))).toEqual([['It uses DMA.', 0, 5], ['A value.', 5, 10]])
+        // A match that takes the first word it finds would lose the rest.
+        expect(await cues('The end. And the start of it.', [at('The', 0), at('end.', 1), at('And', 2), at('the', 3), at('start', 4), at('of', 5), at('it.', 6)])).toEqual([['The end.', 0, 2], ['And the start of it.', 2, 10]])
+        expect(await cues('b a b c. D.', [at('a', 1), at('b', 2), at('c.', 3), at('d.', 5)])).toEqual([['b a b c.', 0, 5], ['D.', 5, 10]])
+        expect(await cues('In 2005. AMD left.', [at('In', 0), at('two', 0.3), at('thousand', 0.6), at('five.', 0.9), at('A', 2), at('M', 2.3), at('D', 2.6), at('left.', 3)])).toEqual([['In 2005.', 0, 2], ['AMD left.', 2, 10]])
+        // With no end of a sentence between them, the two share the words.
+        expect(await cues('we saw 300 400 left', [at('we', 0), at('saw', 1), at('three', 2), at('hundred', 2.5), at('four', 3), at('hundred', 3.5), at('left', 4)], 10, 10)).toEqual([['we saw 300', 0, 3], ['400 left', 3, 10]])
+        expect(await cues('Oui. Évidemment, non.', [at('Oui.', 0), at('ÉVIDEMMENT,', 2), at('non.', 3)])).toEqual([['Oui.', 0, 2], ['Évidemment, non.', 2, 10]])
+        expect(await cues('Wait. ... Then go.', [at('Wait.', 0), at('Then', 3), at('go.', 4)])).toEqual([['Wait.', 0, 0.05], ['...', 0.05, 3], ['Then go.', 3, 10]])
+    })
+
+    it('reads a timed sentence, and a list that has only some of the words', async () => {
+        const sentence = [{ text: 'One two three four. Five six seven eight. Nine ten eleven twelve.', start: 0, end: 9 }]
+        expect(await cues('One two three four. Five six seven eight. Nine ten eleven twelve.', sentence)).toEqual([['One two three four.', 0, 3], ['Five six seven eight.', 3, 6], ['Nine ten eleven twelve.', 6, 10]])
+        const found = await cues('One two three four. Five six seven eight. Nine ten eleven twelve.', [at('One', 0), at('two', 0.4)])
+        found.forEach((cue) => expect((cue[2] as number) - (cue[1] as number)).toBeGreaterThan(2))
+    })
+
     it('shares the time by length when the words have no times, and gives each caption a time of its own', async () => {
         expect(await cues('Four. Eight of it.', [])).toEqual([['Four.', 0, 2.94], ['Eight of it.', 2.94, 10]])
         // Two lines that start with words at one time, or at the end of the beat.

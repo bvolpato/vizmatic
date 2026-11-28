@@ -120,17 +120,19 @@ const spelled = (word: string): string => word.normalize('NFKC').toLowerCase().r
 /**
  * The spoken word that each printed word is, or -1. The two lists say the same thing, and a list can have words
  * that the other one writes in another way: the script has "800" where the voice says "eight hundred". The longest
- * list of words that both have, in one order, ties the two together.
+ * list of words that both have, in one order, ties the two together. Where there are several, the one with the
+ * fewest breaks is right: the "a" before "value" is not the "A" that the voice spells in "DMA".
  */
 function sameWords(printed: readonly string[], spoken: readonly string[]): number[] {
-    const rows = printed.length, columns = spoken.length
-    const longest = Array.from({ length: rows + 1 }, () => new Uint16Array(columns + 1))
+    const rows = printed.length, columns = spoken.length, one = 4096
+    const longest = Array.from({ length: rows + 1 }, () => new Uint32Array(columns + 1))
+    const together = (i: number, j: number) => longest[i + 1]![j + 1]! + one + (i + 1 < rows ? Number(printed[i + 1] === spoken[j + 1]) : Number(j + 1 === columns))
     for (let i = rows - 1; i >= 0; i--) for (let j = columns - 1; j >= 0; j--) {
-        longest[i]![j] = printed[i] === spoken[j] ? longest[i + 1]![j + 1]! + 1 : Math.max(longest[i + 1]![j]!, longest[i]![j + 1]!)
+        longest[i]![j] = Math.max(longest[i + 1]![j]!, longest[i]![j + 1]!, printed[i] === spoken[j] ? together(i, j) : 0)
     }
     const found = new Array<number>(rows).fill(-1)
     for (let i = 0, j = 0; i < rows && j < columns;) {
-        if (printed[i] === spoken[j]) found[i++] = j++
+        if (printed[i] === spoken[j] && longest[i]![j] === together(i, j)) found[i++] = j++
         else if (longest[i + 1]![j]! >= longest[i]![j + 1]!) i++
         else j++
     }
@@ -139,13 +141,17 @@ function sameWords(printed: readonly string[], spoken: readonly string[]): numbe
 
 /**
  * When each caption line of a beat starts, in seconds from the start of the beat. A line starts with the spoken word
- * that it starts with. Without the times of words, a line gets a share of the spoken time that matches its length.
+ * that it starts with. Where no word has a time, a line gets a share of the spoken time that matches its length.
  */
 export function captionStarts(lines: readonly string[], words: readonly NarrationWord[], duration: number): number[] {
     const total = lines.reduce((sum, line) => sum + line.length, 0)
     let before = 0
     const shares = lines.map((line) => { const at = duration * before / total; before += line.length; return at })
-    const spoken = words.flatMap((word) => word.text.split(/\s+/).map(spelled).filter(Boolean).map((text) => ({ text, start: word.start })))
+    // One timed entry can hold several words, up to a whole sentence. They share its time.
+    const spoken = words.flatMap((entry) => {
+        const parts = entry.text.split(/\s+/).map(spelled).filter(Boolean), each = (entry.end - entry.start) / parts.length
+        return parts.map((text, part) => ({ text, start: entry.start + part * each, end: entry.start + (part + 1) * each }))
+    })
     const printed = lines.map((line) => line.split(/\s+/).map(spelled).filter(Boolean))
     const found = sameWords(printed.flat(), spoken.map((word) => word.text))
     if (!found.some((at) => at >= 0)) return shares
@@ -153,22 +159,30 @@ export function captionStarts(lines: readonly string[], words: readonly Narratio
     const least = Math.min(CAPTION_LEAST, duration / (2 * lines.length))
     let first = 0, last = 0
     return lines.map((_, index) => {
-        const at = first
-        first += printed[index]!.length
+        const at = first, size = printed[index]!.length
+        first += size
         if (index === 0) return 0
-        let start: number | undefined
-        if (printed[index]!.length > 0) {
-            // A word that the voice says in another way starts with the spoken word after the word before it. Several
-            // such words in a row share the words that the voice says in their place.
+        let start = size > 0 ? shares[index]! : last
+        if (size > 0) {
+            // A word that the voice says in another way starts with the spoken word after the word before it.
             let known = at
             while (known >= 0 && found[known]! < 0) known--
             let next = at
             while (next < found.length && found[next]! < 0) next++
             const from = known >= 0 ? found[known]! : -1, to = next < found.length ? found[next]! : spoken.length
-            const step = at === known ? 0 : 1 + Math.floor((at - known - 1) * (to - from - 1) / (next - known - 1))
-            start = spoken[Math.min(from + step, spoken.length - 1)]?.start
+            if (at === known) start = spoken[from]!.start
+            else if (to - from > 1) {
+                // Several such words in a row share the words that the voice says in their place. After the end of a
+                // sentence, the new one starts after the longest pause.
+                let word = from + 1 + Math.floor((at - known - 1) * (to - from - 1) / (next - known - 1))
+                if (at - known > 1 && /[.?!]$/.test(lines[index - 1]!)) {
+                    const pause = (j: number) => spoken[j]!.start - spoken[j - 1]!.end
+                    for (let j = from + 2, best = -Infinity; j < to; j++) if (pause(j) > best) { best = pause(j); word = j }
+                }
+                start = spoken[word]!.start
+            }
         }
-        return last = Math.min(Math.max(start ?? shares[index]!, last + least), duration - least * (lines.length - index))
+        return last = Math.min(Math.max(start, last + least), duration - least * (lines.length - index))
     })
 }
 
