@@ -687,6 +687,9 @@ export class Scene3D extends Node {
      */
     fly(to: { eye?: Vec3 | ((progress: number) => Vec3); target?: Vec3 | ((progress: number) => Vec3); lens?: number }, options: AnimOptions = {}): Anim {
         if (this.orthographic) throw new Error('scene3d: fly moves a camera with perspective, and this scene has perspective: false. Use orbit')
+        const keys = Object.keys(to), wrong = keys.find((key) => !['eye', 'target', 'lens'].includes(key))
+        if (wrong !== undefined) throw new Error(`fly: ${wrong} is not a part of a camera. Give eye, target or lens, and the options of the motion after them: fly({ eye: [0, -5, 1.6] }, { duration: 2 })`)
+        if (keys.every((key) => to[key as keyof typeof to] === undefined)) throw new Error('fly: there is nothing to fly to. Give eye, target or lens, such as fly({ eye: [0, -5, 1.6] })')
         if (typeof to.eye !== 'function' && to.eye !== undefined) place3('fly: eye', to.eye)
         if (typeof to.target !== 'function' && to.target !== undefined) place3('fly: target', to.target)
         if (to.lens !== undefined) checkLens('fly', to.lens)

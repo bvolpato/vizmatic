@@ -123,27 +123,42 @@ export class Sight {
         return list
     }
 
-    /** A fill or a stroke as the camera sees it. A gradient keeps its colors at their places on the drawing. */
-    paint(value: Paint | null, color: (value: Rgba) => Rgba): Paint | null {
+    /** A fill or a stroke of a mark in a box as the camera sees it. A gradient keeps its colors at their places on the drawing. */
+    paint(value: Paint | null, color: (value: Rgba) => Rgba, box: Bounds): Paint | null {
         if (!value) return null
         if (!isGradient(value)) return color(value as Rgba)
         const stops = value.stops.map(([at, stop]) => [at, color(stop)] as const)
-        if (value.type === 'linear') return this.linear(value.from, value.to, stops)
+        if (value.type === 'linear') return this.linear(value.from, value.to, stops, box)
         if (value.type !== 'radial') return { ...value, stops }
         // The way that goes most away from the camera, and the way across it.
         const [cx, cy] = value.center, r = value.radius, steep = Math.hypot(this.x[2], this.y[2])
         const ax = steep > 1e-12 ? this.x[2] / steep : 0, ay = steep > 1e-12 ? this.y[2] / steep : 1
         const center = this.point(cx, cy), side = this.point(cx - ay * r, cy + ax * r), far = this.point(cx + ax * r, cy + ay * r)
         // What the camera sees of a light that is behind it is on one side of its middle. It changes on the way from there.
-        if (!center || !side || !far) return this.linear([cx, cy], [cx + ax * r, cy + ay * r], stops)
+        if (!center || !side || !far) return this.linear([cx, cy], [cx + ax * r, cy + ay * r], stops, box)
         // A circle that is seen from the side is an ellipse, and a gradient is round. The mean of its two sides is near enough.
         return { ...value, center, radius: (Math.hypot(side[0] - center[0], side[1] - center[1]) + Math.hypot(far[0] - center[0], far[1] - center[1])) / 2, stops }
     }
 
-    private linear(from: Vec, to: Vec, stops: readonly (readonly [number, Rgba])[]): Paint {
+    private linear(start: Vec, stop: Vec, stops: readonly (readonly [number, Rgba])[], box: Bounds): Paint {
+        // The way of the colors goes through the middle of what the camera sees of the mark. There the colors are right.
+        const way: Vec = [stop[0] - start[0], stop[1] - start[1]], long = way[0] ** 2 + way[1] ** 2 || 1
+        const steep = this.x[2] ** 2 + this.y[2] ** 2, cx = box.x + box.width / 2, cy = box.y + box.height / 2
+        const nearer = steep > 0 ? ((this.middle(box) ?? this.near) - this.w(cx, cy)) / steep : 0, mx = cx + this.x[2] * nearer, my = cy + this.y[2] * nearer
+        const along = ((mx - start[0]) * way[0] + (my - start[1]) * way[1]) / long, dx = mx - start[0] - way[0] * along, dy = my - start[1] - way[1] * along
+        const from: Vec = [start[0] + dx, start[1] + dy], to: Vec = [stop[0] + dx, stop[1] + dy]
+        /** The end of the way, so that the line of one color is across it in the frame, as it is on the drawing. */
+        const across = (a: Vec, b: Vec): Vec => {
+            const w = this.w(mx, my), step = (i: 0 | 1) => {
+                const there = this.x[i] * mx + this.y[i] * my + this.o[i]
+                return this.y[i] * way[0] - this.x[i] * way[1] - there / w * (this.y[2] * way[0] - this.x[2] * way[1])
+            }
+            const x = -step(1), y = step(0), size = x * x + y * y, far = size > 0 ? ((b[0] - a[0]) * x + (b[1] - a[1]) * y) / size : 0
+            return Math.abs(far) * Math.sqrt(size) > 1e-6 ? [a[0] + x * far, a[1] + y * far] : b
+        }
         const w0 = this.w(from[0], from[1]), w1 = this.w(to[0], to[1]), most = Math.max(w0, w1)
         const place = (u: number): Vec => this.point(from[0] + (to[0] - from[0]) * u, from[1] + (to[1] - from[1]) * u) ?? [0, 0]
-        if (Math.abs(w1 - w0) < 1e-9 * Math.abs(most) && most > this.near) return { type: 'linear', from: place(0), to: place(1), stops }
+        if (Math.abs(w1 - w0) < 1e-9 * Math.abs(most) && most > this.near) return { type: 'linear', from: place(0), to: across(place(0), place(1)), stops }
         if (most <= this.near) return stops[w1 > w0 ? stops.length - 1 : 0]![1]
         // The part of it that is in front of the camera, and not so near that its other colors have no room.
         const least = Math.max(this.near * 1.001, most / 50), meets = (least - w0) / (w1 - w0)
@@ -153,7 +168,7 @@ export class Sight {
         const wa = w0 + (w1 - w0) * a, wb = w0 + (w1 - w0) * b, count = Math.max(wa, wb) > Math.min(wa, wb) * 1.02 ? 8 : 1
         const steps = Array.from({ length: count + 1 }, (_, i) => a + (b - a) * i / count).filter((u) => !stops.some(([at]) => at === u))
         const all = [...stops.filter(([u]) => u >= a && u <= b), ...steps.map((u) => [u, colorAt(stops, u)] as const)].sort((m, n) => m[0] - n[0])
-        return { type: 'linear', from: place(a), to: place(b), stops: all.map(([u, stop]) => [Math.max(0, Math.min(1, (u - a) * wb / ((b - u) * wa + (u - a) * wb))), stop] as const) }
+        return { type: 'linear', from: place(a), to: across(place(a), place(b)), stops: all.map(([u, stop]) => [Math.max(0, Math.min(1, (u - a) * wb / ((b - u) * wa + (u - a) * wb))), stop] as const) }
     }
 }
 

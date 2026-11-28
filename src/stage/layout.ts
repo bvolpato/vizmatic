@@ -9,7 +9,7 @@
  * A call gives a right picture, or an error that says what to do.
  */
 import { apply, invert, mul, pathBounds, transformPath, unionBounds, IDENTITY, type Bounds, type Mat, type Vec } from './geometry'
-import { Node } from './node'
+import { Node, tied } from './node'
 import { TextNode } from './text'
 import { TexNode } from './tex'
 import { clock } from './track'
@@ -897,6 +897,7 @@ export function place<T extends LayoutItem>(item: T, region: Measured, where: Wh
     const [h, v] = sides(where, 'place')
     if (nodesOf(item).length === 0) throw new Error('place: the item is an empty list. Give it at least one node')
     distinct('place', item, 'the list')
+    for (const node of nodesOf(item)) tied('place', node, region)
     const own = measure(item, 'place', 'the item')
     const wide = own.width - target.width > FIT, high = own.height - target.height > FIT
     if (wide || high) {
@@ -937,6 +938,7 @@ export function beside<T extends LayoutItem>(item: T, other: Measured, side: Bes
     if (other === undefined || other === null) throw new Error(`beside: the other thing is ${other}. Give a node, a block, a region, or a point [x, y]`)
     if (nodesOf(item).length === 0) throw new Error('beside: the item is an empty list. Give it at least one node')
     distinct('beside', item, 'the list')
+    for (const node of nodesOf(item)) for (const to of [other, align]) tied('beside', node, to)
     const b = measure(other, 'beside', 'the other thing'), own = measure(item, 'beside', 'the item'), axis = horizontal ? 'x' : 'y'
     const g = side === 'left' || side === 'above' ? gapBetween(gap, 'beside', item, other, axis) : gapBetween(gap, 'beside', other, item, axis)
     const across = (from: number, to: number, a: number, z: number, middle: number | null) => (middle !== null ? middle - (from + to) / 2 : align === 'center' ? (a + z) / 2 - (from + to) / 2 : align === 'top' || align === 'left' ? a - from : z - to)

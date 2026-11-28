@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
-    boxOf as layoutBox, circle, circumscribe, compileFilm, curve3d, dynamic, fadeIn, film, flatOps, focusOn, frameToSvg, group, grow, halo, image, impact, layer, line, linear, linearGradient, morph, panel3d, parametricSurface,
-    particles, radialGradient, rect, scene3d, seq, spotlight, text, to, write, Value,
-    type CompiledFilm, type FilmOptions, type LayerOp, type Panel3D, type PathOp, type Rgba, type Scene3D, type Scene3DOptions, type Stage, type TextNode, type Vec3,
+    beside, boxOf as layoutBox, braceLabel, callout, circle, circumscribe, compileFilm, connector, curve3d, dynamic, fadeIn, film, flatOps, focusOn, frameToSvg, group, grow, halo, image, impact, layer, line, linear, linearGradient, morph, panel3d, parametricSurface,
+    particles, radialGradient, rect, scene3d, seq, spotlight, surroundingBox, text, to, write, Value,
+    type CompiledFilm, type FilmOptions, type LayerOp, type Node, type Panel3D, type PathOp, type Rgba, type Scene3D, type Scene3DOptions, type Stage, type TextNode, type Vec3,
 } from '../src/stage'
 import type { LinearGradient, RadialGradient } from '../src/stage/color'
-import { pathBounds } from '../src/stage/geometry'
+import { pathBounds, polyPath, type Path } from '../src/stage/geometry'
 import { encloses } from '../src/stage/enclose'
+import { penShape } from '../src/stage/three/sight'
 
 const FRONT: Scene3DOptions = { eye: [0, -10, 0], target: [0, 0, 0], lens: 1000, fog: 0 }
 
@@ -217,6 +218,31 @@ describe('panel3d', () => {
         expect([spot(twice, 3.5), spot(twice, 1.5), spot(twice, 3.2)]).toEqual([late, early, late])
     })
 
+    it('draws the caps and the corners of a pen', () => {
+        const box = (path: Path) => { const b = pathBounds(path)!; return [b.x, b.y, b.width, b.height].map((n) => Math.round(n * 100) / 100) }
+        const stroke = (cap: PathOp['cap']) => box(penShape(polyPath([[0, 0], [100, 0]]), { width: 20, cap, join: 'round' }, 1))
+        expect(stroke('butt')).toEqual([0, -10, 100, 20])
+        expect(stroke('square')).toEqual([-10, -10, 120, 20])
+        expect(stroke('round')).toEqual([-10, -10, 120, 20])
+        const corner = (join: PathOp['join'], x = 100) => encloses(penShape(polyPath([[0, 0], [100, 0], [x, 100]]), { width: 20, cap: 'butt', join }, 1), 108.5, -8.5)
+        expect([corner('miter'), corner('round'), corner('bevel')]).toEqual([true, false, false])
+        // As in an SVG, a corner that is too sharp for a miter has none.
+        expect(corner('miter', 98)).toBe(true)
+        expect(box(penShape(polyPath([[0, 0], [100, 0], [0, 10]]), { width: 20, cap: 'butt', join: 'miter' }, 1))[2]!).toBeLessThan(125)
+    })
+
+    it('turns a gradient with the panel, so that one color goes along the drawing', async () => {
+        const seen = async (x: number, camera: Scene3DOptions) => marks(await make((view) => { view.add(panel3d(rect(400, 560, { fill: linearGradient([x, -280], [x, 280], ['#ff0000', '#0000ff']), stroke: null }), { facing: [-1, -1, 0], width: 1.2 })) }, camera))[0]!
+        const round = ({ from, to }: LinearGradient) => [...from, ...to].map((n) => Math.round(n * 1000) / 1000)
+        for (const camera of [{ phi: 1.1, theta: -1.57, perspective: false, fog: 0 }, { eye: [0, -7, 5], target: [0, 0, 0] }] as Scene3DOptions[]) {
+            const op = await seen(0, camera), { from, to } = op.fill as LinearGradient, p = op.path[0]!.p
+            const u = [0, 6, 12, 18].map((o) => ((p[o]! - from[0]) * (to[0] - from[0]) + (p[o + 1]! - from[1]) * (to[1] - from[1])) / ((to[0] - from[0]) ** 2 + (to[1] - from[1]) ** 2))
+            u.forEach((value, i) => expect(Math.abs(value - (i < 2 ? 0 : 1))).toBeLessThan(camera.eye ? 0.06 : 1e-6))
+            // It is the same wherever the line that names it is.
+            expect(round((await seen(150, camera)).fill as LinearGradient)).toEqual(round(op.fill as LinearGradient))
+        }
+    })
+
     it('takes the light of the scene and the fog, and an up of its own', async () => {
         const white = () => rect(200, 100, { fill: '#ffffff', stroke: null })
         const gray = async (options: Parameters<typeof panel3d>[1], camera: Scene3DOptions) => ((marks(await make((view) => { view.add(panel3d(white(), options)) }, camera))[0]!.fill) as Rgba)[0]
@@ -321,6 +347,20 @@ describe('panel3d', () => {
         let word!: TextNode
         await expect(make((view) => { word = text('here', { size: 40 }); view.add(panel3d(group(sheet(), word))) }, FRONT, (s) => { s.play(focusOn(s, word)) })).rejects.toThrow('focusOn: the node is in a panel3d')
     })
+
+    it('stops for a thing on the stage that takes its place from a node of a panel, and not for one in the panel', async () => {
+        const things: Record<string, (word: TextNode) => Node> = {
+            connector: (word) => connector([0, 0], word), callout: (word) => callout(word, 'note'), braceLabel: (word) => braceLabel(word, 'x', { plain: true }), surroundingBox: (word) => surroundingBox(word, { follow: true }),
+            beside: (word) => beside(text('note'), word, 'right'), moveTo: (word) => text('note').moveTo(word), nextTo: (word) => text('note').nextTo(word), alignTo: (word) => text('note').alignTo(word, 'left'),
+        }
+        for (const [name, thing] of Object.entries(things)) {
+            const build = (onStage: boolean) => make((view) => { const word = text('here', { size: 40 }), drawing = group(sheet(), word); view.add(panel3d(drawing)); (onStage ? view.parent! : drawing).add(thing(word)) })
+            await expect(build(true)).rejects.toThrow(`${name}: one of its two nodes is in a panel3d, and the other one is not in that panel`)
+            expect(marks(await build(false)).length).toBeGreaterThan(5)
+        }
+        // A panel itself has a place on the stage, and so has a word whose drawing is not in a panel.
+        await make((view) => { const panel = panel3d(sheet()); view.add(panel); view.parent!.add(text('note').moveTo(panel), surroundingBox(text('free'))) })
+    })
 })
 
 describe('the film camera of a 3D scene', () => {
@@ -384,6 +424,8 @@ describe('the film camera of a 3D scene', () => {
         let last = heading(2)
         for (let time = 2; time <= 3; time += 0.01) { expect(Math.abs(heading(time) - last)).toBeLessThan(0.1); last = heading(time) }
         expect(Math.tan(heading(3))).toBeCloseTo(1, 6)
+        await make((view) => { scene = view; dot(view) }, { eye: [-6, -6, 2], target: [0, 0, 0] }, (s, view) => { s.play(view.fly({ eye: (u) => [-6 * Math.max(0, 1 - 2 * u), -6 * Math.max(0, 1 - 2 * u), 2 + u] }), { duration: 1, ease: linear }) })
+        for (const time of [0.3, 0.5, 0.75, 1, 1.5]) expect(heading(time)).toBeCloseTo(-Math.PI * 3 / 4, 6)
         await make((view) => { scene = view; dot(view) }, { eye: [0, -5, 5], target: [0, 0, 0] }, (s, view) => { s.play(view.fly({ eye: [0, 5, 5] }), { duration: 1, ease: linear }) })
         for (const time of [0.499, 0.5, 0.501]) expect(Math.abs(Math.abs(heading(time)) - Math.PI / 2)).toBeLessThan(1e-9)
         expect(scene3d({ eye: [0, 0, 9] }).theta.value).toBe(-Math.PI / 2)
@@ -433,6 +475,9 @@ describe('the film camera of a 3D scene', () => {
         expect(() => scene3d({ eye: [1, 2] as never })).toThrow('scene3d: eye is [1, 2]')
         expect(() => scene3d({ eye: [1, 0, 0] }).fly({ target: [0, 0] as never })).toThrow('fly: target is [0, 0]')
         expect(() => scene3d({ eye: [1, 0, 0] }).fly({ lens: -1 })).toThrow('fly: lens is -1')
+        expect(() => scene3d({ eye: [1, 0, 0] }).fly({})).toThrow('fly: there is nothing to fly to')
+        expect(() => scene3d({ eye: [1, 0, 0] }).fly({ eye: undefined })).toThrow('fly: there is nothing to fly to')
+        expect(() => scene3d({ eye: [1, 0, 0] }).fly({ eye: [2, 0, 0], duration: 2 } as never)).toThrow('fly: duration is not a part of a camera')
         await expect(make(() => {}, { eye: () => [NaN, 0, 0] })).rejects.toThrow('scene3d: eye is [NaN, 0, 0]')
     })
 })

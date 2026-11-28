@@ -193,7 +193,7 @@ const FINE = 0.25
 
 /** A mark as the camera sees it. Nothing when the camera sees no part of it. */
 function placedOps(op: DrawOp, sight: Sight, color: (value: Rgba) => Rgba, scale: number, alpha: number, mostBlur: number): (PathOp | LayerOp)[] {
-    if (op.kind === 'image') throw new Error('panel3d: the content has an image, and a panel draws shapes and texts only. Put the image on the stage')
+    if (op.kind === 'image') throw new Error(`panel3d: the content has an image${op.node?.data['object'] ? ` (${String(op.node.data['object'])})` : ''}, and a panel draws shapes and texts only. Put the image on the stage`)
     const clips = op.clips?.map((clip) => sight.path(clip, true))
     if (clips?.some((clip) => clip.length === 0)) return []
     const held = clips ? { clips } : {}
@@ -208,7 +208,7 @@ function placedOps(op: DrawOp, sight: Sight, color: (value: Rgba) => Rgba, scale
     if (!w) return []
     const size = scale / w, strokePath = op.strokePath === op.path && uncut ? path : sight.path(op.strokePath, false)
     const mark = {
-        ...op, ...held, path, strokePath, fill: sight.paint(op.fill, color), stroke: sight.paint(op.stroke, color), fillAlpha: op.fillAlpha * alpha, strokeAlpha: op.strokeAlpha * alpha,
+        ...op, ...held, path, strokePath, fill: sight.paint(op.fill, color, box), stroke: sight.paint(op.stroke, color, box), fillAlpha: op.fillAlpha * alpha, strokeAlpha: op.strokeAlpha * alpha,
         strokeWidth: op.strokeWidth * size, glow: op.glow * size, glowColor: op.glowColor && color(op.glowColor), dash: op.dash && op.dash.map((value) => value * size), dashOffset: op.dashOffset * size,
     }
     const shows = path.length > 0 || strokePath.length > 0

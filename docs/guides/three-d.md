@@ -96,7 +96,8 @@ export default film({ fps: 30 }, (s) => {
 - A panel is one place in the order of the scene: the middle of what is in front of the camera. A large floor needs a negative `bias`, so that what stands on it is drawn after it.
 - When a panel turns past straight up, give `up` as a function. Without it, the top of the panel changes sides there.
 - `fadeIn`, `grow`, `rotate` and `indicate` work on a panel, and `grow` and `rotate` stay in its plane. `panel.blur(12)` puts it out of focus. Layers, blurs and mattes work in its drawing.
-- `panel.bounds()` is the box of a panel on the stage. A node in a panel has the bounds that it has in the drawing. So `circumscribe`, `morph`, `focusOn` and the other verbs that work with the place of a node on the stage stop at such a node. Draw the mark in the drawing of the panel.
+- `panel.bounds()` is the box of a panel on the stage. A node in a panel has the place that it has in the drawing, so `word.center` and `word.bounds()` are not where the viewer sees the word. In the drawing they are right: add a connector, a callout or a box to the drawing of the panel.
+- A thing on the stage that takes its place from a node of a panel stops the build: `connector`, `callout`, `braceLabel`, `surroundingBox`, `beside`, `place`, `moveTo`, `nextTo` and `alignTo`. So do verbs that draw on the stage, such as `circumscribe`, `flash`, `impact`, `morph` and `focusOn`. A point such as `word.center` has no such check, so take a point of the scene: `view.stagePoint([x, y, z])`.
 - A panel draws shapes and texts. It has no images, lights or particles. Put a light on the stage, at `view.stagePoint([x, y, z])`. A radial gradient stays round, so it looks right on a panel that looks at the camera.
 
 ## Surfaces
