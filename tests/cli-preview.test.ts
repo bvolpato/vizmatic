@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'fs/promises'
 import { request } from 'http'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -96,6 +96,57 @@ describe('vizmatic preview', () => {
         })
         expect(failure.message).toContain('intro.ts')
     }, 60_000)
+
+    it('serves the fonts beside the film, and no other file', async () => {
+        const directory = await mkdtemp(join(tmpdir(), 'vizmatic-preview-'))
+        tempDirs.push(directory)
+        await mkdir(join(directory, 'film', 'fonts'), { recursive: true })
+        await copyFile(join(__dirname, 'fixtures', 'fonts', 'square.ttf'), join(directory, 'film', 'fonts', 'square.ttf'))
+        await copyFile(join(__dirname, 'fixtures', 'fonts', 'square.ttf'), join(directory, 'outside.ttf'))
+        await writeFile(join(directory, 'film', 'secret.txt'), 'secret')
+        const file = join(directory, 'film', 'intro.ts')
+        await writeFile(file, `#!/usr/bin/env node
+import { film, registerFont, text } from 'vizmatic/stage'
+const square = registerFont('square', new URL('./fonts/square.ttf', import.meta.url))
+export default film((s) => { s.add(text('A', { font: square })); s.add(text("new URL('./a.png', import.meta.url)")); s.wait(1) })
+`)
+        const preview = await startPreview({ file, port: 0 })
+        handles.push(preview)
+        const film = await (await fetch(`${preview.url}film.js`)).text()
+        // The module gets its own address, and a string of it stays as it is.
+        const address = /location\.origin \+ "([^"]+)"/.exec(film)![1]!
+        expect(film).toContain("new URL('./a.png', import.meta.url)")
+        expect(film).toMatch(/new URL\("\.\/fonts\/square\.ttf", __vizmatic_module_url\w*\)/)
+        const base = new URL(address, preview.url)
+        const get = async (path: string) => fetch(new URL(path, base))
+        const font = await get('./fonts/square.ttf')
+        expect(font.status).toBe(200)
+        expect(font.headers.get('content-type')).toBe('font/ttf')
+        expect(new Uint8Array(await font.arrayBuffer())).toEqual(new Uint8Array(await readFile(join(directory, 'film', 'fonts', 'square.ttf'))))
+        for (const path of ['./secret.txt', './intro.ts', '../outside.ttf', './fonts/none.ttf', './fonts/%2e%2e/%2e%2e/outside.ttf', './fonts/..%2f..%2foutside.ttf']) expect((await get(path)).status, path).toBe(404)
+        expect(await (await get('../outside.ttf')).text()).toBe(`The preview serves a font from the folder of the film, or from a folder in it. Move this font there: ${join(await realpath(directory), 'outside.ttf')}`)
+        // A font that was not there, and then an edit of the font builds the film again, at an address that the page has not read.
+        const next = nextEvent(preview.url, 'build')
+        const first = await next
+        first.close()
+        let last = address
+        for (const name of ['none.ttf', 'square.ttf']) {
+            await copyFile(join(__dirname, 'fixtures', 'fonts', 'square.ttf'), join(directory, 'film', 'fonts', name))
+            const before = last
+            await expect.poll(async () => (last = /location\.origin \+ "([^"]+)"/.exec(await (await fetch(`${preview.url}film.js`)).text())![1]!), { timeout: 10_000 }).not.toBe(before)
+        }
+    }, 30_000)
+
+    it('names the place of an error on the line that has the address of the module', async () => {
+        const directory = await mkdtemp(join(tmpdir(), 'vizmatic-preview-'))
+        tempDirs.push(directory)
+        const file = join(directory, 'intro.ts')
+        await writeFile(file, `import './none'; export const at = new URL('./a', import.meta.url)\n`)
+        const lines: string[] = []
+        handles.push(await startPreview({ file, port: 0, log: (line) => lines.push(line) }))
+        expect(lines.join('\n')).toContain('intro.ts:1:8: Could not resolve "./none"')
+        expect(lines.join('\n')).not.toContain('location.origin')
+    })
 
     it('rejects requests that do not address this machine', async () => {
         const directory = await mkdtemp(join(tmpdir(), 'vizmatic-preview-'))

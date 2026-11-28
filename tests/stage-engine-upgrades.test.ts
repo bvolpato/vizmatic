@@ -138,6 +138,9 @@ describe('smooth node glow', () => {
         expect(one(140, 120)).toEqual([160, 160, 200])
         expect(two(140, 120)).toEqual([160, 160, 200])
         expect(two(200, 120)).toEqual([128, 64, 32])
+        // A fill and a part of its stroke are cut by the edge of a clip as one.
+        const half = { ...glowFrame().ops[0] as PathOp, path: rectPath(100, 80, 120, 80), strokePath: linePath([100, 80], [220, 80]), fill: [255, 0, 0, 1] as const, fillAlpha: 1, glow: 0, clips: [rectPath(90, 70, 110, 100)] }
+        expect(frameToSvg({ ...glowFrame(), ops: [half] }).match(/<g clip-path/g)).toHaveLength(1)
         // The glow of a dark look is light on what is behind it.
         expect(draw([[0, 0, 320, 240]], 30)(160, 72)).toEqual(draw([], 30)(160, 72))
     })

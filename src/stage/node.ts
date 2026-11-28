@@ -9,10 +9,14 @@ import { pathMixer } from './morph'
 import type { DrawOp } from './display'
 import type { ImageAsset, ImageCrop } from './image'
 import type { Block } from './layout'
+import type { Anim, AnimOptions } from './anim'
 import type { PixelImage } from './pixels'
 
 /** Internal hook used by stage objects that store state outside their child nodes. */
 export const rebindCloneParts = Symbol('rebindCloneParts')
+
+/** Internal hook of an object that a hand writes: the verbs `write` and `draw` play it in place of an outline. */
+export const writeBy = Symbol('writeBy')
 
 export type BlendMode = 'normal' | 'screen' | 'multiply' | 'overlay'
 export type Edge = 'left' | 'right' | 'top' | 'bottom'
@@ -147,6 +151,8 @@ function boundsOfTarget(what: string, target: unknown): Bounds {
 export class Node {
     /** A returned callback connects objects after each clone has prepared its own state. */
     protected [rebindCloneParts]?(copy: this, copies: ReadonlyMap<Node, Node>): void | (() => void)
+
+    [writeBy]?(options: AnimOptions): Anim
 
     readonly id = nextId++
     parent: Node | null = null

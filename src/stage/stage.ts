@@ -7,7 +7,7 @@ import { isImageAsset, resolveLegacyImage, validateStageImage, ImageAssetError, 
 import { clock } from './track'
 import { fadeOut, stagger, Value, type Anim, type Target } from './anim'
 import { focusOn, resetCamera, type FocusOptions } from './camera'
-import type { FontFamily } from './font'
+import { fontBytes, fontNames, fontSources, type FontFamily } from './font'
 import type { Vec } from './geometry'
 import { settleLights, type Light, type MorphRecord } from './light'
 import { Block, nodesFor, oneNode, type LayoutItem } from './layout'
@@ -15,7 +15,7 @@ import { Block, nodesFor, oneNode, type LayoutItem } from './layout'
 export type Aspect = '16:9' | '9:16' | '1:1' | '4:3' | '21:9'
 
 export interface FilmOptions {
-    /** Legacy URL images are allowed by default. Prepared image assets never use the network. */
+    /** Images and fonts at a network address are allowed by default. Prepared image assets never use the network. */
     imageNetwork?: 'allow' | 'deny'
     /** Lines and shapes run past the frame edges on purpose, as a warped grid does. Text is still checked. */
     bleed?: boolean
@@ -78,9 +78,6 @@ const ASPECTS: Record<Aspect, [number, number]> = {
     '16:9': [1920, 1080], '9:16': [1080, 1920], '1:1': [1080, 1080], '4:3': [1440, 1080], '21:9': [2520, 1080],
 }
 
-// A film is not type-checked when it runs, so any value can arrive as its font. The record makes the compiler ask for each family.
-const FONTS = Object.keys({ sans: true, serif: true, 'text-serif': true, mono: true, noto: true } satisfies Record<FontFamily, true>)
-
 interface Updater {
     node: Node
     fn: (node: Node, time: number) => void
@@ -99,6 +96,8 @@ export class Stage {
     readonly look: Look
     /** The font that the film names for its texts, or null when it names none. A text with no font is then sans. */
     readonly font: FontFamily | null
+    /** False in a film that must stay offline, with `imageNetwork: 'deny'`. */
+    readonly network: boolean
     readonly chapters: Chapter[] = []
     readonly clips: Clip[] = []
     readonly captions: Caption[] = []
@@ -133,10 +132,12 @@ export class Stage {
         this.height = options.height ?? h
         this.fps = options.fps ?? 60
         this.look = resolveLook(options.look)
-        if (options.font !== undefined && !FONTS.includes(options.font)) {
-            throw new Error(`film: font is ${FONTS.map((name) => `'${name}'`).join(', ').replace(/, ([^,]*)$/, ' or $1')}, not ${JSON.stringify(options.font)}`)
+        // A film is not type-checked when it runs, so any value can arrive as its font.
+        if (options.font !== undefined && !fontNames().includes(options.font)) {
+            throw new Error(`film: font is ${fontNames().map((name) => `'${name}'`).join(', ').replace(/, ([^,]*)$/, ' or $1')}, not ${JSON.stringify(options.font)}`)
         }
         this.font = options.font ?? null
+        this.network = (options.imageNetwork ?? 'allow') === 'allow'
         this.backdrop = backdropOf(options.background ?? this.look.background, this.look)
         this.root.mounted = true
         this.camera.mounted = true
@@ -402,6 +403,7 @@ export class CompiledFilm {
     private readonly allowImageNetwork: boolean
     private readonly imageAssets = new Map<string, ImageAsset>()
     private readonly imageLoads = new Map<string, Promise<ImageAsset>>()
+    private readonly fonts = fontSources()
     readonly width: number
     readonly height: number
     readonly fps: number
@@ -420,7 +422,7 @@ export class CompiledFilm {
     readonly stage: Stage
 
     constructor(stage: Stage, options: FilmOptions, overrides: CompileOverrides) {
-        this.allowImageNetwork = (overrides.imageNetwork ?? options.imageNetwork ?? 'allow') === 'allow'
+        this.allowImageNetwork = stage.network
         this.stage = stage
         this.width = stage.width
         this.height = stage.height
@@ -478,6 +480,13 @@ export class CompiledFilm {
             const images = [node.base.image, track?.initial, ...(track?.keys.map(key => key.to) ?? [])] as (StageImage | null | undefined)[]
             for (const image of images) if (image) await this.prepareImage(image)
         }
+    }
+
+    /** The bytes of a font that the film registered, such as 'poster/400'. The GPU export gives them to its page. */
+    async fontFile(file: string): Promise<ArrayBuffer> {
+        const source = this.fonts.get(file)
+        if (source === undefined) throw new Error(`The film did not register the font ${JSON.stringify(file)}`)
+        return fontBytes(source, this.allowImageNetwork)
     }
 
     /** The draw list at a time in seconds. May throw Suspend if a drawing needs a new asset. */
@@ -598,6 +607,7 @@ export async function compileFilm(definition: FilmDefinition, overrides: Compile
         ...definition.options, ...(overrides.look ? { look: overrides.look } : {}), ...(overrides.fps ? { fps: overrides.fps } : {}),
         // The stage needs the background too: a light dims a node toward it.
         ...(overrides.background !== undefined ? { background: overrides.background } : {}),
+        ...(overrides.imageNetwork ? { imageNetwork: overrides.imageNetwork } : {}),
     }
     for (let attempt = 0; attempt < 64; attempt++) {
         const stage = new Stage(options)
