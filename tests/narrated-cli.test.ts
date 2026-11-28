@@ -125,6 +125,36 @@ describe('the steps of vizmatic narrated', () => {
         expect(lines(plan(['build', 'my-film'], { ...current, before: [['uv', 'run', 'data.py']] }))[0]).toBe('build: before runs: film.json lists it under "before"')
     })
 
+    it('composes the score of a film that has a plan for one, between the voice and the mix, and says why', () => {
+        const lines = (steps: readonly NarratedStep[]) => steps.map(stepLine)
+        const score = { current: true, why: 'assets/score.wav is the score of this timing and of this score.json', moves: false }
+        // A film with no score.json has no step for one.
+        expect(words(plan(['build', '.'], current)).join('\n')).not.toContain('score.py')
+        expect(words(plan(['build', '.'], { ...current, score }))[1]).toBe('uv run tools/narration/score.py .')
+        expect(lines(plan(['build', 'my-film'], { ...current, score })).slice(0, 4)).toEqual([
+            'build: voice is skipped: timing.json is the voice of this script, and its 4 takes are on the disk',
+            'build: score is skipped: assets/score.wav is the score of this timing and of this score.json',
+            'build: mix is skipped: narration.wav is the mix of this timing and of this film.json',
+            'build: beats is skipped: the timing did not change. To print the beats: vizmatic narrated beats my-film',
+        ])
+        // Before the first voice, the score follows it.
+        expect(lines(plan(['build', '.'], { score: { current: false, why: 'the voice is made first', moves: false } }))[1]).toBe('build: score runs: the voice was made again')
+        // Another chord in the plan is a new score and a new mix. The times of the beats stay.
+        const music = { ...score, current: false, why: 'the timing or score.json changed after the last score' }
+        expect(lines(plan(['build', '.'], { ...current, score: music })).slice(1, 4)).toEqual([
+            'build: score runs: the timing or score.json changed after the last score',
+            'build: mix runs: the score was composed again',
+            'build: beats is skipped: the timing did not change. To print the beats: vizmatic narrated beats .',
+        ])
+        // Another moment in the plan moves the takes of the voice.
+        const moved = { ...music, why: 'timing.json does not have the beat of score.json, which changed after it', moves: true }
+        expect(lines(plan(['build', '.'], { ...current, score: moved }))[3]).toBe('build: beats runs: the times of the beats are new')
+        // After the step, the score is current, and the mix and the beat list still follow what it did.
+        const after = buildSteps(parseNarratedArgs(['build', '.']), film({ ...current, score }), self, false, { ran: true, moved: true })
+        expect(lines(after).slice(2, 4)).toEqual(['build: mix runs: the score was composed again', 'build: beats runs: the times of the beats are new'])
+        expect(words(plan(['score', '.']))).toEqual(['uv run tools/narration/score.py .'])
+    })
+
     it('renders a draft straight to its own name, so that no step writes to the path of the delivered movie', () => {
         // Without a name in film.json, the delivered movie is dist/film.mp4, which is also the name of the film file.
         for (const given of [{}, { output: 'My-Film' }]) {

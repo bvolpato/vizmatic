@@ -15,7 +15,7 @@ export const QUIET = { PYTHONDONTWRITEBYTECODE: '1' }
 const BUILT_CLI = resolve('dist/cli.js')
 const USE_BUILT_CLI = process.env['VIZMATIC_TEST_USE_EXISTING_BUILD'] === '1' && existsSync(BUILT_CLI)
 const STDLIB_TOOLS = new Set(['beats', 'draft', 'probe', 'record', 'resound', 'verify'])
-const AUDIO_TOOLS = new Set(['mix', 'lag', 'soundbed'])
+const AUDIO_TOOLS = new Set(['mix', 'lag', 'score', 'soundbed'])
 
 let cachedBarePython: string | null | undefined
 let cachedAudioPython: string | null | undefined

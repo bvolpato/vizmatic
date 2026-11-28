@@ -28,6 +28,7 @@ export * from './objects'
 export { checkFilm, readingSeconds, type FilmCheckOptions, type FilmCheckReport, type FilmDiagnostic, type FilmDiagnosticCode } from './check'
 export * from './objects/index'
 export { scalarField, type ScalarFieldOptions } from './objects/scalar-field'
+export * from './materials/index'
 export { contourPaths, type ContourOptions, type ContourLevel } from './contours'
 export { colorBar, type ColorBarOptions } from './color-bar'
 export type { AxisScale } from './scales'
@@ -47,6 +48,10 @@ export type { Gap, Where, BesideSide, LayoutItem, Measured, Maybe, RowOptions, C
 export { lerp, clamp, smoothstep, valueAt, commas, assertEqual } from './numbers'
 export { capHeight, textWidth, fitSize, type TextMeasureOptions, type TextFontOptions } from './text-fit'
 export { seededRandom } from './objects/util'
+export { hash, noise } from './noise'
+export { dots, segments, polygons, type DotPoint } from './marks'
+export { SoftLight, type Layer as LightLayer } from './soft-light'
+export type { Field as LightField } from './light-picture'
 export { focusOn, resetCamera, type FocusOptions } from './camera'
 export {
     stableSoftmax,
