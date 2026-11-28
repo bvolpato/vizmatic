@@ -7,8 +7,9 @@
 
 The voice stays on top: the pad from soundbed.py stays well under it, and rises only in a long pause
 and where the film asks for a swell. A film can bring its own score in place of the pad. The score keeps
-its level, and studio.py makes room for the voice in the band of the voice. The film gives its seed, its levels, its swells, its effects and its
-music in film.json, under "mix". The README of this folder describes each key.
+its level, and studio.py makes room for the voice in the band of the voice. The film gives its seed, its
+levels, its swells, its effects and its music in film.json, under "mix". The README of this folder describes
+each key.
 
 It writes narration.wav for the render. An agent cannot hear the result, so it prints the levels and
 writes the voice alone, the pad alone, and the mix before the loudness pass under stills/.
@@ -33,6 +34,7 @@ RATE = 48000
 BELL = (659.25, 987.77, 1318.51)     # E5, B5, E6.
 LOW_BELL = (329.63, 493.88, 659.25)  # The same bell, one octave lower.
 CLEAR_VOICE = 18.0                   # Decibels that the pad must stay under the voice while the voice speaks.
+CLEAR_BEAT = 10.0                    # The least for a score in one beat. A score has quiet passages and loud ones.
 
 
 def word_start(beat, word, last, where):
@@ -187,11 +189,15 @@ def read_music(data, where, samples):
     out = np.zeros((samples, 2), dtype=np.float32)
     length = min(samples, len(score))
     out[:length] = score[:length]
-    if len(score) - samples > RATE // 4:
-        # A score that is longer than the film ends with it, and not with a click. One that was made to the
-        # length of the film can be some samples longer, and it keeps its own end.
-        fade = min(samples, 2 * RATE)
-        out[-fade:] *= np.linspace(1, 0, fade, dtype=np.float32)[:, None]
+    # A score that is longer than the film fades out with it. One that was made to the length of the film keeps its
+    # own end, and it can be some samples longer or stop at a level: the last 10 ms take the click from a cut.
+    more = (len(score) - samples) / RATE
+    fade = min(length, 2 * RATE if more > 0.25 else RATE // 100)
+    out[length - fade:length] *= np.linspace(1, 0, fade, dtype=np.float32)[:, None]
+    if abs(more) > 0.25:
+        print(f"{where}: the score is {len(score) / RATE:.2f} s and the film is {samples / RATE:.2f} s: "
+              + ("the score fades out over the last 2 s of the film" if more > 0 else f"the last {-more:.2f} s have no music")
+              + ". Compose it to timing.json again, if the voice changed after it was made")
     level = sounding_level(out)
     if level <= 0:
         film.fail(f"{where}: the WAV is silent")
@@ -211,6 +217,19 @@ def sounding_level(score):
 def side_level(bed, where):
     """The level of the louder side of a stereo track. A score can play on one side only."""
     return max(soundbed.decibels(bed[where, 0]), soundbed.decibels(bed[where, 1]))
+
+
+def nearness(voice, bed, spoke, line):
+    """How many decibels a score is under the voice in each beat, in the band of the voice, with the nearest beat first.
+    The average of a film hides a loud passage under a sentence."""
+    voice, sides = studio.voice_band(voice, RATE), [studio.voice_band(bed[:, side], RATE) for side in (0, 1)]
+    found = []
+    for beat in line.beats:
+        part = slice(int(beat.start * RATE), int(beat.voice_end * RATE))
+        said = spoke[part]
+        if said.any():
+            found.append((soundbed.decibels(voice[part][said]) - max(soundbed.decibels(side[part][said]) for side in sides), beat))
+    return sorted(found, key=lambda pair: pair[0])
 
 
 def effects(samples, line, entries, wavs):
@@ -245,7 +264,8 @@ def effects(samples, line, entries, wavs):
 
 def loudness_of(sound):
     """The loudness of a WAV over all of it, in LUFS (BS.1770). A silent one has the floor of the meter, which is -70."""
-    heard = subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-i", str(sound), "-af", "ebur128", "-f", "null", "-"], check=True, capture_output=True, text=True).stderr
+    # FFmpeg also prints the path in UTF-8, and the code page of a machine can be another one.
+    heard = subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-i", str(sound), "-af", "ebur128", "-f", "null", "-"], check=True, capture_output=True, encoding="utf-8", errors="replace").stderr
     return float(re.search(r"I:\s+(-?[\d.]+) LUFS", heard[heard.rindex("Summary"):])[1])
 
 
@@ -260,8 +280,10 @@ def steady_gain(gain, samples):
             f"aresample={RATE},atrim=start_sample={late}:end_sample={late + samples},asetpts=PTS-STARTPTS")
 
 
-def write_sound(root, mix, voice, bed, loudness=checks.LOUDNESS, steady=False):
-    """The mix at its loudness for the render, and the three tracks that a check can read."""
+def write_sound(root, mix, voice, bed, loudness=None, steady=False):
+    """The mix at its loudness for the render, and the three tracks that a check can read. The loudness is measured for
+    a score, and for a film that asks for one."""
+    asked, loudness = loudness is not None, checks.LOUDNESS if loudness is None else loudness
     stills = root / "stills"
     stills.mkdir(exist_ok=True)
     raw = stills / "mix-raw.wav"
@@ -277,9 +299,10 @@ def write_sound(root, mix, voice, bed, loudness=checks.LOUDNESS, steady=False):
             write(steady_gain(gain + short, len(mix)))
     else:
         write(f"loudnorm=I={loudness:g}:TP=-1.5:LRA=11")
-    reached = loudness_of(done)
-    if reached > -69 and abs(reached - loudness) > 0.5:
-        print(f"the mix is at {reached:.1f} LUFS, and mix.loudness asks for {loudness:g}: its peaks leave no room for more" if reached < loudness else f"the mix is at {reached:.1f} LUFS, and mix.loudness asks for {loudness:g}")
+    if steady or asked:
+        reached = loudness_of(done)
+        if reached > -69 and abs(reached - loudness) > 0.5:
+            print(f"the mix is at {reached:.1f} LUFS, and mix.loudness asks for {loudness:g}" + (": its peaks leave no room for more" if steady and reached < loudness else ""))
     sf.write(stills / "voice-only.wav", voice, RATE, subtype="PCM_16")
     sf.write(stills / "bed-only.wav", bed, RATE, subtype="PCM_24")
 
@@ -287,16 +310,17 @@ def write_sound(root, mix, voice, bed, loudness=checks.LOUDNESS, steady=False):
 def report(line, levels, mix, voice, bed, level, spoke, track, parts, swells, chimes, named=False, music=None):
     """Print the levels, because nobody hears the mix before the film is rendered."""
     rms = soundbed.decibels
+    under = lambda where: side_level(bed, where) if music is not None else rms(bed[where, 0])
     quiet = ~spoke if music is not None else ~spoke & (level >= 10 ** (levels["pause"] / 20) * 0.98)
     print(f"film {line.total:.2f}s  beats {len(line.beats)}  peak {np.abs(mix).max():.3f}")
     bed_name = "bed" if music is None else "music"
-    print(f"voice RMS while speaking {rms(voice[spoke]):.1f} dB; {bed_name} RMS under voice {side_level(bed, spoke):.1f} dB; gap {rms(voice[spoke]) - side_level(bed, spoke):.1f} dB")
+    print(f"voice RMS while speaking {rms(voice[spoke]):.1f} dB; {bed_name} RMS under voice {under(spoke):.1f} dB; gap {rms(voice[spoke]) - under(spoke):.1f} dB")
     if music is not None:
         print(f"in the band of the voice: voice {studio.band_level(voice, spoke, RATE):.1f} dB, music {studio.band_level(bed, spoke, RATE):.1f} dB")
     if line.intro > 0:
         intro = int(line.intro * RATE)
-        print(f"intro: {bed_name} RMS {side_level(bed, slice(0, intro)):.1f} dB, {'effect' if named else 'chime'} peak {np.abs(track[:intro]).max():.3f}")
-    long_pauses = f"{side_level(bed, quiet):.1f} dB" if quiet.any() else "none"
+        print(f"intro: {bed_name} RMS {under(slice(0, intro)):.1f} dB, {'effect' if named else 'chime'} peak {np.abs(track[:intro]).max():.3f}")
+    long_pauses = f"{under(quiet):.1f} dB" if quiet.any() else "none"
     moved = f"swells at {', '.join(f'{at:.2f}s' for at in swells)}" if music is None else f"music peak {np.abs(bed).max():.3f}"
     print(f"{bed_name} RMS in {'long ' if music is None else ''}pauses {long_pauses}; {'effects' if named else 'chimes'} at {', '.join(f'{at:.2f}s' for at, _ in chimes)}; {moved}")
     for at, until in chimes:
@@ -306,7 +330,7 @@ def report(line, levels, mix, voice, bed, level, spoke, track, parts, swells, ch
             # What sounds under the words that follow the bell: the voice, the bed at its usual level, and no bell.
             a, b = int((until + 0.5) * RATE), min(len(track), int((until + 1.0) * RATE))
             if b > a:
-                print(f"the bell of {at:.2f}s is silent from {until:.2f}s; from {until + 0.5:.2f}s to {until + 1.0:.2f}s, voice RMS {rms(voice[a:b]):.1f} dB, {bed_name} RMS {side_level(bed, slice(a, b)):.1f} dB, bell peak {np.abs(track[a:b]).max():.4f}")
+                print(f"the bell of {at:.2f}s is silent from {until:.2f}s; from {until + 0.5:.2f}s to {until + 1.0:.2f}s, voice RMS {rms(voice[a:b]):.1f} dB, {bed_name} RMS {under(slice(a, b)):.1f} dB, bell peak {np.abs(track[a:b]).max():.4f}")
             else:
                 print(f"the bell of {at:.2f}s is silent from {until:.2f}s")
     if music is not None:
@@ -345,7 +369,7 @@ def main(found, _words, _options):
         if not speaking.any():
             film.fail("audio: no take has a sound, so there is no voice to set the level of the music against. Make the voice again")
         spoke = np.interp(np.arange(samples) * 100 / RATE, np.arange(len(speaking)) + 0.5, speaking.astype(np.float64)) > 0.5
-        pad = studio.carve(pad, studio.room(speaking, music["attack"], music["release"], music["hold"]), RATE, music["carve"], music["duck"])
+        pad = studio.carve(pad, studio.room(speaking, music["attack"], music["release"], music["minPause"]), RATE, music["carve"], music["duck"])
         level = np.full(samples, 10 ** (music["level"] / 20), dtype=np.float32)
     bed = pad * (level * 10 ** (soundbed.decibels(voice[spoke]) / 20))[:, None]
 
@@ -366,15 +390,31 @@ def main(found, _words, _options):
     # A build reads this record, and leaves a mix that is made from the timing and the film.json of now.
     film.write_mix_record(found, {name: hashlib.sha256(data).hexdigest() for name, data in wavs.items()})
     report(line, levels, mix, voice, bed, level, spoke, track, parts, swell_times, chime_times, named, music)
+    conclude(found, line, voice, bed, spoke, music)
+
+
+def conclude(found, line, voice, bed, spoke, music):
+    """The last line of the step: how far the bed is under the voice."""
+    summary, clear = f"narration.wav is written: {line.total:.2f} s, {len(line.beats)} takes, the", f"Next: {found.next('check', '--motion')}"
+    if music is None:
+        under = soundbed.decibels(voice[spoke]) - soundbed.decibels(bed[spoke, 0])
+        near = f"That is too near: under {CLEAR_VOICE} dB the pad covers the voice. Lower mix.levels.under, or move a swell away from the voice, and mix again."
+        return film.verdict(f"{summary} pad {under:.1f} dB under the voice. {near if under < CLEAR_VOICE else clear}")
     # A score can be loud in its bass and in its air. What covers a voice is what it has in the band of the voice.
-    under = soundbed.decibels(voice[spoke]) - side_level(bed, spoke) if music is None else studio.band_level(voice, spoke, RATE) - studio.band_level(bed, spoke, RATE)
-    bed_name, where = ("pad", "under the voice") if music is None else ("music", "under the voice in the band of the voice")
-    summary = f"narration.wav is written: {line.total:.2f} s, {len(line.beats)} takes, the {bed_name} {under:.1f} dB {where}."
-    if under < CLEAR_VOICE:
-        fix = "Lower mix.levels.under, or move a swell away from the voice" if music is None else "Raise mix.music.carve, or lower mix.music.level"
-        film.verdict(f"{summary} That is too near: under {CLEAR_VOICE} dB the {bed_name} covers the voice. {fix}, and mix again.")
-    else:
-        film.verdict(f"{summary} Next: {found.next('check', '--motion')}")
+    under = studio.band_level(voice, spoke, RATE) - studio.band_level(bed, spoke, RATE)
+    beats = nearness(voice, bed, spoke, line)
+    least, beat = beats[0]
+    loud = [f"{beat.scene}/{beat.index} {gap:.1f} dB" for gap, beat in beats if gap < CLEAR_VOICE]
+    if loud:
+        print(f"{len(loud)} of {len(beats)} beats have the music less than {CLEAR_VOICE:g} dB under the voice in its band: {', '.join(loud)}")
+    summary += f" music {under:.1f} dB under the voice in the band of the voice, and {least:.1f} dB in {beat.scene}/{beat.index}, where it is nearest."
+    short = max(CLEAR_VOICE - under, CLEAR_BEAT - least)
+    if short <= 0:
+        return film.verdict(f"{summary} {clear}")
+    wrong = f"under {CLEAR_VOICE} dB on average, or {CLEAR_BEAT} dB in a beat, the music covers the voice"
+    place = "under the voice" if under < CLEAR_VOICE else "in " + ", ".join(f"{beat.scene}/{beat.index}" for gap, beat in beats if gap < CLEAR_BEAT)
+    # More carve does not help a score that is loud at its sides. The level and the duck help each score.
+    film.verdict(f"{summary} That is too near: {wrong}. Make the score {short:.1f} dB quieter {place}, or lower mix.music.level or raise mix.music.duck by as much, and mix again.")
 
 
 if __name__ == "__main__":

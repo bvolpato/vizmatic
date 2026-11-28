@@ -72,7 +72,7 @@ npx vizmatic narrated build <folder> --draft   # local voice, sound mix, layout 
 npx vizmatic narrated build <folder>           # full delivery render
 ```
 
-`narrated({ title, timing, scenes })` renders the title card, manages scene entry and exit fades, attaches chapters and captions, and exposes phrase cues (`c.show`, `c.hide`, `c.swap`, `c.on`) that fail the build if a spoken phrase is missing or ambiguous. Put `{ after: true }` on computed results so numbers appear as the voice finishes saying them rather than spoiling the prediction.
+`narrated({ title, timing, scenes })` renders the title card, manages scene entry and exit fades, attaches chapters and captions, and exposes phrase cues (`c.show`, `c.showWords`, `c.hide`, `c.swap`, `c.on`) that fail the build if a spoken phrase is missing or ambiguous. Put `{ after: true }` on computed results so numbers appear as the voice finishes saying them rather than spoiling the prediction.
 
 Other `vizmatic narrated <step> <folder>` commands (`--dry-run` previews any step):
 - `draft`: estimate `timing.json` without audio for early visual layout.

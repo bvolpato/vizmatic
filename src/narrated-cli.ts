@@ -69,7 +69,7 @@ export const NARRATED_STEPS = {
     voice: { note: 'Speak script.json on this machine. Writes audio/ and timing.json.', options: DRY_RUN },
     draft: { note: 'Write a timing with estimated times and no sound, for a first look at the scenes.', options: DRY_RUN },
     score: { note: 'Compose the score of score.json, locked to the words of timing.json. Puts its moments on the beat, and writes the WAV that mix.music of film.json names.', options: DRY_RUN },
-    mix: { note: 'Mix the voice, background pad, and selected sound effects into narration.wav.', options: DRY_RUN },
+    mix: { note: 'Mix the voice, the background pad or the score of the film, and selected sound effects into narration.wav.', options: DRY_RUN },
     check: {
         note: 'Check the layout of the film, at rest and with --motion in every frame.',
         options: {

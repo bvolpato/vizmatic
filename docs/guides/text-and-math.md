@@ -25,7 +25,7 @@ export default film({ fps: 30 }, (s) => {
 | Option | Meaning |
 |---|---|
 | `size` | Font size in stage units. |
-| `font` | `'sans'` (Inter), `'serif'` (Instrument Serif), `'text-serif'` (Source Serif 4), `'mono'` (JetBrains Mono), or `'noto'`. Defaults to the font of the film, which is `'sans'` unless `film({ font })` sets another. |
+| `font` | `'sans'` (Inter), `'serif'` (Instrument Serif), `'text-serif'` (Source Serif 4), `'mono'` (JetBrains Mono), `'noto'`, or [a font of your own](#a-font-of-your-own). Defaults to the font of the film, which is `'sans'` unless `film({ font })` sets another. |
 | `weight` | `400`, `600`, or `700`. `'sans'` has all three, and `'text-serif'` has 400 and 600. A family that has no file for a weight uses its regular. |
 | `italic` | Use the italic of the family. |
 | `color` | A look token, CSS color, or gradient. |
@@ -48,7 +48,38 @@ Use `'text-serif'` for sentences, labels, and numbers. Its strokes stay visible 
 
 To use one font in a whole film, set it once: `film({ font: 'text-serif' }, (s) => { ... })`. Every `text()` with no `font` then has that font, and so has each label that an object draws. The Objects guide lists the texts that stay in mono.
 
-If a font does not have a character, the engine draws that character with the next bundled font. `'serif'` tries Source Serif 4 first. Then every family tries Noto Sans and Noto Sans Math. If no bundled font has the character, the engine draws an empty box and `vizmatic check` reports `film.missing_glyph`.
+### A font of your own
+
+`registerFont` brings a font to a film. Call it at the top of the film file, and give what it returns to a text:
+
+```typescript
+import { film, registerFont, text } from 'vizmatic/stage'
+
+const poster = registerFont('poster', new URL('./fonts/Anton-Regular.ttf', import.meta.url))
+const letter = registerFont('letter', {
+    400: new URL('./fonts/Letter-Regular.otf', import.meta.url),
+    700: new URL('./fonts/Letter-Bold.otf', import.meta.url),
+    italic: new URL('./fonts/Letter-Italic.otf', import.meta.url),
+})
+
+export default film({ font: letter }, (s) => {
+    s.add(text('IMPOSSIBLE', { font: poster, size: 200 }))
+})
+```
+
+- The font works in each place that takes one: `text()`, an object, `film({ font })`, `narrated({ font })`, `sceneKit({ font })` and `textWidth`. In a film of several files, export it from one file, such as `scenes/kit.ts`.
+- What `registerFont` returns is the name, so `font: 'poster'` draws the same text. TypeScript takes the value only, because it then finds a wrong name of a font before the film runs. The type of a function that takes a font is `FontFamily`.
+- A font is a TrueType (`.ttf`) or an OpenType (`.otf`) file, as a `URL`, a path, or bytes. A path is relative to the folder of the command, so prefer a `URL`. The engine does not read WOFF, WOFF2 or CFF2. A variable TrueType font gives its default instance, so make a static instance for another weight or width, such as with `fonttools varLib.instancer`.
+- Objects ask for the weight 600 in many of their labels. A 600 that is not there takes the 700, and a 700 takes the 600. A family with no bold takes its 400.
+- The middle of the capitals is on the place of a text, as it is with the fonts of the library.
+- The engine places glyphs by their advance and by their kerning. The kerning is the `kern` feature of the GPOS table, or the `kern` table in a font whose GPOS has none. It does not apply ligatures or contextual forms.
+- A font of symbols, such as Wingdings, draws the sign of the key: `text('A', { font: signs })`.
+- `vizmatic preview` serves a font that is in the folder of the film, or in a folder of it, and builds the film again when the font file changes. The other commands read a font from any folder. The GPU export draws the same files as the CPU export.
+- A name is one font for all the films of a page. Another file with the same name takes its place.
+- A font at an `http` address needs the network. It stops the build in a film with `imageNetwork: 'deny'`, when `VIZMATIC_OFFLINE=1` is set, when it does not arrive in 10 seconds, or when it is larger than 64 MB.
+- Keep the font file with the film source. Check that the license of the font lets you use it in a film and put it in the repository.
+
+If a font does not have a character, the engine draws that character with the next bundled font. `'serif'` and a font of your own try Source Serif 4 first. Then every family tries Noto Sans and Noto Sans Math. If no bundled font has the character, the engine draws an empty box and `vizmatic check` reports `film.missing_glyph`.
 
 Glyphs are in `node.chars`. `node.find('word')` returns the glyphs of a fragment, so you can color or animate one word. `node.font` is the family that the text is set in.
 

@@ -2,7 +2,7 @@ import { Node, ownLabels, rebindCloneParts, type NodeProps, type PropName } from
 import { toPaint, type ColorInput, type Paint } from '../color'
 import { circle, dot, line, polyline, rect, svgPath } from '../shapes'
 import { filmFont, text, type TextNode, type TextOptions } from '../text'
-import { fontFor } from '../font'
+import { capAscent, fontFor, type LoadedFont } from '../font'
 import type { Ease } from '../ease'
 import type { Key } from '../track'
 import type { Anim, AnimContext, AnimOptions } from '../anim'
@@ -262,13 +262,14 @@ function timed(call: string, options: AnimOptions): void {
     }
 }
 
-const INK = new Map<string, readonly [number, number]>()
+const INK = new WeakMap<LoadedFont, readonly [number, number]>()
 /**
  * How far the ink of a font goes over and under the point that `text()` places, as a part of the text size.
  * It is read from the printable ASCII characters, so the room around a row holds for any such text.
  */
 function inkOf(font: TextOptions['font']): readonly [number, number] {
-    const key = font ?? 'sans'
+    // A name can get another file, so the measure belongs to the font and not to its name.
+    const key = fontFor(font ?? 'sans')
     let known = INK.get(key)
     if (!known) {
         const box = text(Array.from({ length: 94 }, (_, index) => String.fromCharCode(33 + index)).join(''), { font, size: 100, anchor: 'left' }).bounds()
@@ -434,7 +435,7 @@ export class EventLog extends Node {
         const mono = fontFor('mono', 400)
         const drop = (family: TextOptions['font'], own: number) => {
             const words = fontFor(family ?? 'sans', 400)
-            return 0.36 * (mono.ascent / mono.unitsPerEm * size - words.ascent / words.unitsPerEm * own)
+            return 0.36 * (capAscent(mono) / mono.unitsPerEm * size - capAscent(words) / words.unitsPerEm * own)
         }
         const counts = Math.min(small, size)
         this.detailDrop = drop(detailFont, size)

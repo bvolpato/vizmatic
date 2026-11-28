@@ -25,7 +25,7 @@ VOICE = {"name": "af_heart", "speed": 1.12}
 LEVELS = {"under": -22.0, "pause": -15.0, "card": -10.0}
 # A score of the film's own, in place of the pad. It keeps its level, and makes room for the voice in the band of
 # the voice only: `level` and `duck` and `carve` are in decibels.
-MUSIC = {"level": -13.0, "carve": 9.0, "duck": 1.5, "attack": 0.4, "release": 1.2, "hold": 1.5}
+MUSIC = {"level": -13.0, "carve": 9.0, "duck": 1.5, "attack": 2.0, "release": 3.0, "minPause": 2.5}
 LOUDNESS = -16.0
 TIMELINE = {"intro": 0.0, "pause": 0.6, "gap": 0.4, "tail": 0.5}
 RENDER = {"workers": 6, "draftWorkers": 3}
@@ -246,8 +246,8 @@ def check_music(music, mix, root, file, report):
     for key in ("attack", "release"):
         if key in music and not (number(music[key]) and 0.02 <= music[key] <= 5):
             report.add(file, f"mix.music.{key}", f"{shown(music[key])} is not a time", f"Give seconds from 0.02 to 5, such as {MUSIC[key]:g}")
-    if "hold" in music and not (number(music["hold"]) and 0 <= music["hold"] <= 30):
-        report.add(file, "mix.music.hold", f"{shown(music['hold'])} is not a time", f"Give seconds from 0 to 30, such as {MUSIC['hold']:g}")
+    if "minPause" in music and not (number(music["minPause"]) and 0 <= music["minPause"] <= 30):
+        report.add(file, "mix.music.minPause", f"{shown(music['minPause'])} is not a time", f"Give seconds of silence from 0 to 30, such as {MUSIC['minPause']:g}")
     # These shape the pad, and a film with music has none. A setting that does nothing would look like one that works.
     for key in ("seed", "levels", "swells"):
         if key in mix:
