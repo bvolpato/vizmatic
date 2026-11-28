@@ -7,6 +7,7 @@ so it gives the same timing however many times it runs, and script.json never ch
 
 This module has no dependency but harmony.py, which has none."""
 import copy
+import math
 import re
 from dataclasses import dataclass
 
@@ -141,7 +142,7 @@ def align(base, plan):
                     first, wait = None, 0.0
                 elif wait > plan["maxWait"]:
                     problems.append((f"{kind}[{at}]", f"{label_of(anchor)} needs {wait:.2f} s of silence before its take to reach the next {'bar' if bar else 'beat'}, and \"maxWait\" allows {plan['maxWait']:g} s",
-                                     f"Raise \"maxWait\" to {wait:.2f} or more, change the tempo, or give \"grid\": {'"beat" or "none"' if bar else '"none"'}"))
+                                     f"Raise \"maxWait\" to {math.ceil(wait * 100 - 1e-6) / 100:.2f} or more, change the tempo, or give \"grid\": {'"beat" or "none"' if bar else '"none"'}"))
             for offset, kind, at, anchor in here:
                 spoken = now + wait + offset
                 on = round(spoken / beat)
