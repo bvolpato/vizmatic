@@ -89,7 +89,8 @@ describe('smooth node glow', () => {
             const results = await page.evaluate(({ serialized, clipA, clipB }) => {
                 const base = JSON.parse(serialized) as Frame
                 const a = JSON.parse(clipA), b = JSON.parse(clipB)
-                const clipStacks = [[a], [a], undefined, [b], [a, b], [a, b], [a], undefined]
+                // The eighth mark is blended, dashed and not clipped. The last one follows a clip, and is none of these.
+                const clipStacks = [[a], [a], undefined, [b], [a, b], [a, b], [a], undefined, [a], [b], undefined]
                 const frame: Frame = { ...base, ops: clipStacks.map((clips, i) => ({ ...base.ops[0], clips,
                     fill: [40 + Math.floor(i / 2) * 20, 180, 210, 1], fillAlpha: 0.25,
                     stroke: i < 2 ? null : [255, 255, 255, 1],
@@ -120,6 +121,26 @@ describe('smooth node glow', () => {
             }
         } finally { await browser.close() }
     }, 30_000)
+
+    it('blends a mark and a glow in a clip with what is behind the clip', () => {
+        const draw = (clips: readonly (readonly [number, number, number, number])[], glow = 0) => {
+            const path = rectPath(100, 80, 120, 80)
+            const ops: PathOp[] = [
+                { ...glowFrame().ops[0] as PathOp, path: rectPath(0, 0, 320, 240), strokePath: [], fill: [128, 64, 32, 1], fillAlpha: 1, stroke: null, strokeAlpha: 0, glow: 0 },
+                { ...glowFrame().ops[0] as PathOp, path, strokePath: path, fill: glow ? null : [64, 128, 192, 1], fillAlpha: glow ? 0 : 1, stroke: glow ? [64, 128, 192, 1] : null, strokeAlpha: glow ? 1 : 0, glow, blend: glow ? 'normal' : 'screen',
+                    ...(clips.length > 0 ? { clips: clips.map(([x, y, w, h]) => rectPath(x, y, w, h)) } : {}) },
+            ]
+            const pixels = glowPixels({ ...glowFrame(), ops })
+            return (x: number, y: number) => [...pixels.subarray((y * 320 + x) * 4, (y * 320 + x) * 4 + 3)]
+        }
+        const free = draw([]), one = draw([[0, 0, 320, 240]]), two = draw([[0, 0, 320, 240], [110, 90, 60, 60]])
+        expect(free(140, 120)).toEqual([160, 160, 200])
+        expect(one(140, 120)).toEqual([160, 160, 200])
+        expect(two(140, 120)).toEqual([160, 160, 200])
+        expect(two(200, 120)).toEqual([128, 64, 32])
+        // The glow of a dark look is light on what is behind it.
+        expect(draw([[0, 0, 320, 240]], 30)(160, 72)).toEqual(draw([], 30)(160, 72))
+    })
 
     it('fades continuously to zero with the original halo intensity and extent, and keeps a crisp core', () => {
         const pixels = glowPixels(glowFrame())

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { captionLines, circle, compileFilm, dynamic, fadeIn, film, image, narrated, narration, point3d, scene3d, surface, trail3d, vector3d, type ImageOp, type NarrationTiming, type PathOp } from '../src/stage/index'
+import { captionLines, circle, compileFilm, dynamic, fadeIn, film, image, narrated, narration, point3d, scene3d, surface, text, trail3d, vector3d, type ImageOp, type NarrationTiming, type PathOp } from '../src/stage/index'
 import { captionsToSrt, chapterMetadata } from '../src/video'
 
 const timing: NarrationTiming = {
@@ -46,6 +46,144 @@ describe('narration', () => {
         }))
     })
 
+    it('brings the words of a text as the voice says them, and stops the build for words that it does not say', async () => {
+        const compiled = await compileFilm(film({ fps: 10 }, (s) => {
+            const scene = narration(s, timing, { lead: 2 }).scene('intro')
+            expect(scene.words('should we page').map((word) => [word.text, Math.round(word.start * 100) / 100])).toEqual([['Should', 3.8], ['we', 4.1], ['page', 4.2]])
+            expect(scene.words(1).map((word) => word.text)).toEqual(['Qwen', 'twenty seven B', 'decides'])
+            const line = text('Should we\nPAGE?', { size: 80 })
+            scene.showWords(line)
+            const at = (time: number, read: (glyph: (typeof line.chars)[number]) => boolean) => { let out = ''; s.at(time, () => { out = line.chars.map((glyph) => (read(glyph) ? '#' : '.')).join('') }); return out }
+            const seen = (time: number) => at(time, (glyph) => line.mounted && glyph.get('visible') && glyph.get('opacity') > 0.5)
+            // "Should" at 3.8, "we" at 4.1 and "page" at 4.2, each with a lead of 0.1 and a fade of 0.22.
+            expect(seen(3.95)).toBe('######.......')
+            expect(seen(4.15)).toBe('########.....')
+            expect(seen(4.6)).toBe('#############')
+            // Each word rises to its place, and the first one is there while the last one moves.
+            const home = line.chars.map((glyph) => { let y = 0; s.at(9, () => { y = glyph.get('y') }); return y })
+            expect(at(4.15, (glyph) => Math.abs(glyph.get('y') - home[line.chars.indexOf(glyph)]!) < 0.5)).toBe('######.......')
+            expect(() => scene.showWords(text('Should we sleep?'))).toThrow('the voice never says "Should we sleep?"')
+            expect(() => scene.showWords(line)).toThrow('A node shows one time')
+            expect(() => scene.showWords(circle(10) as never)).toThrow('showWords takes a text')
+            expect(() => scene.showWords(text('decides'), null as never)).toThrow('the options are null')
+            expect(() => scene.words(1, 0)).toThrow('the second argument has no job')
+            // A hide on a word of the text would leave the words after it unseen.
+            const late = text('Qwen twenty seven B decides.', { size: 40 })
+            scene.showWords(late)
+            expect(() => scene.hide('decides', late)).toThrow('A viewer would see it blink')
+        }))
+        // Nothing of the text shows before its first word.
+        expect(compiled.frame(3.6).ops.length).toBe(0)
+    })
+
+    it('reads the words of a text by their place, in beats that touch, in timed words that hold several, and beside declared cues', async () => {
+        const word = (said: string, start: number) => ({ text: said, start, end: start + 0.4 })
+        const touching: NarrationTiming = { scenes: [
+            { id: 'one', beats: [
+                { say: 'One two', duration: 1, words: [word('One', 0), word('two', 0.6)] },
+                { say: "Three, don't four - twenty seven B decides result", duration: 5, hold: 1, cues: [{ id: 'result', phrase: 'four' }], words: [word('Three,', 0), word("don't", 0.6), word('four', 1.2), word('twenty seven B', 2), word('decides', 3), word('result', 4)] },
+            ] },
+            { id: 'two', beats: [{ say: 'One end.', duration: 1, hold: 1, words: [word('One', 0.1), word('end.', 0.6)] }] },
+        ] }
+        await compileFilm(film({ fps: 10 }, (s) => {
+            const voice = narration(s, touching, { lead: 1, gap: 1 }), scene = voice.scene('one')
+            // The second beat starts when the first one ends, with its first word at 0.
+            expect(scene.words("three don't").map((found) => [found.text, found.start])).toEqual([['Three', 2], ["don't", 2.6]])
+            expect(scene.words('B decides').map((found) => found.text)).toEqual(['twenty seven B', 'decides'])
+            expect(scene.words('result').map((found) => found.text)).toEqual(['four'])
+            const starts = (line: ReturnType<typeof text>) => { scene.showWords(line, { rise: 0, lead: 0, fade: 0.1 }); return (glyph: number) => [2, 2.6, 3.2, 4, 5, 6].find((time) => { let on = false; s.at(time + 0.09, () => { on = line.mounted && line.chars[glyph]!.get('visible') && line.chars[glyph]!.get('opacity') > 0.5 }); return on }) }
+            const dash = starts(text("Three, don't four - twenty"))
+            // "Three," has 6 glyphs, "don't" 5, "four" 4, and the dash comes with "four".
+            expect([dash(0), dash(6), dash(11), dash(15), dash(16)]).toEqual([2, 2.6, 3.2, 3.2, 4])
+            const inside = starts(text('B decides'))
+            expect([inside(0), inside(1)]).toEqual([4, 5])
+            // The text is the phrase, and not the cue with the same letters.
+            const same = starts(text('result'))
+            expect(same(0)).toBe(6)
+            expect(scene.usedCues.has('result')).toBe(true)
+            const second = voice.scene('two')
+            expect(() => second.showWords(text('One end.'), { lead: 30 })).toThrow('The most lead that fits is')
+            expect(() => second.showWords(text('One end.'), { beat: 3 })).toThrow('has no beat 3')
+        }))
+    })
+
+    it('gives each word of a text its options, and says what to do when the words cannot come', async () => {
+        const word = (said: string, start: number) => ({ text: said, start, end: start + 0.3 })
+        const twice: NarrationTiming = { scenes: [
+            { id: 'one', beats: [
+                { say: 'Nobody is coming.', duration: 2, words: [word('...', 0), word('Nobody', 0), word('is', 0.5), word('coming.', 1)] },
+                { say: 'Nobody else. Nobody at all.', duration: 4, words: [word('Nobody', 0), word('else.', 0.5), word('Nobody', 1.5), word('at', 2), word('all.', 2.4)] },
+                { say: 'A straße.', duration: 2, hold: 1, words: [word('A', 0), word('straße.', 0.5)] },
+                { say: 'Silence.', duration: 1 },
+            ] },
+            { id: 'two', beats: [{ say: 'The last word.', duration: 1.3, words: [word('The', 0), word('last', 0.5), word('word.', 1)] }] },
+        ] }
+        await compileFilm(narrated({ fps: 10, width: 1920, height: 1080, timing: { lead: 1, gap: 0, ...twice }, scenes: {
+            one: (s, scene) => {
+                const opacity = (line: ReturnType<typeof text>, glyph: number, time: number) => { let value = 0; s.at(time, () => { value = line.mounted && line.chars[glyph]!.get('visible') ? line.chars[glyph]!.get('opacity') : 0 }); return value }
+                const lift = (line: ReturnType<typeof text>, glyph: number, time: number) => { let y = 0; s.at(time, () => { y = line.chars[glyph]!.get('y') }); return y }
+                const line = text('is coming', { size: 100 })
+                scene.showWords(line, { rise: 60, fade: 0.5, lead: 0.4 })
+                // "is" at 1.5 starts at 1.1 and is there at 1.6. It comes from 60 under its place, and moves up.
+                expect(opacity(line, 0, 1.1)).toBe(0)
+                expect(opacity(line, 0, 1.35)).toBeGreaterThan(0.2)
+                expect(opacity(line, 0, 1.35)).toBeLessThan(0.8)
+                expect(opacity(line, 0, 1.61)).toBe(1)
+                expect(lift(line, 0, 1.1) - lift(line, 0, 1.7)).toBeCloseTo(60, 1)
+                expect(opacity(line, 2, 1.55)).toBe(0)
+                // Letters that are two letters in capitals, and a tab between two words.
+                const sharp = text('A\tstraße', { size: 40, uppercase: true })
+                scene.showWords(sharp)
+                // The box of the tab comes with the word before it, and not before the first word.
+                expect(sharp.chars.map((_, glyph) => opacity(sharp, glyph, 7.3) > 0)).toEqual(sharp.chars.map((_, glyph) => glyph < 2))
+                expect(sharp.chars.filter((glyph) => opacity(sharp, sharp.chars.indexOf(glyph), 9) === 1 || String(glyph.data['key']).trim() === '').length).toBe(sharp.chars.length)
+                expect(scene.words(0).map((found) => found.text)).toEqual(['Nobody', 'is', 'coming'])
+                expect(scene.words('else', 1).map((found) => found.start)).toEqual([3.5])
+                expect(() => scene.words('Nobody', 0)).not.toThrow()
+                expect(scene.words('Nobody', 0)[0]!.start).toBe(1)
+                expect(() => scene.words(3)).toThrow('the timing has no word times for the beat 3')
+                expect(() => scene.showWords(text('Nobody'))).toThrow(/showWords: the voice says "Nobody" 3 times.*Name the beat, such as { beat: 0 }$/)
+                expect(() => scene.showWords(text('Nobody'), { beat: 1 })).toThrow('Take the time of each word from c.words(1), and play the text with s.at')
+                expect(() => scene.showWords(text('is coming. Nobody else'))).toThrow('in the beats 0 to 1, and a text comes with the words of one beat')
+                expect(() => scene.showWords(text('else'), { duration: 2 } as never)).toThrow('showWords has no option "duration". Its options are: beat, lead, fade, rise')
+                expect(() => scene.showWords(text('else'), { fade: 0 })).toThrow('the fade is more than 0')
+                expect(() => scene.showWords(text('else'), { rise: Number.NaN })).toThrow('lead, fade and rise are numbers')
+                // The glyphs of a text that a film changed by hand do not follow its letters.
+                const broken = text('at all')
+                broken.source = 'at noon'
+                expect(() => scene.showWords(broken)).toThrow('scene "one": showWords: the glyphs of "at noon" do not follow its letters')
+                const there = text('at all')
+                s.add(there)
+                expect(() => scene.showWords(there)).toThrow(/shows already at "at all": .*Remove that play, or hide the text before\.$/)
+            },
+            two: (s, scene) => {
+                s.add(circle(20))
+                // The scene before leaves until 0.05 seconds before this word, so the lead of 0.1 is cut there.
+                const first = text('THE LAST', { size: 40, uppercase: true })
+                scene.showWords(first)
+                let seen = -1
+                s.at(scene.window.from - 0.01, () => { seen = first.mounted && first.chars[0]!.get('visible') ? first.chars[0]!.get('opacity') : 0 })
+                expect(scene.start - scene.window.from).toBeLessThan(0.1)
+                expect(seen).toBe(0)
+                // The fade of the first word ends in time, and the fade of the last word does not.
+                expect(() => scene.showWords(text('The last word.'), { fade: 0.5, lead: 0 })).toThrow('what arrives would never be there in full')
+            },
+        } }))
+    })
+
+    it('reads the words of a text in capitals from its source, and names a play that shows the text before its words', async () => {
+        const word = (said: string, start: number) => ({ text: said, start, end: start + 0.3 })
+        // In capitals, one letter of the first word is a letter and two marks, which read as two words.
+        const greek: NarrationTiming = { scenes: [{ id: 'one', beats: [{ say: 'Ταΐζω εδώ', duration: 2, hold: 1, words: [word('Ταΐζω', 0), word('εδώ', 0.8)] }] }] }
+        const build = (after: boolean) => compileFilm(narrated({ fps: 10, timing: { lead: 1, gap: 0.4, tail: 1, ...greek }, scenes: { one: (s, scene) => {
+            const line = text('Ταΐζω εδώ', { uppercase: true })
+            scene.showWords(line)
+            if (after) s.add(line)
+        } } }))
+        expect((await build(false)).frame(3).ops.length).toBeGreaterThan(0)
+        await expect(build(true)).rejects.toThrow('Remove that play: showWords puts the text on the stage')
+    })
+
     it('stops the build when the voice does not say the phrase', async () => {
         await expect(compileFilm(film({ fps: 10 }, (s) => {
             narration(s, timing).scene('intro').on('we roll back', () => {})
@@ -70,7 +208,7 @@ describe('narration', () => {
             const scene = narration(s, said, { lead: 1 }).scene('intro')
             // A longer phrase with more words after it starts at the same word, so the cue keeps its time.
             expect(() => scene.on('we', () => {})).toThrow('narration: scene "intro": the voice says "we" 2 times: in beat 0 at 1.1 s and in beat 0 at 2 s. Use a longer phrase: "we page" for the one at 1.1 s; "we see" for the one at 2 s')
-            expect(() => scene.after('the', () => {})).toThrow('the voice says "the" 2 times: in beat 0 at 2.6 s and in beat 1 at 4.1 s. Use a longer phrase: "the alert" for the one at 2.6 s; "the model" for the one at 4.1 s. Or name the beat: the option `beat` of show, hide and swap, and the last argument of on and after')
+            expect(() => scene.after('the', () => {})).toThrow('the voice says "the" 2 times: in beat 0 at 2.6 s and in beat 1 at 4.1 s. Use a longer phrase: "the alert" for the one at 2.6 s; "the model" for the one at 4.1 s. Or name the beat: the option `beat` of show, showWords, hide and swap, and the last argument of on and after')
             expect(() => scene.cue('we', 0)).toThrow('the voice says "we" 2 times: in beat 0 at 1.1 s and in beat 0 at 2 s. Use a longer phrase: "we page" for the one at 1.1 s; "we see" for the one at 2 s')
             expect(scene.cue('we see').start).toBeCloseTo(scene.cue('when we').start + 0.3, 6)
             // Each way that the message names works.
