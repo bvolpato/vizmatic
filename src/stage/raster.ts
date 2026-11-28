@@ -7,7 +7,7 @@ import { createRequire } from 'node:module'
 import { cpus } from 'node:os'
 import { Worker } from 'node:worker_threads'
 import { fileURLToPath } from 'node:url'
-import { frameToSvg, type Frame } from './display'
+import { frameToSvg, type DrawOp, type Frame } from './display'
 import { isImageAsset } from './image'
 import parseCssColor from 'parse-css-color'
 import { createBloom } from './bloom-kernel.mjs'
@@ -20,17 +20,17 @@ const embeddedJobs = new WeakMap<RasterJob, readonly string[]>()
 function embeddedResources(frame: Frame): boolean {
     if (typeof frame.width !== 'number' || typeof frame.height !== 'number') return false
     if (frame.background !== null && (typeof frame.background !== 'string' || !parseCssColor(frame.background))) return false
-    for (const op of frame.ops) {
-        if (op.kind === 'image') {
-            const { asset, src, width, height } = op.image
-            if ((!op.image.pixels && (!isImageAsset(asset) || src !== asset.src)) || typeof width !== 'number' || typeof height !== 'number') return false
-            if (op.blend !== undefined && !['normal', 'screen', 'multiply', 'overlay'].includes(op.blend)) return false
-        } else {
-            if (!['normal', 'screen', 'multiply', 'overlay'].includes(op.blend)) return false
-            if (!['round', 'butt', 'square'].includes(op.cap) || !['round', 'miter', 'bevel'].includes(op.join)) return false
-        }
+    return frame.ops.every(embeddedMark)
+}
+
+function embeddedMark(op: DrawOp): boolean {
+    if (op.blend !== undefined && !['normal', 'screen', 'multiply', 'overlay'].includes(op.blend)) return false
+    if (op.kind === 'layer') return op.ops.every(embeddedMark) && (op.matte === null || op.matte.ops.every(embeddedMark))
+    if (op.kind === 'image') {
+        const { asset, src, width, height } = op.image
+        return (!!op.image.pixels || (isImageAsset(asset) && src === asset.src)) && typeof width === 'number' && typeof height === 'number'
     }
-    return true
+    return ['round', 'butt', 'square'].includes(op.cap) && ['round', 'miter', 'bevel'].includes(op.join)
 }
 
 /**

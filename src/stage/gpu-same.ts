@@ -1,5 +1,5 @@
 /** Compare two frames, so that the GPU page does not paint a frame again that is equal to the one before it. */
-import type { Frame } from './display'
+import type { DrawOp, Frame } from './display'
 import type { Path } from './geometry'
 
 function samePaint(a: unknown, b: unknown): boolean {
@@ -61,12 +61,19 @@ function sameClips(a?: readonly Path[], b?: readonly Path[]): boolean {
 
 export function sameFrame(a: Frame, b: Frame): boolean {
     if (a === b) return true
-    if (a.width !== b.width || a.height !== b.height || a.background !== b.background
-        || a.bloom !== b.bloom || a.dark !== b.dark || a.ops.length !== b.ops.length) return false
-    for (let i = 0; i < a.ops.length; i++) {
-        const oa = a.ops[i]!, ob = b.ops[i]!
+    return a.width === b.width && a.height === b.height && a.background === b.background
+        && a.bloom === b.bloom && a.dark === b.dark && sameMarks(a.ops, b.ops)
+}
+
+function sameMarks(a: readonly DrawOp[], b: readonly DrawOp[]): boolean {
+    if (a.length !== b.length) return false
+    for (let i = 0; i < a.length; i++) {
+        const oa = a[i]!, ob = b[i]!
         if (oa.kind !== ob.kind) return false
-        if (oa.kind === 'image' && ob.kind === 'image') {
+        if (oa.kind === 'layer' && ob.kind === 'layer') {
+            if (oa.alpha !== ob.alpha || oa.blend !== ob.blend || oa.blur !== ob.blur || oa.under !== ob.under || !sameClips(oa.clips, ob.clips) || oa.matte?.invert !== ob.matte?.invert
+                || !sameMarks(oa.ops, ob.ops) || !sameMarks(oa.matte?.ops ?? [], ob.matte?.ops ?? [])) return false
+        } else if (oa.kind === 'image' && ob.kind === 'image') {
             // A texture does not change. Any other picture from pixels can change in place.
             if (oa.image.pixels !== ob.image.pixels || (oa.image.pixels && !oa.image.pixels.half)) return false
             if (oa.alpha !== ob.alpha || oa.blend !== ob.blend || oa.dim !== ob.dim

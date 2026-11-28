@@ -1,8 +1,8 @@
 import { getColorTokens, parseColor, setColorTokens, type Rgba } from './color'
 import { smooth, type Ease } from './ease'
-import { buildOps, frameToSvg, imageOpBounds, type DrawOp, type Frame } from './display'
+import { buildOps, flatOps, frameToSvg, imageOpBounds, type DrawOp, type Frame } from './display'
 import { resolveLook, type Look, type LookName } from './look'
-import { Node, mountTree, type StageImage } from './node'
+import { Node, allWithMattes, mountTree, type StageImage } from './node'
 import { isImageAsset, resolveLegacyImage, validateStageImage, ImageAssetError, type ImageAsset } from './image'
 import { clock } from './track'
 import { fadeOut, stagger, Value, type Anim, type Target } from './anim'
@@ -478,7 +478,7 @@ export class CompiledFilm {
 
     /** Preload static and keyed images, including those not visible in the first frame. */
     async preloadImages(): Promise<void> {
-        for (const node of this.stage.root.all()) {
+        for (const node of allWithMattes(this.stage.root)) {
             const track = node.tracks?.get('image')
             const images = [node.base.image, track?.initial, ...(track?.keys.map(key => key.to) ?? [])] as (StageImage | null | undefined)[]
             for (const image of images) if (image) await this.prepareImage(image)
@@ -513,14 +513,16 @@ export class CompiledFilm {
             const ops = buildOps(stage.root, {
                 x: camera.get('x'), y: camera.get('y'), zoom: sx, zoomY: sy !== 1 || sx === 1 ? sy : sx, rotation: camera.get('rotation'),
             }, stage.width, stage.height, stage.backdrop, stage.lights.length > 0 ? stage.marks : null)
-            const preparedOps = ops.map(op => {
+            const prepared = (op: DrawOp): DrawOp => {
+                if (op.kind === 'layer') return { ...op, ops: op.ops.map(prepared), matte: op.matte && { ...op.matte, ops: op.matte.ops.map(prepared) } }
                 if (op.kind !== 'image' || op.image.pixels) return op
                 const asset = op.image.asset ?? this.imageAssets.get(op.image.src)
                 if (!asset) throw new Suspend(this.prepareImage(op.image))
                 if (!isImageAsset(asset)) throw new ImageAssetError('Image asset was not prepared by resolveImageAsset.')
                 validateStageImage(op.image, asset)
                 return { ...op, image: { ...op.image, src: asset.src, asset } }
-            })
+            }
+            const preparedOps = ops.map(prepared)
             return { width: stage.width, height: stage.height, background: this.background, bloom: this.ownBloom || this.bloom === 0 ? this.bloom : this.bloom * bloomBeside(preparedOps, stage.width, stage.height), dark: stage.look.dark, ops: preparedOps }
         } finally {
             setColorTokens(previous.colors)
@@ -547,7 +549,7 @@ const MATERIAL_SHARE = 0.2
  */
 function bloomBeside(ops: readonly DrawOp[], width: number, height: number): number {
     let share = 0
-    for (const op of ops) {
+    for (const op of flatOps(ops)) {
         if (op.kind !== 'image' || !op.node?.data['tone']) continue
         const b = imageOpBounds(op)
         const w = Math.min(width, b.x + b.width) - Math.max(0, b.x), h = Math.min(height, b.y + b.height) - Math.max(0, b.y)
