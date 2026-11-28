@@ -2,7 +2,7 @@ import type { Anim, AnimOptions } from './anim'
 import { smoother, type Ease } from './ease'
 import type { Vec } from './geometry'
 import { Block, Box, boxOf } from './layout'
-import { Node } from './node'
+import { Node, onStageOnly } from './node'
 import type { Stage } from './stage'
 import { clock } from './track'
 
@@ -77,6 +77,7 @@ export function focusOn(stage: Stage, target: Node | Block | Box | Vec, options:
                     cy = target[1]
                     zoom = options.zoom ?? 2
                 } else {
+                    onStageOnly('focusOn', target)
                     const box = target instanceof Box ? target : boxOf(target)
                     cx = box.cx
                     cy = box.cy

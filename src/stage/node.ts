@@ -6,7 +6,7 @@ import { isGradient, mixColor, mixPaint, toPaint, type ColorInput, type Paint, t
 import { clock, Track, type Key } from './track'
 import type { Ease } from './ease'
 import { pathMixer } from './morph'
-import type { DrawOp } from './display'
+import type { DrawOp, Surroundings } from './display'
 import type { ImageAsset, ImageCrop } from './image'
 import type { Block } from './layout'
 import type { Anim, AnimOptions } from './anim'
@@ -178,6 +178,8 @@ export class Node {
     matteNode: Node | null = null
     /** True when the picture shows where the matte is not. */
     matteInvert = false
+    /** The children that the stage draws, when it is not all of them. A panel of a 3D scene draws its own, so the stage draws none. */
+    drawnChildren: readonly Node[] | null = null
     /** The node whose opacity this node shares as one picture with its neighbors. A narrated film sets it for the fades of a scene. */
     pictureOf: Node | null = null
     base: NodeProps = Object.create(DEFAULT_PROPS) as NodeProps
@@ -189,7 +191,7 @@ export class Node {
     /** Rebuilt on every frame from timeline values. */
     draw: ((time: number) => Node | readonly Node[] | null) | null = null
     /** Emits draw operations directly, for objects with thousands of marks such as 3D meshes. */
-    rawOps: ((matrix: Mat, alpha: number, ops: DrawOp[], blend?: BlendMode) => void) | null = null
+    rawOps: ((matrix: Mat, alpha: number, ops: DrawOp[], blend?: BlendMode, around?: Surroundings) => void) | null = null
     /**
      * The node whose `draw` built this node for the frame that is on screen. A node that `draw` returns has no
      * parent, so this is the way from a mark of a dynamic drawing up to the object that made it.
@@ -450,6 +452,7 @@ export class Node {
     /** Move so the center of the bounds lands on a stage point or on another node's center. */
     moveTo(target: Vec | Node | Block): this {
         const to = boundsOfTarget('moveTo', target)
+        tied('moveTo', this, target)
         const destination: Vec = target instanceof Node ? target.center : [to.x + to.width / 2, to.y + to.height / 2]
         const [cx, cy] = this.center
         const inverse = this.parent ? invert(this.parent.worldMatrix()) : IDENTITY
@@ -512,6 +515,7 @@ export class Node {
     nextTo(target: Node | Vec | Block, side: Side = 'right', gap = 28): this {
         const [dx, dy] = direction(side)
         const b = boundsOfTarget('nextTo', target)
+        tied('nextTo', this, target)
         const own = this.bounds()
         const cx = b.x + b.width / 2, cy = b.y + b.height / 2
         const anchorX = cx + dx * (b.width / 2 + gap + own.width / 2)
@@ -523,6 +527,7 @@ export class Node {
     alignTo(target: Node | Vec | Block, edge: Edge): this {
         const own = this.bounds()
         const b = boundsOfTarget('alignTo', target)
+        tied('alignTo', this, target)
         const dx = edge === 'left' ? b.x - own.x : edge === 'right' ? b.x + b.width - own.x - own.width : 0
         const dy = edge === 'top' ? b.y - own.y : edge === 'bottom' ? b.y + b.height - own.y - own.height : 0
         if (!this.parent) return this.shift(dx, dy)
@@ -657,6 +662,46 @@ export class Node {
     labelsOf(_part: Node): readonly Node[] {
         return []
     }
+}
+
+/**
+ * Stop a verb that draws on the stage for a node of a panel in a 3D scene. Such a node has a place in its drawing, and
+ * the camera of the scene shows it at another place, which moves.
+ */
+export function onStageOnly(verb: string, target: unknown): void {
+    if (target instanceof Node && panelOf(target)) {
+        throw new Error(`${verb}: the node is in a panel3d, and ${verb} works with its place on the stage, which the camera of the scene changes. Put a mark in the drawing of the panel and bring it with draw or fadeIn, or give the panel`)
+    }
+}
+
+/** The panel of a 3D scene that a node is in, or null for a node that is on the stage. */
+function panelOf(node: Node): Node | null {
+    for (let up = node.parent; up; up = up.parent) if (up.drawnChildren) return up
+    return null
+}
+
+interface Tie { what: string; thing: Node; to: Node }
+const TIES = new WeakMap<object, Tie[]>()
+
+/**
+ * Say that a thing takes its place from a node or a block. A node of a panel in a 3D scene has its place in the drawing
+ * of the panel, so a thing on the stage that takes it would be where the node is not. Two nodes of one panel are right.
+ * The film can bring the thing and the node to their places after this call, so the film is checked when its build ends.
+ */
+export function tied(what: string, thing: Node, target: unknown): void {
+    const { canvas } = clock
+    if (!canvas || clock.mode !== 'compile') return
+    let ties = TIES.get(canvas)
+    if (!ties) {
+        const made: Tie[] = []
+        TIES.set(canvas, ties = made)
+        canvas.checks.push(() => {
+            for (const { what, thing, to } of made) {
+                if (thing.mounted && to.mounted && panelOf(thing) !== panelOf(to)) throw new Error(`${what}: one of its two nodes is in a panel3d, and the other one is not in that panel. A place in the drawing of a panel is not a place on the stage. Put both in the drawing, or put the one on the stage at a point of the scene: view.stagePoint([0, 0, 1])`)
+            }
+        })
+    }
+    for (const to of target instanceof Node ? [target] : isBlock(target) ? target.nodes : []) ties.push({ what, thing, to })
 }
 
 function boundsOfRect(m: Mat, width: number, height: number): Bounds {

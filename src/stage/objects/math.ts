@@ -1,6 +1,6 @@
 import { Axes, NumberPlane, curveOf, endOf, sampleXs, type Curve, type PlaneOptions, type Reactive, type Sampled } from '../objects'
 import { apply, arcPath, circlePath, invert, parametricPath, pathBounds, pathLength, pointAt, polyPath, projectToLine, ring, type Mat, type Path, type Ring, type Vec } from '../geometry'
-import { dynamic, Node, ownLabels, rebindCloneParts, type Side, direction, objectName } from '../node'
+import { dynamic, Node, ownLabels, rebindCloneParts, type Side, direction, objectName, tied } from '../node'
 import { brace, dot, line, rect, type ShapeStyle } from '../shapes'
 import { tex, TexNode } from '../tex'
 import type { TextOptions } from '../text'
@@ -771,8 +771,9 @@ class AnnotationSpace extends Node {
 }
 
 class FollowingAnnotation extends Node {
-    constructor(readonly targets: Node[], private readonly make: (targets: Node[]) => Node) {
+    constructor(what: string, readonly targets: Node[], private readonly make: (targets: Node[]) => Node) {
         super()
+        for (const target of targets) tied(what, this, target)
         // Validate and load any label fonts while the film is being authored.
         this.data = { ...make(targets).data, attached: targets }
         this.draw = this.build
@@ -821,7 +822,7 @@ export interface BraceLabelOptions {
 
 /** A brace along one side of a node or nodes, with a label at its point. */
 export function braceLabel(target: Node | Block | readonly (Node | Block)[], label: string, options: BraceLabelOptions = {}): Node {
-    if (options.follow) return new FollowingAnnotation(nodesFor('braceLabel', target), (nodes) => braceLabel(nodes, label, { ...options, follow: false }))
+    if (options.follow) return new FollowingAnnotation('braceLabel', nodesFor('braceLabel', target), (nodes) => braceLabel(nodes, label, { ...options, follow: false }))
     const b = boundsOf('braceLabel', target)
     const side = options.side ?? 'bottom'
     const gap = options.gap ?? 12
@@ -842,6 +843,7 @@ export function braceLabel(target: Node | Block | readonly (Node | Block)[], lab
     const made = ownLabels(new Node().add(mark, caption), { name: 'brace label' })
     // The brace stands beside its target on purpose, so the film check does not judge the text of the target against it.
     made.data['attached'] = Array.isArray(target) ? [...target] : [target]
+    for (const to of nodesFor('braceLabel', target)) tied('braceLabel', made, to)
     return made
 }
 
@@ -859,13 +861,14 @@ export interface SurroundOptions {
 
 /** A rounded box around a node or nodes, measured now. */
 export function surroundingBox(target: Node | Block | readonly (Node | Block)[], options: SurroundOptions = {}): Node {
-    if (options.follow) return new FollowingAnnotation(nodesFor('surroundingBox', target), (nodes) => surroundingBox(nodes, { ...options, follow: false }))
+    if (options.follow) return new FollowingAnnotation('surroundingBox', nodesFor('surroundingBox', target), (nodes) => surroundingBox(nodes, { ...options, follow: false }))
     const b = boundsOf('surroundingBox', target)
     const pad = options.pad ?? 12
     const box = rect(b.width + pad * 2, b.height + pad * 2, { radius: options.radius ?? 8, stroke: options.color ?? 'yellow', width: options.width ?? 2.5, glow: options.glow })
     if (options.fill) box.fill(options.fill, options.fillOpacity ?? 0.14)
     // A film puts this box around a text on purpose, so the film check does not judge the text against it.
     box.data['decoration'] = true
+    for (const to of nodesFor('surroundingBox', target)) tied('surroundingBox', box, to)
     return box.at(b.x + b.width / 2, b.y + b.height / 2)
 }
 

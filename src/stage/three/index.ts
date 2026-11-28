@@ -12,11 +12,13 @@ import { clock } from '../track'
 import { text, type TextOptions } from '../text'
 import { tex } from '../tex'
 import { solidColor, stepsBetween, tweenValue } from '../objects/util'
-import type { DrawOp, PathOp } from '../display'
-import { mul, pathBounds, type Bounds, type Mat, type Path, type Ring, type Vec } from '../geometry'
+import { marksBounds, type DrawOp, type LayerOp, type PathOp, type Surroundings } from '../display'
+import { cameraPose, checkLens, LastKnown, LENS, NEAR, place3, type Pose } from './film-camera'
+import { mul, pathBounds, rectPath, type Bounds, type Mat, type Path, type Ring, type Vec } from '../geometry'
 
 export type Vec3 = readonly [number, number, number]
 type Reactive3 = Vec3 | (() => Vec3)
+type OverTime<T> = T | ((time: number) => T)
 
 const read3 = (value: Reactive3): Vec3 => typeof value === 'function' ? value() : value
 
@@ -35,6 +37,12 @@ export interface Scene3DOptions {
     /** Stage pixels per math unit. */
     unit?: number
     focus?: Vec3
+    /** The place of the camera, for a scene that is seen as a film camera sees it. It sets phi, theta, distance and unit. A function of the time moves it. */
+    eye?: OverTime<Vec3>
+    /** The point that the camera looks at, with `eye`. Defaults to the middle of the scene. */
+    target?: OverTime<Vec3>
+    /** How long the lens is, in stage pixels, with `eye`. 1680 is a normal view, 1000 is wide, and 3500 is a long lens. Defaults to 1680. */
+    lens?: OverTime<number>
     /** Set to false for an orthographic view. */
     perspective?: boolean
     /** Direction toward the light, in world space. */
@@ -43,7 +51,10 @@ export interface Scene3DOptions {
     ambient?: number
     /** Size of the bright highlight. 0 turns it off. */
     shine?: number
-    /** How much distant marks sink toward the background, from 0 to 1. */
+    /**
+     * How much distant marks sink toward the background, from 0 to 1. Defaults to 0.6, from the focus on. With `eye` it
+     * is off by default, and it starts as far from the camera as the first target is.
+     */
     fog?: number
     fogColor?: ColorInput
     /** Multiplies lit surface color. Defaults to 0.8 on dark looks, where large areas also bloom. */
@@ -79,9 +90,13 @@ export class View3D {
     shine = 0.2
     fog = 0
     fogColor: Rgba = [0, 0, 0, 1]
+    /** Where the fog starts, as a depth, and how far it goes. */
+    fogStart = 0
     depthRange = 1
     brightness = 1
+    around: Surroundings = { backdrop: [0, 0, 0, 1], marks: null, dim: 1, mostBlur: Infinity }
     measuring = false
+    layered = false
     // The last projected point.
     px = 0
     py = 0
@@ -97,7 +112,7 @@ export class View3D {
         let s = 1
         if (this.perspective) {
             const gap = this.distance - cz
-            if (gap <= 0.05) return false
+            if (gap <= NEAR) return false
             s = this.distance / gap
         }
         const sx = cx * this.unit * s, sy = -cy * this.unit * s
@@ -118,17 +133,30 @@ export class View3D {
         let s = 1
         if (this.perspective) {
             const gap = this.distance - cz
-            if (gap <= 0.05) return null
+            if (gap <= NEAR) return null
             s = this.distance / gap
         }
         return [cx * this.unit * s, -cy * this.unit * s]
     }
 
+    /**
+     * A world point before the division by how far it is: its place in the frame is [x / w, y / w]. It is linear, also
+     * behind the camera. w is the distance from the camera, as a part of the distance of the focus.
+     */
+    homogeneous(x: number, y: number, z: number): Vec3 {
+        const vx = x - this.fx, vy = y - this.fy, vz = z - this.fz
+        const sx = (vx * this.rx + vy * this.ry) * this.unit
+        const sy = -(vx * this.ux + vy * this.uy + vz * this.uz) * this.unit
+        const w = this.perspective ? 1 - (vx * this.dx + vy * this.dy + vz * this.dz) / this.distance : 1
+        const m = this.matrix
+        return [m[0] * sx + m[2] * sy + m[4] * w, m[1] * sx + m[3] * sy + m[5] * w, w]
+    }
+
     /** Mix a color toward the background for marks further from the camera. */
     fogged(r: number, g: number, b: number, depth: number): Rgba {
         if (this.fog <= 0) return [r, g, b, 1]
-        // Marks at or in front of the focus stay clean. Only those behind it sink away.
-        const t = Math.max(0, Math.min(1, (-depth / this.depthRange) * this.fog))
+        // Marks at or in front of the place where the fog starts stay clean. Only those behind it sink away.
+        const t = Math.max(0, Math.min(1, ((this.fogStart - depth) / this.depthRange) * this.fog))
         return [
             r + (this.fogColor[0] - r) * t,
             g + (this.fogColor[1] - g) * t,
@@ -160,6 +188,16 @@ export class View3D {
         this.ops.push(op)
         this.depths.push(depth)
     }
+
+    /** A picture of several marks. In the order of the scene it is one mark, of the size of the picture. */
+    pushLayer(op: LayerOp, depth: number): void {
+        const box = marksBounds([op])
+        if (!box) return
+        const mark = strokeOp(rectPath(box.x, box.y, box.width, box.height), this.fogColor, 0, 0)
+        layers.set(mark, op)
+        this.layered = true
+        this.push(mark, depth)
+    }
 }
 
 function strokeOp(path: Path, color: Paint, alpha: number, width: number, glow = 0, cap: PathOp['cap'] = 'round', blend: BlendMode = 'normal'): PathOp {
@@ -168,6 +206,9 @@ function strokeOp(path: Path, color: Paint, alpha: number, width: number, glow =
         cap, join: 'round', dash: null, dashOffset: 0, glow, glowColor: null, blend,
     }
 }
+
+/** The layer that a mark stands for in the order of a scene. */
+const layers = new WeakMap<PathOp, LayerOp>()
 
 // Keep tessellation boundaries out of the rasterizer. Metadata is private to
 // these 3D strokes; filled mesh edges and unrelated paths must never join.
@@ -394,23 +435,72 @@ export class Scene3D extends Node {
     private readonly settings: Scene3DOptions
     private readonly spins: { from: number; to: number; rate: number }[] = []
     private openSpin: { from: number; to: number; rate: number } | null = null
+    /** The camera is one of a film, so its lens keeps its length. */
+    private filmed: boolean
 
     constructor(options: Scene3DOptions = {}) {
         super()
         this.settings = options
-        this.phi = new Value(options.phi ?? 1.15)
-        this.theta = new Value(options.theta ?? -1.0)
-        this.distance = new Value(options.distance ?? 14)
-        this.unit = new Value(options.unit ?? 120)
-        this.focusX = new Value(options.focus?.[0] ?? 0)
-        this.focusY = new Value(options.focus?.[1] ?? 0)
-        this.focusZ = new Value(options.focus?.[2] ?? 0)
+        this.filmed = Boolean(options.eye)
+        const moves = [options.eye, options.target, options.lens].some((value) => typeof value === 'function')
+        const camera = options.eye && !moves ? this.cameraOf(options)() : null
+        if (options.eye) {
+            const both = (['phi', 'theta', 'distance', 'unit', 'focus'] as const).filter((name) => options[name] !== undefined)
+            if (both.length > 0) throw new Error(`scene3d: ${both.join(' and ')} and eye set the same camera. Give eye, target and lens, or the other ones`)
+            if (options.perspective === false) throw new Error('scene3d: eye is the place of a camera with perspective. Remove perspective: false, or give phi and theta')
+        } else if (options.target !== undefined || options.lens !== undefined) throw new Error('scene3d: target and lens need eye, the place of the camera. Without eye, the point in the middle is focus, and unit is the size')
+        this.phi = new Value(camera?.phi ?? options.phi ?? 1.15)
+        this.theta = new Value(camera?.theta ?? options.theta ?? -1.0)
+        this.distance = new Value(camera?.distance ?? options.distance ?? 14)
+        this.unit = new Value(camera?.unit ?? options.unit ?? 120)
+        const focus = camera?.target ?? options.focus ?? [0, 0, 0]
+        this.focusX = new Value(focus[0])
+        this.focusY = new Value(focus[1])
+        this.focusZ = new Value(focus[2])
         this.orthographic = options.perspective === false
+        if (options.eye && moves) {
+            const now = this.cameraOf(options)
+            // A key with no length and an ease that does not end: its value is made again at each time.
+            const follow = (value: Value, read: () => number) => value.track.add({ t0: 0, t1: 0, ease: () => 0, to: 0, at: read })
+            follow(this.phi, () => now().phi)
+            follow(this.theta, () => now().theta)
+            follow(this.distance, () => now().distance)
+            follow(this.unit, () => now().unit)
+            follow(this.focusX, () => now().target[0])
+            follow(this.focusY, () => now().target[1])
+            follow(this.focusZ, () => now().target[2])
+        }
         this.bindView()
     }
 
+    /** The camera of the options at a time. A frame asks for it many times. */
+    private cameraOf(options: Scene3DOptions): () => Pose & { theta: number } {
+        const at = <T>(value: OverTime<T> | undefined, rest: T): T => (typeof value === 'function' ? (value as (time: number) => T)(clock.now) : value ?? rest)
+        const pose = () => cameraPose('scene3d', at<Vec3>(options.eye, [0, -10, 0]), at<Vec3>(options.target, [0, 0, 0]), at(options.lens, LENS))
+        const heading = new LastKnown(() => pose().theta)
+        let time = NaN, frame = NaN, last: (Pose & { theta: number }) | null = null
+        return () => {
+            if (!last || clock.mode !== 'render' || time !== clock.now || frame !== clock.frame) last = { ...pose(), theta: heading.now() ?? -Math.PI / 2 }
+            time = clock.now
+            frame = clock.frame
+            return last
+        }
+    }
+
+    /** How far the first target is from the eye. */
+    private firstDistance(): number {
+        const now = clock.now
+        clock.now = 0
+        try { return this.distance.value } finally { clock.now = now }
+    }
+
+    /** The camera as it is now, for a thing that measures where the stage shows it. */
+    cameraNow(matrix: Mat): View3D {
+        return this.view(matrix, 1, clock.now)
+    }
+
     private bindView(): void {
-        this.rawOps = (matrix, alpha, ops, blend) => this.render(matrix, alpha, ops, blend)
+        this.rawOps = (matrix, alpha, ops, blend, around) => this.render(matrix, alpha, ops, blend, around)
         this.draw = (time) => {
             const view = this.view(this.worldless, 1, time)
             const labels = this.children.flatMap((child) => child instanceof Object3D && child.get('visible') ? child.labelsNow(view) : [])
@@ -468,18 +558,25 @@ export class Scene3D extends Node {
         view.half = normalize([light[0] + view.dx, light[1] + view.dy, light[2] + view.dz])
         view.ambient = this.settings.ambient ?? 0.26
         view.shine = this.settings.shine ?? 0.2
-        view.fog = this.settings.fog ?? 0.6
+        view.fog = this.settings.fog ?? (this.settings.eye ? 0 : 0.6)
         const background = parseColor('bg')
         view.fogColor = this.settings.fogColor ? solidColor(this.settings.fogColor) : background
         view.depthRange = Math.max(3, view.distance * 0.5)
+        if (this.settings.eye && view.fog > 0) {
+            // The camera of a film moves its target too, and a wall does not get brighter because the camera looks past it.
+            const first = this.firstDistance()
+            view.fogStart = view.distance - first
+            view.depthRange = Math.max(3, first * 0.5)
+        }
         // Large lit areas pick up bloom on dark looks, so they start a little lower to keep their color.
         view.brightness = this.settings.brightness ?? (background[0] + background[1] + background[2] < 200 ? 0.8 : 1)
         return view
     }
 
-    private render(matrix: Mat, alpha: number, ops: DrawOp[], blend: BlendMode = 'normal'): void {
+    private render(matrix: Mat, alpha: number, ops: DrawOp[], blend: BlendMode = 'normal', around?: Surroundings): void {
         const time = clock.now
         const view = this.view(matrix, alpha, time)
+        if (around) view.around = around
         for (const child of this.children) {
             if (child instanceof Object3D && child.get('visible')) child.emit(view, time)
         }
@@ -505,7 +602,8 @@ export class Scene3D extends Node {
             ordered.push(...joinedStrokes(run))
             i = end
         }
-        const final = joinUnobstructed(ordered)
+        const joined = joinUnobstructed(ordered)
+        const final: DrawOp[] = view.layered ? joined.map((op) => layers.get(op) ?? op) : joined
         if (blend === 'normal') {
             ops.push(...final)
         } else {
@@ -568,13 +666,71 @@ export class Scene3D extends Node {
             schedule: (ctx) => {
                 if (target.phi !== undefined) tweenValue(this.phi, target.phi, ctx.t0, ctx.t1, ctx.ease)
                 if (target.theta !== undefined) tweenValue(this.theta, target.theta, ctx.t0, ctx.t1, ctx.ease)
-                if (target.distance !== undefined) tweenValue(this.distance, target.distance, ctx.t0, ctx.t1, ctx.ease)
+                if (target.distance !== undefined) {
+                    const { filmed, distance, unit } = this, from = distance.track.sample(ctx.t0), to = target.distance, lens = unit.track.sample(ctx.t0) * from
+                    tweenValue(distance, to, ctx.t0, ctx.t1, ctx.ease)
+                    if (filmed && target.unit === undefined) unit.track.add({ t0: ctx.t0, t1: ctx.t1, ease: ctx.ease, to: lens / to, at: (a) => lens / (from + (to - from) * a) })
+                }
                 if (target.unit !== undefined) tweenValue(this.unit, target.unit, ctx.t0, ctx.t1, ctx.ease)
                 if (target.focus) {
                     tweenValue(this.focusX, target.focus[0], ctx.t0, ctx.t1, ctx.ease)
                     tweenValue(this.focusY, target.focus[1], ctx.t0, ctx.t1, ctx.ease)
                     tweenValue(this.focusZ, target.focus[2], ctx.t0, ctx.t1, ctx.ease)
                 }
+            },
+        }
+    }
+
+    /**
+     * Fly the camera, as a film camera moves: the eye and the target go on straight lines, and the lens keeps its
+     * length. An eye as a function of the progress, from 0 to 1, is a curved way. It ends a spin that is on.
+     */
+    fly(to: { eye?: Vec3 | ((progress: number) => Vec3); target?: Vec3 | ((progress: number) => Vec3); lens?: number }, options: AnimOptions = {}): Anim {
+        if (this.orthographic) throw new Error('scene3d: fly moves a camera with perspective, and this scene has perspective: false. Use orbit')
+        const keys = Object.keys(to), wrong = keys.find((key) => !['eye', 'target', 'lens'].includes(key))
+        if (wrong !== undefined) throw new Error(`fly: ${wrong} is not a part of a camera. Give eye, target or lens, and the options of the motion after them: fly({ eye: [0, -5, 1.6] }, { duration: 2 })`)
+        if (keys.every((key) => to[key as keyof typeof to] === undefined)) throw new Error('fly: there is nothing to fly to. Give eye, target or lens, such as fly({ eye: [0, -5, 1.6] })')
+        if (typeof to.eye !== 'function' && to.eye !== undefined) place3('fly: eye', to.eye)
+        if (typeof to.target !== 'function' && to.target !== undefined) place3('fly: target', to.target)
+        if (to.lens !== undefined) checkLens('fly', to.lens)
+        return {
+            label: 'fly', duration: options.duration ?? 3, ease: options.ease,
+            schedule: (ctx) => {
+                // A spin that goes on would turn the eye away from its way.
+                if (this.openSpin && this.openSpin.from <= ctx.t0) {
+                    this.openSpin.to = ctx.t0
+                    this.openSpin = null
+                }
+                this.filmed = true
+                const first = (value: Value) => value.track.sample(ctx.t0)
+                const spun = this.thetaAt(ctx.t0) - this.theta.value
+                const phi = first(this.phi), theta = first(this.theta) + spun, distance = first(this.distance)
+                const target: Vec3 = [first(this.focusX), first(this.focusY), first(this.focusZ)]
+                const eye: Vec3 = [target[0] + Math.sin(phi) * Math.cos(theta) * distance, target[1] + Math.sin(phi) * Math.sin(theta) * distance, target[2] + Math.cos(phi) * distance]
+                const lens = first(this.unit) * distance, shortest = Math.min(lens, to.lens ?? lens) / 10
+                const way = (from: Vec3, end: Vec3 | ((progress: number) => Vec3) | undefined) => (a: number): Vec3 => typeof end === 'function' ? end(a) : end ? [from[0] + (end[0] - from[0]) * a, from[1] + (end[1] - from[1]) * a, from[2] + (end[2] - from[2]) * a] : from
+                const eyeAt = way(eye, to.eye), targetAt = way(target, to.target)
+                // An ease that goes past its end does not take the lens to nothing.
+                const pose = (a: number) => cameraPose('fly', eyeAt(a), targetAt(a), Math.max(shortest, lens + ((to.lens ?? lens) - lens) * a))
+                // A turn past the back of the scene goes on: the angle does not jump by a full turn. Straight over the
+                // target the camera has no heading, and it keeps the one that it came with.
+                const steps = 96, turns: number[] = []
+                for (let i = 0, last = theta; i <= steps; i++) turns.push(last = near(pose(i / steps).theta ?? last, last))
+                // A camera that starts there turns to the heading of its way as it goes.
+                const still = pose(0).theta === null
+                const turn = (a: number) => {
+                    const part = Math.max(0, Math.min(1, a)), known = turns[Math.round(part * steps)]!
+                    const heading = near(pose(a).theta ?? pose(Math.max(0, a - 1e-4)).theta ?? known, known)
+                    return (still ? theta + (heading - theta) * part * part * (3 - 2 * part) : heading) - spun
+                }
+                const key = (value: Value, at: (a: number) => number) => value.track.add({ t0: ctx.t0, t1: ctx.t1, ease: ctx.ease, to: at(1), at })
+                key(this.phi, (a) => pose(a).phi)
+                key(this.theta, turn)
+                key(this.distance, (a) => pose(a).distance)
+                key(this.unit, (a) => pose(a).unit)
+                key(this.focusX, (a) => targetAt(a)[0])
+                key(this.focusY, (a) => targetAt(a)[1])
+                key(this.focusZ, (a) => targetAt(a)[2])
             },
         }
     }
@@ -599,6 +755,9 @@ export class Scene3D extends Node {
         return view.project(point[0], point[1], point[2]) ? [view.px, view.py] : [0, 0]
     }
 }
+
+/** The angle that is the same direction as `angle`, and nearest to `to`. */
+const near = (angle: number, to: number) => angle + Math.round((to - angle) / (Math.PI * 2)) * Math.PI * 2
 
 export function scene3d(options: Scene3DOptions = {}): Scene3D {
     return new Scene3D(options)

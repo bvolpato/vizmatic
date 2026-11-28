@@ -66,6 +66,7 @@ export {
     lerpArray,
     type SoftmaxMass,
 } from '../teaching-math'
+export { panel3d, Panel3D, type Panel3DOptions } from './three/panel'
 export { mesh3d, pose3d, type Mesh3D, type Pose3D, type Pose3DOptions } from './three/mesh'
 export { solid3d, part3d, rig3d, Part3D, Solid3D, type Material3D, type Picture3D, type Solid3DOptions } from './three/solid'
 export * from './three/index'

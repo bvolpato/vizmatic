@@ -1,5 +1,5 @@
 import { apply, invert, parseSvgPath, pathLength, pointAt, polyPath, rectPath, tangentAt, transformPath, trimPath, smoothPath, IDENTITY, type Path, type Vec, type Mat } from '../geometry'
-import { Node, ownLabels, rebindCloneParts, type Edge, objectName } from '../node'
+import { Node, ownLabels, rebindCloneParts, type Edge, objectName, tied } from '../node'
 import { filmFont, text, TextNode, type TextOptions } from '../text'
 import { circle, dot, line } from '../shapes'
 import { toPaint, type ColorInput, type Paint } from '../color'
@@ -590,6 +590,7 @@ export class Connector extends Node {
         // The line ends at the two nodes on purpose, so the film check does not judge their text against it.
         this.data['attached'] = [from, to].flatMap((end) => (end instanceof Block ? end.nodes : end instanceof Node ? [end] : []))
         this.data['line'] = true
+        for (const end of [from, to, ...options.avoid ?? []]) tied('connector', this, end)
     }
 
     protected override [rebindCloneParts](copy: this, copies: ReadonlyMap<Node, Node>): void {
@@ -1055,6 +1056,7 @@ export class Callout extends Node {
         ownLabels(this, { name: 'callout' })
         // The leader ends at the target on purpose, so the film check does not judge the text of the target against it.
         if (target instanceof Node) this.data['attached'] = [target]
+        tied('callout', this, target)
     }
 
     /** The marker lands, the leader runs out, and the text settles at the end of it. */

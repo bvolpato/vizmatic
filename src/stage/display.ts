@@ -1,5 +1,5 @@
 import {
-    apply, compose, matScale, mul, pathBounds, pathLength, pathToD, rectPath, transformPath, trimPath, unionBounds,
+    apply, compose, IDENTITY, matScale, mul, pathBounds, pathLength, pathToD, rectPath, transformPath, trimPath, unionBounds,
     type Mat, type Path,
 } from './geometry'
 import { css, dimPaint, isGradient, sampleStops, type Gradient, type Paint, type Rgba } from './color'
@@ -198,14 +198,24 @@ function splitAlong(op: PathOp, paint: Gradient, ops: DrawOp[]): void {
     }
 }
 
-/** What is the same for every node of one frame. */
-interface Pass {
-    readonly screen: Mat
+/** What an object that draws other nodes itself needs, so that they look as they do on the stage. */
+export interface Surroundings {
     /** The color that a dim node goes toward: the background of the film. */
     readonly backdrop: Rgba
     /** The node that each mark of a verb belongs to, in a film with a light. */
     readonly marks: ReadonlyMap<Node, Node> | null
+    /** The `dim` that the marks of the object get after it drew them. */
+    readonly dim: number
+    /** The most blur of a picture, in frame pixels, that both painters can draw. */
+    readonly mostBlur: number
+}
+
+/** What is the same for every node of one frame. */
+interface Pass extends Surroundings {
+    readonly screen: Mat
     readonly ops: DrawOp[]
+    /** Called for each node that emits its own marks, in a drawing that is not on the stage. */
+    readonly raw?: (node: Node) => void
 }
 
 /**
@@ -254,8 +264,7 @@ function walk(node: Node, parent: Mat, alpha: number, dim: number, inheritedBlen
     const base = node.get('fixed') ? screen : parent
     const m = mul(base, node.localMatrix())
     const first = ops.length
-    // The blur of a picture has a limit that both painters can draw. It is 144 in a film of 1080 lines.
-    const blur = Math.min(node.get('blur') * matScale(m), MOST_BLUR * Math.min(screen[4], screen[5])), { matteNode } = node
+    const blur = Math.min(node.get('blur') * matScale(m), pass.mostBlur), { matteNode } = node
     // A node whose blur can change is a picture at each time, so that nothing jumps when its blur comes to zero.
     if (node.isLayer || matteNode || blur > MIN_BLUR || node.base.blur > 0 || node.tracks?.has('blur')) {
         const inner: DrawOp[] = []
@@ -285,8 +294,13 @@ function drawNode(node: Node, m: Mat, opacity: number, least: number, blend: Ble
     if (path && path.length > 0) emit(node, path, m, opacity, blend, ops)
     const image = node.get('image')
     if (image) ops.push({ kind: 'image', image, matrix: m, alpha: opacity, blend, node })
-    if (node.rawOps) node.rawOps(m, opacity, ops, blend)
-    if (least < 1) dimOps(ops, first, least, backdrop)
+    if (node.rawOps) {
+        pass.raw?.(node)
+        node.rawOps(m, opacity, ops, blend, { backdrop, marks: pass.marks, dim: Math.min(least, pass.dim), mostBlur: pass.mostBlur })
+    }
+    // The object that this drawing is in dims its marks after this, and a node in a dim group is not dimmed a second time.
+    const own = least / pass.dim
+    if (own < 1) dimOps(ops, first, own, backdrop)
     if (node.draw) {
         const built = node.draw(clockNow())
         if (built) {
@@ -298,7 +312,7 @@ function drawNode(node: Node, m: Mat, opacity: number, least: number, blend: Ble
             }
         }
     }
-    const ordered = inOrder(node.children)
+    const ordered = inOrder(node.drawnChildren ?? node.children)
     for (let i = 0; i < ordered.length; i++) {
         const child = ordered[i]!
         if (!child.pictureOf) {
@@ -402,7 +416,15 @@ export function buildOps(root: Node, camera: CameraState, width: number, height:
     const screen: Mat = [1, 0, 0, 1, width / 2, height / 2]
     const view = mul(screen, compose(0, 0, -camera.rotation, camera.zoom, camera.zoomY ?? camera.zoom, camera.x, camera.y))
     const ops: DrawOp[] = []
-    walk(root, view, 1, 1, 'normal', { screen, backdrop, marks, ops })
+    // The blur of a picture has a limit that both painters can draw. It is 144 in a film of 1080 lines.
+    walk(root, view, 1, 1, 'normal', { screen, backdrop, marks, dim: 1, mostBlur: MOST_BLUR * Math.min(screen[4], screen[5]), ops })
+    return ops
+}
+
+/** The marks of a drawing in its own coordinates, for an object that puts it in a place of its own, as a panel of a 3D scene does. */
+export function drawingOps(root: Node, around: Surroundings, raw: (node: Node) => void): DrawOp[] {
+    const ops: DrawOp[] = []
+    walk(root, IDENTITY, 1, 1, 'normal', { ...around, mostBlur: Infinity, screen: IDENTITY, ops, raw })
     return ops
 }
 
