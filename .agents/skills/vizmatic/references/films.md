@@ -13,6 +13,7 @@
 - `s.play(a, b)` runs together. Pass `{ duration, ease }` last to set both. Inside one animation, use `par`, `seq`, and `lagged`.
 - Do not type an x or a y for a node. Lay the picture out: see "Layout" below. Node setters still place the origin, and `.moveTo([x, y])` moves the center of the bounds, for the one mark that follows a number of the data.
 - `morph(a, b)` hides `a` and leaves `b` on stage. Later code refers to `b`.
+- An object that must look real, such as a machine or a tool, is a `solid3d` scene: meshes (`block`, `tube`, `lathe`, `sheet`, `loft`, `capsule`, `extrude`) with materials, a sun with soft shadows, and a camera. Give it the light of the picture behind it. It costs up to 0.8 seconds for each frame at 4K.
 - Reparenting is not on the timeline. Do not wrap nodes that are already on stage in `group()`. Pass an array to the verb: `fadeOut([a, b])`.
 
 ## Layout

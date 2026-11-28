@@ -189,6 +189,9 @@ export function extrude(path: Path, depth: number, options: { pieces?: number } 
     }).filter((ring) => ring.length > 2)
     // The picture has y down, and space has y up.
     for (const ring of rings) for (const q of ring) q[1] = -q[1]
+    // An outline runs forward and a hole runs back, whatever the path did, so that each side looks out.
+    const inward = rings.map((ring, k) => rings.filter((other, o) => o !== k && insideRing(ring[0]![0], ring[0]![1], other)).length % 2 === 1)
+    rings.forEach((ring, k) => { if (area(ring) > 0 === inward[k]) ring.reverse() })
     for (const ring of rings) {
         const n = ring.length
         for (let k = 0; k < n; k++) {
@@ -204,11 +207,20 @@ export function extrude(path: Path, depth: number, options: { pieces?: number } 
     return b.done(false)
 }
 
+function insideRing(x: number, y: number, ring: readonly (readonly [number, number])[]): boolean {
+    let odd = false
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const [xi, yi] = ring[i]!, [xj, yj] = ring[j]!
+        if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) odd = !odd
+    }
+    return odd
+}
+
 const area = (ring: readonly (readonly [number, number])[]) => ring.reduce((sum, [x, y], k) => { const [nx, ny] = ring[(k + 1) % ring.length]!; return sum + x * ny - nx * y }, 0) / 2
 
 /** Triangles of rings with holes, by the ears of one ring that a bridge joins to its holes. */
 function earcut(rings: readonly (readonly [number, number])[][]): [number, number][][] {
-    const inside = (x: number, y: number, ring: readonly (readonly [number, number])[]) => { let odd = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [xi, yi] = ring[i]!, [xj, yj] = ring[j]!; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) odd = !odd } return odd }
+    const inside = insideRing
     const depthOf = rings.map((ring, k) => rings.filter((other, o) => o !== k && inside(ring[0]![0], ring[0]![1], other)).length)
     const out: [number, number][][] = []
     rings.forEach((ring, k) => {
