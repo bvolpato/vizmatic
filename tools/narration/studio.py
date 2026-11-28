@@ -2,7 +2,7 @@
 returns a new track. All times are in seconds and all levels in decibels."""
 import numpy as np
 from scipy.ndimage import maximum_filter1d, uniform_filter1d
-from scipy.signal import butter, fftconvolve, sosfilt, sosfiltfilt
+from scipy.signal import butter, oaconvolve, sosfilt, sosfiltfilt
 
 import soundbed
 
@@ -19,23 +19,33 @@ def spoken(voice, rate):
     return np.convolve(energy > 0.012, np.ones(2 * round(WIDEN * 100) + 1), mode="same") > 1.5
 
 
-def room(speaking, attack, release, hold):
-    """How much room the voice needs, from 0 to 1, for each hundredth of a second. It is there by the first word,
-    because it starts to open `attack` before. It stays open in a pause that is shorter than `hold`, so a score does
-    not come up between two sentences. After a longer one it closes over `release`."""
-    held = speaking.copy()
-    ends = np.flatnonzero(np.diff(np.concatenate(([0], speaking.astype(np.int8), [0]))))
-    for end, start in zip(ends[1::2], ends[2::2]):
-        if (start - end) / 100 + 2 * WIDEN < hold:
-            held[end:start] = True
-    down, up, last = np.empty(len(held)), np.empty(len(held)), 0.0
-    for i in range(len(held)):
-        last = down[i] = max(float(held[i]), last - 0.01 / release)
-    last = 0.0
-    for i in range(len(held) - 1, -1, -1):
-        last = up[i] = max(float(held[i]), last - 0.01 / attack)
-    depth = np.maximum(down, up)
-    return depth * depth * (3 - 2 * depth)
+def _ease(x):
+    """A move from 0 to 1 that starts and ends with no speed."""
+    x = np.clip(x, 0.0, 1.0)
+    return x * x * (3 - 2 * x)
+
+
+def room(speaking, attack, release, min_pause):
+    """How much room the voice needs, from 0 to 1, for each hundredth of a second. A pause of the voice that is shorter
+    than `min_pause` keeps all of it, so a score does not come up between two sentences. In a longer one the room
+    closes in proportion, and all the way in a pause of two times `min_pause`. It closes over `release` and opens over
+    `attack`, so it is there by the next word. A pause with less time than these two has a smaller move, and not a
+    faster one, so that nobody hears a fader."""
+    depth = np.ones(len(speaking))
+    edges = np.flatnonzero(np.diff(np.concatenate(([1], speaking.astype(np.int8), [1]))))
+    for start, end in zip(edges[::2], edges[1::2]):
+        at, time = (np.arange(start, end) + 0.5 - start) / 100, (end - start) / 100
+        first, last = start == 0, end == len(speaking)
+        closing, opening = 0.0 if first else release, 0.0 if last else attack
+        part = min(1.0, time / max(closing + opening, 0.01))
+        # What a listener hears as silence. There is one move only at an end of the film, so the silence there counts
+        # as a pause of two times its length.
+        silence = (2 if first or last else 1) * time + 2 * WIDEN
+        closed = np.clip((silence - min_pause) / max(min_pause, 0.01), 0.0, part)
+        up = 1.0 if first else _ease(at / (part * closing))
+        down = 1.0 if last else _ease((time - at) / (part * opening))
+        depth[start:end] = 1 - closed * up * down
+    return depth
 
 
 def carve(score, depth, rate, cut, duck):
@@ -52,11 +62,15 @@ def carve(score, depth, rate, cut, duck):
     return (np.stack([middle + side, middle - side], axis=1) * 10 ** (-duck * open_ / 20)[:, None]).astype(np.float32)
 
 
+def voice_band(track, rate):
+    """What one channel has in the band of the voice, where it can cover a word."""
+    return sosfilt(butter(4, (300.0, 4000.0), "band", fs=rate, output="sos"), track).astype(np.float32)
+
+
 def band_level(track, where, rate):
     """The level of a track in the band of the voice, in the samples of `where`. A stereo track gives its louder side."""
     sides = track[:, None] if track.ndim == 1 else track
-    sos = butter(4, (300.0, 4000.0), "band", fs=rate, output="sos")
-    return max(soundbed.decibels(sosfilt(sos, sides[:, k])[where]) for k in range(sides.shape[1]))
+    return max(soundbed.decibels(voice_band(sides[:, k], rate)[where]) for k in range(sides.shape[1]))
 
 
 def _rms(x, size):
@@ -81,6 +95,23 @@ def _shelf(x, rate, at, gain):
     return sosfilt(np.array([[*b, *d]]) / d[0], x)
 
 
+def _tame_hiss(x, rate):
+    """The hiss of an "s": where the top is loud beside the rest, take a part of it."""
+    hiss = sosfiltfilt(butter(2, (5200, 9500), "band", fs=rate, output="sos"), x)
+    fast = int(0.008 * rate)
+    return x - hiss * np.clip((_rms(hiss, fast) / _rms(x, fast) - 0.34) * 1.6, 0, 0.55)
+
+
+def _even_out(x, rate):
+    """What is over the threshold is louder by a third only. The gain looks 5 ms ahead."""
+    level = _rms(x, int(0.02 * rate))
+    loud = level[level > 0.012]
+    if not len(loud):
+        return x
+    wanted = np.minimum(1.0, (np.percentile(loud, 55) / maximum_filter1d(level, int(0.01 * rate))) ** (1 - 1 / 3))
+    return x * uniform_filter1d(wanted, int(0.05 * rate))
+
+
 def polish(voice, rate):
     """The chain of a studio for one voice: clean the bass, take some mud, give it presence and air, tame the hiss
     of an "s", even out its level, and put it in a small room. Returns a stereo track with the level of the voice
@@ -89,27 +120,16 @@ def polish(voice, rate):
     x = _bell(x, rate, 280, -2.2, 1.0)
     x = _bell(x, rate, 3400, 2.4, 0.8)
     x = _shelf(x, rate, 9500, 2.5)
-    # The hiss: where the top is loud beside the rest, take a part of it.
-    hiss = sosfiltfilt(butter(2, (5200, 9500), "band", fs=rate, output="sos"), x)
-    fast = int(0.008 * rate)
-    top, rest = _rms(hiss, fast), _rms(x, fast)
-    x = x - hiss * np.clip((top / rest - 0.34) * 1.6, 0, 0.55)
-    # Even out the level: what is over the threshold is louder by a third only. The gain looks 5 ms ahead.
-    level = _rms(x, int(0.02 * rate))
-    loud = level[level > 0.012]
-    if len(loud):
-        threshold = np.percentile(loud, 55)
-        wanted = np.minimum(1.0, (threshold / maximum_filter1d(level, int(0.01 * rate))) ** (1 - 1 / 3))
-        x = x * uniform_filter1d(wanted, int(0.05 * rate))
+    x = _even_out(_tame_hiss(x, rate), rate)
     # The room: short, dark, and different at the two sides.
     n = int(0.42 * rate)
     s, noise = np.arange(n) / rate, np.random.default_rng(7)
-    out = np.empty((len(x), 2))
+    out = np.empty((len(x), 2), dtype=np.float32)
     for side in range(2):
         tail = sosfilt(butter(2, (260, 5200), "band", fs=rate, output="sos"), noise.normal(size=n) * np.exp(-s * 13))
         tail[: int(0.009 * rate)] = 0
-        out[:, side] = x + fftconvolve(x, tail / np.sqrt(np.sum(tail * tail)), mode="full")[: len(x)] * 10 ** (-21 / 20)
+        out[:, side] = x + oaconvolve(x, tail / np.sqrt(np.sum(tail * tail)), mode="full")[: len(x)] * 10 ** (-21 / 20)
     where = np.abs(voice) > 0.003
     if where.any():
-        out *= np.sqrt(np.mean(voice[where].astype(np.float64) ** 2) / max(1e-12, np.mean(out[where] ** 2) ))
-    return out.astype(np.float32)
+        out *= np.sqrt(np.mean(np.square(voice[where], dtype=np.float64)) / max(1e-12, np.mean(np.square(out[where], dtype=np.float64))))
+    return out

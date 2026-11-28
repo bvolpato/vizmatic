@@ -97,11 +97,19 @@ A chime also takes `gain` (0.11 by default), `notes` (three frequencies in hertz
 | `level` | The level of the score, in decibels below the voice. | -13 |
 | `carve` | Decibels that the score gives up in the band of the voice, in the middle of the image, while the voice speaks. | 9 |
 | `duck` | Decibels that the whole score gives up while the voice speaks. | 1.5 |
-| `attack` | Seconds before a word at which the score starts to make room. | 0.4 |
-| `release` | Seconds after a phrase in which the score comes back. | 1.2 |
-| `hold` | Seconds. In a pause that is shorter than this, the score does not come back. | 1.5 |
+| `attack` | Seconds in which the score makes room before a word, when it has come back all the way. | 2 |
+| `release` | Seconds in which the score comes back all the way after a phrase. | 3 |
+| `minPause` | Seconds of silence. In a shorter pause the score does not come back. In a pause of two times this, it comes back all the way. | 2.5 |
 
-`studio.py` does this work. The band of the voice is from 220 to 5200 hertz. The bass, the air and the sides of the score keep their level, so a listener does not hear a fader that moves. In a pause that is shorter than `hold`, the score does not move. No step needs the WAV before the mix, so a score can be composed to `timing.json`. The levels are averages over the parts of the score that sound. `mix.py` prints the levels in the band of the voice, and its last line says so when the score is less than 18 dB below the voice there. The loudness pass uses one gain and a limiter, so it does not change the difference between two scenes.
+`studio.py` does this work. The band of the voice is from 220 to 5200 hertz. The bass and the air of the score, and its sides, give up `duck` only, so a listener does not hear a fader that moves.
+
+A pause is the silence that a listener hears, from the last sound of one word to the first sound of the next. The voice engine leaves about 0.75 seconds of silence in a take, so a beat with `"hold": 1` in `script.json` has a pause of about 1.8 seconds. In a pause that is shorter than `minPause`, the score does not move. In a longer one it comes back in proportion: with the defaults, by 2 dB in 3 seconds, 4 dB in 3.5 seconds, 6 dB in 4 seconds, and all of the 10.5 dB in a little more than 5 seconds. When a pause has less time than `release` and `attack` together, the move is smaller, and it is not faster. The score moves one time only before the first word and after the last one, so that silence counts as a pause of two times its length.
+
+The middle and the sides of a score are the sum and the difference of its two channels. A sound that plays at the left only is in both. While the voice speaks, `carve` takes it from the middle only. With the defaults, it is then 3 dB quieter at the left, and a part of it plays at the right, out of phase and 7 dB below the left. Use `"carve": 0` and a larger `duck` for such a score.
+
+No step needs the WAV before the mix, so a score can be composed to `timing.json`. When the lengths of the score and of the film differ by more than 0.25 seconds, `mix.py` prints both. A longer score fades out over the last 2 seconds of the film.
+
+The levels are averages over the parts of the score that sound. `mix.py` prints the levels in the band of the voice, and each beat where the score is less than 18 dB below the voice there. Its last line names the beat where the score is nearest. It says so when the score is less than 18 dB below the voice in that band on average, or less than 10 dB in one beat. The loudness pass uses one gain and a limiter, so it does not change the difference between two scenes.
 
 ### The voice and the loudness
 

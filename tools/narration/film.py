@@ -60,7 +60,7 @@ class Film:
             # -13 and -13.0 are one level, and a mix does not go stale when one is written as the other.
             "music": {key: value if key == "wav" else float(value) for key, value in {**checks.MUSIC, **mix["music"]}.items()} if "music" in mix else None,
             "polish": mix.get("polish", False),
-            "loudness": float(mix.get("loudness", checks.LOUDNESS)),
+            "loudness": float(mix["loudness"]) if "loudness" in mix else None,
         }
 
     def movie(self, words, options, writes=False):
@@ -241,7 +241,7 @@ def authored_wavs(found, read):
             try:
                 wavs[name] = read(found.root / name)
             except OSError as error:
-                fail(f"film.json: cannot read mix WAV {name}: {error.strerror}")
+                fail(f"film.json: cannot read mix WAV {name}: {error.strerror}. Save a WAV there, or give the path of another one in film.json")
     return wavs
 
 
