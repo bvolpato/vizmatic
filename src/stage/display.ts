@@ -280,6 +280,7 @@ function drawNode(node: Node, m: Mat, opacity: number, least: number, blend: Ble
             }
         }
     }
+    if (node.paintsChildren) return
     const { matteNode } = node
     const ordered = inOrder(node.children)
     for (let i = 0; i < ordered.length; i++) {

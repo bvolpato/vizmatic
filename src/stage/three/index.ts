@@ -35,6 +35,12 @@ export interface Scene3DOptions {
     /** Stage pixels per math unit. */
     unit?: number
     focus?: Vec3
+    /** The place of the camera, for a scene that is seen as a film camera sees it. It sets phi, theta, distance and unit. */
+    eye?: Vec3
+    /** The point that the camera looks at, with `eye`. Defaults to the middle of the scene. */
+    target?: Vec3
+    /** How long the lens is, in stage pixels, with `eye`. 1680 is a normal view, 1000 is wide, and 3500 is a long lens. Defaults to 1680. */
+    lens?: number
     /** Set to false for an orthographic view. */
     perspective?: boolean
     /** Direction toward the light, in world space. */
@@ -398,13 +404,20 @@ export class Scene3D extends Node {
     constructor(options: Scene3DOptions = {}) {
         super()
         this.settings = options
-        this.phi = new Value(options.phi ?? 1.15)
-        this.theta = new Value(options.theta ?? -1.0)
-        this.distance = new Value(options.distance ?? 14)
-        this.unit = new Value(options.unit ?? 120)
-        this.focusX = new Value(options.focus?.[0] ?? 0)
-        this.focusY = new Value(options.focus?.[1] ?? 0)
-        this.focusZ = new Value(options.focus?.[2] ?? 0)
+        const camera = options.eye ? cameraPose(options.eye, options.target ?? [0, 0, 0], options.lens ?? LENS) : null
+        if (camera) {
+            const both = (['phi', 'theta', 'distance', 'unit', 'focus'] as const).filter((name) => options[name] !== undefined)
+            if (both.length > 0) throw new Error(`scene3d: ${both.join(' and ')} and eye set the same camera. Give eye, target and lens, or the other ones`)
+            if (options.perspective === false) throw new Error('scene3d: eye is the place of a camera with perspective. Remove perspective: false, or give phi and theta')
+        } else if (options.target !== undefined || options.lens !== undefined) throw new Error('scene3d: target and lens need eye, the place of the camera. Without eye, the point in the middle is focus, and unit is the size')
+        this.phi = new Value(camera?.phi ?? options.phi ?? 1.15)
+        this.theta = new Value(camera?.theta ?? options.theta ?? -1.0)
+        this.distance = new Value(camera?.distance ?? options.distance ?? 14)
+        this.unit = new Value(camera?.unit ?? options.unit ?? 120)
+        const focus = camera ? options.target ?? [0, 0, 0] : options.focus ?? [0, 0, 0]
+        this.focusX = new Value(focus[0])
+        this.focusY = new Value(focus[1])
+        this.focusZ = new Value(focus[2])
         this.orthographic = options.perspective === false
         this.bindView()
     }
@@ -579,6 +592,40 @@ export class Scene3D extends Node {
         }
     }
 
+    /**
+     * Fly the camera, as a film camera moves: the eye and the target go on straight lines, and the lens keeps its
+     * length. An eye as a function of the progress, from 0 to 1, is a curved way.
+     */
+    fly(to: { eye?: Vec3 | ((progress: number) => Vec3); target?: Vec3 | ((progress: number) => Vec3); lens?: number }, options: AnimOptions = {}): Anim {
+        if (this.orthographic) throw new Error('scene3d: fly moves a camera with perspective, and this scene has perspective: false. Use orbit')
+        return {
+            label: 'fly', duration: options.duration ?? 3, ease: options.ease,
+            schedule: (ctx) => {
+                const first = (value: Value) => value.track.sample(ctx.t0)
+                const spun = this.thetaAt(ctx.t0) - this.theta.value
+                const phi = first(this.phi), theta = first(this.theta) + spun, distance = first(this.distance)
+                const target: Vec3 = [first(this.focusX), first(this.focusY), first(this.focusZ)]
+                const eye: Vec3 = [target[0] + Math.sin(phi) * Math.cos(theta) * distance, target[1] + Math.sin(phi) * Math.sin(theta) * distance, target[2] + Math.cos(phi) * distance]
+                const lens = first(this.unit) * distance
+                const way = (from: Vec3, end: Vec3 | ((progress: number) => Vec3) | undefined) => (a: number): Vec3 => typeof end === 'function' ? end(a) : end ? [from[0] + (end[0] - from[0]) * a, from[1] + (end[1] - from[1]) * a, from[2] + (end[2] - from[2]) * a] : from
+                const eyeAt = way(eye, to.eye), targetAt = way(target, to.target)
+                const pose = (a: number) => cameraPose(eyeAt(a), targetAt(a), lens + ((to.lens ?? lens) - lens) * a)
+                // A turn past the back of the scene goes on: the angle does not jump by a full turn.
+                const steps = 96, turns: number[] = []
+                for (let i = 0, last = theta; i <= steps; i++) turns.push(last = near(pose(i / steps).theta, last))
+                const turn = (a: number) => near(pose(a).theta, turns[Math.round(Math.max(0, Math.min(1, a)) * steps)]!) - spun
+                const key = (value: Value, at: (a: number) => number) => value.track.add({ t0: ctx.t0, t1: ctx.t1, ease: ctx.ease, to: at(1), at })
+                key(this.phi, (a) => pose(a).phi)
+                key(this.theta, turn)
+                key(this.distance, (a) => pose(a).distance)
+                key(this.unit, (a) => pose(a).unit)
+                key(this.focusX, (a) => targetAt(a)[0])
+                key(this.focusY, (a) => targetAt(a)[1])
+                key(this.focusZ, (a) => targetAt(a)[2])
+            },
+        }
+    }
+
     /** Start a slow ambient rotation here on the timeline, in radians per second. */
     spin(rate = 0.12): this {
         this.stopSpin()
@@ -598,6 +645,20 @@ export class Scene3D extends Node {
         const view = this.view(this.worldMatrix(), 1, clock.now)
         return view.project(point[0], point[1], point[2]) ? [view.px, view.py] : [0, 0]
     }
+}
+
+/** The length of a normal lens, in stage pixels: a view of 60 degrees across a stage of 1920. */
+const LENS = 1680
+
+/** The angle that is the same direction as `angle`, and nearest to `to`. */
+const near = (angle: number, to: number) => angle + Math.round((to - angle) / (Math.PI * 2)) * Math.PI * 2
+
+/** The camera of a scene from the place of an eye and the point that it looks at. */
+function cameraPose(eye: Vec3, target: Vec3, lens: number): { phi: number; theta: number; distance: number; unit: number } {
+    const x = eye[0] - target[0], y = eye[1] - target[1], z = eye[2] - target[2], distance = Math.hypot(x, y, z)
+    if (!(distance > 1e-6)) throw new Error(`scene3d: the eye and the target are at one place, [${eye.join(', ')}], so the camera looks nowhere. Move one of them`)
+    if (!(Number.isFinite(lens) && lens > 0)) throw new Error(`scene3d: lens is ${String(lens)}. Give a length over 0 in pixels, such as 1680`)
+    return { phi: Math.acos(z / distance), theta: Math.atan2(y, x), distance, unit: lens / distance }
 }
 
 export function scene3d(options: Scene3DOptions = {}): Scene3D {

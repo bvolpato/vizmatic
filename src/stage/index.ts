@@ -61,4 +61,5 @@ export {
     lerpArray,
     type SoftmaxMass,
 } from '../teaching-math'
+export { panel3d, Panel3D, type Panel3DOptions } from './three/panel'
 export * from './three/index'

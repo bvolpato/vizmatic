@@ -169,6 +169,8 @@ export class Node {
     matteNode: Node | null = null
     /** True when the picture shows where the matte is not. */
     matteInvert = false
+    /** This node draws its children by itself, as a panel of a 3D scene does. The stage does not draw them. */
+    paintsChildren = false
     /** The node whose opacity this node shares as one picture with its neighbors. A narrated film sets it for the fades of a scene. */
     pictureOf: Node | null = null
     base: NodeProps = Object.create(DEFAULT_PROPS) as NodeProps
