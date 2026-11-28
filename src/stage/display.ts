@@ -8,7 +8,7 @@ import type { BlendMode, Node, StageImage } from './node'
 import { imageHasVisiblePixels, ImageAssetError } from './image'
 import { drawnDim } from './light'
 import { beginPainting, lightPixels } from './light-picture'
-import { pixelDataUri } from './pixels'
+import { pixelDataUri, textureLayers, type PixelImage, type TextureLayer } from './pixels'
 import { encloses } from './enclose'
 
 const clockNow = () => clock.now
@@ -226,6 +226,7 @@ interface Pass extends Surroundings {
 function dimOps(ops: DrawOp[], first: number, dim: number, backdrop: Rgba): void {
     for (let i = first; i < ops.length; i++) {
         const op = ops[i]!
+        // A layer here is the marks of this node, such as a material that fades. The marks of its children come later.
         if (op.kind === 'layer') {
             const inner = [...op.ops]
             dimOps(inner, 0, dim, backdrop)
@@ -558,11 +559,24 @@ function visibleParts(op: PathOp, frame: Frame, room = 0): { fill: boolean; stro
     return parts
 }
 
+/** The pixels of the output for each texel of a texture, when a frame is `scale` times its own size. */
+export function texelScale(op: ImageOp, pixels: PixelImage, scale: number): number {
+    return matScale(op.matrix) * op.image.width / pixels.width * scale
+}
+
+/** The pictures that show the texture of a mark, or null for a picture that is not a texture. */
+export function texturesOf(op: ImageOp, scale: number): readonly TextureLayer[] | null {
+    const { pixels } = op.image
+    if (!pixels?.half) return null
+    return textureLayers(pixels, texelScale(op, pixels, scale), op.alpha, (op.blend ?? 'normal') === 'normal')
+}
+
 /**
- * Serialize a frame to standalone SVG. Text is already outlines, so no fonts are needed. `detail` is how many pixels
- * one pixel of the frame has where the SVG is shown, for the pictures of soft light. It is the `scale` by default.
+ * Serialize a frame to standalone SVG. Text is already outlines, so no fonts are needed. `detail` is the pixels of
+ * the output for each pixel of the frame, for a rasterizer that enlarges the SVG and for the pictures of soft light. It
+ * is the `scale` by default. `texture` gives a reference in place of the bytes of a texture.
  */
-export function frameToSvg(frame: Frame, options: { scale?: number; detail?: number; transparent?: boolean } = {}): string {
+export function frameToSvg(frame: Frame, options: { scale?: number; transparent?: boolean; detail?: number; texture?: (pixels: PixelImage) => string } = {}): string {
     beginPainting()
     const scale = options.scale ?? 1, detail = options.detail ?? scale
     const w = frame.width, h = frame.height
@@ -597,6 +611,8 @@ export function frameToSvg(frame: Frame, options: { scale?: number; detail?: num
         }
         return open + mark('') + close
     }
+    // The rasterizer resolves no reference of a picture in a mask, so a texture in one has its bytes in the SVG.
+    let inMask = false
     const imageMark = (op: ImageOp, style: string): string => {
         const m = op.matrix
         const { image } = op, crop = image.crop
@@ -605,7 +621,11 @@ export function frameToSvg(frame: Frame, options: { scale?: number; detail?: num
         // A dim light is a light with less of it.
         const alpha = light && !image.light!.sky ? op.alpha * (op.dim ?? 1) : op.alpha, dims = op.dim !== undefined && op.dim < 1 && op.backdrop && !(light && !image.light!.sky)
         if (crop && !image.asset) throw new ImageAssetError('Cropped image SVG needs a prepared image asset.')
-        const picture = `<image href="${escapeAttr(pixels ? pixelDataUri(pixels) : image.src)}" width="${crop ? image.asset!.width : image.width}" height="${crop ? image.asset!.height : image.height}" preserveAspectRatio="none"${pixels?.coarse ? ' image-rendering="optimizeSpeed"' : ''}/>`
+        const textures = texturesOf(op, detail)
+        // The rasterizer moves a picture that it does not scale in whole pixels, and a pan would go in steps. So a texture always has a scale that is not 1.
+        const picture = textures
+            ? textures.map((layer) => `<image href="${escapeAttr((inMask ? undefined : options.texture?.(layer.pixels)) ?? pixelDataUri(layer.pixels))}" width="${image.width * (1 + 1e-6)}" height="${image.height}" preserveAspectRatio="none"${textures.length > 1 && layer.alpha < 1 ? ` opacity="${exact(layer.alpha)}"` : ''}/>`).join('')
+            : `<image href="${escapeAttr(pixels ? pixelDataUri(pixels) : image.src)}" width="${crop ? image.asset!.width : image.width}" height="${crop ? image.asset!.height : image.height}" preserveAspectRatio="none"${pixels?.coarse ? ' image-rendering="optimizeSpeed"' : ''}/>`
         const content = crop
             ? `<svg width="${fmt(image.width)}" height="${fmt(image.height)}" viewBox="${[crop.x, crop.y, crop.width, crop.height].map(fmt).join(' ')}" preserveAspectRatio="none" overflow="hidden">${picture}</svg>`
             : picture
@@ -617,7 +637,8 @@ export function frameToSvg(frame: Frame, options: { scale?: number; detail?: num
             defs.push(`<filter id="${id}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="${keep} 0 0 0 ${r} 0 ${keep} 0 0 ${g} 0 0 ${keep} 0 ${b} 0 0 0 1 0"/></filter>`)
             filter = ` filter="url(#${id})"`
         }
-        return `<g transform="matrix(${m.map(fmt).join(' ')})"${alpha < 1 ? ` opacity="${fmt(alpha)}"` : ''}${filter}${style}>${content}</g>`
+        // A thousandth of the scale of a wall is two pixels at its edge, which shows as steps in a slow zoom.
+        return `<g transform="matrix(${m.map((value, i) => (textures && i < 4 ? exact(value) : fmt(value))).join(' ')})"${alpha < 1 && !(textures && textures.length > 1) ? ` opacity="${fmt(alpha)}"` : ''}${filter}${style}>${content}</g>`
     }
     const pathMark = (op: PathOp, room: number): string => {
         const { fill, stroke, glow } = visibleParts(op, frame, room)
@@ -671,7 +692,10 @@ export function frameToSvg(frame: Frame, options: { scale?: number; detail?: num
             attrs += ` filter="url(#${id})"`
         }
         if (op.matte) {
+            const outer = inMask
+            inMask = true
             const cut = marks(op.matte.ops, room)
+            inMask = outer
             if (!cut && !op.matte.invert) return ''
             if (cut) {
                 const id = `m${matteCount++}`

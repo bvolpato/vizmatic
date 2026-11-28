@@ -4,9 +4,10 @@ These tools make the sound of a narrated film and check the result. `vizmatic na
 
 | Tool | Step | What it does |
 |---|---|---|
-| `verify.py` | before every step | Checks `film.json`, `script.json`, and the timing against the script. Prints one line for each problem: the file, the field, what is wrong, and what to do. For a build, it also says if the voice and the mix are current, and why. |
+| `verify.py` | before every step | Checks `film.json`, `script.json`, `score.json`, and the timing against them. Prints one line for each problem: the file, the field, what is wrong, and what to do. For a build, it also says if the voice, the score and the mix are current, and why. |
 | `voice.py` | `voice` | Speaks `script.json` with Kokoro on this machine. Writes one WAV for each beat under `audio/`, and `timing.json` with the time of each word and a fingerprint of what the voice was made from. A take that a run left empty is made again. |
 | `draft.py` | `draft` | Writes a timing with estimated times and no sound, for a look at the scenes without the voice model. Beside a measured timing, it writes `timing.draft.json` and leaves `timing.json`. |
+| `score.py` | `score` | Composes the score of `score.json`. It puts the moments of the plan on the beat, prints how far each one moved, and writes `audio/score.wav`, or the WAV that `mix.music` names. A comment in the WAV says what it was composed from. |
 | `mix.py` | `mix` | Lays the takes on the timeline, adds the pad of `soundbed.py` or the score of the film, and the selected effects or legacy chimes, and writes `narration.wav`. It writes `audio/mix.json`, which says what the mix was made from. |
 | `beats.py` | `beats` | Prints where each beat starts and ends, or the spoken words of a scene with their times. |
 | `transcribe.py` | `transcribe` | Transcribes each take with `faster-whisper` and shows the words that differ from the script. |
@@ -16,7 +17,7 @@ These tools make the sound of a narrated film and check the result. `vizmatic na
 | `probe.py` | `probe` | Prints the streams, the chapters, the caption count and the hash of a movie, and if its picture was rendered with the timing of the folder. |
 | `resound.py` | `resound` | Puts a new `narration.wav` into a rendered movie without a new render of the picture. |
 
-`checks.py` holds the checks of the files, in one place. Its `SOUND_EFFECTS` metadata shares the names, descriptions, durations, and default gains without audio dependencies. `film.py` holds what the tools share: the checked film, the place of each beat on the timeline, the records of a mix and of a picture, and how a tool reads its options. `soundbed.py` makes the pad and the named effects. `studio.py` makes room for a voice in a score, and polishes a voice.
+`checks.py` holds the checks of the files, in one place. Its `SOUND_EFFECTS` metadata shares the names, descriptions, durations, and default gains without audio dependencies. `film.py` holds what the tools share: the checked film, the place of each beat on the timeline, the records of a mix and of a picture, and how a tool reads its options. `soundbed.py` makes the pad and the named effects. `studio.py` makes room for a voice in a score, and polishes a voice. The score step has five modules: `tempo.py` puts words on the beat, `harmony.py` reads chords and leads voices, `compose.py` writes the notes, `instruments.py` plays them, and `desk.py` mixes them. The first three have no dependency, so the checks use them.
 
 - Every tool checks the files of the film before it does anything, so a mistake in a file is one line and never a stack. This holds for a `timing.json` that was changed by hand too.
 - A tool refuses an option that it does not have.
@@ -110,6 +111,20 @@ The middle and the sides of a score are the sum and the difference of its two ch
 No step needs the WAV before the mix, so a score can be composed to `timing.json`. When the lengths of the score and of the film differ by more than 0.25 seconds, `mix.py` prints both. A longer score fades out over the last 2 seconds of the film.
 
 The levels are averages over the parts of the score that sound. `mix.py` prints the levels in the band of the voice, and each beat where the score is less than 18 dB below the voice there. Its last line names the beat where the score is nearest. It says so when the score is less than 18 dB below the voice in that band on average, or less than 10 dB in one beat. The loudness pass uses one gain and a limiter, so it does not change the difference between two scenes.
+
+### A score that the step composes
+
+`score.json` is the plan of a score. The guide has its keys, the moods and the sounds. This is how the step works:
+
+- **The beat.** The author owns the holds of `script.json`, and no tool writes that file. `tempo.align` starts from them, adds silence before a take until its moment is on the grid, and returns a new timing. The silence is the `wait` of a hold, or of the lead, in `timing.json`. `hold` includes it, so the film and the mix read the timing as before. The voice step, the draft step and the score step call the same function, so each of them gives the same timing, and a second run is the same file. `checks.changes` takes the `wait` out before it compares a hold with the script. `checks.beat_state` compares the silence of the timing with the silence that the plan asks for now, and a step that reads the timing stops when the two differ.
+- **The notes.** `compose.py` makes notes and no sound. A part draws its chances from the seed, its section and its name, so a change of one section does not change the chances of the others. The voices of a pad go on from the section before, so its chords can move. The tune of the film is one of a few, chosen by the seed, and it is written as steps on a chord, so it fits each progression.
+- **The sound.** A sound that stays is a group of players with pitches that drift. A sound that dies away has several takes. Its samples depend on its name, its note and the seed, and not on what was made before. `np.random.RandomState` keeps its numbers in each version of numpy. The last bit of a sample can differ between two machines, because their sines do.
+- **The desk.** A section is played by itself. `desk.CHANNELS` has the filter, the equalizer, the width and the sends of each part, and its level beside the other parts. The parts that stay are measured and set to that level. A drum has a fixed gain. Then the section gets its loudness, from -26 LUFS at energy 0 to -12.5 at energy 1, before the whole score is set to its peak. `desk.correction` moves the balance of a section a part of the way to the balance of a record, by 4 dB at most.
+- **The mark.** The WAV has a RIFF comment: a name for the times of the voice, the plan, the seed and the tools, and the hash of the samples. It stays with the file in another clone. A WAV with no mark, or whose samples changed, is music that the author chose. The step leaves it, and `film.score_state` calls it current.
+- **The level.** A composed score with no `mix.music.level` gets the level at which the voice is clear by 1 dB more than `mix.py` asks for: 18 dB on average and 10 dB in the nearest beat, in the band of the voice.
+- **The memory.** A score takes about 1.6 GB for 5 minutes of film, and 6 GB for one scene of 15 minutes. The parts of a section are summed as they are made.
+
+To hear one part, or to change a level, edit `desk.CHANNELS` and compose again. A change of a tool makes each score stale.
 
 ### The voice and the loudness
 

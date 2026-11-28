@@ -44,7 +44,7 @@ npx vizmatic narrated build .                          # dist/A-Cache-in-Two-Sce
 npx vizmatic narrated build . --quality high           # the same movie for an upload: with motion blur, and slower
 ```
 
-In `dist/`, a draft writes only files with "draft" in their name, so it never replaces the delivered movie. It also brings `timing.json` and `narration.wav` up to date. The single steps are `voice`, `mix`, `check`, `stills`, `sheet`, `beats`, `transcribe`, `sync`, `lag`, `probe` and `resound`. `npx vizmatic narrated` lists them.
+In `dist/`, a draft writes only files with "draft" in their name, so it never replaces the delivered movie. It also brings `timing.json` and `narration.wav` up to date. The single steps are `voice`, `score`, `mix`, `check`, `stills`, `sheet`, `beats`, `transcribe`, `sync`, `lag`, `probe` and `resound`. `npx vizmatic narrated` lists them.
 
 ## Checks
 

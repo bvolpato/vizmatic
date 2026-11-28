@@ -59,7 +59,7 @@ def main(found, _words, _options):
         out["scenes"].append({"id": scene["id"], "title": scene["title"], "beats": [draft_take(beat, found.voice["speed"]) for beat in scene["beats"]]})
     kept = measured_timing(found.root)
     target = "timing.draft.json" if kept else "timing.json"
-    film.write_timing(found.root / target, out)
+    film.write_timing(found.root / target, film.on_the_beat(found, out))
     total = sum(beat["duration"] + beat["hold"] for scene in out["scenes"] for beat in scene["beats"])
     summary = f"{target} is written: a draft of {len(out['scenes'])} scenes, about {total:.1f} s of voice."
     if kept:

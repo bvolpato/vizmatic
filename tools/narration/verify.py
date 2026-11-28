@@ -3,11 +3,11 @@
 # requires-python = ">=3.12"
 # dependencies = []
 # ///
-"""Check the files of a film before a step: film.json, script.json, and the timing against the script.
+"""Check the files of a film before a step: film.json, script.json, score.json, and the timing against them.
 
 Prints one line for each problem: the file, the field, what is wrong, and what is allowed. With --json,
 it prints the particulars of the film with their defaults, for the command line of Vizmatic, and what a
-build has to do: if the voice and the mix are current, and where each scene is in the film.
+build has to do: if the voice, the score and the mix are current, and where each scene is in the film.
 
 Usage: verify.py <folder> [--step <step>] [--json]"""
 import dataclasses
@@ -18,12 +18,19 @@ import film
 
 
 def work(found):
-    """What a build has to do before it renders: the voice when the script changed, and the mix when the
-    timing or the mix of film.json changed. Each answer has the reason, which the build prints."""
-    current, why = checks.voice_state(found.root, found.script, found.voice)
+    """What a build has to do before it renders: the voice when the script changed, the score when the timing or
+    its plan changed, and the mix when the timing, the score or the mix of film.json changed. Each answer has the
+    reason, which the build prints. A film with no plan has no score to compose, and no entry for one."""
+    current, why = checks.voice_state(found.root, found.script, found.voice, found.plan)
     state = {"voice": {"current": current, "why": why}, "mix": {"current": False, "why": "the voice is made first"}, "scenes": [], "gap": 0, "length": 0}
+    if found.plan is not None:
+        state["score"] = {"current": False, "why": "the voice is made first", "moves": False}
     timing = checks.usable_timing(found.root) if current else None
     if timing is not None:
+        if found.plan is not None:
+            off = checks.beat_state(found.script, found.voice, timing, found.plan)
+            composed, reason = film.score_state(dataclasses.replace(found, timing=timing))
+            state["score"] = {"current": False, "why": f"timing.json {off[0]}", "moves": True} if off else {"current": composed, "why": reason, "moves": False}
         mixed, reason = film.mix_state(dataclasses.replace(found, timing=timing))
         line = film.place(timing)
         ends = {beat.scene: beat.until for beat in line.beats}
@@ -48,7 +55,8 @@ def main(found, _words, options):
             **work(found),
         }))
     else:
-        film.verdict(f"film.json and script.json are right{', and the timing is current' if found.timing else ''}.")
+        names = "film.json, script.json and score.json" if found.plan is not None else "film.json and script.json"
+        film.verdict(f"{names} are right{', and the timing is current' if found.timing else ''}.")
 
 
 if __name__ == "__main__":

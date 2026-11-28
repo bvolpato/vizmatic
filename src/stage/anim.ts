@@ -860,6 +860,7 @@ export function morph(from: Target, to: Target, options: AnimOptions & { lag?: n
         label: 'morph', duration: options.duration ?? 1.2, ease: options.ease,
         schedule(ctx) {
             for (const node of [...a, ...b]) onStageOnly('morph', node)
+            noPicture('morph', [...a, ...b])
             prepareTargets(b, ctx)
             const fromLeaves = drawable(a).map(bake)
             const toLeaves = drawable(b).map(bake)
@@ -878,6 +879,14 @@ export function morph(from: Target, to: Target, options: AnimOptions & { lag?: n
             })
             finishMorph(a, b, ghosts, ctx)
         },
+    }
+}
+
+/** A morph goes from shape to shape. A material is a picture, so a morph would show nothing until its end. */
+function noPicture(verb: string, nodes: readonly Node[]): void {
+    for (const node of nodes.flatMap((target) => target.all())) {
+        const name = node.data['picture']
+        if (typeof name === 'string') throw new Error(`${verb}: ${name} is a picture, and there is no shape between a picture and another thing. Use fadeOut and fadeIn together, or morph a shape that has no material`)
     }
 }
 
@@ -908,6 +917,7 @@ export function morphMatching(from: Node, to: Node, options: AnimOptions & { key
         label: 'morphMatching', duration: options.duration ?? 1.4, ease: options.ease,
         schedule(ctx) {
             for (const node of [from, to]) onStageOnly('morphMatching', node)
+            noPicture('morphMatching', [from, to])
             prepareTargets([to], ctx)
             const keyOf = options.key ?? ((leaf: Node) => leaf.data['key'])
             const fromLeaves = drawable(from), toLeaves = drawable(to)

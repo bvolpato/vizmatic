@@ -3,8 +3,8 @@ import { css, isGradient, sampleStops, type Gradient, type Paint, type Rgba } fr
 import type { BlendMode, StageImage } from './node'
 import { browserImageSource, ImageAssetError } from './image'
 import { beginPainting, lightCanvas, lightPixels } from './light-picture'
-import { pixelCanvas } from './pixels'
-import { BLUR_REACH, glowBounds, glowOf, glowProfile, marksBounds, type DrawOp, type Frame, type ImageOp, type LayerOp, type PathOp } from './display'
+import { frameDone, pixelCanvas, type PixelImage } from './pixels'
+import { BLUR_REACH, glowBounds, glowOf, glowProfile, marksBounds, texturesOf, type DrawOp, type Frame, type ImageOp, type LayerOp, type PathOp } from './display'
 
 // ── Canvas backend ──────────────────────────────────────────────────────────
 
@@ -80,9 +80,9 @@ const dimCopies = new WeakMap<object, { key: string; copy: CanvasImageSource }>(
  * A copy of a picture, or of its crop, with each pixel mixed toward the backdrop. It paints the backdrop
  * over the picture and keeps the alpha of the picture, which is what the color matrix of the SVG does.
  */
-function dimCopy(source: CanvasImageSource, image: StageImage, dim: number, backdrop: Rgba): CanvasImageSource {
+function dimCopy(source: CanvasImageSource, image: StageImage, dim: number, backdrop: Rgba, texture: PixelImage | null): CanvasImageSource {
     const crop = image.crop
-    const width = Math.max(1, Math.ceil(crop?.width ?? image.asset?.width ?? image.width)), height = Math.max(1, Math.ceil(crop?.height ?? image.asset?.height ?? image.height))
+    const width = Math.max(1, Math.ceil(texture?.width ?? crop?.width ?? image.asset?.width ?? image.width)), height = Math.max(1, Math.ceil(texture?.height ?? crop?.height ?? image.asset?.height ?? image.height))
     const key = [dim, backdrop[0], backdrop[1], backdrop[2], crop?.x, crop?.y, width, height].join(' ')
     const kept = dimCopies.get(source)
     if (kept?.key === key) return kept.copy
@@ -120,7 +120,9 @@ function paintFrameContents(ctx: Canvas2D, frame: Frame, scale: number, images?:
         ctx.fillStyle = frame.background
         ctx.fillRect(0, 0, frame.width, frame.height)
     }
-    paintMarks(ctx, frame.ops, { frame, scale, images, left: 0, top: 0, room: 0, depth: 0, format: formatOf(ctx) })
+    const textures = { painted: false }
+    paintMarks(ctx, frame.ops, { frame, scale, images, left: 0, top: 0, room: 0, depth: 0, format: formatOf(ctx), textures })
+    if (textures.painted) frameDone()
     ctx.globalAlpha = 1
     ctx.globalCompositeOperation = 'source-over'
 }
@@ -142,6 +144,8 @@ interface Sheet {
     readonly depth: number
     /** The pixel format of the canvas of the frame. A layer of a frame in half floats is in half floats too. */
     readonly format: CanvasRenderingContext2DSettings
+    /** Say here that the frame shows a texture, in a layer or not. */
+    readonly textures: { painted: boolean }
 }
 
 function paintMarks(ctx: Canvas2D, ops: readonly DrawOp[], sheet: Sheet): void {
@@ -194,17 +198,27 @@ function paintMarks(ctx: Canvas2D, ops: readonly DrawOp[], sheet: Sheet): void {
                 continue
             }
             if (op.kind === 'image') {
-                const source = op.image.pixels ? pixelCanvas(op.image.pixels, op.dim !== undefined && op.dim < 1 ? undefined : op.node) : images?.(op.image) ?? browserImageSource(op.image.asset)
+                const textures = texturesOf(op, scale), dimmed = op.dim !== undefined && op.dim < 1
+                // A texture does not change, so all that show it share one canvas. One that is for one frame writes to the canvas of its node.
+                const source = textures ? pixelCanvas(textures[0]!.pixels, textures[0]!.pixels.brief && !dimmed ? op.node : undefined) : op.image.pixels ? pixelCanvas(op.image.pixels, dimmed ? undefined : op.node) : images?.(op.image) ?? browserImageSource(op.image.asset)
                 if (!source) throw new ImageAssetError('Image pixels are unavailable. Await image preparation and provide an ImageLookup outside the browser.')
                 const m = op.matrix
                 ctx.save()
                 ctx.transform(m[0], m[1], m[2], m[3], m[4], m[5])
-                ctx.globalAlpha = op.alpha
+                ctx.globalAlpha = textures ? textures[0]!.alpha : op.alpha
                 ctx.globalCompositeOperation = BLEND[op.blend ?? 'normal']
+                if (textures) ctx.imageSmoothingQuality = 'high'
                 const crop = op.image.crop
-                if (op.dim !== undefined && op.dim < 1 && op.backdrop) ctx.drawImage(dimCopy(source, op.image, op.dim, op.backdrop), 0, 0, op.image.width, op.image.height)
+                if (dimmed && op.backdrop) ctx.drawImage(dimCopy(source, op.image, op.dim!, op.backdrop, textures?.[0]!.pixels ?? null), 0, 0, op.image.width, op.image.height)
                 else if (crop) ctx.drawImage(source, crop.x, crop.y, crop.width, crop.height, 0, 0, op.image.width, op.image.height)
                 else ctx.drawImage(source, 0, 0, op.image.width, op.image.height)
+                // The next size of a texture, over the first one.
+                if (textures?.[1]) {
+                    const second = pixelCanvas(textures[1].pixels)
+                    ctx.globalAlpha = textures[1].alpha
+                    ctx.drawImage(dimmed && op.backdrop ? dimCopy(second, op.image, op.dim!, op.backdrop, textures[1].pixels) : second, 0, 0, op.image.width, op.image.height)
+                }
+                if (textures) sheet.textures.painted = true
                 ctx.restore()
                 continue
             }
@@ -311,7 +325,7 @@ function paintLight(ctx: Canvas2D, op: ImageOp, sheet: Sheet): void {
     let alpha = op.alpha
     if (op.dim !== undefined && op.dim < 1 && op.backdrop) {
         // A dim light is a light with less of it. A sky goes toward the backdrop, as a picture does.
-        if (light.sky) source = dimCopy(source, image, op.dim, op.backdrop)
+        if (light.sky) source = dimCopy(source, image, op.dim, op.backdrop, null)
         else alpha *= op.dim
     }
     ctx.save()

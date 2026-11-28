@@ -121,11 +121,11 @@ def main(found, _words, _options):
             beats.append({"wav": wav, "say": beat["say"], "text": beat["text"], "duration": info["duration"], "hold": beat["hold"], "words": info["words"], **({"cues": beat["cues"]} if "cues" in beat else {})})
             print(scene["id"], index, round(info["duration"], 2), flush=True)
         out["scenes"].append({"id": scene["id"], "title": scene["title"], "beats": beats})
-    film.write_timing(root / "timing.json", out)
+    film.write_timing(root / "timing.json", film.on_the_beat(found, out))
     takes = [beat for scene in out["scenes"] for beat in scene["beats"]]
     seconds = sum(beat["duration"] + beat["hold"] for beat in takes)
     print("total", round(seconds, 1))
-    film.verdict(f"{len(takes)} takes, {new} new, {seconds:.1f} s of voice. timing.json is written. Next: {found.next('transcribe') if new else found.next('mix')}")
+    film.verdict(f"{len(takes)} takes, {new} new, {seconds:.1f} s of voice. timing.json is written. Next: {found.next('transcribe' if new else 'score' if found.plan is not None else 'mix')}")
 
 
 if __name__ == "__main__":

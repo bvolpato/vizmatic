@@ -99,6 +99,8 @@ The rule has these limits:
 npx vizmatic check intro.ts --motion --content-top 200
 ```
 
+`film.text_contrast` is always on. It reports text on a [material](objects.html#materials), such as a brick wall, whose contrast with the material behind it is under 3. A material has no one color, so the rule takes the brightness of the part that is behind each letter, on the side that is nearer to the text. The brightness is that of the moment: with the lamp of the material, a `spotlight`, and a fill that lies over the material. A line around the letters counts as their color. The rule looks at the moments at rest and at text that is fully there. A picture of a file has no such rule, because the check reads no pixels: put a plate behind text on a photo. A cut or a raised letter with no color of its own is not judged.
+
 `--text-size <px>` turns on the rule `film.text_small`, for text that is too small to read. The value is the least size on a frame that is 1080 high, and a frame of another size has the same part of its shorter side. `26` is the size that a lesson video needs on a phone. The rule is off by default, because small text can be a texture, such as rows of a log that scroll.
 
 - The size is what a viewer sees: the font size of the text, times the scale of its node and of the groups that hold it, times the zoom of the camera. For a formula, it is the size of its letters, and an index is smaller on purpose.
@@ -182,8 +184,9 @@ npx vizmatic narrated stills my-film --scene answer
 
 | Step | Meaning |
 |---|---|
-| `build` | The one command of a film. It brings the voice, the sound mix, the beat list, the layout check with motion, and the movie up to date, runs only the steps that have work to do, and says why it runs or skips each one. `--draft` writes `<name>-draft.mp4` and no file of the delivered movie. `--draft --scene <id,...>` makes a draft of those scenes alone. `--quality`, `--workers`, `--dither` and `--no-dither` set the render. A finding of the check stops the build, unless you pass `--allow-findings`. |
+| `build` | The one command of a film. It brings the voice, the score of a film with a `score.json`, the sound mix, the beat list, the layout check with motion, and the movie up to date, runs only the steps that have work to do, and says why it runs or skips each one. `--draft` writes `<name>-draft.mp4` and no file of the delivered movie. `--draft --scene <id,...>` makes a draft of those scenes alone. `--quality`, `--workers`, `--dither` and `--no-dither` set the render. A finding of the check stops the build, unless you pass `--allow-findings`. |
 | `voice`, `mix` | The voice of the script, made on this machine, and the sound mix. |
+| `score` | Compose the score of `score.json`, locked to the words of the voice. It puts the moments of the plan on the beat, says how far each one moved, and writes the WAV of the music. |
 | `draft` | A timing with estimated times and no sound. It never replaces a measured timing. |
 | `check` | The layout check, with `--motion`, `--json`, `--content-top`, `--text-margin`, `--reading-speed` and `--stepped`. |
 | `stills`, `sheet` | One full-size still for each beat, and contact sheets. `--scene <id,...>` builds only those scenes. |
@@ -191,7 +194,7 @@ npx vizmatic narrated stills my-film --scene answer
 | `transcribe`, `sync`, `lag`, `probe` | Checks of the takes, of the picture and the voice of the movie against the timing, and of the movie file. `--draft` reads the draft. A check that does not pass ends with a failure. |
 | `resound` | A new sound track in the rendered movie, without a new render of the picture. It stops when the picture was rendered with another timing than the sound has, and it checks the new movie before one rename puts it in the place of the old one. |
 
-Every step first checks `film.json`, `script.json`, and the timing against the script, and prints one line for each problem. An option that a step does not have is an error. `--dry-run` checks the files, prints the steps, and runs none. The lines about the steps go to the error stream, so the output of `check --json` and of `probe` is the data alone. The steps need [uv](https://docs.astral.sh/uv/) and FFmpeg.
+Every step first checks `film.json`, `script.json`, `score.json`, and the timing against them, and prints one line for each problem. An option that a step does not have is an error. `--dry-run` checks the files, prints the steps, and runs none. The lines about the steps go to the error stream, so the output of `check --json` and of `probe` is the data alone. The steps need [uv](https://docs.astral.sh/uv/) and FFmpeg.
 
 ### vizmatic looks and vizmatic objects
 
