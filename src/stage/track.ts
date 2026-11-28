@@ -29,7 +29,7 @@ export const clock = {
      * it puts its font. The layout reads the frame from it, and adds a check for the end of the build: a node
      * that it put off the frame stops the build.
      */
-    canvas: null as { readonly width: number; readonly height: number; readonly checks: (() => void)[] } | null,
+    canvas: null as { readonly width: number; readonly height: number; readonly checks: (() => void)[]; readonly network: boolean } | null,
 }
 
 export interface Overlayable {
