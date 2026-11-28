@@ -12,13 +12,13 @@ export {
     parseColor, css, mixColor, linearGradient, radialGradient, along as colorAlong, ramp,
     type Rgba, type Paint, type ColorInput, type Gradient,
 } from './color'
-export { Node, group, dynamic, rebindCloneParts, type NodeProps, type PropName, type Side, type Edge, type BlendMode, type StageImage } from './node'
+export { Node, group, layer, dynamic, rebindCloneParts, type NodeProps, type PropName, type Side, type Edge, type BlendMode, type StageImage } from './node'
 export { Track, type Key } from './track'
 export * from './anim'
 export { Stage, film, isFilm, compileFilm, CompiledFilm, Suspend, isSuspend } from './stage'
 export type { FilmOptions, FilmDefinition, Aspect, Chapter, Clip, Caption, PlayOptions, CompileOverrides } from './stage'
-export { buildOps, frameToSvg, paintFrame, frameInkBounds } from './display'
-export type { Frame, DrawOp, PathOp, ImageOp, Canvas2D } from './display'
+export { buildOps, frameToSvg, paintFrame, frameInkBounds, flatOps } from './display'
+export type { Frame, DrawOp, PathOp, ImageOp, LayerOp, Canvas2D } from './display'
 export { text, TextNode, type TextOptions } from './text'
 export { tex, TexNode, type TexOptions } from './tex'
 export { setAssetBase } from './assets'

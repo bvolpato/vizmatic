@@ -2,7 +2,7 @@ import { paintFrame } from './display-canvas'
 import { paintCanvasBloom, type CanvasBloom } from './bloom-canvas'
 import { createWebGLBloomPresenter, supportsWebGLBloom, WebGLSubframeAccumulator, type WebGLBloomPresenter } from './bloom-webgl'
 import { parseColor } from './color'
-import type { Frame } from './display'
+import type { DrawOp, Frame, ImageOp } from './display'
 import type { Path } from './geometry'
 import { decodeGpuJob, type GpuFrameJob } from './gpu-wire'
 import type { StageImage } from './node'
@@ -82,12 +82,19 @@ function sameClips(a?: readonly Path[], b?: readonly Path[]): boolean {
 
 function sameFrame(a: Frame, b: Frame): boolean {
     if (a === b) return true
-    if (a.width !== b.width || a.height !== b.height || a.background !== b.background
-        || a.bloom !== b.bloom || a.dark !== b.dark || a.ops.length !== b.ops.length) return false
-    for (let i = 0; i < a.ops.length; i++) {
-        const oa = a.ops[i]!, ob = b.ops[i]!
+    return a.width === b.width && a.height === b.height && a.background === b.background
+        && a.bloom === b.bloom && a.dark === b.dark && sameMarks(a.ops, b.ops)
+}
+
+function sameMarks(a: readonly DrawOp[], b: readonly DrawOp[]): boolean {
+    if (a.length !== b.length) return false
+    for (let i = 0; i < a.length; i++) {
+        const oa = a[i]!, ob = b[i]!
         if (oa.kind !== ob.kind) return false
-        if (oa.kind === 'image' && ob.kind === 'image') {
+        if (oa.kind === 'layer' && ob.kind === 'layer') {
+            if (oa.alpha !== ob.alpha || oa.blend !== ob.blend || oa.blur !== ob.blur || !sameClips(oa.clips, ob.clips) || oa.matte?.invert !== ob.matte?.invert
+                || !sameMarks(oa.ops, ob.ops) || !sameMarks(oa.matte?.ops ?? [], ob.matte?.ops ?? [])) return false
+        } else if (oa.kind === 'image' && ob.kind === 'image') {
             if (oa.image.pixels || ob.image.pixels) return false
             if (oa.alpha !== ob.alpha || oa.blend !== ob.blend || oa.dim !== ob.dim
                 || !samePaint(oa.backdrop, ob.backdrop) || !sameClips(oa.clips, ob.clips)
@@ -145,9 +152,18 @@ async function sample(time: number) {
     }
 }
 
+/** The pictures of a list of marks that come from a file, with the ones in layers. */
+function* filePictures(ops: readonly DrawOp[]): Generator<ImageOp> {
+    for (const op of ops) {
+        if (op.kind === 'layer') {
+            yield* filePictures(op.ops)
+            if (op.matte) yield* filePictures(op.matte.ops)
+        } else if (op.kind === 'image' && !op.image.pixels) yield op
+    }
+}
+
 async function prepareImages(job: GpuFrameJob): Promise<void> {
-    for (const frame of job.frames) for (const op of frame.ops) {
-        if (op.kind !== 'image' || op.image.pixels) continue
+    for (const frame of job.frames) for (const op of filePictures(frame.ops)) {
         const source = op.image.asset?.src ?? op.image.src
         if (images.has(source)) continue
         if (!/^data:image\/(png|jpeg|gif);base64,/.test(source)) throw new Error('GPU image assets must contain embedded image bytes')
@@ -254,7 +270,7 @@ async function paint(job: GpuFrameJob): Promise<{ repeat?: boolean; pixels: Prom
     pixels.catch(() => {})
     lastRenderedJob = { width, height, dither, frames }
     // Keep only assets used by this frame. Generated pixel canvases use the painter's WeakMap.
-    const used = new Set(frames.flatMap(frame => frame.ops.flatMap(op => op.kind === 'image' && !op.image.pixels ? [op.image.asset?.src ?? op.image.src] : [])))
+    const used = new Set(frames.flatMap(frame => [...filePictures(frame.ops)].map(op => op.image.asset?.src ?? op.image.src)))
     for (const [source, bitmap] of images) if (!used.has(source)) { bitmap.close(); images.delete(source) }
     return { pixels, rasterMs, bloomMs, readbackStarted }
 }

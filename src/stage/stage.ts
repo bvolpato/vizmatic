@@ -1,6 +1,6 @@
 import { getColorTokens, parseColor, setColorTokens, type Rgba } from './color'
 import { smooth, type Ease } from './ease'
-import { buildOps, frameToSvg, type Frame } from './display'
+import { buildOps, frameToSvg, type DrawOp, type Frame } from './display'
 import { resolveLook, type Look, type LookName } from './look'
 import { Node, mountTree, type StageImage } from './node'
 import { isImageAsset, resolveLegacyImage, validateStageImage, ImageAssetError, type ImageAsset } from './image'
@@ -501,15 +501,16 @@ export class CompiledFilm {
             const ops = buildOps(stage.root, {
                 x: camera.get('x'), y: camera.get('y'), zoom: sx, zoomY: sy !== 1 || sx === 1 ? sy : sx, rotation: camera.get('rotation'),
             }, stage.width, stage.height, stage.backdrop, stage.lights.length > 0 ? stage.marks : null)
-            const preparedOps = ops.map(op => {
+            const prepared = (op: DrawOp): DrawOp => {
+                if (op.kind === 'layer') return { ...op, ops: op.ops.map(prepared), matte: op.matte && { ...op.matte, ops: op.matte.ops.map(prepared) } }
                 if (op.kind !== 'image' || op.image.pixels) return op
                 const asset = op.image.asset ?? this.imageAssets.get(op.image.src)
                 if (!asset) throw new Suspend(this.prepareImage(op.image))
                 if (!isImageAsset(asset)) throw new ImageAssetError('Image asset was not prepared by resolveImageAsset.')
                 validateStageImage(op.image, asset)
                 return { ...op, image: { ...op.image, src: asset.src, asset } }
-            })
-            return { width: stage.width, height: stage.height, background: this.background, bloom: this.bloom, dark: stage.look.dark, ops: preparedOps }
+            }
+            return { width: stage.width, height: stage.height, background: this.background, bloom: this.bloom, dark: stage.look.dark, ops: ops.map(prepared) }
         } finally {
             setColorTokens(previous.colors)
             clock.mode = previous.mode
