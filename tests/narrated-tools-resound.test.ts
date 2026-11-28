@@ -33,14 +33,14 @@ describe.skipIf(!ready)("narration tools: resound", () => {
 
     it('lets a picture have the H.264 level that its size and its rate need, and no higher one', () => {
         const level = (width: number, height: number, rate: string) => `probe.highest_level({"width": ${width}, "height": ${height}, "r_frame_rate": "${rate}"})`
-        const asked = bare(['-c', `import probe\nprint(${[level(1920, 1080, '60/1'), level(1920, 1080, '60000/1001'), level(1280, 720, '30/1'), level(2560, 1440, '60/1'), level(3840, 2160, '30/1'), level(3840, 2160, '60/1'), level(1080, 1920, '60/1'), level(7680, 4320, '60/1')].join(', ')})
+        const asked = bare(['-c', `import probe\nprint(${[level(1920, 1080, '60/1'), level(1920, 1080, '60000/1001'), level(1280, 720, '30/1'), level(2560, 1440, '60/1'), level(3840, 2160, '30/1'), level(3840, 2160, '60/1'), level(1080, 1920, '60/1'), level(7680, 4320, '60/1'), level(2560, 1440, '30/1'), level(4480, 400, '60/1'), level(4096, 2176, '10/1'), level(1920, 1081, '60/1'), level(1920, 1080, '60/0')].join(', ')})
 found = {"video": {"codec_name": "h264", "level": 52, "width": 1920, "height": 1080, "r_frame_rate": "60/1"}, "audio": True, "captions": {"cues": 1}, "chapters": [1], "timing": None}
 print(probe.missing(found))
 found["video"].update(width=3840, height=2160)
 print(probe.missing(found))`])
         expect(asked.status, asked.stderr).toBe(0)
         expect(asked.stdout.trim().split(/\r?\n/)).toEqual([
-            '42 42 42 51 51 52 42 61',
+            '42 42 42 51 51 52 42 61 50 50 51 42 42',
             "['its H.264 level is 52, and QuickTime can refuse a film of 1920x1080 over 42']",
             '[]',
         ])
