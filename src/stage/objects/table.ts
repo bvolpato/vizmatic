@@ -3,7 +3,7 @@ import { rectPath, type Path } from '../geometry'
 import { toPaint, type ColorInput, type Paint } from '../color'
 import { circle, dot, line, polyline, rect, svgPath } from '../shapes'
 import { filmFont, text, type TextNode, type TextOptions } from '../text'
-import { fontFor } from '../font'
+import { capAscent, fontFor, type LoadedFont } from '../font'
 import type { Ease } from '../ease'
 import { clock, Track, type Key } from '../track'
 import type { Anim, AnimContext, AnimOptions } from '../anim'
@@ -233,14 +233,15 @@ const readAt = <K extends PropName>(node: Node, prop: K, time: number): NodeProp
 /** A key whose value at each frame is a function of the time of that frame. */
 const always = <T>(read: (time: number) => T, last: T): Key<T> => ({ t0: 0, t1: FOREVER, ease: null, to: last, at: (alpha) => read(alpha * FOREVER) })
 
-const INK = new Map<string, number>()
+const INK = new WeakMap<LoadedFont, number>()
 /**
  * How far the ink of a font goes over or under the point that `text()` places, as a part of the text size: the
  * larger of the two. It is read from the printable ASCII characters, so the room around a row holds for any
  * such text.
  */
 function inkOf(font: Font): number {
-    const key = font ?? 'sans'
+    // A name can get another file, so the measure belongs to the font and not to its name.
+    const key = fontFor(font ?? 'sans')
     let known = INK.get(key)
     if (known === undefined) {
         const box = text(Array.from({ length: 94 }, (_, index) => String.fromCharCode(33 + index)).join(''), { font, size: 100, anchor: 'left' }).bounds()
@@ -428,7 +429,7 @@ export class Table extends Node {
         // So a row that arrives later has the font of the first rows.
         const font = this.font = options.font ?? filmFont() ?? 'sans'
         const mono = fontFor('mono', 400), words = fontFor(font, 400)
-        this.monoDrop = 0.36 * (words.ascent / words.unitsPerEm - mono.ascent / mono.unitsPerEm) * size
+        this.monoDrop = 0.36 * (capAscent(words) / words.unitsPerEm - capAscent(mono) / mono.unitsPerEm) * size
         // A mark is about as high as a capital letter, so a cell that holds only a mark reads from a distance.
         this.markR = size * 0.34
         this.markLine = Math.max(2, size * 0.11)

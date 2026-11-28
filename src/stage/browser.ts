@@ -1,6 +1,8 @@
 /** Browser entry: the engine, the player, and the <vz-film> element. */
 export * from './index'
 export { FilmPlayer, defineFilmElement, type PlayerOptions, type FilmLoadOptions, type VzFilmElement } from './player'
+/** For the page of the GPU export, which gets the fonts of the film from Node. */
+export { loadOwnFonts, readFontsWith } from './font'
 import { setAssetBase } from './assets'
 import { resolveLook } from './look'
 import { defineFilmElement, type FilmLoadOptions } from './player'
