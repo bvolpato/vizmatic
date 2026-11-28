@@ -848,16 +848,18 @@ describe('the painters', () => {
             return { canvas: this, getContextAttributes: () => options, createImageData: (width: number, height: number) => ({ data: new Uint8ClampedArray(width * height * 4) }), putImageData() {} }
         }
     }
-    const scope = globalThis as { Path2D?: unknown; OffscreenCanvas?: unknown; ImageData?: unknown }
+    const scope = globalThis as { Path2D?: unknown; OffscreenCanvas?: unknown; ImageData?: unknown; Float16Array?: unknown }
     const paint = (frame: Frame, scale: number, format = {}): string[] => {
-        const saved = [scope.Path2D, scope.OffscreenCanvas, scope.ImageData], log: string[] = []
+        const saved = [scope.Path2D, scope.OffscreenCanvas, scope.ImageData, scope.Float16Array], log: string[] = []
         scope.Path2D = class { moveTo() {} lineTo() {} bezierCurveTo() {} closePath() {} }
         scope.OffscreenCanvas = Canvas
         scope.ImageData = class { constructor(public data: unknown) {} }
+        // Node.js 22 has no half floats. A browser that has them is the case here.
+        scope.Float16Array = Float32Array
         try {
             paintFrame(recorder(log, format) as never, frame, scale)
         } finally {
-            [scope.Path2D, scope.OffscreenCanvas, scope.ImageData] = saved
+            [scope.Path2D, scope.OffscreenCanvas, scope.ImageData, scope.Float16Array] = saved
         }
         return log
     }
