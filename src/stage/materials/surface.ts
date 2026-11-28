@@ -173,12 +173,15 @@ export interface Part {
     readonly height: number
 }
 
+/** Where a lamp looks for what is in its way, in stage pixels: near steps that are close, and far steps that are wide. */
+const LOOKS = [1, 2.2, 4, 7, 11, 16] as const
+
 /** The margin that the shadows and the dark corners of a tile need from the tiles around it, in texels. */
-function marginOf(surface: Surface, light: FarLight, step: number, layers: readonly Layer[]): number {
+function marginOf(surface: Surface, light: FarLight, step: number, layers: readonly Layer[], keep: boolean): number {
     const flat = Math.sqrt(light.x * light.x + light.y * light.y)
     const relief = surface.relief + layers.reduce((most, layer) => Math.max(most, layer.relief), 0)
     const shadow = relief * Math.min(8, flat / Math.max(0.05, light.z))
-    return Math.ceil(Math.max(surface.crease, Math.min(shadow, 60), ...layers.map((layer) => layer.reach)) / step) + 2
+    return Math.ceil(Math.max(surface.crease, Math.min(shadow, 60), keep ? LOOKS[LOOKS.length - 1]! : 0, ...layers.map((layer) => layer.reach)) / step) + 2
 }
 
 const ROWS = 384
@@ -189,7 +192,7 @@ const ROWS = 384
  */
 export function develop(surface: Surface, light: FarLight, part: Part, scale: number, layers: readonly Layer[] = [], keep = false): { pixels: Uint8ClampedArray; kept: Kept | null } {
     const step = 1 / scale, width = Math.round(part.width * scale), height = Math.round(part.height * scale)
-    const margin = marginOf(surface, light, step, layers), cuts = layers.some((layer) => layer.cuts)
+    const margin = marginOf(surface, light, step, layers, keep), cuts = layers.some((layer) => layer.cuts)
     const pixels = new Uint8ClampedArray(width * height * 4)
     const kept: Kept | null = keep ? {
         width, height, lit: pixels, color: new Uint8Array(width * height * 3), facing: new Int8Array(width * height * 2),
@@ -269,8 +272,7 @@ function lightBand({ maps, low, shadow, alpha, surface, light, x, y, step, margi
     const amb = light.ambient * light.strength, band = 0.9 / surface.width
     const [lr, lg, lb] = light.color, [sr, sg, sb] = light.shade
     const reach = 1 / (Math.abs(light.x) * surface.width / 2 + Math.abs(light.y) * surface.height / 2 + 1e-6)
-    // Where a lamp looks for what is in its way: near steps that are close, and far steps that are wide.
-    const looks = kept ? [1, 2.2, 4, 7, 11, 16].map((far) => Math.max(1, Math.round(far / step))).filter((far, k, list) => far < margin && far !== list[k - 1]) : []
+    const looks = kept ? LOOKS.map((far) => Math.max(1, Math.round(far / step))).filter((far, k, list) => far < margin && far !== list[k - 1]) : []
     for (let j = 0; j < tall; j++) {
         const row = (j + margin) * w + margin
         let p = (top + j) * width

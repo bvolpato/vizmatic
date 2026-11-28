@@ -1,19 +1,28 @@
-import type { PixelImage } from '../pixels'
+import { holdBytes, useBytes, type PixelImage } from '../pixels'
 import type { StageImage } from '../node'
 import { develop, halveKept, lightNear, type FarLight, type Kept, type Layer, type NearLight, type Part, type Surface } from './surface'
 
-/** A texture whose pixels are made when a painter first reads them. */
+/** A texture whose pixels are made when a painter first reads them, and again when they went. */
 class Texture implements PixelImage {
     private made: Uint8ClampedArray | null = null
     private smaller: PixelImage | undefined
-    constructor(readonly width: number, readonly height: number, private readonly make: () => Uint8ClampedArray, private readonly makeHalf?: (width: number, height: number) => PixelImage, readonly brief = false) {}
+    constructor(
+        readonly width: number, readonly height: number, readonly opaque: boolean, readonly brief: boolean,
+        private readonly make: () => Uint8ClampedArray, private readonly makeHalf?: (width: number, height: number) => PixelImage,
+    ) {}
     get data(): Uint8ClampedArray {
-        return this.made ??= this.make()
+        if (this.made) {
+            useBytes(this, 'texels')
+            return this.made
+        }
+        const made = this.made = this.make()
+        holdBytes<Texture>(this, 'texels', made.length, (owner) => { owner.made = null })
+        return made
     }
     get half(): PixelImage | undefined {
         if (this.width < 2 || this.height < 2) return undefined
         const width = this.width >> 1, height = this.height >> 1
-        return this.smaller ??= this.makeHalf?.(width, height) ?? new Texture(width, height, () => halve(this, width, height))
+        return this.smaller ??= this.makeHalf?.(width, height) ?? new Texture(width, height, this.opaque, this.brief, () => halve(this, width, height))
     }
 }
 
@@ -60,17 +69,25 @@ export function imageOf(pixels: PixelImage, part: Part): StageImage {
 /** A part of a material: how it looks under the light from far, and under a lamp. */
 export class Piece {
     readonly still: PixelImage
-    private readonly kept: Kept[] = []
+    private kept: Kept[] = []
     private last: { key: string; pixels: PixelImage } | null = null
 
-    constructor(readonly surface: Surface, readonly far: FarLight, readonly part: Part, readonly scale: number, readonly layers: readonly Layer[] = []) {
-        this.still = new Texture(Math.round(part.width * scale), Math.round(part.height * scale), () => this.kept[0]?.lit ?? develop(surface, far, part, scale, layers).pixels)
+    /** A piece of a material with a lamp shows at the same size with the lamp on and with the lamp off. */
+    constructor(readonly surface: Surface, readonly far: FarLight, readonly part: Part, readonly scale: number, readonly layers: readonly Layer[] = [], readonly lamps = false) {
+        this.still = new Texture(Math.round(part.width * scale), Math.round(part.height * scale), !layers.some((layer) => layer.cuts), lamps, () => this.kept[0]?.lit ?? develop(surface, far, part, scale, layers).pixels)
     }
 
     private keptAt(level: number): Kept {
+        if (this.kept.length > level) {
+            useBytes(this, 'maps')
+            return this.kept[level]!
+        }
         for (let k = this.kept.length; k <= level; k++) {
             this.kept.push(k === 0 ? develop(this.surface, this.far, this.part, this.scale, this.layers, true).kept! : halveKept(this.kept[k - 1]!))
         }
+        // A texel has 4 bytes of picture, 3 of color, 2 of facing, 4 of horizon, 1 of light, and 1 of shine.
+        const { width, height } = this.kept[0]!
+        holdBytes<Piece>(this, 'maps', width * height * 20, (owner) => { owner.kept = [] })
         return this.kept[level]!
     }
 
@@ -79,9 +96,9 @@ export class Piece {
         if (!lamp) return this.still
         const key = [lamp.x, lamp.y, lamp.z, lamp.reach, lamp.strength, ...lamp.color].join(' ')
         if (this.last?.key === key) return this.last.pixels
-        const at = (level: number, width: number, height: number): PixelImage => new Texture(width, height,
+        const at = (level: number, width: number, height: number): PixelImage => new Texture(width, height, this.still.opaque!, true,
             () => lightNear(this.keptAt(level), this.surface, lamp, this.part.x, this.part.y, 2 ** level / this.scale),
-            (w, h) => at(level + 1, w, h), true)
+            (w, h) => at(level + 1, w, h))
         const pixels = at(0, this.still.width, this.still.height)
         this.last = { key, pixels }
         return pixels
@@ -103,14 +120,15 @@ export interface Placed {
 }
 
 /**
- * A piece that is cut out of a picture, with the pictures that lie on it: a brick of a wall, with its paint. All parts
- * are on one lattice, so each texel is the texel of the picture, and the piece has no seam with it. `mask` gives the
- * alpha of the cut.
+ * A part of a picture with the pictures that lie on it, as one picture: a brick of a wall with its paint, or a wall
+ * with its letters that fades. All parts are on one lattice, so each texel is the texel of the picture, and there is no
+ * seam. `mask` gives the alpha of a cut. With no mask, the picture keeps the alpha of the first one.
  */
-export function cutOut(from: Placed, part: Part, scale: number, mask: Layer, over: readonly Placed[]): PixelImage {
-    const at = (level: number, width: number, height: number): PixelImage => new Texture(width, height, () => {
-        const step = 2 ** level / scale, data = new Uint8ClampedArray(width * height * 4), alpha = new Float32Array(width * height)
-        mask.apply(null as never, { width, height, x: part.x + step / 2, y: part.y + step / 2, step }, alpha)
+export function flatten(from: Placed, part: Part, scale: number, mask: Layer | null, over: readonly Placed[]): PixelImage {
+    const opaque = !mask && from.pixels.opaque === true
+    const at = (level: number, width: number, height: number): PixelImage => new Texture(width, height, opaque, from.pixels.brief ?? false, () => {
+        const step = 2 ** level / scale, data = new Uint8ClampedArray(width * height * 4), alpha = new Float32Array(width * height).fill(1)
+        mask?.apply(null as never, { width, height, x: part.x + step / 2, y: part.y + step / 2, step }, alpha)
         const shown = new Uint8Array(width * height)
         for (const [index, layer] of [from, ...over].entries()) {
             const source = levelOf(layer.pixels, level), dx = Math.round((part.x - layer.part.x) / step), dy = Math.round((part.y - layer.part.y) / step), list = source.data
@@ -118,15 +136,15 @@ export function cutOut(from: Placed, part: Part, scale: number, mask: Layer, ove
                 for (let x = Math.max(0, -dx); x < Math.min(width, source.width - dx); x++) {
                     const o = (y * width + x) * 4, s = ((y + dy) * source.width + x + dx) * 4
                     const a = index === 0 ? 1 : list[s + 3]! / 255 * layer.alpha
-                    if (index === 0) shown[y * width + x] = 1
+                    if (index === 0) shown[y * width + x] = list[s + 3]!
                     if (a === 0) continue
                     for (let c = 0; c < 3; c++) data[o + c] = data[o + c]! + (list[s + c]! - data[o + c]!) * a
                 }
             }
         }
-        for (let i = 0; i < alpha.length; i++) data[i * 4 + 3] = alpha[i]! * shown[i]! * 255
+        for (let i = 0; i < alpha.length; i++) data[i * 4 + 3] = alpha[i]! * shown[i]!
         return data
-    }, (w, h) => at(level + 1, w, h), from.pixels.brief ?? false)
+    }, (w, h) => at(level + 1, w, h))
     return at(0, Math.round(part.width * scale), Math.round(part.height * scale))
 }
 

@@ -1,29 +1,23 @@
-import type { Path } from '../geometry'
-import { coverage, edgeDistance } from './mask'
+import { coverOf, edgeDistance, shapeBounds, type Shape } from './mask'
 import { clamp, cloudTile, fiberTile, grainTile, hash, lumpTile, mix, rise, sample } from './noise'
 import { blur, type Layer } from './surface'
 import type { Rgb } from './surfaces'
 
 const start = (seed: number): [number, number] => [Math.floor(hash(seed, 3, 5) * 2048), Math.floor(hash(seed, 4, 5) * 2048)]
 
-/** True when a texel is in the box of a path, with some room. A layer does no work outside it. */
-function boxOf(path: Path, room: number): (x: number, y: number) => boolean {
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
-    for (const ring of path) for (let i = 0; i + 1 < ring.p.length; i += 2) {
-        x0 = Math.min(x0, ring.p[i]!)
-        x1 = Math.max(x1, ring.p[i]!)
-        y0 = Math.min(y0, ring.p[i + 1]!)
-        y1 = Math.max(y1, ring.p[i + 1]!)
-    }
-    return (x, y) => x >= x0 - room && x <= x1 + room && y >= y0 - room && y <= y1 + room
+/** True when a texel is in the box of a shape, with some room. A layer does no work outside it. */
+function boxOf(shape: Shape, room: number): (x: number, y: number) => boolean {
+    const b = shapeBounds(shape)
+    if (!b) return () => false
+    return (x, y) => x >= b.x - room && x <= b.x + b.width + room && y >= b.y - room && y <= b.y + b.height + room
 }
 
 /** An edge around a shape that is round, so that one side of it catches the light and the other side is in the shade. */
-export function edgeLayer(path: Path, edge: number): Layer {
+export function edgeLayer(shape: Shape, edge: number): Layer {
     return {
         cuts: false, reach: edge, relief: edge,
         apply(maps, grid) {
-            const distance = edgeDistance(coverage(path, grid), grid.width, grid.height)
+            const distance = edgeDistance(coverOf(shape, grid), grid.width, grid.height)
             for (let i = 0; i < distance.length; i++) {
                 const d = distance[i]! * grid.step
                 if (d < -edge) continue
@@ -35,9 +29,9 @@ export function edgeLayer(path: Path, edge: number): Layer {
 }
 
 export interface LetterPlan {
-    readonly path: Path
+    readonly shape: Shape
     /** All letters of the text. A cut of one letter reaches the next one, and the two must agree where they meet. */
-    readonly all: Path
+    readonly all: Shape
     /** The size of the letters: their height, in stage pixels. Small letters hold together where large ones break. */
     readonly size: number
     readonly color: Rgb
@@ -52,13 +46,13 @@ export interface LetterPlan {
 }
 
 /** Paint from a brush: it lies over the relief, it does not get into each joint, and it comes off first where hands and rain get to it. */
-export function paintLayer({ path, color: [pr, pg, pb], wear, seed }: LetterPlan): Layer {
+export function paintLayer({ shape, color: [pr, pg, pb], wear, seed }: LetterPlan): Layer {
     const grain = grainTile(), cloud = cloudTile(), lump = lumpTile(), [ox, oy] = start(seed)
     return {
         cuts: true, reach: 5, relief: 1,
         apply({ depth, color, shine }, grid, alpha) {
             const { width, height, step } = grid, n = width * height
-            const cover = coverage(path, grid), near = boxOf(path, 6)
+            const cover = coverOf(shape, grid), near = boxOf(shape, 6)
             const soft = new Float32Array(n), work = new Float32Array(n), low = new Float32Array(n)
             blur(cover, soft, width, height, 1.4 / step, work)
             blur(depth, low, width, height, 5 / step, work)
@@ -96,13 +90,13 @@ export function paintLayer({ path, color: [pr, pg, pb], wear, seed }: LetterPlan
 }
 
 /** Ink of a press: a little darker at its rim, with the fiber of the paper in it, and pressed into the sheet. */
-export function inkLayer({ path, color: [pr, pg, pb], wear, depth: deep, seed }: LetterPlan): Layer {
+export function inkLayer({ shape, color: [pr, pg, pb], wear, depth: deep, seed }: LetterPlan): Layer {
     const grain = grainTile(), cloud = cloudTile(), fiber = fiberTile(), [ox, oy] = start(seed)
     return {
         cuts: true, reach: 3, relief: 1,
         apply({ depth, color }, grid, alpha) {
             const { width, height, step } = grid, n = width * height
-            const cover = coverage(path, grid), near = boxOf(path, 4)
+            const cover = coverOf(shape, grid), near = boxOf(shape, 4)
             const soft = new Float32Array(n), wide = new Float32Array(n), work = new Float32Array(n)
             blur(cover, soft, width, height, 0.55 / step, work)
             blur(cover, wide, width, height, 1.6 / step, work)
@@ -130,7 +124,7 @@ export function inkLayer({ path, color: [pr, pg, pb], wear, depth: deep, seed }:
 }
 
 /** Chalk: it stays on the high grains, the hand pressed more here and less there, and dust fell around it. */
-export function chalkLayer({ path, size, color: [pr, pg, pb], wear, seed }: LetterPlan): Layer {
+export function chalkLayer({ shape, size, color: [pr, pg, pb], wear, seed }: LetterPlan): Layer {
     const grain = grainTile(), cloud = cloudTile(), lump = lumpTile(), [ox, oy] = start(seed)
     // A hand that writes small presses hard, and its line is one stick wide.
     const small = clamp(1 - size / 110)
@@ -138,7 +132,7 @@ export function chalkLayer({ path, size, color: [pr, pg, pb], wear, seed }: Lett
         cuts: true, reach: 12, relief: 1,
         apply({ depth, color, shine }, grid, alpha) {
             const { width, height, step } = grid, n = width * height
-            const cover = coverage(path, grid), near = boxOf(path, 13)
+            const cover = coverOf(shape, grid), near = boxOf(shape, 13)
             const soft = new Float32Array(n), dust = new Float32Array(n), work = new Float32Array(n)
             blur(cover, soft, width, height, (1.3 - small * 0.6) / step, work)
             blur(cover, dust, width, height, 5 / step, work)
@@ -171,7 +165,7 @@ export function chalkLayer({ path, size, color: [pr, pg, pb], wear, seed }: Lett
 }
 
 /** Letters that are cut into the surface. The walls of the cut catch the light on one side, and shade the floor on the other. */
-export function engraveLayer({ path, all, color: [pr, pg, pb], wear, depth: deep, seed, filled, soft }: LetterPlan): Layer {
+export function engraveLayer({ shape, all, color: [pr, pg, pb], wear, depth: deep, seed, filled, soft }: LetterPlan): Layer {
     const grain = grainTile(), cloud = cloudTile(), [ox, oy] = start(seed)
     // A press in leather or sand has walls that lean, and it pushes up a rim. A cut has steep walls.
     const wall = soft ? Math.max(5, deep * 0.9) : Math.max(1.6, deep * 0.42), rim = soft ? deep * 0.28 : deep * 0.05, reach = soft ? wall * 1.6 + 6 : 5
@@ -179,7 +173,7 @@ export function engraveLayer({ path, all, color: [pr, pg, pb], wear, depth: deep
         cuts: true, reach, relief: deep,
         apply({ depth, color, shine }, grid, alpha) {
             const { width, height, step } = grid, n = width * height
-            const near = boxOf(path, reach), distance = edgeDistance(coverage(all, grid), width, height)
+            const near = boxOf(shape, reach), distance = edgeDistance(coverOf(all, grid), width, height)
             const smooth = new Float32Array(soft ? n : 0)
             if (soft) blur(depth, smooth, width, height, 3 / step, new Float32Array(n))
             for (let j = 0; j < height; j++) for (let i = 0; i < width; i++) {
@@ -214,14 +208,14 @@ export function engraveLayer({ path, all, color: [pr, pg, pb], wear, depth: deep
 }
 
 /** Letters that stand out of the surface, as on a cast plate. */
-export function raiseLayer({ path, all, color: [pr, pg, pb], wear, depth: high, seed, filled }: LetterPlan): Layer {
+export function raiseLayer({ shape, all, color: [pr, pg, pb], wear, depth: high, seed, filled }: LetterPlan): Layer {
     const grain = grainTile(), cloud = cloudTile(), [ox, oy] = start(seed)
     const wall = Math.max(2, high * 0.55), reach = high * 3 + 6
     return {
         cuts: true, reach, relief: high,
         apply({ depth, color, shine }, grid, alpha) {
             const { width, height, step } = grid
-            const near = boxOf(path, reach), distance = edgeDistance(coverage(all, grid), width, height)
+            const near = boxOf(shape, reach), distance = edgeDistance(coverOf(all, grid), width, height)
             for (let j = 0; j < height; j++) for (let i = 0; i < width; i++) {
                 const at = j * width + i, d = distance[at]! * step, x = grid.x + i * step, y = grid.y + j * step
                 alpha![at] = near(x, y) ? rise(reach, reach - 4, d) : 0

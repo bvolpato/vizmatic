@@ -7,7 +7,7 @@ import { clock } from './track'
 import type { BlendMode, Node, StageImage } from './node'
 import { imageHasVisiblePixels, ImageAssetError } from './image'
 import { drawnDim } from './light'
-import { pixelDataUri, pixelLevel, type PixelImage } from './pixels'
+import { pixelDataUri, textureLayers, type PixelImage, type TextureLayer } from './pixels'
 
 const clockNow = () => clock.now
 
@@ -392,6 +392,14 @@ export function texelScale(op: ImageOp, pixels: PixelImage, scale: number): numb
     return matScale(op.matrix) * op.image.width / pixels.width * scale
 }
 
+/** The pictures that show the texture of a mark, or null for a picture that is not a texture. */
+export function texturesOf(op: ImageOp, scale: number): readonly TextureLayer[] | null {
+    const { pixels } = op.image
+    if (!pixels?.half) return null
+    const plain = op.alpha >= 1 && (op.blend ?? 'normal') === 'normal' && !(op.dim !== undefined && op.dim < 1)
+    return textureLayers(pixels, texelScale(op, pixels, scale), plain)
+}
+
 /**
  * Serialize a frame to standalone SVG. Text is already outlines, so no fonts are needed. `detail` is the pixels of
  * the output for each pixel of the frame, for a rasterizer that enlarges the SVG. `texture` gives a reference in
@@ -435,11 +443,11 @@ export function frameToSvg(frame: Frame, options: { scale?: number; transparent?
         const m = op.matrix
         const { image } = op, crop = image.crop
         if (crop && !image.asset) throw new ImageAssetError('Cropped image SVG needs a prepared image asset.')
-        const texture = image.pixels?.half ? pixelLevel(image.pixels, texelScale(op, image.pixels, options.detail ?? scale)) : null
-        const href = texture ? (options.texture?.(texture) ?? pixelDataUri(texture)) : image.pixels ? pixelDataUri(image.pixels) : image.src
+        const textures = texturesOf(op, options.detail ?? scale)
         // The rasterizer moves a picture that it does not scale in whole pixels, and a pan would go in steps. So a texture always has a scale that is not 1.
-        const wide = texture ? image.width * (1 + 1e-6) : image.width
-        const picture = `<image href="${escapeAttr(href)}" width="${crop ? image.asset!.width : wide}" height="${crop ? image.asset!.height : image.height}" preserveAspectRatio="none"/>`
+        const picture = textures
+            ? textures.map((layer) => `<image href="${escapeAttr(options.texture?.(layer.pixels) ?? pixelDataUri(layer.pixels))}" width="${image.width * (1 + 1e-6)}" height="${image.height}" preserveAspectRatio="none"${layer.alpha < 1 ? ` opacity="${exact(layer.alpha)}"` : ''}/>`).join('')
+            : `<image href="${escapeAttr(image.pixels ? pixelDataUri(image.pixels) : image.src)}" width="${crop ? image.asset!.width : image.width}" height="${crop ? image.asset!.height : image.height}" preserveAspectRatio="none"/>`
         const content = crop
             ? `<svg width="${fmt(image.width)}" height="${fmt(image.height)}" viewBox="${[crop.x, crop.y, crop.width, crop.height].map(fmt).join(' ')}" preserveAspectRatio="none" overflow="hidden">${picture}</svg>`
             : picture
@@ -451,7 +459,8 @@ export function frameToSvg(frame: Frame, options: { scale?: number; transparent?
             defs.push(`<filter id="${id}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="${keep} 0 0 0 ${r} 0 ${keep} 0 0 ${g} 0 0 ${keep} 0 ${b} 0 0 0 1 0"/></filter>`)
             filter = ` filter="url(#${id})"`
         }
-        return `<g transform="matrix(${m.map(fmt).join(' ')})"${op.alpha < 1 ? ` opacity="${fmt(op.alpha)}"` : ''}${filter}${style}>${content}</g>`
+        // A thousandth of the scale of a wall is two pixels at its edge, which shows as steps in a slow zoom.
+        return `<g transform="matrix(${m.map((value, i) => (textures && i < 4 ? exact(value) : fmt(value))).join(' ')})"${op.alpha < 1 ? ` opacity="${fmt(op.alpha)}"` : ''}${filter}${style}>${content}</g>`
     }
     const pathMark = (op: PathOp): string => {
         const { fill, stroke, glow } = visibleParts(op, frame)

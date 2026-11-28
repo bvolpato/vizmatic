@@ -1,5 +1,5 @@
 import { texelScale, type Frame, type ImageOp } from './display'
-import { pixelLevel, type PixelImage } from './pixels'
+import { frameDone, textureLevel, type PixelImage } from './pixels'
 
 /** Private transport: keep path coordinates and generated images in binary, not JSON number arrays. */
 export interface GpuFrameJob {
@@ -28,6 +28,7 @@ export class TextureLedger {
     }
     /** The job is complete. The page drops each texture that the job did not use. */
     close(): void {
+        if (this.used.size > 0) frameDone()
         this.held = this.used
         this.used = new Set()
     }
@@ -41,10 +42,17 @@ export function encodeGpuJob(job: GpuJob, ledger: TextureLedger = new TextureLed
     const scale = 'frames' in job && job.frames[0] ? job.width / job.frames[0].width : 1
     const json = new TextEncoder().encode(JSON.stringify(job, function (key, value) {
         if (key === 'node') return undefined
-        // Send the size of a texture that the page paints. It keeps a `half`, so that the page paints it as a texture.
+        // Send the size of a texture that the page paints, and its half when both show.
         if (key === 'image' && value?.pixels?.half && this?.kind === 'image') {
-            const level = pixelLevel(value.pixels, texelScale(this as ImageOp, value.pixels, scale)), { id, held } = ledger.take(level)
-            return { ...value, pixels: held ? { $texture: id } : { $texture: id, width: level.width, height: level.height, data: level.data } }
+            const { level, share } = textureLevel(value.pixels, texelScale(this as ImageOp, value.pixels, scale))
+            const sent = (pixels: PixelImage, half: boolean): object => {
+                const { id, held } = ledger.take(pixels)
+                return {
+                    $texture: id, ...(held ? {} : { width: pixels.width, height: pixels.height, brief: pixels.brief, opaque: pixels.opaque, data: pixels.data }),
+                    ...(half ? { half: sent(pixels.half!, false) } : {}),
+                }
+            }
+            return { ...value, pixels: sent(level, share > 0) }
         }
         // Avoid duplicating multi-MB base64 data URIs on both image.src and image.asset.src.
         if (key === 'asset' && value && typeof value === 'object' && typeof value.src === 'string' && this?.src === value.src) {
@@ -84,16 +92,14 @@ export function decodeGpuJob(buffer: ArrayBuffer, textures: Map<number, PixelIma
             value.asset.src = value.src
         }
         if (value && typeof value === 'object' && Object.hasOwn(value, '$texture')) {
-            const { $texture: id, width, height, data } = value as { $texture: number; width?: number; height?: number; data?: Uint8ClampedArray }
+            const { $texture: id, data, half, ...traits } = value as { $texture: number; width: number; height: number; data?: Uint8ClampedArray; half?: PixelImage }
             used.add(id)
-            if (data) {
-                const texture: { width: number; height: number; data: Uint8ClampedArray; half?: PixelImage } = { width: width!, height: height!, data }
-                // Its half says that it is a texture. The page has one size of it, so that is its half too.
-                texture.half = texture
-                textures.set(id, texture)
-            }
-            const texture = textures.get(id)
+            if (data) textures.set(id, { ...traits, data })
+            const texture = textures.get(id) as { half?: PixelImage } | undefined
             if (!texture) throw new Error('A GPU frame refers to a texture that the page does not have')
+            // Its half says that it is a texture. With no half in the packet, the page has the one size that it paints.
+            if (half) texture.half = half
+            else texture.half ??= texture as PixelImage
             return texture
         }
         if (!value || typeof value !== 'object' || !Object.hasOwn(value, '$array')) return value

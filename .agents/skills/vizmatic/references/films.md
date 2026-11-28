@@ -170,11 +170,13 @@ sheet.write('Dear friend,', { size: 72, font: 'serif', at: [0, -250] })
 s.play(fadeIn([contactShadow(sheet), sheet]))
 ```
 
-- Put words on it with `write`, and not with `text` over it: the marks take the relief. The style follows the material (paint, ink, chalk, a cut), and `style` changes it. Each letter is in `word.chars`.
+- Put words on it with `write`, and not with `text` over it: the marks take the relief, and a node gives its lines too. The style follows the material (paint, ink, chalk, a cut), and `style` changes it. Each letter is in `word.chars`.
 - `shape` cuts the material to a path or a node, and `edge` is its round edge. `contactShadow(node)` goes before the object, and `innerShadow(path)` goes on the floor of a hollow.
 - `wall.bricks` and `wall.brickAt(x, y)` are nodes. A wall at rest has no seam. `fadeOut(wall.mortar)` leaves only the bricks.
-- `light: { from, height }`: 12 degrees rakes over the relief, 32 is the default. `lamp` makes the wall dark and gives `wall.lamp` to move.
-- A texture that fills the frame takes 1 to 2 seconds to make, one time. A lamp that moves costs about 70 ms for each frame at 1080p and 300 ms at 4K.
+- `light: { from, elevation }` is in radians: 0.2 rakes over the relief, 0.56 is the default. `lamp` makes the wall dark and gives `wall.lamp` to move.
+- `morph` stops on a material, because a material is a picture. Use `fadeOut` and `fadeIn`.
+- The bloom of the look goes away while materials fill a fifth of the frame or more. A film that sets `bloom` keeps it, and bloom makes dark ink gray.
+- A texture that fills the frame takes 1 to 3 seconds to make, one time. A lamp that moves costs about 70 ms for each frame at 1080p and 300 ms at 4K.
 
 ### Scientific fields and models
 

@@ -99,7 +99,7 @@ The rule has these limits:
 npx vizmatic check intro.ts --motion --content-top 200
 ```
 
-`film.text_contrast` is always on. It reports text on a [material](objects.html#materials), such as a brick wall, whose contrast with the material behind it is under 3. A material has no one color, so the rule takes the brightness of the part that is behind each letter, on the side that is nearer to the text. It looks at the moments at rest and at text that is fully there. A picture of a file has no such rule, because the check reads no pixels: put a plate behind text on a photo. A cut or a raised letter with no color of its own is not judged.
+`film.text_contrast` is always on. It reports text on a [material](objects.html#materials), such as a brick wall, whose contrast with the material behind it is under 3. A material has no one color, so the rule takes the brightness of the part that is behind each letter, on the side that is nearer to the text. The brightness is that of the moment: with the lamp of the material, a `spotlight`, and a fill that lies over the material. A line around the letters counts as their color. The rule looks at the moments at rest and at text that is fully there. A picture of a file has no such rule, because the check reads no pixels: put a plate behind text on a photo. A cut or a raised letter with no color of its own is not judged.
 
 `--text-size <px>` turns on the rule `film.text_small`, for text that is too small to read. The value is the least size on a frame that is 1080 high, and a frame of another size has the same part of its shorter side. `26` is the size that a lesson video needs on a phone. The rule is off by default, because small text can be a texture, such as rows of a log that scroll.
 

@@ -61,47 +61,82 @@ const put = (maps: Maps, at: number, z: number, r: number, g: number, b: number)
 /** Where the noise of a seed starts, so that two seeds are two places of one endless material. */
 const start = (seed: number): [number, number] => [Math.floor(hash(seed, 1, 5) * 4096), Math.floor(hash(seed, 2, 5) * 4096)]
 
-/** Concrete that was cast: sand, clouds of gray, and holes that bubbles of air left. */
+/** Noise from octaves that each turn by the angle of a 3-4-5 triangle, so that no grid shows in its large features. */
+function turned(x: number, y: number, seed: number, octaves: number): number {
+    let sum = 0, gain = 0.6, u = x, v = y
+    for (let k = 0; k < octaves; k++) {
+        sum += smooth(u + k * 17.3, v - k * 9.1, seed + k * 5) * gain
+        const next = (u * 0.8 - v * 0.6) * 2.03
+        v = (u * 0.6 + v * 0.8) * 2.03
+        u = next
+        gain *= 0.56
+    }
+    return sum
+}
+
+/** The panels of the form that concrete was cast in, and the two ties at each side that held them. */
+const PANEL = { width: 852, height: 426, tieX: 290, tieY: 119, tie: 10.5 } as const
+
+/** Concrete as a smooth form left it: sand, small holes of air, the joints of the panels, and the holes of the ties. */
 export function concreteSurface(plan: SurfacePlan): Surface {
     const grain = grainTile(), cloud = cloudTile(), lump = lumpTile(), cells = cellTiles()
-    const [ox, oy] = start(plan.seed), [r0, g0, b0] = plan.color, f = 1 / plan.grain, { relief, age } = plan
-    const cracks = cracksOver(plan.width, plan.height, plan.seed, Math.round(plan.width * plan.height / 500000 * rise(0.2, 1, age) * 6), 1.5)
-    return surface(plan, { relief: 5 * relief, crease: 5 }, (slow) => {
-        // The noise turns, so that its grid does not show.
-        const broad = slow((x, y) => smooth((x * 0.82 - y * 0.57) * 0.0018 + ox, (x * 0.57 + y * 0.82) * 0.0024 + oy, 1) * 0.8 + smooth((x * 0.6 + y * 0.8) * 0.0056 + ox, (y * 0.6 - x * 0.8) * 0.0056, 2) * 0.42)
-        const streak = slow((x, y) => smooth(x * 0.013 + ox, y * 0.0013 + oy, 3) + smooth(x * 0.034 + ox, y * 0.002 + oy, 7) * 0.5)
-        const pool = slow((x, y) => smooth((x * 0.7 + y * 0.71) * 0.0042 + oy, (y * 0.7 - x * 0.71) * 0.0042 + ox, 4))
-        const swarmAt = slow((x, y) => smooth(x * 0.0105 + oy, y * 0.0085 + ox, 9) + smooth(x * 0.0035 + ox, y * 0.0035, 10) * 0.7)
-        // The line where one pour ended and the next one began.
-        const pour = slow((x, y) => { const at = (y + plan.height / 2 + smooth(x * 0.004, 2, 13) * 14) / 356; return hash(Math.floor(at), 2, plan.seed + 5) - 0.5 })
+    const [ox, oy] = start(plan.seed), [r0, g0, b0] = plan.color, f = 1 / plan.grain, { relief, age, seed } = plan
+    // A small piece is a cast of its own, with no form to see.
+    const formed = plan.width >= 700 && plan.height >= 420
+    const px = formed ? (hash(seed, 1, 31) - 0.5) * PANEL.width : 0, py = formed ? (hash(seed, 2, 31) - 0.5) * PANEL.height * 0.6 : 0
+    return surface(plan, { relief: (formed ? 12 : 5) * relief, crease: 6 }, (slow) => {
+        const broad = slow((x, y) => turned(x * 0.0023 + ox, y * 0.0023 + oy, 1, 4))
+        const patch = slow((x, y) => turned(x * 0.0062 + oy, y * 0.0062 + ox, 40, 4))
+        const swarmAt = slow((x, y) => turned(x * 0.0072 + oy, y * 0.0072 + ox, 80, 2))
+        // Water runs down the face from the joints and the ties, in streaks that are narrow and long.
+        const run = slow((x, y) => smooth(x * 0.031 + ox + smooth(y * 0.004, x * 0.002, 7) * 0.5, y * 0.0013 + oy, 3) + smooth(x * 0.083 + ox, y * 0.0022, 7) * 0.5)
         return { texel(x, y, at, maps) {
             const u = x + ox, v = y + oy
-            const clouds = sample(cloud, u * 0.55, v * 0.55), soft = sample(cloud, u * 0.21 + 300, v * 0.21), mottle = sample(cloud, (u * 0.8 - v * 0.6) * 1.15, (u * 0.6 + v * 0.8) * 1.15)
-            const g1 = sample(grain, u * 1.75 * f, v * 1.75 * f), g2 = sample(grain, u * 0.8 * f + 50, v * 0.8 * f + 90), lumps = sample(lump, u * 0.3, v * 0.3)
-            const swarm = clamp(swarmAt() * 0.9 + 0.28)
+            const ru = u * 0.8 - v * 0.6, rv = u * 0.6 + v * 0.8
+            const clouds = sample(cloud, ru * 0.9, rv * 0.9), fine = sample(cloud, rv * 2.3 + 90, ru * 2.3), lumps = sample(lump, u * 0.3, v * 0.3)
+            const g0n = sample(grain, u * 1.9 * f + 13, v * 1.9 * f), g1 = sample(grain, u * 1.35 * f, v * 1.35 * f + 71), g2 = sample(grain, u * 0.72 * f + 50, v * 0.72 * f + 90)
+            const swarm = clamp(swarmAt() * 0.8 + 0.34)
             // Bubbles come in swarms. Each hole has its own edge.
             const wx = u * 0.62 + lumps * 1.3 + g2 * 0.35, wy = v * 0.62 + clouds * 1.4
             const which = cellAt(cells, wx, wy, 1)
-            const size = which < 0.02 + 0.13 * swarm * swarm + 0.03 * age ? 0.05 + 0.3 * which * which * 40 * swarm : 0
+            const size = which < 0.02 + 0.11 * swarm * swarm + 0.03 * age ? 0.04 + 0.24 * which * which * 40 * swarm : 0
             const near = size > 0 ? sample(cells.near, wx, wy) : 1
             const hole = size > 0 ? rise(size + 0.035, size * 0.35, near + g2 * 0.03) * rise(0, 0.07, sample(cells.next, wx, wy) - near) : 0
             const wx2 = u * 1.9 + 70 + lumps, wy2 = v * 1.9 + 20
-            const pin = cellAt(cells, wx2, wy2, 2) < 0.03 + 0.14 * swarm ? rise(0.19, 0.05, sample(cells.near, wx2, wy2) + g1 * 0.05) : 0
-            let z = clouds * 0.34 + lumps * 0.1 + g2 * 0.13 + g1 * 0.17 - pin * 0.8 - hole * (1.6 + size * 10)
-            let tone = 1 + broad() * 0.065 + streak() * 0.045 * (0.5 + age) + pour() * 0.04 + soft * 0.02 + clouds * 0.036 + mottle * 0.046 + g2 * 0.035 + g1 * 0.05 - hole * 0.2 - pin * 0.14
-            // Cement skin that is paler, with an edge that water drew.
-            const skin = pool() + soft * 0.5 + clouds * 0.22 + mottle * 0.1
-            tone += rise(0.1, 0.34, skin) * 0.045 + rise(0.06, 0.12, skin) * rise(0.2, 0.12, skin) * 0.03 - rise(-0.25, -0.6, skin) * 0.04
-            // Stones that show through the skin.
-            const stone = cellAt(cells, u * 0.9 + 33, v * 0.9 + 190, 3)
-            if (stone > 0.9) tone += rise(0.4, 0.16, sample(cells.near, u * 0.9 + 33, v * 0.9 + 190) + clouds * 0.1) * (stone > 0.95 ? 0.045 : -0.05)
-            if (age > 0.2) {
-                const gap = rise(0, 0.6, cracks(x + lumps * 0.8, y + clouds * 1.2))
-                z -= gap * 1.8
-                tone -= gap * 0.36
+            const pin = cellAt(cells, wx2, wy2, 2) < 0.04 + 0.16 * swarm ? rise(0.2, 0.05, sample(cells.near, wx2, wy2) + g1 * 0.05) : 0
+            let z = clouds * 0.16 + lumps * 0.07 + g2 * 0.12 + g1 * 0.14 + g0n * 0.1 - pin * 0.8 - hole * (1.6 + size * 10)
+            // Sand and cement: a dry grain of light and dark, and almost no color.
+            let tone = 1 + broad() * 0.028 + patch() * 0.034 + clouds * 0.014 + fine * 0.024 + g2 * 0.026 + g1 * 0.04 + g0n * 0.045 - hole * 0.22 - pin * 0.15
+            const dark = rise(0.82, 1.2, g1 * 0.7 + g0n * 0.6)
+            tone -= dark * 0.09
+            let wet = 0
+            if (formed) {
+                const cu = (x - px) / PANEL.width, cv = (y - py) / PANEL.height, iu = Math.floor(cu), iv = Math.floor(cv)
+                const lx = (cu - iu) * PANEL.width, ly = (cv - iv) * PANEL.height
+                tone += (hash(iu, iv, seed + 5) - 0.5) * 0.045 + (ly / PANEL.height - 0.5) * 0.02
+                // A joint: a little cement ran into it, and the two panels are not quite in one plane.
+                const jx = lx < PANEL.width / 2 ? lx : lx - PANEL.width, jy = ly < PANEL.height / 2 ? ly : ly - PANEL.height
+                const ragged = fine * 0.5 + g2 * 0.3 + lumps * 0.2, dx = Math.abs(jx + ragged), dy = Math.abs(jy + ragged)
+                // Paste filled the joint in some places, and in others it broke out.
+                const open = clamp(0.5 + patch() * 1.3 + clouds * 0.6 + lumps * 0.25, 0.12, 1)
+                const gap = Math.max(rise(0.5 + open * 0.75, 0.25, dx), rise(0.5 + open * 0.75, 0.25, dy)) * open
+                const fin = Math.max(rise(2.6, 1.5, dx) * rise(0.8, 1.5, dx), rise(2.6, 1.5, dy) * rise(0.8, 1.5, dy)) * rise(-0.1, 0.7, clouds + fine * 0.6)
+                const leak = Math.max(rise(13, 0, dx), rise(13, 0, dy)) * rise(-0.3, 0.9, clouds * 0.7 + patch())
+                z += (hash(iu, iv, seed + 6) - 0.5) * 0.9 - gap * 1.5 + fin * 0.55
+                tone += fin * 0.03 - gap * 0.2 - leak * 0.05
+                // The ties: a cone that held the form left a round hole.
+                const tx = Math.abs(lx - PANEL.width / 2) - PANEL.tieX, ty = Math.abs(ly - PANEL.height / 2) - PANEL.tieY
+                const d = Math.sqrt(tx * tx + ty * ty) + fine * 0.3 + g2 * 0.15
+                if (d < PANEL.tie + 8) {
+                    const cup = rise(PANEL.tie + 0.6, PANEL.tie - 2.2, d)
+                    z -= cup * (8 + fine * 0.5)
+                    tone -= cup * 0.12 + rise(PANEL.tie + 8, PANEL.tie, d) * (1 - cup) * 0.035 * (0.5 + age)
+                }
+                wet = rise(PANEL.height * 0.9, 0, ly) * 0.75 + (Math.abs(tx) < 9 && ty > 0 ? rise(150, 0, ty) * rise(9, 2, Math.abs(tx) + fine * 3) * 0.7 : 0)
             }
-            const warm = soft * 0.005 + skin * 0.003 + pour() * 0.008
-            put(maps, at, z * relief, r0 * tone * (1 + warm), g0 * tone, b0 * tone * (1 - warm * 1.3))
+            const stain = age * (rise(0.1, 0.9, run() + fine * 0.12 + patch() * 0.5) * (0.2 + wet) * 0.15 + rise(0.15, 0.9, broad() * 1.2 + patch() * 0.6) * 0.07)
+            tone -= stain
+            put(maps, at, z * relief, r0 * tone, g0 * tone * (1 - stain * 0.04), b0 * tone * (1 - stain * 0.14))
         } }
     })
 }
@@ -164,7 +199,6 @@ export function paperSurface(plan: SurfacePlan, stock: PaperStock): Surface {
     // The folds of a sheet that was in an envelope or under an arm.
     const folds = old ? [{ down: false, at: -hh / 3 }, { down: false, at: hh / 2.6 }] : news ? [{ down: false, at: hh * 0.02 }, { down: true, at: -hw * 0.015 }] : []
     const spots = old ? Array.from({ length: 26 }, (_, i) => ({ x: (hash(i, 1, plan.seed + 61) - 0.5) * plan.width, y: (hash(i, 2, plan.seed + 61) - 0.5) * plan.height, r: 3 + 22 * hash(i, 3, plan.seed + 61) * hash(i, 4, plan.seed + 61), a: 0.15 + 0.5 * hash(i, 5, plan.seed + 61) })) : []
-    const rings = old ? Array.from({ length: 2 }, (_, i) => ({ x: (i ? -1 : 1) * hw * (0.25 + 0.6 * hash(i, 1, plan.seed + 67)), y: (hash(i, 2, plan.seed + 67) - 0.5) * hh * 1.5, r: 120 + 110 * hash(i, 3, plan.seed + 67) })) : []
     return surface(plan, { relief: 2.4 * relief, crease: 4 }, (slow) => {
         const wave = slow((x, y) => smooth(x * 0.0031 + ox, y * 0.0026 + oy, 1) * 0.8 + smooth(x * 0.0083 + oy, y * 0.0075 + ox, 3) * 0.3)
         const tan = slow((x, y) => smooth(x * 0.0046 + ox, y * 0.0051 + oy, 2))
@@ -199,10 +233,6 @@ export function paperSurface(plan: SurfacePlan, stock: PaperStock): Surface {
                     if (dx > 50 || dx < -50 || dy > 50 || dy < -50) continue
                     const d = Math.sqrt(dx * dx + dy * dy) + form * 3 + g2 * 1.6
                     stain += rise(spot.r, spot.r * 0.2, d) * spot.a * age * 0.5
-                }
-                for (const q of rings) {
-                    const dx = x - q.x, dy = y - q.y, d = Math.sqrt(dx * dx + dy * dy * 1.3) + soft * 16 + tan() * 46
-                    stain += (rise(q.r, q.r - 70, d) * 0.07 + rise(q.r - 13, q.r - 2, d) * rise(q.r + 3, q.r, d) * 0.2) * age
                 }
             }
             for (const fold of folds) {
@@ -269,12 +299,15 @@ export function woodSurface(plan: SurfacePlan): Surface {
             let tone = b.tone * (1.05 - late * 0.21 + thread * 0.062 + thread2 * 0.05 + fine * 0.065 + hair * 0.06 + clouds * 0.04 + patch * 0.05 + curl() * 0.02 - pores * 0.22 - shade * 0.12 + wave() * 0.02)
             let red = 1 + b.warm + late * 0.05 + pores * 0.03 + shade * 0.04
             if (core > 0) {
-                const turn = ringed * 0.5, frac = turn - Math.floor(turn)
-                tone = mix(tone, b.tone * (0.54 + 0.13 * frac + thread * 0.05 + sample(cloud, u * 0.9, v * 0.9) * 0.07), core)
+                // The rings of a branch are some texels wide, and they are soft, so that they do not beat with the pixels.
+                const turn = (ringed + sample(cloud, u * 0.5, v * 0.5) * 1.5) * 0.17, wave2 = Math.abs(turn - Math.floor(turn) - 0.5) * 2
+                tone = mix(tone, b.tone * (0.55 + 0.1 * wave2 * wave2 * (3 - 2 * wave2) + thread * 0.04 + sample(cloud, u * 0.9, v * 0.9) * 0.08 - rise(3.5, 0, ringed) * 0.12), core)
                 red += core * 0.1
             }
-            const gray = age * (0.3 * rise(-0.5, 1, clouds + patch * 0.6) + 0.25 * pores)
-            let z = (thread * 0.1 + fine * 0.1 + hair * 0.08 + thread2 * 0.12 - pores * 0.32) * relief
+            // The sun takes the color out of wood, and the rain takes the soft wood away: it turns gray, and the grain stands out.
+            const weather = age * age, gray = weather * clamp(0.84 + (hash(n, 13, seed) - 0.5) * 0.2 + patch * 0.1 + clouds * 0.1 - late * 0.06)
+            const split = rise(1.06 - 0.28 * age, 1.22, thread2 * 0.95 + hair * 0.2 + curl() * 0.25) * rise(0.3, 0.9, age)
+            let z = ((late - 0.5 * thread) * 0.9 * weather - split * 2.2) * relief + (thread * 0.1 + fine * 0.1 + hair * 0.08 + thread2 * 0.12 - pores * 0.32) * relief
             // The joint: an edge that a plane took off, and a gap with shade in it.
             const toJoint = Math.min(ly + tall / 2, tall / 2 - ly)
             const outer = (n === 0 && ly < 0) || (n === count - 1 && ly > 0)
@@ -285,8 +318,9 @@ export function woodSurface(plan: SurfacePlan): Surface {
                 z -= (1 - clamp((d - 1) / 3)) * (1 - clamp((d - 1) / 3)) * 1.2 * relief + gap * 2.4 * relief
                 tone *= 1 - gap * 0.62
             }
-            tone *= 1 - gray * 0.3
-            put(maps, at, z, r0 * tone * red, g0 * tone, b0 * tone * (2 - red) * (1 - late * 0.06))
+            tone *= 1 - split * 0.5 + weather * (late * 0.1 - pores * 0.12)
+            const wr = r0 * tone * red, wg = g0 * tone, wb = b0 * tone * (2 - red) * (1 - late * 0.06), level = (wr * 0.3 + wg * 0.59 + wb * 0.11) * 1.06
+            put(maps, at, z, mix(wr, level * 1.01, gray), mix(wg, level * 0.975, gray), mix(wb, level * 0.91, gray))
             maps.shine![at] = clamp(0.14 + thread * 0.02 + curl() * 0.05 - pores * 0.1) * (1 - gap) * (1 - age * 0.6)
         } }
     })
@@ -358,9 +392,11 @@ export function leatherSurface(plan: SurfacePlan): Surface {
     return surface(plan, { relief: 3 * relief, crease: 4, shiny: true, polish: 3, soft: 0.16 }, (slow) => {
         const broad = slow((x, y) => smooth(x * 0.0024 + ox, y * 0.0028 + oy, 1))
         const stretch = slow((x, y) => smooth(x * 0.006 + oy, y * 0.006 + ox, 2))
+        // The pebbles move and stretch as the skin of an animal does, so that no piece of it comes again.
+        const driftX = slow((x, y) => turned(x * 0.0031 + ox, y * 0.0031 + oy, 120, 2) * 34), driftY = slow((x, y) => turned(x * 0.0031 + oy, y * 0.0031 + ox, 140, 2) * 34)
         return { texel(x, y, at, maps) {
             const u = x + ox, v = y + oy
-            const wx = u * f + sample(cloud, u * 0.35, v * 0.35) * 5, wy = v * f + sample(cloud, u * 0.35 + 250, v * 0.35 + 90) * 5
+            const wx = u * f + driftX() + sample(cloud, u * 0.35, v * 0.35) * 5, wy = v * f + driftY() + sample(cloud, u * 0.35 + 250, v * 0.35 + 90) * 5
             const k = 1.75
             const near = sample(cells.near, wx * k, wy * k * 1.12), next = sample(cells.next, wx * k, wy * k * 1.12), which = pick(cells.which, wx * k, wy * k * 1.12)
             const near2 = sample(cells.near, wx * 4.3 + 80, wy * 4.3 + 30), next2 = sample(cells.next, wx * 4.3 + 80, wy * 4.3 + 30)

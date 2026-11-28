@@ -1,4 +1,4 @@
-import type { Path } from '../geometry'
+import { pathBounds, trimRing, ringLength, type Path } from '../geometry'
 
 /** A piece of the plane as texels: the middle of texel (i, j) is at `x + i * step`, `y + j * step`. */
 export interface Grid {
@@ -7,6 +7,13 @@ export interface Grid {
     readonly x: number
     readonly y: number
     readonly step: number
+}
+
+/** The straight pieces that stand for one segment, from how much it bends. */
+function piecesOf(straight: boolean, x0: number, y0: number, ax: number, ay: number, bx: number, by: number, cx: number, cy: number): number {
+    if (straight) return 1
+    const bend = Math.abs(x0 - 2 * ax + bx) + Math.abs(y0 - 2 * ay + by) + Math.abs(ax - 2 * bx + cx) + Math.abs(ay - 2 * by + cy)
+    return Math.max(1, Math.min(32, Math.ceil(Math.sqrt(bend * 8))))
 }
 
 /**
@@ -66,11 +73,7 @@ export function coverage(path: Path, grid: Grid): Float32Array {
         for (let o = 0; o + 7 < p.length; o += 6) {
             const ax = (p[o + 2]! - left) * scale, ay = (p[o + 3]! - top) * scale, bx = (p[o + 4]! - left) * scale, by = (p[o + 5]! - top) * scale, cx = (p[o + 6]! - left) * scale, cy = (p[o + 7]! - top) * scale
             const x0 = x, y0 = y
-            let pieces = 1
-            if (!ring.straight) {
-                const bend = Math.abs(x0 - 2 * ax + bx) + Math.abs(y0 - 2 * ay + by) + Math.abs(ax - 2 * bx + cx) + Math.abs(ay - 2 * by + cy)
-                pieces = Math.max(1, Math.min(32, Math.ceil(Math.sqrt(bend * 8))))
-            }
+            const pieces = piecesOf(ring.straight === true, x0, y0, ax, ay, bx, by, cx, cy)
             for (let k = 1; k <= pieces; k++) {
                 const t = k / pieces, u = 1 - t, w0 = u * u * u, w1 = 3 * u * u * t, w2 = 3 * u * t * t, w3 = t * t * t
                 const nx = k === pieces ? cx : w0 * x0 + w1 * ax + w2 * bx + w3 * cx, ny = k === pieces ? cy : w0 * y0 + w1 * ay + w2 * by + w3 * cy
@@ -90,6 +93,119 @@ export function coverage(path: Path, grid: Grid): Float32Array {
             out[row * width + x] = cover > 0.999 ? 1 : cover < 0.001 ? 0 : cover
         }
     }
+    return out
+}
+
+/** A line with a width. */
+export interface StrokeShape {
+    readonly path: Path
+    readonly width: number
+    readonly butt: boolean
+}
+
+/** What a mark covers: the insides of paths, lines with a width, or both. */
+export interface Shape {
+    readonly fills: readonly Path[]
+    readonly strokes: readonly StrokeShape[]
+}
+
+export const filled = (path: Path): Shape => ({ fills: [path], strokes: [] })
+
+/** The box of a shape, with the width of its lines. Null for a shape with nothing in it. */
+export function shapeBounds(shape: Shape): { x: number; y: number; width: number; height: number } | null {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+    const add = (path: Path, pad: number): void => {
+        const b = pathBounds(path)
+        if (!b) return
+        x0 = Math.min(x0, b.x - pad)
+        y0 = Math.min(y0, b.y - pad)
+        x1 = Math.max(x1, b.x + b.width + pad)
+        y1 = Math.max(y1, b.y + b.height + pad)
+    }
+    for (const path of shape.fills) add(path, 0)
+    for (const { path, width } of shape.strokes) add(path, width / 2)
+    return x1 > x0 && y1 > y0 ? { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } : null
+}
+
+/** The pieces of a path that a dash pattern leaves. */
+export function dashed(path: Path, pattern: readonly number[], offset: number): Path {
+    const total = pattern.reduce((sum, v) => sum + v, 0)
+    if (!(total > 0)) return path
+    const list = pattern.length % 2 ? [...pattern, ...pattern] : pattern, period = list.reduce((sum, v) => sum + v, 0)
+    return path.flatMap((ring) => {
+        const length = ringLength(ring), out: Path[number][] = []
+        let at = -(((offset % period) + period) % period)
+        for (let k = 0; at < length && out.length < 4000; k++) {
+            const size = list[k % list.length]!
+            if (k % 2 === 0 && at + size > 0) {
+                const piece = trimRing(ring, Math.max(0, at) / length, Math.min(length, at + size) / length)
+                if (piece) out.push(piece)
+            }
+            at += size
+        }
+        return out
+    })
+}
+
+/** Put what a line covers on a cover that is there. Each texel takes its distance to the line, so joins and ends are round. */
+function coverStroke(out: Float32Array, { path, width: wide, butt }: StrokeShape, grid: Grid): void {
+    const { width, height, x: gx, y: gy, step } = grid, half = wide / 2 / step
+    // A line that is thinner than a texel is faint, so that it does not break into dots.
+    const thick = Math.max(half, 0.5), strength = Math.min(1, half / 0.5)
+    const segment = (ax: number, ay: number, bx: number, by: number, first: boolean, last: boolean): void => {
+        const dx = bx - ax, dy = by - ay, length = dx * dx + dy * dy
+        if (length === 0) return
+        const reach = thick + 1
+        const x0 = Math.max(0, Math.floor(Math.min(ax, bx) - reach)), x1 = Math.min(width - 1, Math.ceil(Math.max(ax, bx) + reach))
+        const y0 = Math.max(0, Math.floor(Math.min(ay, by) - reach)), y1 = Math.min(height - 1, Math.ceil(Math.max(ay, by) + reach))
+        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+            const t = ((x - ax) * dx + (y - ay) * dy) / length
+            if (butt && ((first && t < 0) || (last && t > 1))) continue
+            const u = t < 0 ? 0 : t > 1 ? 1 : t, ox = x - ax - dx * u, oy = y - ay - dy * u
+            const cover = thick + 0.5 - Math.sqrt(ox * ox + oy * oy)
+            if (cover <= 0) continue
+            const at = y * width + x, value = (cover > 1 ? 1 : cover) * strength
+            if (value > out[at]!) out[at] = value
+        }
+    }
+    for (const ring of path) {
+        const p = ring.p, count = (p.length - 2) / 6
+        let x = (p[0]! - gx) / step, y = (p[1]! - gy) / step
+        for (let i = 0; i < count; i++) {
+            const o = i * 6, ax = (p[o + 2]! - gx) / step, ay = (p[o + 3]! - gy) / step, bx = (p[o + 4]! - gx) / step, by = (p[o + 5]! - gy) / step, cx = (p[o + 6]! - gx) / step, cy = (p[o + 7]! - gy) / step
+            const pieces = piecesOf(ring.straight === true, x, y, ax, ay, bx, by, cx, cy), x0 = x, y0 = y
+            for (let k = 1; k <= pieces; k++) {
+                const t = k / pieces, u = 1 - t, w0 = u * u * u, w1 = 3 * u * u * t, w2 = 3 * u * t * t, w3 = t * t * t
+                const nx = k === pieces ? cx : w0 * x0 + w1 * ax + w2 * bx + w3 * cx, ny = k === pieces ? cy : w0 * y0 + w1 * ay + w2 * by + w3 * cy
+                segment(x, y, nx, ny, !ring.closed && i === 0 && k === 1, !ring.closed && i === count - 1 && k === pieces)
+                x = nx
+                y = ny
+            }
+        }
+    }
+}
+
+/**
+ * What a shape covers of each texel. Fills that lie apart, such as the letters of a text, go in one pass. Two fills that
+ * meet go in two, because the turns of one could take the turns of the other away.
+ */
+export function coverOf(shape: Shape, grid: Grid): Float32Array {
+    const batches: { path: Path[number][]; boxes: { x: number; y: number; width: number; height: number }[] }[] = []
+    for (const path of shape.fills) {
+        const box = pathBounds(path)
+        if (!box) continue
+        const apart = batches.find(({ boxes }) => boxes.every((b) => box.x > b.x + b.width || b.x > box.x + box.width || box.y > b.y + b.height || b.y > box.y + box.height))
+        if (apart) {
+            apart.path.push(...path)
+            apart.boxes.push(box)
+        } else batches.push({ path: [...path], boxes: [box] })
+    }
+    const out = batches[0] ? coverage(batches[0].path, grid) : new Float32Array(grid.width * grid.height)
+    for (const { path } of batches.slice(1)) {
+        const cover = coverage(path, grid)
+        for (let i = 0; i < out.length; i++) if (cover[i]! > out[i]!) out[i] = cover[i]!
+    }
+    for (const stroke of shape.strokes) coverStroke(out, stroke, grid)
     return out
 }
 

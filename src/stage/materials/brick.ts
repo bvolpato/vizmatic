@@ -35,7 +35,7 @@ interface Clay {
     turn: number; tiltX: number; tiltY: number; out: number
     u: number; v: number
     r: number; g: number; b: number
-    flash: number; flashSide: number; burnt: number; bloom: number; rough: number; drag: number; dirt: number
+    vivid: number; flash: number; flashSide: number; burnt: number; bloom: number; rough: number; drag: number; dirt: number
     chips: { x: number; y: number; r: number }[]
     crack: number; crackX: number; lean: number; stops: number
 }
@@ -93,7 +93,7 @@ function clayOf(plan: BrickPlan, place: { row: number; column: number; x: number
     const wear = 0.5 + plan.age
     const hw = place.width / 2 - h(8) * slop, hh = place.height / 2 - h(9) * slop * 0.6
     for (let k = 0; k < 6; k++) {
-        if (h(20 + k) > 0.13 + 0.2 * wear) continue
+        if (h(20 + k) > 0.12 + 0.52 * plan.age) continue
         const corner = h(30 + k) < 0.45
         const sx = h(40 + k) < 0.5 ? -1 : 1, sy = h(50 + k) < 0.5 ? -1 : 1
         const along = h(60 + k) * 2 - 1
@@ -106,16 +106,16 @@ function clayOf(plan: BrickPlan, place: { row: number; column: number; x: number
     return {
         x: place.x + (h(10) - 0.5) * slop, y: place.y + (h(11) - 0.5) * slop * 0.8, hw, hh,
         turn: (h(12) - 0.5) * 0.008, tiltX: (h(13) - 0.5) * 0.014, tiltY: (h(14) - 0.5) * 0.034, out: (h(15) - 0.5) * 0.36,
-        u: h(16) * 512, v: h(17) * 512, r, g, b,
+        u: h(16) * 512, v: h(17) * 512, r, g, b, vivid,
         flash: h(18) > 0.42 ? h(19) * 0.7 * (0.35 + 0.65 * vivid) : 0, flashSide: h(100) > 0.5 ? 1 : -1, burnt,
-        bloom: h(101) > 0.72 ? h(102) : 0, rough: h(103), drag: h(104) > 0.45 ? h(105) : 0, dirt: h(106),
+        bloom: h(101) > 0.86 - 0.4 * plan.age ? h(102) * (0.8 + 0.6 * plan.age) : 0, rough: h(103), drag: h(104) > 0.45 ? h(105) : 0, dirt: h(106),
         chips, crack: h(107) > 0.985 - 0.07 * plan.age ? 1 : 0, crackX: (h(108) - 0.5) * 1.3, lean: (h(109) - 0.5) * 1.9, stops: h(110) * 2.4 - 1.2,
     }
 }
 
 /** The distance of a place to the outline of a brick: less than 0 on the brick. The second number is the wave of its edge. */
 function outlineOf(plan: BrickPlan): (c: Clay, x: number, y: number) => number {
-    const grain = grainTile(), lump = lumpTile(), size = plan.brick[1] / 70, fine = 1 / plan.grain, rough = 0.75 + 0.5 * plan.age
+    const grain = grainTile(), lump = lumpTile(), size = plan.brick[1] / 70, fine = 1 / plan.grain, rough = 0.62 + 0.88 * plan.age
     return (c, x, y) => {
         const dx = x - c.x, dy = y - c.y, lx = dx + dy * c.turn, ly = dy - dx * c.turn
         // A straight edge that the kiln and the mason made a little uneven.
@@ -146,7 +146,8 @@ export function brickCut(plan: BrickPlan, place: BrickPlace, spread: number): La
 export function brickSurface(plan: BrickPlan, mortarOnly = false): Surface {
     const grain = grainTile(), cloud = cloudTile(), lump = lumpTile(), cells = cellTiles(), outline = outlineOf(plan)
     const size = plan.brick[1] / 70
-    const depth = plan.joint * 0.42 * plan.relief
+    // The rain takes the mortar before it takes the brick.
+    const depth = plan.joint * (0.3 + 0.34 * plan.age) * plan.relief
     const pitch = plan.brick[1] + plan.joint
     const known = new Map<number, Clay>()
     const clayAt = (row: number, column: number, place: Parameters<typeof clayOf>[1]): Clay => {
@@ -158,7 +159,9 @@ export function brickSurface(plan: BrickPlan, mortarOnly = false): Surface {
     const fine = 1 / plan.grain
     const [mr, mg, mb] = plan.mortar
     const age = plan.age, relief = plan.relief
+    // Soot lies in broad places, and the rain draws it down.
     const weather = (x: number, y: number): number => 1 + smooth(x * 0.0021 + 9, y * 0.0024, 21) * 0.1 + smooth(x * 0.0075, y * 0.0031, 22) * 0.05 * (0.5 + age)
+        - age * age * (rise(-0.3, 0.8, smooth(x * 0.0039 + 3, y * 0.0021, 23) + smooth(x * 0.011, y * 0.0047, 24) * 0.5) * 0.2 + rise(0, 0.9, smooth(x * 0.019, y * 0.0026, 25)) * 0.06)
     return {
         width: plan.width, height: plan.height, relief: mortarOnly ? depth + 11 * size : depth * 1.6, crease: Math.max(3, plan.joint * 0.55), shiny: false, polish: 0, brushed: false, soft: 0,
         paint(maps: Maps, x0: number, y0: number, step: number): void {
@@ -247,7 +250,7 @@ export function brickSurface(plan: BrickPlan, mortarOnly = false): Surface {
                         const sandy = 0.65 + 0.7 * c.rough
                         let face = clouds * 0.42 + soft * 0.4 + lumps * 0.2 + (g2 * 0.34 + g1 * 0.34 + g0 * 0.26) * sandy + drag * 0.5
                         // Places where the skin of the clay tore: they are deep, and no two are alike.
-                        const torn = rise(0.62, 1.15, knots * 0.62 + soft * 0.5 + g2 * 0.22 + (c.rough - 0.62) * 0.5 - clouds * 0.12)
+                        const torn = rise(0.62, 1.15, (age - 0.35) * 0.5 + knots * 0.62 + soft * 0.5 + g2 * 0.22 + (c.rough - 0.62) * 0.5 - clouds * 0.12)
                         const pore = rise(0.8, 1.25, g2 * 0.7 + knots * 0.4 + g1 * 0.3)
                         face -= torn * 1.25 + pore * 0.5
                         let tone = 1 + clouds * 0.12 + soft * 0.085 + g2 * 0.075 + (g1 * 0.07 + g0 * 0.075) * sandy + drag * 0.07 - torn * 0.2 - pore * 0.12
@@ -257,9 +260,10 @@ export function brickSurface(plan: BrickPlan, mortarOnly = false): Surface {
                         const way = (lx * c.flashSide / c.hw) * 0.8 + ly / c.hh * 0.22 * c.flashSide + clouds * 0.55
                         const fl = Math.max(c.flash * rise(0.1, 1.1, way), c.burnt * (0.65 + 0.35 * rise(-0.8, 0.6, way)))
                         if (fl > 0) {
-                            cr = mix(cr, cr * 0.38 + 8, fl)
-                            cg = mix(cg, cg * 0.5 + 8, fl)
-                            cb = mix(cb, cb * 0.66 + 12, fl)
+                            // A red clay goes to purple and blue. A pale clay has little iron, and it goes to gray.
+                            cr = mix(cr, cr * mix(0.56, 0.38, c.vivid) + 8, fl)
+                            cg = mix(cg, cg * mix(0.57, 0.5, c.vivid) + 8, fl)
+                            cb = mix(cb, cb * mix(0.6, 0.66, c.vivid) + 12 * c.vivid, fl)
                         }
                         // Iron spots and pale grog in the clay.
                         const spot = pick(cells.which, tx * 2.2 + 300, ty * 2.2 + 120), spotAt = sample(cells.near, tx * 2.2 + 300, ty * 2.2 + 120)

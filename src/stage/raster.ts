@@ -11,7 +11,7 @@ import { frameToSvg, type Frame } from './display'
 import { isImageAsset } from './image'
 import parseCssColor from 'parse-css-color'
 import { createBloom } from './bloom-kernel.mjs'
-import { storedPng, type PixelImage } from './pixels'
+import { frameDone, holdBytes, storedPng, useBytes, type PixelImage } from './pixels'
 
 // Only this serializer can admit a job for reuse. A copy of a job, or a job whose SVG changed, must
 // not share the pixels of a file or a URL whose bytes can change between two equal jobs.
@@ -202,6 +202,8 @@ interface Texture {
 }
 
 const sharedTextures = new WeakMap<PixelImage, Texture>()
+// A texture has one reference, also when its bytes went and came back, so that two equal frames have one SVG.
+const textureRefs = new WeakMap<PixelImage, string>()
 let textureCount = 0
 
 /** The bytes of a texture, one time for all frames and all workers. The reference has no address, so nothing can load it from a network. */
@@ -209,8 +211,11 @@ function textureOf(pixels: PixelImage): Texture {
     let found = sharedTextures.get(pixels)
     if (!found) {
         const png = storedPng(pixels, (size) => new Uint8Array(new SharedArrayBuffer(size)))
-        sharedTextures.set(pixels, found = { href: `https://texture.invalid/${++textureCount}`, png })
-    }
+        const href = textureRefs.get(pixels) ?? `https://texture.invalid/${++textureCount}`
+        textureRefs.set(pixels, href)
+        sharedTextures.set(pixels, found = { href, png })
+        holdBytes(pixels, 'png', png.length, (owner) => sharedTextures.delete(owner))
+    } else useBytes(pixels, 'png')
     return found
 }
 
@@ -395,6 +400,7 @@ export function framesToJob(frames: readonly Frame[], width: number, parseBackgr
         return href
     }
     const svgs = frames.map((frame) => frameToSvg(frame, { detail: scale, texture }))
+    if (textures.size > 0) frameDone()
     const job: RasterJob = {
         svgs,
         width,

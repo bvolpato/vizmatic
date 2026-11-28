@@ -1,6 +1,6 @@
 import { getColorTokens, parseColor, setColorTokens, type Rgba } from './color'
 import { smooth, type Ease } from './ease'
-import { buildOps, frameToSvg, type Frame } from './display'
+import { buildOps, frameToSvg, imageOpBounds, type DrawOp, type Frame } from './display'
 import { resolveLook, type Look, type LookName } from './look'
 import { Node, mountTree, type StageImage } from './node'
 import { isImageAsset, resolveLegacyImage, validateStageImage, ImageAssetError, type ImageAsset } from './image'
@@ -412,6 +412,8 @@ export class CompiledFilm {
     readonly description: string
     readonly look: Look
     readonly bloom: number
+    /** The film says its bloom. With none, it has the one of its look, which gives way to a material. */
+    readonly ownBloom: boolean
     readonly background: string | null
     /** The author's chosen poster time, when set. */
     readonly posterTime: number | undefined
@@ -432,6 +434,7 @@ export class CompiledFilm {
         this.description = options.description ?? ''
         this.look = stage.look
         this.bloom = overrides.bloom ?? options.bloom ?? stage.look.bloom
+        this.ownBloom = overrides.bloom !== undefined || options.bloom !== undefined
         const background = overrides.background !== undefined ? overrides.background
             : options.background !== undefined ? options.background : stage.look.background
         // A look token is valid here too, but SVG and canvas need the real color.
@@ -518,7 +521,7 @@ export class CompiledFilm {
                 validateStageImage(op.image, asset)
                 return { ...op, image: { ...op.image, src: asset.src, asset } }
             })
-            return { width: stage.width, height: stage.height, background: this.background, bloom: this.bloom, dark: stage.look.dark, ops: preparedOps }
+            return { width: stage.width, height: stage.height, background: this.background, bloom: this.ownBloom || this.bloom === 0 ? this.bloom : this.bloom * bloomBeside(preparedOps, stage.width, stage.height), dark: stage.look.dark, ops: preparedOps }
         } finally {
             setColorTokens(previous.colors)
             clock.mode = previous.mode
@@ -532,6 +535,25 @@ export class CompiledFilm {
     svg(time: number, options: { transparent?: boolean; scale?: number } = {}): string {
         return frameToSvg(this.frame(time), options)
     }
+}
+
+/** The part of the frame that materials fill from which the bloom of the look is off. */
+const MATERIAL_SHARE = 0.2
+
+/**
+ * How much of the bloom of a look stays in a frame with materials. Bloom takes light from all that is brighter than the
+ * background, and a wall or a sheet of paper is, so its dark ink would turn gray. The more of the frame the materials
+ * fill, the less bloom there is.
+ */
+function bloomBeside(ops: readonly DrawOp[], width: number, height: number): number {
+    let share = 0
+    for (const op of ops) {
+        if (op.kind !== 'image' || !op.node?.data['tone']) continue
+        const b = imageOpBounds(op)
+        const w = Math.min(width, b.x + b.width) - Math.max(0, b.x), h = Math.min(height, b.y + b.height) - Math.max(0, b.y)
+        if (w > 0 && h > 0) share += w * h * op.alpha / (width * height)
+    }
+    return Math.max(0, 1 - share / MATERIAL_SHARE)
 }
 
 /** A film whose callback runs now, and the clock that it found when it started. */

@@ -2,8 +2,8 @@ import { pathBounds, type Path, type Ring } from './geometry'
 import { css, isGradient, sampleStops, type Gradient, type Paint, type Rgba } from './color'
 import type { BlendMode, StageImage } from './node'
 import { browserImageSource, ImageAssetError } from './image'
-import { pixelCanvas, pixelLevel, type PixelImage } from './pixels'
-import { glowBounds, glowOf, glowProfile, texelScale, type Frame } from './display'
+import { frameDone, pixelCanvas, type PixelImage } from './pixels'
+import { glowBounds, glowOf, glowProfile, texturesOf, type Frame } from './display'
 
 // ── Canvas backend ──────────────────────────────────────────────────────────
 
@@ -128,6 +128,7 @@ function paintFrameContents(ctx: Canvas2D, frame: Frame, scale: number, images?:
         lastCap = ''
         lastJoin = ''
     }
+    let painted = false
     try {
         for (const op of frame.ops) {
             const clips = op.clips?.length ? op.clips : undefined
@@ -143,20 +144,26 @@ function paintFrameContents(ctx: Canvas2D, frame: Frame, scale: number, images?:
                 }
             }
             if (op.kind === 'image') {
-                const texture = op.image.pixels?.half ? pixelLevel(op.image.pixels, texelScale(op, op.image.pixels, scale)) : null
+                const textures = texturesOf(op, scale), dimmed = op.dim !== undefined && op.dim < 1
                 // A texture does not change, so all that show it share one canvas. One that is for one frame writes to the canvas of its node.
-                const source = texture ? pixelCanvas(texture, texture.brief && !(op.dim !== undefined && op.dim < 1) ? op.node : undefined) : op.image.pixels ? pixelCanvas(op.image.pixels, op.dim !== undefined && op.dim < 1 ? undefined : op.node) : images?.(op.image) ?? browserImageSource(op.image.asset)
+                const source = textures ? pixelCanvas(textures[0]!.pixels, textures[0]!.pixels.brief && !dimmed ? op.node : undefined) : op.image.pixels ? pixelCanvas(op.image.pixels, dimmed ? undefined : op.node) : images?.(op.image) ?? browserImageSource(op.image.asset)
                 if (!source) throw new ImageAssetError('Image pixels are unavailable. Await image preparation and provide an ImageLookup outside the browser.')
                 const m = op.matrix
                 ctx.save()
                 ctx.transform(m[0], m[1], m[2], m[3], m[4], m[5])
                 ctx.globalAlpha = op.alpha
                 ctx.globalCompositeOperation = BLEND[op.blend ?? 'normal']
-                if (texture) ctx.imageSmoothingQuality = 'high'
+                if (textures) ctx.imageSmoothingQuality = 'high'
                 const crop = op.image.crop
-                if (op.dim !== undefined && op.dim < 1 && op.backdrop) ctx.drawImage(dimCopy(source, op.image, op.dim, op.backdrop, texture), 0, 0, op.image.width, op.image.height)
+                if (dimmed && op.backdrop) ctx.drawImage(dimCopy(source, op.image, op.dim!, op.backdrop, textures?.[0]!.pixels ?? null), 0, 0, op.image.width, op.image.height)
                 else if (crop) ctx.drawImage(source, crop.x, crop.y, crop.width, crop.height, 0, 0, op.image.width, op.image.height)
                 else ctx.drawImage(source, 0, 0, op.image.width, op.image.height)
+                // The next size of a texture, over the first one.
+                if (textures?.[1]) {
+                    ctx.globalAlpha = op.alpha * textures[1].alpha
+                    ctx.drawImage(pixelCanvas(textures[1].pixels), 0, 0, op.image.width, op.image.height)
+                }
+                if (textures) painted = true
                 ctx.restore()
                 continue
             }
@@ -242,6 +249,7 @@ function paintFrameContents(ctx: Canvas2D, frame: Frame, scale: number, images?:
     } finally {
         if (activeClips) ctx.restore()
     }
+    if (painted) frameDone()
     ctx.globalAlpha = 1
     ctx.globalCompositeOperation = 'source-over'
 }

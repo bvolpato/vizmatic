@@ -13,6 +13,8 @@ export interface PixelImage {
     readonly half?: PixelImage
     /** The texture is for one frame, such as one under a lamp that moves. A painter takes the smallest size that is sharp. */
     readonly brief?: boolean
+    /** A texture with no clear texel. */
+    readonly opaque?: boolean
 }
 
 const encoded = new WeakMap<PixelImage, string>()
@@ -28,16 +30,136 @@ export function validatePixels(pixels: PixelImage): void {
     }
 }
 
-// A texture with more than this many texels for each pixel of the output goes to its half. A texture that has a
-// little more than one texel for each pixel stays sharp and does not shimmer while it moves.
-const DENSE = 2.5
-const DENSE_BRIEF = 1.3
+// The texels of a texture for each pixel of the output from which its half comes in, and where the half is all that
+// shows. A texture that has a little more than one texel for each pixel stays sharp and does not shimmer while it moves.
+const DENSE = [2.2, 3.2] as const
+const DENSE_BRIEF = [1.3, 1.7] as const
+/** The steps of a mix of two sizes in one picture. */
+const MIX_STEPS = 8
 
-/** The size of a texture to paint, where `scale` is the pixels of the output for each texel. A picture with no half is as it is. */
-export function pixelLevel(pixels: PixelImage, scale: number): PixelImage {
-    let level = pixels
-    for (let density = 1 / scale; density > (level.brief ? DENSE_BRIEF : DENSE) && level.half; density /= 2) level = level.half
-    return level
+/** One size of a texture, and how much of it lies over the size before it. */
+export interface TextureLayer {
+    readonly pixels: PixelImage
+    readonly alpha: number
+}
+
+/** The size of a texture to paint, where `scale` is the pixels of the output for each texel, and how much of its half shows. */
+export function textureLevel(pixels: PixelImage, scale: number): { level: PixelImage; share: number } {
+    let level = pixels, density = scale > 0 ? 1 / scale : 1
+    for (;;) {
+        const half = level.half, [from, to] = level.brief ? DENSE_BRIEF : DENSE
+        // The last size of a texture has no half, or it is its own half.
+        if (!half || half === level || density <= from) return { level, share: 0 }
+        if (density < to) {
+            const t = (density - from) / (to - from)
+            return { level, share: t * t * (3 - 2 * t) }
+        }
+        level = half
+        density /= 2
+    }
+}
+
+/**
+ * The pictures that show a texture. Between two sizes, both show, so that a zoom does not switch from one to the other
+ * in one frame. A texture that is `plain` and has no clear texel is two pictures, one over the other. Any other texture
+ * is one picture that mixes the two, because a picture over another one covers more than each of them.
+ */
+export function textureLayers(pixels: PixelImage, scale: number, plain: boolean): readonly TextureLayer[] {
+    const { level, share } = textureLevel(pixels, scale)
+    if (share < 0.004) return [{ pixels: level, alpha: 1 }]
+    if (plain && level.opaque) return [{ pixels: level, alpha: 1 }, { pixels: level.half!, alpha: share }]
+    const step = Math.round(share * MIX_STEPS)
+    return [{ pixels: step === 0 ? level : step === MIX_STEPS ? level.half! : mixedLevel(level, step), alpha: 1 }]
+}
+
+const mixes = new WeakMap<PixelImage, Map<number, PixelImage>>()
+function mixedLevel(level: PixelImage, step: number): PixelImage {
+    let list = mixes.get(level)
+    if (!list) mixes.set(level, list = new Map())
+    let found = list.get(step)
+    if (!found) {
+        let made: Uint8ClampedArray | undefined
+        list.set(step, found = {
+            width: level.width, height: level.height, half: level.half, brief: level.brief, opaque: level.opaque,
+            get data() { return made ??= mixTexels(level, step / MIX_STEPS) },
+        })
+    }
+    return found
+}
+
+function mixTexels(level: PixelImage, share: number): Uint8ClampedArray {
+    const { width, height, data } = level, half = level.half!, small = half.data, out = new Uint8ClampedArray(data.length)
+    const at = [0, 0, 0, 0], weights = [9 / 16, 3 / 16, 3 / 16, 1 / 16]
+    for (let y = 0; y < height; y++) {
+        const hy = Math.min(half.height - 1, y >> 1), ny = Math.max(0, Math.min(half.height - 1, hy + (y & 1 ? 1 : -1)))
+        for (let x = 0; x < width; x++) {
+            const hx = Math.min(half.width - 1, x >> 1), nx = Math.max(0, Math.min(half.width - 1, hx + (x & 1 ? 1 : -1))), o = (y * width + x) * 4
+            at[0] = (hy * half.width + hx) * 4
+            at[1] = (hy * half.width + nx) * 4
+            at[2] = (ny * half.width + hx) * 4
+            at[3] = (ny * half.width + nx) * 4
+            // The colors count by their alpha, so a clear texel gives no fringe.
+            const own = data[o + 3]! * (1 - share)
+            let r = data[o]! * own, g = data[o + 1]! * own, b = data[o + 2]! * own, sum = own
+            for (let k = 0; k < 4; k++) {
+                const s = at[k]!, w = small[s + 3]! * weights[k]! * share
+                r += small[s]! * w
+                g += small[s + 1]! * w
+                b += small[s + 2]! * w
+                sum += w
+            }
+            out[o] = sum > 0 ? r / sum : data[o]!
+            out[o + 1] = sum > 0 ? g / sum : data[o + 1]!
+            out[o + 2] = sum > 0 ? b / sum : data[o + 2]!
+            out[o + 3] = sum
+        }
+    }
+    return out
+}
+
+// ── The memory of textures ──────────────────────────────────────────────────
+
+/** The bytes that textures may hold before the ones that no recent frame used go. A wall that fills the frame holds about 66 MB. */
+const TEXTURE_BYTES = 512 * 1024 * 1024
+interface Held { readonly owner: WeakRef<object>; readonly bytes: number; readonly drop: (owner: object) => void; used: number }
+const heldBy = new WeakMap<object, Map<string, Held>>()
+const heldAll = new Set<Held>()
+let heldFrame = 0
+
+/** Say that a texture holds bytes of a kind, and how to let them go. It makes them again when it needs them. */
+export function holdBytes<T extends object>(owner: T, kind: string, bytes: number, drop: (owner: T) => void): void {
+    let list = heldBy.get(owner)
+    if (!list) heldBy.set(owner, list = new Map())
+    const before = list.get(kind)
+    if (before) heldAll.delete(before)
+    const held: Held = { owner: new WeakRef(owner), bytes, drop: drop as (owner: object) => void, used: heldFrame }
+    list.set(kind, held)
+    heldAll.add(held)
+}
+
+/** Say that this frame used the bytes of a texture. */
+export function useBytes(owner: object, kind: string): void {
+    const held = heldBy.get(owner)?.get(kind)
+    if (held) held.used = heldFrame
+}
+
+/** A frame is painted. Over the limit, the bytes that the last frames did not use go, the oldest first. */
+export function frameDone(limit = TEXTURE_BYTES): void {
+    heldFrame++
+    let total = 0
+    for (const held of heldAll) {
+        if (held.owner.deref()) total += held.bytes
+        else heldAll.delete(held)
+    }
+    if (total <= limit) return
+    for (const held of [...heldAll].sort((a, b) => a.used - b.used)) {
+        if (total <= limit || held.used >= heldFrame - 3) return
+        const owner = held.owner.deref()
+        if (owner) held.drop(owner)
+        heldAll.delete(held)
+        for (const [kind, entry] of owner ? heldBy.get(owner) ?? [] : []) if (entry === held) heldBy.get(owner!)!.delete(kind)
+        total -= held.bytes
+    }
 }
 
 const CRC = /* four tables, for four bytes at a time */ ((): Uint32Array => {
@@ -177,7 +299,10 @@ export function pixelCanvas(pixels: PixelImage, owner?: object): CanvasImageSour
         return entry.canvas
     }
     const cached = canvases.get(pixels)
-    if (cached) return cached
+    if (cached) {
+        useBytes(pixels, 'canvas')
+        return cached
+    }
     validatePixels(pixels)
     const canvas = typeof OffscreenCanvas === 'undefined'
         ? Object.assign(document.createElement('canvas'), { width: pixels.width, height: pixels.height })
@@ -187,5 +312,6 @@ export function pixelCanvas(pixels: PixelImage, owner?: object): CanvasImageSour
     image.data.set(pixels.data)
     ctx.putImageData(image, 0, 0)
     canvases.set(pixels, canvas)
+    if (pixels.half) holdBytes(pixels, 'canvas', pixels.data.length, (owner) => canvases.delete(owner))
     return canvas
 }
