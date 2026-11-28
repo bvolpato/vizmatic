@@ -151,7 +151,7 @@ export default narrated({
 
 It does what every film needs, so no scene types a time for it:
 
-- It lays the measured voice on the stage, with the captions and the chapters.
+- It lays the measured voice on the stage, with the captions and the chapters. A caption changes on the spoken word that its next line starts with.
 - It sets the text font of the film once: text-serif, which stays readable at the size of a phone. `font: 'sans'` names another. Every text with no `font` has it: the labels of the kit, a `text()` of a scene, and the labels that an object draws.
 - It draws the title card from the title, for the `intro` seconds of the script. `intro: { title: 'A cache', subtitle: 'in two scenes' }` gives the card other words, `intro: (s, film) => { ... }` draws a card of your own, and `intro: false` shows none.
 - To show an object on frame zero, set `intro: false` and `firstSceneTransition: 'cut'`, then add the object with `s.add` at the start of the first scene. The shell preserves its authored opacity and animations. Later scenes keep their entrance fades.
@@ -264,7 +264,7 @@ Give all times as finite numbers in seconds. Each word starts at or after zero a
 | `scenes[].id` | The name of the scene. The film has one function with this name. |
 | `scenes[].title` | The chapter title. Optional: a scene with none starts no chapter. |
 | `scenes[].start` | The film time of the first word of the scene. Optional. Without it, the scene starts one gap after the scene before it. |
-| `beats[].say` | The text of the beat. The captions show it. |
+| `beats[].say` | The text of the beat. The captions show it, and they change on the times of `words`. |
 | `beats[].duration` | The length of the voice of the beat, more than 0. |
 | `beats[].hold` | The silence after the beat. Optional, 0 by default. |
 | `beats[].words` | Each word that the voice says, with its `start` and its `end` from the start of the beat. A cue needs them. |
