@@ -188,17 +188,25 @@ function fadeOutBy(s: Stage, nodes: readonly Node[], end: number, duration: numb
 
 /**
  * Fade the nodes of a scene as one picture: in from `opens`, and out from `leaves`. The nodes stay where they are
- * in the order of the stage, and they share the opacity of a node that is not on it.
+ * in the order of the stage, and they share the opacity of a node that is not on it. Returns a look at what the next
+ * scene does with them.
  */
-function fadeAsPicture(nodes: readonly Node[], arrive: { at: number; duration: number } | null, leave: { at: number; duration: number }): void {
-    const picture = new Node()
+function fadeAsPicture(nodes: readonly Node[], arrive: { at: number; duration: number } | null, leave: { at: number; duration: number }): (from: number) => void {
+    const picture = new Node(), end = leave.at + leave.duration
     picture.mounted = true
     for (const node of nodes) node.pictureOf = picture
     if (arrive) {
         picture.track('opacity').step(arrive.at, 0)
         picture.tween('opacity', 1, arrive.at, arrive.at + arrive.duration, smooth)
     }
-    picture.tween('opacity', 0, leave.at, leave.at + leave.duration, smooth)
+    picture.tween('opacity', 0, leave.at, end, smooth)
+    picture.track('opacity').step(end, 1)
+    // The nodes are gone then. A later scene can bring one of them back.
+    for (const node of nodes) if (shownAt(node, end)) node.track('visible').step(end, false)
+    return (from) => {
+        // A scene that opens before the fade ends can bring a node back while it still shows.
+        for (const node of nodes) if (node.tracks?.get('opacity')?.keys.some((key) => key.t0 >= from && key.t0 < end)) node.track('visible').step(end, true)
+    }
 }
 
 /**
@@ -340,11 +348,17 @@ export function narrated(options: NarratedOptions): FilmDefinition {
         if (card && whole) {
             const start = Math.min(CARD_IN, introSeconds * 0.1)
             const nodes = named('the title card', () => addedBy(s, start, card))
-            fadeInOpening(s, nodes, start, Math.min(CARD_FADE_IN, introSeconds * 0.3))
-            fadeOutBy(s, nodes, introSeconds, Math.min(CARD_FADE_OUT, introSeconds * 0.25))
+            const arrive = Math.min(CARD_FADE_IN, introSeconds * 0.3), leave = Math.min(CARD_FADE_OUT, introSeconds * 0.25)
+            if (sceneFade === 'picture' && nodes.length > 0) fadeAsPicture(nodes, { at: start, duration: arrive }, { at: introSeconds - leave, duration: leave })
+            else {
+                fadeInOpening(s, nodes, start, arrive)
+                fadeOutBy(s, nodes, introSeconds, leave)
+            }
         }
         const first = timing.scenes[0]!.id, last = timing.scenes[timing.scenes.length - 1]!.id
         let before: SceneClock | undefined
+        // Looks at the nodes of the scene before, when the next scene is built.
+        let left: ((from: number) => void) | undefined
         for (const id of building) {
             const scene = voice.scene(id)
             // What is on the screen before this scene is gone at this time: the title card, or the scene before.
@@ -357,14 +371,15 @@ export function narrated(options: NarratedOptions): FilmDefinition {
             scene.window = { from: opens, to: leaves }
             const firstPlay = s.clips.length
             const nodes = named(`scene "${id}"`, () => addedBy(s, opens, () => scenes[id]!(s, scene, clock)))
+            left?.(opens)
             // The plays of the scene, without the fades of the shell, which come after this line.
             const plays = s.clips.slice(firstPlay)
             const arrives = id !== first || firstSceneTransition === 'fade'
             // A node that comes from the scene before, or goes on to the next one, is not a part of the picture that fades.
-            const together = sceneFade === 'picture' ? nodes.filter((node) => !scene.taken.has(node) && !scene.kept.has(node)) : []
+            const together = sceneFade === 'picture' ? nodes.filter((node) => !scene.taken.has(node) && !scene.kept.has(node) && !node.pictureOf) : []
             const alone = together.length > 0 ? nodes.filter((node) => !together.includes(node)) : nodes
             if (arrives) fadeInOpening(s, alone.filter((node) => !scene.taken.has(node)), opens, OPEN_FADE)
-            if (together.length > 0) fadeAsPicture(together, arrives ? { at: opens, duration: OPEN_FADE } : null, { at: leaves, duration: id === last ? LAST_FADE : CLOSE_FADE })
+            left = together.length === 0 ? undefined : fadeAsPicture(together, arrives ? { at: opens, duration: OPEN_FADE } : null, { at: leaves, duration: id === last ? LAST_FADE : CLOSE_FADE })
             // The scene before this one is built too when its end is one gap before the start of this one.
             if (before && Math.abs(before.next - scene.start) < 1e-6) checkHandover(s, before, scene)
             before = scene

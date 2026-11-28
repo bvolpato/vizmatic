@@ -92,7 +92,7 @@ function sameMarks(a: readonly DrawOp[], b: readonly DrawOp[]): boolean {
         const oa = a[i]!, ob = b[i]!
         if (oa.kind !== ob.kind) return false
         if (oa.kind === 'layer' && ob.kind === 'layer') {
-            if (oa.alpha !== ob.alpha || oa.blend !== ob.blend || oa.blur !== ob.blur || !sameClips(oa.clips, ob.clips) || oa.matte?.invert !== ob.matte?.invert
+            if (oa.alpha !== ob.alpha || oa.blend !== ob.blend || oa.blur !== ob.blur || oa.ground !== ob.ground || !sameClips(oa.clips, ob.clips) || oa.matte?.invert !== ob.matte?.invert
                 || !sameMarks(oa.ops, ob.ops) || !sameMarks(oa.matte?.ops ?? [], ob.matte?.ops ?? [])) return false
         } else if (oa.kind === 'image' && ob.kind === 'image') {
             // A light and its samples do not change, so the same object is the same picture.
@@ -133,6 +133,11 @@ async function prepareFilm(source: FilmSource): Promise<CompiledFilm> {
     const filmUrl = new URL('./film.js', location.href).href
     const engine = await import(engineUrl) as typeof Engine
     engine.setAssetBase(new URL('./assets/', location.href).href)
+    engine.readFontsWith(async (file) => {
+        const response = await fetch(new URL(`./film-fonts/${file}`, location.href))
+        if (!response.ok) throw new Error(`The film in Node has no font file ${file}`)
+        return response.arrayBuffer()
+    })
     const module = await import(filmUrl)
     const definition = [module.default, module.default?.default, module.film].find(engine.isFilm)
     if (!definition) throw new Error('The GPU source module does not export a film')
@@ -140,6 +145,8 @@ async function prepareFilm(source: FilmSource): Promise<CompiledFilm> {
     for (const [key, value] of Object.entries(source.expected)) {
         if (compiled[key as keyof CompiledFilm] !== value) throw new Error(`GPU film metadata differs from the CPU film: ${key}`)
     }
+    // A frame can be the first one to use a font. One that the page cannot get stops here, so Node prepares the frames.
+    await engine.loadOwnFonts()
     return compiled
 }
 

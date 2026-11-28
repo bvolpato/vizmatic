@@ -104,7 +104,7 @@ export default film({ fps: 30 }, (s) => {
 })
 ```
 
-`.blur(radius)` puts a node and everything in it out of focus. The radius is the standard deviation in stage units, as in CSS. A change of two blurs is a pull of focus.
+`.blur(radius)` puts a node and everything in it out of focus. The radius is the standard deviation in stage units, as in CSS. The most that a frame shows is 144 in a film of 1080 lines. A change of two blurs is a pull of focus.
 
 ```film paired label="Focus moves from a far layer to a near one"
 import { circle, film, layer, text, to } from 'vizmatic/stage'
@@ -120,7 +120,7 @@ export default film({ fps: 30 }, (s) => {
 })
 ```
 
-`.matte(shape)` shows a node only where the shape is. The shape does not draw, it has the coordinates of the node, and it can move. Its alpha counts and its color does not, so a gradient to a clear color is a soft edge. `{ invert: true }` shows the node where the shape is not.
+`.matte(shape)` shows a node only where the shape is. The shape does not draw, it has the coordinates of the node, and it can move. Its alpha counts and its color does not, so a gradient to a clear color is a soft edge. `{ invert: true }` shows the node where the shape is not. A matte holds for the whole film, so set it before the node is on the stage, and move the shape to wipe.
 
 ```film paired label="Color that moves behind the letters of a word"
 import { circle, film, layer, linearGradient, rect, text, to } from 'vizmatic/stage'
@@ -136,7 +136,8 @@ export default film({ fps: 30 }, (s) => {
 
 - A layer costs more than a group, because the picture of its children is made first. Use it for things that overlap and fade, and not for each label.
 - A blended mark in a layer blends with the marks of its layer, and not with what is behind the layer. Put the blend on the layer itself: `layer(a, b).set('blend', 'screen')`.
-- `vizmatic check` reads the marks in a layer as it reads other marks.
+- `vizmatic check` reads the marks in a layer as it reads other marks. It does not read the letters of a matte as a text.
+- A node that has a blur at some time of the film is one picture at each time, so nothing jumps when the blur comes to zero.
 - In a narrated film, `sceneFade: 'picture'` fades each scene as one picture.
 
 ## Make your own
