@@ -6,13 +6,13 @@
 import { Node, objectName } from '../node'
 import type { Block } from '../layout'
 import { parseColor, toPaint, type ColorInput, type Rgba } from '../color'
-import { rectPath, type Vec } from '../geometry'
+import { apply, matScale, rectPath, type Vec } from '../geometry'
 import { clock } from '../track'
 import type { PixelImage } from '../pixels'
 import { isPose, mulPose, normalMatrix, STILL, type Mesh3D, type Pose3D } from './mesh'
 import type { Vec3 } from './index'
 
-export interface SolidMaterial {
+export interface Material3D {
     color: ColorInput
     /** How rough it is, from 0, a mirror, to 1, chalk. Defaults to 0.7. */
     rough?: number
@@ -23,10 +23,10 @@ export interface SolidMaterial {
     /** How much of its color it gives without any light. */
     glow?: number
     /** Multiply the color at a place of the surface, such as a weave, ribs or grain. Give a number, or three for red, green and blue. */
-    texture?: (u: number, v: number) => number | readonly [number, number, number]
+    texture?: (u: number, v: number, time: number) => number | readonly [number, number, number]
     /** A clear material: a propeller in motion, glass, smoke. From 0 to 1 at a place of the surface. It throws no shadow. */
-    clear?: (u: number, v: number) => number
-    /** It shows only the shadow that falls on it, in its color: the ground of a picture. How dark the shadow is, from 0 to 1, or true for 0.6. */
+    clear?: (u: number, v: number, time: number) => number
+    /** It shows only the shadow that falls on it, in its color: the ground of a picture. How dark the shadow is, from 0 to 1, or true for 0.6. With 0 it shows nothing. */
     catcher?: boolean | number
     /** Set to false for a part that throws no shadow. */
     shadow?: boolean
@@ -38,7 +38,7 @@ const read = <T>(value: Moving<T>, time: number): T => (typeof value === 'functi
 /** A mesh with its material, or parts that move together. */
 export class Part3D {
     readonly parts: Part3D[] = []
-    constructor(readonly mesh: Mesh3D | null, readonly material: SolidMaterial | null, public pose: Moving<Pose3D> = STILL, public visible: Moving<boolean> = true) {
+    constructor(readonly mesh: Mesh3D | null, readonly material: Material3D | null, public pose: Moving<Pose3D> = STILL, public visible: Moving<boolean> = true) {
         if (typeof pose !== 'function' && !isPose(pose)) throw new Error(`part3d: the place is ${shown(pose)}. Give pose3d({ at: [x, y, z], turn: [a, b, c] }), or a function of the time that gives one`)
     }
     add(...parts: Part3D[]): this {
@@ -58,9 +58,10 @@ function isPart(what: string, value: unknown): Part3D {
 }
 
 /** A mesh with a material and a place. The place is a `pose3d`, or a function of the time of the film that gives one. */
-export function part3d(mesh: Mesh3D, material: SolidMaterial, pose: Moving<Pose3D> = STILL): Part3D {
+export function part3d(mesh: Mesh3D, material: Material3D, pose: Moving<Pose3D> = STILL): Part3D {
     if (!mesh || !(mesh.p instanceof Float32Array) || !(mesh.i instanceof Uint32Array)) throw new Error(`part3d: the mesh is ${shown(mesh)}. Give a mesh, such as mesh3d.box(1, 1, 1) or mesh3d.tube(points, 0.1)`)
     if (!material || typeof material !== 'object' || material.color === undefined) throw new Error(`part3d: the material is ${shown(material)}. Give one with a color, such as { color: '#c79a5e', rough: 0.5 }`)
+    for (const name of ['texture', 'clear'] as const) if (material[name] !== undefined && typeof material[name] !== 'function') throw new Error(`part3d: ${name} is ${shown(material[name])}. Give a function of the place on the surface, such as (u, v) => ${name === 'clear' ? '0.4' : '0.9 + 0.1 * Math.sin(v * 40)'}`)
     return new Part3D(mesh, material, pose)
 }
 
@@ -92,8 +93,8 @@ export interface Solid3DOptions {
     fog?: Moving<{ color: ColorInput; from: number; to: number } | null>
     /** How light the picture is. At 1, a surface that looks to the sun has its own color. */
     exposure?: Moving<number>
-    /** What becomes of the light on its way to the screen. 'true' keeps the colors that you give. 'film' has the contrast of a film, and bright colors go to a warm white. Defaults to 'true'. */
-    tone?: 'true' | 'film'
+    /** What becomes of the light on its way to the screen. 'plain' keeps the colors that you give. 'film' has the contrast of a film, and bright colors go to a warm white. Defaults to 'plain'. */
+    tone?: 'plain' | 'film'
     /** How dark corners and folds are, from 0 to 1, and how far their dark reaches, in units of the scene. Defaults to 0.6 and 0.2. */
     corners?: number | { strength?: number; reach?: number }
     /** How soft the edge of a shadow is, in units of the scene. Defaults to 0.03. */
@@ -155,7 +156,7 @@ const SHADOW = 2048
 const TILE = 16
 const NEAR = 0.05
 
-interface Part { mesh: Mesh3D; material: SolidMaterial; m: Pose3D }
+interface Part { mesh: Mesh3D; surface: Surface; casts: boolean; m: Pose3D }
 
 const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
@@ -178,8 +179,9 @@ function viewOf(options: Solid3DOptions, time: number): View {
         right = [r[0] * c + u[0] * s, r[1] * c + u[1] * s, r[2] * c + u[2] * s]
         up = [u[0] * c - r[0] * s, u[1] * c - r[1] * s, u[2] * c - r[2] * s]
     }
-    const [cx, cy] = read(options.center ?? [0, 0], time)
-    return { eye, right, up, forward, lens: read(options.lens ?? 1680, time), cx, cy }
+    const [cx, cy] = read(options.center ?? [0, 0], time), lens = read(options.lens ?? 1680, time)
+    if (!(lens > 0) || !Number.isFinite(lens)) throw new Error(`solid3d: the lens is ${shown(lens)}. Give its length in stage pixels, such as 1680`)
+    return { eye, right, up, forward, lens, cx, cy }
 }
 
 /** The parts of a tree with their place in the scene. */
@@ -187,7 +189,10 @@ function collect(parts: readonly Part3D[], m: Pose3D, time: number, out: Part[])
     for (const part of parts) {
         if (!read(part.visible, time)) continue
         const own = read(part.pose, time), at = own === STILL ? m : mulPose(m, own)
-        if (part.mesh && part.material) out.push({ mesh: part.mesh, material: part.material, m: at })
+        if (part.mesh && part.material) {
+            const surface = materialOf(part.material, part.mesh.closed)
+            out.push({ mesh: part.mesh, surface, casts: part.material.shadow !== false && surface.catcher === null && !surface.clear, m: at })
+        }
         collect(part.parts, at, time, out)
     }
 }
@@ -222,7 +227,7 @@ class Geometry {
         this.start = []
         parts.forEach((part, index) => this.addPart(part, index, view))
     }
-    private place(k: number, view: View, least = 0): void {
+    private place(k: number, view: View, least = -Infinity): void {
         const { eye, right, up, forward } = view, o = k * 3
         const x = this.x[o]! - eye[0], y = this.x[o + 1]! - eye[1], z = this.x[o + 2]! - eye[2]
         const d = Math.max(least, x * forward[0] + y * forward[1] + z * forward[2]), q = k * 4
@@ -292,7 +297,8 @@ class Geometry {
         for (let k = 1; k + 1 < out.length; k++) this.push(out[0]!, out[k]!, out[k + 1]!, part)
     }
 }
-const geometry = new Geometry()
+/** Lists of frames that are painted, for the next frames. */
+const spare: Geometry[] = []
 
 // ── Shadow ──────────────────────────────────────────────────────────────────
 
@@ -302,9 +308,9 @@ interface Shade { right: Vec3; up: Vec3; to: Vec3; x: number; y: number; scale: 
  * How far the first thing is that the sun meets, for each place of a map that looks from the sun. The map covers what
  * is seen and can have a shadow. `seen` is points of the surfaces on the picture.
  */
-function shadowMap(parts: readonly Part[], to: Vec3, seen: Float32Array, seenCount: number, soft: number): Shade | null {
+function shadowMap(g: Geometry, parts: readonly Part[], to: Vec3, seen: Float32Array, seenCount: number, soft: number): Shade | null {
     const right = unit(Math.abs(to[2]) > 0.95 ? cross([1, 0, 0], to) : cross([0, 0, 1], to)), up = cross(to, right)
-    const g = geometry, casts = parts.map((part) => part.material.shadow !== false && !part.material.catcher && !part.material.clear)
+    const casts = parts.map((part) => part.casts)
     const map = pool.float('shadow points', g.points * 3)
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity
     parts.forEach((part, index) => {
@@ -327,7 +333,7 @@ function shadowMap(parts: readonly Part[], to: Vec3, seen: Float32Array, seenCou
     // The size of the map has steps, and its corner is on a texel, so that a shadow does not crawl when the camera moves.
     const wanted = Math.max(x1 - x0, y1 - y0) * 1.03, size = Math.pow(1.15, Math.ceil(Math.log(wanted) / Math.log(1.15)))
     // A soft shadow needs a coarse map: the looks around a place are then near to each other.
-    const side = Math.max(192, Math.min(SHADOW, Math.ceil(size / Math.max(soft, 1e-6) * 3.5)))
+    const side = Math.max(64, Math.min(SHADOW, Math.ceil(size / Math.max(soft, 1e-6) * 5)))
     const texel = size / side, scale = 1 / texel
     const cx = Math.floor((x0 + x1 - size) / 2 / texel) * texel, cy = Math.floor((y0 + y1 - size) / 2 / texel) * texel
     const depth = pool.float('shadow', side * side).fill(-Infinity, 0, side * side)
@@ -375,16 +381,19 @@ function shadowTriangle(map: Float32Array, depth: Float32Array, side: number, a:
 
 // ── The picture ─────────────────────────────────────────────────────────────
 
-export interface SolidPicture { pixels: PixelImage; x: number; y: number; width: number; height: number }
+export interface Picture3D { pixels: PixelImage; x: number; y: number; width: number; height: number }
 
-/** What a frame of solids shows, and where. The points of the geometry are in the shared list after this. */
-function prepare(list: readonly Part3D[], options: Solid3DOptions, width: number, height: number, time: number): { view: View; parts: Part[]; x0: number; y0: number; w: number; h: number; detail: number } | null {
+/** All that the picture of a frame needs. The film can be at another time, or have another look, when someone reads the pixels. */
+interface Shot { g: Geometry; view: View; parts: Part[]; x0: number; y0: number; w: number; h: number; detail: number; smooth: number; time: number; light: Glow3D; soft: number; corners: { strength: number; reach: number }; exposure: number; film: boolean }
+
+/** What a frame of solids shows, and where. */
+function prepare(list: readonly Part3D[], options: Solid3DOptions, width: number, height: number, time: number): Shot | null {
     const view = viewOf(options, time), parts: Part[] = []
     collect(list, STILL, time, parts)
+    const light = lightOf(options, time), film = toneOf(options) === 'film', exposure = read(options.exposure ?? 1, time)
     if (parts.length === 0) return null
-    const g = geometry
+    const g = spare.pop() ?? new Geometry()
     g.fill(parts, view)
-    if (g.triangles === 0) return null
     // Only the part of the picture that has something on it.
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity
     for (let t = 0; t < g.triangles * 3; t++) {
@@ -393,36 +402,49 @@ function prepare(list: readonly Part3D[], options: Solid3DOptions, width: number
     }
     x0 = Math.max(Math.floor(x0) - 1, -Math.ceil(width / 2)); x1 = Math.min(Math.ceil(x1) + 1, Math.ceil(width / 2))
     y0 = Math.max(Math.floor(y0) - 1, -Math.ceil(height / 2)); y1 = Math.min(Math.ceil(y1) + 1, Math.ceil(height / 2))
-    if (!(x1 > x0) || !(y1 > y0)) return null
+    if (!(x1 > x0) || !(y1 > y0)) {
+        spare.push(g)
+        return null
+    }
     const detail = options.detail ?? 2
-    return { view, parts, x0, y0, w: Math.max(1, Math.round((x1 - x0) * detail)), h: Math.max(1, Math.round((y1 - y0) * detail)), detail }
+    return {
+        g, view, parts, x0, y0, w: Math.max(1, Math.round((x1 - x0) * detail)), h: Math.max(1, Math.round((y1 - y0) * detail)), detail, smooth: Math.max(1, Math.round(options.smooth ?? 2)),
+        time, light, soft: Math.max(0, options.soft ?? 0.03), corners: cornersOf(options.corners), exposure, film,
+    }
 }
 
 /**
  * Draw parts at a time. The place of the picture is in stage pixels from the node. The pixels are made when someone
  * reads them, so a film that compiles or a check that looks at places does not wait for them.
  */
-export function drawSolids(list: readonly Part3D[], options: Solid3DOptions, width: number, height: number, time: number): SolidPicture | null {
-    const first = prepare(list, options, width, height, time)
-    if (!first) return null
-    const { x0, y0, w, h, detail } = first
+export function drawSolids(list: readonly Part3D[], options: Solid3DOptions, width: number, height: number, time: number): Picture3D | null {
+    let shot = prepare(list, options, width, height, time)
+    if (!shot) return null
+    const { x0, y0, w, h, detail } = shot
     let data: Uint8ClampedArray | null = null
-    const pixels: PixelImage = { width: w, height: h, get data() { return data ??= paintSolids(list, options, width, height, time) } }
+    const pixels: PixelImage = {
+        width: w, height: h,
+        get data() {
+            if (!data) {
+                data = paintSolids(shot!)
+                // The lists of two frames are enough for the frames to come.
+                if (spare.length < 2) spare.push(shot!.g)
+                shot = null
+            }
+            return data
+        },
+    }
     return { pixels, x: x0, y: y0, width: w / detail, height: h / detail }
 }
 
-function paintSolids(list: readonly Part3D[], options: Solid3DOptions, width: number, height: number, time: number): Uint8ClampedArray {
-    const { view, parts, x0, y0, w, h, detail } = prepare(list, options, width, height, time)!
-    const g = geometry, smooth = Math.max(1, Math.round(options.smooth ?? 2)), W = w * smooth, H = h * smooth, k = detail * smooth
+function paintSolids({ g, view, parts, x0, y0, w, h, detail, smooth, time, light: glow, soft, corners: { strength, reach }, exposure, film }: Shot): Uint8ClampedArray {
+    const W = w * smooth, H = h * smooth, k = detail * smooth, mats = parts.map((part) => part.surface)
     const z = pool.float('depth', W * H).fill(0, 0, W * H), id = pool.int('id', W * H).fill(-1, 0, W * H)
     const clearOnes: number[] = []
     for (let t = 0; t < g.triangles; t++) {
-        if (parts[g.part[t]!]!.material.clear) { clearOnes.push(t); continue }
+        if (mats[g.part[t]!]!.clear) { clearOnes.push(t); continue }
         rasterize(g, t, x0, y0, k, W, H, z, id)
     }
-    const sun = read(options.sun ?? { from: [-0.5, -0.6, 0.8] as Vec3 }, time)
-    if (!Array.isArray(sun.from) || sun.from.length !== 3 || !sun.from.every(Number.isFinite) || Math.hypot(...sun.from) < 1e-9) throw new Error(`solid3d: sun.from is ${shown(sun.from)}. Give the direction that the sun is in, such as [1, -1, 2]`)
-    const to = unit(sun.from), soft = Math.max(0, options.soft ?? 0.03)
     // A part of the points that are seen says what the shadow map must cover.
     const step = 6 * smooth, seen = pool.float('seen', (Math.ceil(W / step) + 1) * (Math.ceil(H / step) + 1) * 3)
     let seenCount = 0
@@ -431,14 +453,11 @@ function paintSolids(list: readonly Part3D[], options: Solid3DOptions, width: nu
         if (t >= 0) { pointAt(g, t, x0 + (x + 0.5) / k, y0 + (y + 0.5) / k, seen, seenCount * 3); seenCount++ }
     }
     for (const t of clearOnes) for (let j = 0; j < 3 && (seenCount + 1) * 3 <= seen.length; j++, seenCount++) { const q = g.tri[t * 3 + j]! * 3; seen[seenCount * 3] = g.x[q]!; seen[seenCount * 3 + 1] = g.x[q + 1]!; seen[seenCount * 3 + 2] = g.x[q + 2]! }
-    const shade = shadowMap(parts, to, seen, seenCount, soft)
-    const light = new Light(options, time, sun, to, shade, view, soft)
+    const light = new Light(glow, view, shadowMap(g, parts, glow.to, seen, seenCount, soft), soft, time)
     const data = new Uint8ClampedArray(w * h * 4)
-    const { strength, reach } = cornersOf(options.corners)
     // The dark of a corner is soft, so half of the pixels are enough for it in a sharp picture.
     const coarse = detail >= 2 ? 2 : 1, cw = Math.ceil(w / coarse)
     const corner = strength > 0 ? corners(z, W, cw, Math.ceil(h / coarse), smooth * coarse, view.lens * detail / coarse, strength, reach, W * H) : null
-    const mats = parts.map((part) => materialOf(part.material, part.mesh.closed))
     const out = new Float32Array(4), samples = smooth * smooth, kinds1 = new Int32Array(samples), count = new Int32Array(samples)
     const flat = pool.float('flat', w * h * 4).fill(0, 0, w * h * 4)
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
@@ -461,7 +480,7 @@ function paintSolids(list: readonly Part3D[], options: Solid3DOptions, width: nu
     }
     // Clear parts lie over the finished picture, from far to near.
     if (clearOnes.length > 0) drawClear(g, clearOnes, x0, y0, detail, smooth, w, h, W, z, mats, light, flat, out)
-    const exposure = read(options.exposure ?? 1, time), film = toneOf(options) === 'film', SCREEN = film ? FILM : SHOW, full = film ? STEPS / 4 : STEPS
+    const SCREEN = film ? FILM : SHOW, full = film ? STEPS / 4 : STEPS
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
         const o = (y * w + x) * 4, a = flat[o + 3]!
         if (a <= 0.001) continue
@@ -475,9 +494,9 @@ function paintSolids(list: readonly Part3D[], options: Solid3DOptions, width: nu
     return data
 }
 
-function toneOf({ tone = 'true' }: Solid3DOptions): 'true' | 'film' {
-    if (tone === 'true' || tone === 'film') return tone
-    throw new Error(`solid3d: the tone is ${shown(tone)}. Give 'true' for the colors as you give them, or 'film' for the contrast of a film`)
+function toneOf({ tone = 'plain' }: Solid3DOptions): 'plain' | 'film' {
+    if (tone === 'plain' || tone === 'film') return tone
+    throw new Error(`solid3d: the tone is ${shown(tone)}. Give 'plain' for the colors as you give them, or 'film' for the contrast of a film`)
 }
 const cornersOf = (value: Solid3DOptions['corners']) => (typeof value === 'object' ? { strength: value.strength ?? 0.6, reach: value.reach ?? 0.2 } : { strength: value ?? 0.6, reach: 0.2 })
 
@@ -556,10 +575,10 @@ function corners(z: Float32Array, W: number, w: number, h: number, smooth: numbe
     return open
 }
 
-interface Surface { key: string; closed: boolean; r: number; g: number; b: number; rough: number; shine: number; metal: number; through: number; glow: number; texture: SolidMaterial['texture']; clear: SolidMaterial['clear']; catcher: number }
-const surfaces = new WeakMap<SolidMaterial, Surface>()
-function materialOf(m: SolidMaterial, closed: boolean): Surface {
-    const rough = m.rough ?? 0.7, color = linear(m.color), catcher = m.catcher === true ? 0.6 : m.catcher || 0
+interface Surface { key: string; closed: boolean; r: number; g: number; b: number; rough: number; shine: number; metal: number; through: number; glow: number; texture: Material3D['texture']; clear: Material3D['clear']; catcher: number | null }
+const surfaces = new WeakMap<Material3D, Surface>()
+function materialOf(m: Material3D, closed: boolean): Surface {
+    const rough = m.rough ?? 0.7, color = linear(m.color), catcher = m.catcher === true ? 0.6 : m.catcher === false ? null : m.catcher ?? null
     // A color of the look is another color in another film.
     const key = [...color, rough, m.metal, m.through, m.glow, catcher, closed].join(' ')
     let made = surfaces.get(m)
@@ -567,47 +586,65 @@ function materialOf(m: SolidMaterial, closed: boolean): Surface {
     return made!
 }
 
-class Light {
-    readonly sun: [number, number, number]
-    readonly top: [number, number, number]
-    readonly horizon: [number, number, number]
-    readonly ground: [number, number, number]
-    readonly fog: { color: [number, number, number]; from: number; to: number } | null
-    private readonly reach: number
-    constructor(options: Solid3DOptions, time: number, sun: { color?: ColorInput; strength?: number }, readonly to: Vec3, readonly shade: Shade | null, readonly view: View, soft: number) {
-        const power = sun.strength ?? 0.8, own = linear(sun.color ?? '#fff1d8')
-        this.sun = [own[0] * power, own[1] * power, own[2] * power]
-        const sky = read(options.sky ?? {}, time), k = sky.strength ?? 0.4
-        const scale = (c: ColorInput): [number, number, number] => { const l = linear(c); return [l[0] * k, l[1] * k, l[2] * k] }
-        this.top = scale(sky.top ?? '#b4ccf2')
-        this.horizon = scale(sky.horizon ?? '#e8eefc')
-        this.ground = scale(sky.ground ?? '#8a7a62')
-        const fog = read(options.fog ?? null, time)
-        this.fog = fog ? { color: linear(fog.color), from: fog.from, to: fog.to } : null
-        this.reach = shade ? Math.max(1.7, Math.min(6, soft * shade.scale)) : 0
+type Rgb = [number, number, number]
+/** The light of a frame: the sun and where it is, the sky, and the air. */
+interface Glow3D { to: Vec3; sun: Rgb; top: Rgb; horizon: Rgb; ground: Rgb; fog: { color: Rgb; from: number; to: number } | null }
+function lightOf(options: Solid3DOptions, time: number): Glow3D {
+    const { from, color, strength = 0.8 } = read(options.sun ?? { from: [-0.5, -0.6, 0.8] as Vec3 }, time)
+    if (!Array.isArray(from) || from.length !== 3 || !from.every(Number.isFinite) || Math.hypot(...from) < 1e-9) throw new Error(`solid3d: sun.from is ${shown(from)}. Give the direction that the sun is in, such as [1, -1, 2]`)
+    const scale = (c: ColorInput, k: number): Rgb => { const l = linear(c); return [l[0] * k, l[1] * k, l[2] * k] }
+    const sky = read(options.sky ?? {}, time), k = sky.strength ?? 0.4, fog = read(options.fog ?? null, time)
+    return {
+        to: unit(from), sun: scale(color ?? '#fff1d8', strength), top: scale(sky.top ?? '#b4ccf2', k), horizon: scale(sky.horizon ?? '#e8eefc', k), ground: scale(sky.ground ?? '#8a7a62', k),
+        fog: fog ? { color: linear(fog.color), from: fog.from, to: fog.to } : null,
     }
-    /** How much of the sun reaches a place, from 0 to 1. `lean` is the tangent of the angle between the surface and the sun. */
-    sunAt(x: number, y: number, z: number, lean: number): number {
+}
+
+class Light {
+    readonly to: Vec3
+    readonly sun: Rgb
+    readonly top: Rgb
+    readonly horizon: Rgb
+    readonly ground: Rgb
+    readonly fog: Glow3D['fog']
+    private readonly reach: number
+    constructor(glow: Glow3D, readonly view: View, readonly shade: Shade | null, soft: number, readonly time: number) {
+        this.to = glow.to
+        this.sun = glow.sun
+        this.top = glow.top
+        this.horizon = glow.horizon
+        this.ground = glow.ground
+        this.fog = glow.fog
+        // More than about five texels around, and the looks would be so far from each other that they show as lines.
+        this.reach = shade ? Math.max(1.7, Math.min(5.5, soft * shade.scale)) : 0
+    }
+    /** How much of the sun reaches a place, from 0 to 1. The surface there looks to n. */
+    sunAt(x: number, y: number, z: number, nx: number, ny: number, nz: number): number {
         const m = this.shade
         if (!m) return 1
-        const { reach } = this, { size, depth, tiles } = m
-        const a = ((x * m.right[0] + y * m.right[1] + z * m.right[2]) - m.x) * m.scale, b = ((x * m.up[0] + y * m.up[1] + z * m.up[2]) - m.y) * m.scale
-        // A surface that leans to the sun is deeper at the side of a look than at its place. The bias is as much.
-        const d = x * m.to[0] + y * m.to[1] + z * m.to[2] + m.texel * (1.5 + (reach * 1.42 + 1) * Math.min(6, lean))
+        const { reach } = this, { size, depth, tiles, right: r, up: u, to, texel } = m
+        const a = ((x * r[0] + y * r[1] + z * r[2]) - m.x) * m.scale, b = ((x * u[0] + y * u[1] + z * u[2]) - m.y) * m.scale
         const left = a - reach, right = a + reach, top = b - reach, bottom = b + reach
         if (right < 0 || bottom < 0 || left >= size || top >= size) return 1
+        // A surface that leans to the sun is deeper at one side of a look than at its place. Each look is at the depth of its plane.
+        const facing = nx * to[0] + ny * to[1] + nz * to[2], k = -texel / (facing > 0 ? Math.max(facing, 1e-3) : Math.min(facing, -1e-3))
+        let ga = (nx * r[0] + ny * r[1] + nz * r[2]) * k, gb = (nx * u[0] + ny * u[1] + nz * u[2]) * k
+        let lean = Math.sqrt(ga * ga + gb * gb)
+        if (lean > texel * 8) { ga *= texel * 8 / lean; gb *= texel * 8 / lean; lean = texel * 8 }
+        const d = x * to[0] + y * to[1] + z * to[2] + texel * 1.5 + lean * 2
+        const spread = (Math.abs(ga) + Math.abs(gb)) * (reach + 1)
         const i0 = Math.max(0, (left / TILE) | 0), i1 = Math.min(tiles - 1, (right / TILE) | 0), j0 = Math.max(0, (top / TILE) | 0), j1 = Math.min(tiles - 1, (bottom / TILE) | 0)
         let least = Infinity, most = -Infinity
         for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const o = j * tiles + i; if (m.near[o]! < least) least = m.near[o]!; if (m.far[o]! > most) most = m.far[o]! }
-        if (most <= d) return 1
-        if (least > d && left >= 0 && top >= 0 && right < size && bottom < size) return 0
+        if (most <= d - spread) return 1
+        if (least > d + spread && left >= 0 && top >= 0 && right < size && bottom < size) return 0
         let lit = 0
         const each = reach / 3
         for (let j = -3; j <= 3; j++) {
-            const py = (b + j * each) | 0
+            const py = (b + j * each) | 0, row = d + (py + 0.5 - b) * gb
             for (let i = -3; i <= 3; i++) {
                 const px = (a + i * each) | 0
-                if (px < 0 || py < 0 || px >= size || py >= size || depth[py * size + px]! <= d) lit++
+                if (px < 0 || py < 0 || px >= size || py >= size || depth[py * size + px]! <= row + (px + 0.5 - a) * ga) lit++
             }
         }
         return lit / 49
@@ -644,21 +681,21 @@ function shadeAt(g: Geometry, t: number, px: number, py: number, m: Surface, lig
             facing = 0
         } else { nx = -nx; ny = -ny; nz = -nz; facing = -facing }
     }
-    const [lx, ly, lz] = light.to, lambert = nx * lx + ny * ly + nz * lz, slant = Math.abs(lambert), lean = slant > 0.05 ? Math.sqrt(1 - Math.min(1, slant * slant)) / slant : 20
-    const reach = lambert > 0 || m.catcher > 0 ? light.sunAt(x, y, z, lean) : 0
-    if (m.catcher > 0) {
+    const [lx, ly, lz] = light.to, lambert = nx * lx + ny * ly + nz * lz
+    const reach = lambert > 0 || m.catcher !== null ? light.sunAt(x, y, z, nx, ny, nz) : 0
+    if (m.catcher !== null) {
         out[0] = m.r; out[1] = m.g; out[2] = m.b
         out[3] = Math.min(1, ((1 - reach) + (1 - open) * 0.6) * m.catcher)
         return
     }
     let r = m.r, gr = m.g, bl = m.b
     if (m.texture) {
-        const tu = g.uv[a * 2]! * u + g.uv[b * 2]! * v + g.uv[c * 2]! * w, tv = g.uv[a * 2 + 1]! * u + g.uv[b * 2 + 1]! * v + g.uv[c * 2 + 1]! * w, k = m.texture(tu, tv)
+        const tu = g.uv[a * 2]! * u + g.uv[b * 2]! * v + g.uv[c * 2]! * w, tv = g.uv[a * 2 + 1]! * u + g.uv[b * 2 + 1]! * v + g.uv[c * 2 + 1]! * w, k = m.texture(tu, tv, light.time)
         if (typeof k === 'number') { r *= k; gr *= k; bl *= k } else { r *= k[0]; gr *= k[1]; bl *= k[2] }
     }
     const { sun, top, horizon, ground } = light
     const hemi = nz >= 0 ? nz : -nz, far1 = nz >= 0 ? top : ground
-    const front = Math.max(0, lambert) * reach, behind = m.through > 0 && lambert < 0 ? m.through * -lambert * light.sunAt(x, y, z, lean) : 0
+    const front = Math.max(0, lambert) * reach, behind = m.through > 0 && lambert < 0 ? m.through * -lambert * light.sunAt(x, y, z, nx, ny, nz) : 0
     const dull = 1 - m.metal
     const dr = (sun[0] * (front + behind) + (horizon[0] + (far1[0] - horizon[0]) * hemi) * open) * dull
     const dg = (sun[1] * (front + behind) + (horizon[1] + (far1[1] - horizon[1]) * hemi) * open) * dull
@@ -708,7 +745,7 @@ function drawClear(g: Geometry, list: number[], x0: number, y0: number, detail: 
             }
             if (hits === 0) continue
             const u = mu / hits, v = mv / hits, q = 1 - u - v, d = az * u + bz * v + cz * q, ua = u * az / d, vb = v * bz / d, wc = 1 - ua - vb
-            const alpha = Math.max(0, Math.min(1, m.clear!(g.uv[a * 2]! * ua + g.uv[b * 2]! * vb + g.uv[c * 2]! * wc, g.uv[a * 2 + 1]! * ua + g.uv[b * 2 + 1]! * vb + g.uv[c * 2 + 1]! * wc))) * hits / all
+            const alpha = Math.max(0, Math.min(1, m.clear!(g.uv[a * 2]! * ua + g.uv[b * 2]! * vb + g.uv[c * 2]! * wc, g.uv[a * 2 + 1]! * ua + g.uv[b * 2 + 1]! * vb + g.uv[c * 2 + 1]! * wc, light.time))) * hits / all
             if (alpha <= 0.002) continue
             shadeAt(g, t, x0 + (x + 0.5) / detail, y0 + (y + 0.5) / detail, m, light, 1, out)
             const o = (y * w + x) * 4
@@ -724,7 +761,7 @@ function drawClear(g: Geometry, list: number[], x0: number, y0: number, detail: 
 export class Solid3D extends Node {
     readonly parts: Part3D[] = []
     readonly size: readonly [number, number]
-    private last: { time: number; picture: SolidPicture | null } | null = null
+    private last: { time: number; picture: Picture3D | null } | null = null
 
     constructor(readonly options: Solid3DOptions) {
         const width = options.width ?? clock.canvas?.width ?? 1920, height = options.height ?? clock.canvas?.height ?? 1080
@@ -746,26 +783,35 @@ export class Solid3D extends Node {
     /** Add parts and rigs to the scene. A node, such as a label, is drawn over the picture. */
     override add(...items: (Part3D | Node | Block)[]): this {
         for (const item of items) {
-            if (item instanceof Node || (item && 'nodes' in item)) super.add(item)
+            if (item instanceof Node || (item && typeof item === 'object' && 'nodes' in item)) super.add(item)
             else this.parts.push(isPart('solid3d', item))
         }
         this.last = null
         return this
     }
 
+    /** A copy with parts of its own. Meshes and materials are shared. */
+    override clone(): this {
+        const copy = super.clone()
+        ;(copy as { parts: Part3D[] }).parts = this.parts.map((part) => part.clone())
+        copy.last = null
+        return copy
+    }
+
     /** The picture at a time. A time that is asked for again gives the same one. */
-    pictureAt(time: number): SolidPicture | null {
+    pictureAt(time: number): Picture3D | null {
         if (this.last?.time !== time) this.last = { time, picture: drawSolids(this.parts, this.options, this.size[0], this.size[1], time) }
         return this.last.picture
     }
 
-    /** Where a point of the scene is, from the place of this node, and how many pixels one unit is there. Null behind the camera. */
-    spot(point: Vec3, time: number = clock.now): { x: number; y: number; scale: number } | null {
+    /** Where a point of the scene is on the stage, and how many pixels one unit is there, for a label or a spark. Null behind the camera. */
+    stagePoint(point: Vec3, time: number = clock.now): { x: number; y: number; scale: number } | null {
         const view = viewOf(this.options, time), q = sub(point, view.eye)
         const d = q[0] * view.forward[0] + q[1] * view.forward[1] + q[2] * view.forward[2]
         if (d <= NEAR) return null
-        const k = view.lens / d
-        return { x: view.cx + (q[0] * view.right[0] + q[1] * view.right[1] + q[2] * view.right[2]) * k, y: view.cy - (q[0] * view.up[0] + q[1] * view.up[1] + q[2] * view.up[2]) * k, scale: k }
+        const k = view.lens / d, m = this.worldMatrix()
+        const [x, y] = apply(m, view.cx + (q[0] * view.right[0] + q[1] * view.right[1] + q[2] * view.right[2]) * k, view.cy - (q[0] * view.up[0] + q[1] * view.up[1] + q[2] * view.up[2]) * k)
+        return { x, y, scale: k * matScale(m) }
     }
 }
 

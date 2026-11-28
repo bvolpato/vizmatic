@@ -82,8 +82,8 @@ A part is a mesh with a material and a place: `part3d(mesh, material, pose)`. A 
 |---|---|
 | `color`, `rough`, `metal` | The color, how rough it is from 0 to 1, and how much it is a metal. |
 | `through` | How much light goes through it, such as a cloth with the sun behind it. |
-| `texture(u, v)` | Multiplies the color at a place: a weave, grain, a label. |
-| `clear(u, v)` | How much a clear material covers: glass, smoke, a propeller in motion. |
+| `texture(u, v, time)` | Multiplies the color at a place: a weave, grain, a label. |
+| `clear(u, v, time)` | How much a clear material covers: glass, smoke, a propeller in motion. |
 | `glow`, `shadow` | Light of its own. With `shadow: false`, it throws no shadow. |
 | `catcher` | It shows only the shadow that falls on it, in its color: a ground that is in the picture behind. |
 
@@ -91,7 +91,7 @@ A part is a mesh with a material and a place: `part3d(mesh, material, pose)`. A 
 - A surface that looks to the sun has the color that you give it. With `tone: 'film'`, the scene has the contrast of a film, and takes a stronger sun.
 - Give the light the direction and the color of the picture behind the solids. Without that, they look pasted in.
 - `soft` is how soft the edge of a shadow is, and `corners` is how dark corners are and how far that reaches. Both are in units of the scene, so set them for a scene that is very large or very small.
-- `scene.spot([x, y, z])` is the place of a point on the stage, for a label or a spark.
+- `scene.stagePoint([x, y, z])` is the place of a point on the stage, and how many pixels one unit is there, for a label or a spark.
 - A scene of solids is a node: it fades, blurs, moves and blends as another node does. A node that you add to it is drawn over the picture.
 - `detail` is the pixels of the picture for each pixel of the stage. The default of 2 is sharp at 3840 by 2160. Use `detail: 1` for a movie at 1920 by 1080, or for a draft.
 - The picture is made on one core, and the same numbers give the same picture. On an Apple M5 Max with other load, the sample above takes 0.8 seconds for each frame at the default detail. Things that fill a frame of 3840 by 2160 take 1.8 seconds, and 0.7 seconds at `detail: 1`.

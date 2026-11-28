@@ -290,23 +290,40 @@ export function extrude(path: Path, depth: number, options: { pieces?: number } 
     // The shape in strips from one corner or crossing to the next, where each edge is one line from side to side.
     const levels = new Set(edges.flatMap(([q, r]) => [q[1], r[1]]))
     const ys = [...levels].sort((m, n) => m - n)
+    const xAt = ([q, r]: Edge, y: number) => q[0] + (y - q[1]) / (r[1] - q[1]) * (r[0] - q[0])
+    // A strip goes on from level to level while it has the same two edges.
+    let open = new Map<string, { left: Edge; right: Edge; low: number }>()
+    const close = ({ left, right, low }: { left: Edge; right: Edge; low: number }, high: number) => {
+        const corners: [number, number][] = [[xAt(left, low), low], [xAt(right, low), low], [xAt(right, high), high], [xAt(left, high), high]]
+        for (const [z, nz] of [[depth, 1], [0, -1]] as const) {
+            const q = corners.map(([x, y]) => b.point([x, y, z], [0, 0, nz], x, y))
+            b.quad(q[0]!, q[1]!, q[2]!, q[3]!)
+        }
+    }
+    // The edges that cross a level, from their first level on.
+    const byLow = edges.map((edge, at) => ({ edge, at, low: Math.min(edge[0][1], edge[1][1]), high: Math.max(edge[0][1], edge[1][1]) })).filter(({ low, high }) => high - low > 1e-9).sort((m, n) => m.low - n.low)
+    let next = 0, active: typeof byLow = [], last = ys[0] ?? 0
     for (let k = 0; k + 1 < ys.length; k++) {
         const low = ys[k]!, high = ys[k + 1]!, middle = (low + high) / 2
         if (high - low < 1e-9) continue
-        const xAt = ([q, r]: (typeof edges)[number], y: number) => q[0] + (y - q[1]) / (r[1] - q[1]) * (r[0] - q[0])
-        const here = edges.filter(([q, r]) => (q[1] <= middle) !== (r[1] <= middle)).map((edge) => ({ edge, x: xAt(edge, middle), way: edge[1][1] > edge[0][1] ? 1 : -1 })).sort((m, n) => m.x - n.x)
-        let turns = 0
-        here.forEach(({ edge, way }, i) => {
+        while (next < byLow.length && byLow[next]!.low <= middle) active.push(byLow[next++]!)
+        active = active.filter((entry) => entry.high > middle)
+        const here = active.map(({ edge, at }) => ({ edge, at, x: xAt(edge, middle), way: edge[1][1] > edge[0][1] ? 1 : -1 })).sort((m, n) => m.x - n.x)
+        const now: typeof open = new Map()
+        let turns = 0, from = -1
+        here.forEach(({ way }, i) => {
+            const before = turns
             turns += way
-            const next = here[i + 1]
-            if (turns === 0 || !next) return
-            const corners: [number, number][] = [[xAt(edge, low), low], [xAt(next.edge, low), low], [xAt(next.edge, high), high], [xAt(edge, high), high]]
-            for (const [z, nz] of [[depth, 1], [0, -1]] as const) {
-                const q = corners.map(([x, y]) => b.point([x, y, z], [0, 0, nz], x, y))
-                b.quad(q[0]!, q[1]!, q[2]!, q[3]!)
-            }
+            if (before === 0) from = i
+            if (turns !== 0) return
+            const key = `${here[from]!.at} ${here[i]!.at}`
+            now.set(key, open.get(key) ?? { left: here[from]!.edge, right: here[i]!.edge, low })
         })
+        for (const [key, strip] of open) if (!now.has(key)) close(strip, low)
+        open = now
+        last = high
     }
+    for (const strip of open.values()) close(strip, last)
     return b.done(false)
 }
 
