@@ -310,9 +310,14 @@ function picture(format: CanvasRenderingContext2DSettings, name: string, width: 
 function drawSoft(to: Canvas2D, from: Picture, width: number, height: number, x: number, y: number, sigma: number, sheet: Sheet): void {
     if (sigma <= 0) to.drawImage(from.canvas, 0, 0, width, height, x, y, width, height)
     else if ('filter' in to) {
+        // Without the clip, a canvas on the CPU filters all of its pixels.
+        to.save()
+        to.beginPath()
+        to.rect(x, y, width, height)
+        to.clip()
         to.filter = `blur(${sigma}px)`
         to.drawImage(from.canvas, 0, 0, width, height, x, y, width, height)
-        to.filter = 'none'
+        to.restore()
     } else {
         // A browser with no canvas filter: a weighted sum of moved copies, along each axis in turn.
         const target = to as Canvas2D
@@ -337,7 +342,7 @@ function drawSoft(to: Canvas2D, from: Picture, width: number, height: number, x:
 function paintLayer(ctx: Canvas2D, op: LayerOp, sheet: Sheet): void {
     const { frame, scale } = sheet
     const tail = BLUR_REACH * op.blur, room = sheet.room + tail
-    const ink = marksBounds(op.ops)
+    const ink = op.under !== undefined && frame.background ? { x: 0, y: 0, width: frame.width, height: frame.height } : marksBounds(op.ops)
     if (!ink) return
     // The part of the frame that the picture reaches, in whole device pixels.
     const x0 = Math.floor(Math.max(ink.x - tail, -room) * scale), y0 = Math.floor(Math.max(ink.y - tail, -room) * scale)
@@ -350,6 +355,10 @@ function paintLayer(ctx: Canvas2D, op: LayerOp, sheet: Sheet): void {
         made.ctx.save()
         try {
             made.ctx.setTransform(scale, 0, 0, scale, -x0, -y0)
+            if (name === 'layer' && op.under !== undefined && frame.background) {
+                made.ctx.fillStyle = frame.background
+                made.ctx.fillRect(0, 0, frame.width, frame.height)
+            }
             paintMarks(made.ctx, ops, { ...sheet, left: -x0, top: -y0, room, depth })
         } finally {
             made.ctx.restore()
@@ -366,10 +375,14 @@ function paintLayer(ctx: Canvas2D, op: LayerOp, sheet: Sheet): void {
         }
         const cut = paintOn('matte', op.matte.ops)
         shown.ctx.setTransform(1, 0, 0, 1, 0, 0)
+        shown.ctx.save()
+        shown.ctx.beginPath()
+        shown.ctx.rect(0, 0, width, height)
+        shown.ctx.clip()
         shown.ctx.globalAlpha = 1
         shown.ctx.globalCompositeOperation = op.matte.invert ? 'destination-out' : 'destination-in'
         shown.ctx.drawImage(cut.canvas, 0, 0, width, height, 0, 0, width, height)
-        shown.ctx.globalCompositeOperation = 'source-over'
+        shown.ctx.restore()
     }
     ctx.save()
     try {

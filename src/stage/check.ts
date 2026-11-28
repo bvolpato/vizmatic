@@ -4,7 +4,7 @@ import { flatOps, imageOpBounds } from './display'
 import { imageHasVisiblePixels, ImageAssetError } from './image'
 import { CURVE_PIECES, encloses, pieces } from './enclose'
 import { apply, invert, pathBounds, polyPath, signedArea, type Bounds, type Path } from './geometry'
-import type { Node } from './node'
+import { allWithMattes, type Node } from './node'
 import { isFilm, isSuspend, Stage, type CompiledFilm, type CompileOverrides, type FilmDefinition } from './stage'
 
 export type FilmDiagnosticCode = 'film.off_canvas' | 'film.text_edge' | 'film.text_crowded' | 'film.text_overlap' | 'film.text_crossed' | 'film.text_brief' | 'film.text_small' | 'film.empty_space' | 'film.missing_glyph' | 'film.blank' | 'film.image_asset'
@@ -1236,7 +1236,7 @@ function staticSchedule(compiled: CompiledFilm): { spans: [number, number][]; st
     if (stage.updaters.length > 0) return null
     const spans: [number, number][] = []
     const steps: number[] = []
-    const nodes = [stage.camera, ...stage.root.all()]
+    const nodes = [stage.camera, ...allWithMattes(stage.root)]
     for (const node of new Set([...nodes, ...nodes.flatMap((node) => node.pictureOf ?? [])])) {
         if (node.draw !== null || node.rawOps !== null) return null
         if (!node.tracks) continue
@@ -1286,6 +1286,7 @@ function inspect(frame: Frame, time: number, zoomed: boolean, bleed: boolean, li
     const tints: Tint[] = []
     const off = new Map<string, Finding>()
     let outsideMarks = 0
+    const outsideOwners = new Set<string>()
 
     ops.forEach((op, order) => {
         if (op.kind === 'image') {
@@ -1330,6 +1331,7 @@ function inspect(frame: Frame, time: number, zoomed: boolean, bleed: boolean, li
             // Text is reported by name. Other marks merge, because a bent grid can produce hundreds.
             const key = glyph ? `text:${text}` : 'marks'
             const existing = off.get(key)
+            if (!glyph) outsideOwners.add(traitsOf(op.node).who)
             const severity = glyph && visible && !zoomed ? 'error' : 'warning'
             if (existing) {
                 existing.box = union(existing.box, box)
@@ -1395,7 +1397,11 @@ function inspect(frame: Frame, time: number, zoomed: boolean, bleed: boolean, li
         }
     })
     const marks = off.get('marks')
-    if (marks) marks.message = `${outsideMarks === 1 ? 'A mark extends' : `${outsideMarks} marks extend`} past the ${width}x${height} canvas.`
+    if (marks) {
+        // Marks of one object are reported with its name.
+        const [owner] = outsideOwners.size === 1 ? outsideOwners : []
+        marks.message = `${outsideMarks === 1 ? 'A mark' : `${outsideMarks} marks`}${owner ? ` of ${owner}` : ''} ${outsideMarks === 1 ? 'extends' : 'extend'} past the ${width}x${height} canvas.`
+    }
     findings.push(...off.values())
 
     /** Something opaque drawn between two marks hides the lower one, such as a label's backing. */

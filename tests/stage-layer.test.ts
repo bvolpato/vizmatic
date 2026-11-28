@@ -3,7 +3,7 @@ import { build } from 'esbuild'
 import { chromium } from 'playwright'
 import { describe, expect, it } from 'vitest'
 import {
-    checkFilm, circle, compileFilm, film, flatOps, frameToSvg, group, layer, narrated, radialGradient, rect, text, to,
+    checkFilm, circle, compileFilm, dynamic, fade, fadeIn, film, flatOps, frameToSvg, group, image, layer, narrated, radialGradient, rect, row, text, to,
     type CompiledFilm, type DrawOp, type LayerOp, type Stage,
 } from '../src/stage'
 import { decodeGpuJob, encodeGpuJob } from '../src/stage/gpu-wire'
@@ -55,7 +55,7 @@ describe('layer', () => {
         // The edge of the picture is at half its light, and its light goes on past the edge.
         near(soft(60, 50), [128, 0, 0], 12)
         expect(soft(48, 50)[0]).toBeGreaterThan(8)
-        expect(layersOf(await make((s) => { s.add(red().scale(2).blur(8)); s.camera.set('sx', 1.5); s.camera.set('sy', 1.5) }))[0]!.blur).toBeCloseTo(24, 6)
+        expect(layersOf(await make((s) => { s.add(red().scale(2).blur(2)); s.camera.set('sx', 1.5); s.camera.set('sy', 1.5) }))[0]!.blur).toBeCloseTo(6, 6)
         const outside = draw(await make((s) => { s.add(rect(40, 60, { fill: '#ff0000', stroke: null }).at(-122, 0).blur(10)) }))
         expect(outside(1, 50)[0]).toBeGreaterThan(60)
         expect(layersOf(await make((s) => { s.add(red().blur(0.01)) }))).toHaveLength(0)
@@ -96,16 +96,66 @@ describe('layer', () => {
         const copy = node.clone()
         expect(copy.matteNode).not.toBe(matte)
         expect(copy.matteNode!.parent).toBe(copy)
-        node.matte(null)
-        expect(node.children).toHaveLength(0)
-        expect(node.matteNode).toBeNull()
+        copy.matte(null)
+        expect(copy.matteNode).toBeNull()
+        // A copy that is drawn has the matte too.
+        near(draw(await make((s) => { s.add(red().matte(circle(15, { fill: '#fff', stroke: null })).clone()) }))(130, 50), [0, 0, 0])
     })
 
-    it('holds a matte that is set after the node is on the stage from the start', async () => {
-        const node = red()
-        const compiled = await make((s) => { s.add(node); s.wait(1); node.matte(circle(10, { fill: '#fff', stroke: null })) })
-        near(draw(compiled, 0.2)(100, 50), [255, 0, 0])
-        near(draw(compiled, 0.2)(130, 50), [0, 0, 0])
+    it('is not a part of what a layout measures, what a staggered fade counts, and what a highlight reads', async () => {
+        const picture = layer(red()).matte(rect(900, 900, { fill: '#fff', stroke: null }))
+        expect(picture.children).toHaveLength(1)
+        const pair = row([picture, rect(20, 20)], { gap: 10 })
+        expect(pair.nodes[1]!.bounds().x - (picture.bounds().x + picture.bounds().width)).toBeCloseTo(10, 3)
+        const staged = layer(red(), blue()).matte(rect(900, 900, { fill: '#fff', stroke: null }))
+        const compiled = await make((s) => { s.play(fadeIn(staged, { lag: 1, duration: 1 })) })
+        near(draw(compiled, 1.2)(100, 50), [0, 0, 255])
+        expect(draw(compiled, 0.45)(70, 50)[0]).toBeGreaterThan(200)
+    })
+
+    it('holds for the whole film, so it is set before the node is on the stage', async () => {
+        const spot = () => circle(10, { fill: '#fff', stroke: null })
+        await expect(make((s) => { const node = red(); s.add(node); node.matte(spot()) })).rejects.toThrow('Set it before s.add or the first play')
+        await expect(make((s) => { const node = red().matte(spot()); s.add(node); s.wait(1); node.matte(null) })).rejects.toThrow('a matte holds for the whole film')
+        await expect(make((s) => { const node = red(); s.add(node); s.play(to(node, (n) => n.matte(spot()))) })).rejects.toThrow('a matte holds for the whole film')
+        // A matte that brings its own motion is on the timeline with its node.
+        const word = circle(10, { fill: '#fff', stroke: null }).opacity(0)
+        const compiled = await make((s) => { s.add(red().matte(word)); s.play(fade(word, 1), { duration: 1 }) })
+        near(draw(compiled, 0)(100, 50), [0, 0, 0])
+        near(draw(compiled, 1.5)(100, 50), [255, 0, 0])
+        const moved = await make((s) => { const edge = spot(); s.add(red().matte(edge)); s.wait(1); edge.at(25, 0) })
+        near(draw(moved, 0.5)(100, 50), [255, 0, 0])
+        near(draw(moved, 1.5)(100, 50), [0, 0, 0])
+    })
+
+    it('does not jump when a blur comes to zero at a part of the opacity', async () => {
+        const compiled = await make((s) => { const node = group(red(), blue()).opacity(0.5).blur(6); s.add(node); s.play(to(node, (n) => n.blur(0)), { duration: 1 }) })
+        near(draw(compiled, 1)(100, 50), [0, 0, 128])
+        near(draw(compiled, 1.5)(100, 50), [0, 0, 128])
+    })
+
+    it('limits a blur to what both painters can draw, and makes a small blur small work', async () => {
+        const large = await make((s) => { s.add(red().blur(40)); s.camera.set('sx', 4); s.camera.set('sy', 4) })
+        expect(layersOf(large)[0]!.blur).toBeCloseTo(100 * 0.4 / 3, 6)
+        const [, width] = /<filter[^>]* width="([\d.]+)"/.exec(frameToSvg((await make((s) => { s.add(rect(10, 10, { fill: '#fff', stroke: null }).blur(2)) })).frame(0)))!
+        expect(Number(width)).toBeLessThan(40)
+        const [, mask] = /<mask[^>]* width="([\d.]+)"/.exec(frameToSvg((await make((s) => { s.add(rect(10, 10, { fill: '#fff', stroke: null }).matte(circle(3, { fill: '#fff', stroke: null }), { invert: true })) })).frame(0)))!
+        expect(Number(mask)).toBeLessThan(40)
+    })
+
+    it('draws pictures in a layer and in a matte', async () => {
+        const dot = new Resvg('<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><rect width="2" height="2" fill="#00ff00"/></svg>').render().asPng()
+        const src = `data:image/png;base64,${Buffer.from(dot).toString('base64')}`
+        const compiled = await make((s) => {
+            s.add(layer(image(src, { width: 40, height: 40 })).opacity(0.5).at(-40, 0))
+            s.add(red().matte(image(src, { width: 20, height: 20 })).at(40, 0))
+        })
+        // The painters get prepared pictures, also inside a layer.
+        const pictures = layersOf(compiled).flatMap((op) => [...op.ops, ...(op.matte?.ops ?? [])]).filter((op) => op.kind === 'image')
+        expect(pictures.map((op) => op.kind === 'image' && Boolean(op.image.asset))).toEqual([true, true])
+        near(draw(compiled)(60, 50), [0, 128, 0])
+        near(draw(compiled)(140, 50), [255, 0, 0])
+        near(draw(compiled)(160, 50), [0, 0, 0])
     })
 
     it('says what to give', () => {
@@ -137,6 +187,17 @@ describe('layer', () => {
         const flat = flatOps(compiled.frame(0.5).ops)
         expect(flat).toHaveLength(2)
         expect(flat.every((op) => op.kind === 'path' && op.fillAlpha === 0.5 && op.clips?.length === 1)).toBe(true)
+    })
+
+    it('lets the check see what an inverted matte hides', async () => {
+        const wipe = (to: number) => make((s) => {
+            s.add(layer(text('before', { size: 40 })).matte(rect(W, H, { fill: '#fff', stroke: null }).at(to, 0), { invert: true }))
+            s.add(layer(text('after', { size: 40 })).matte(rect(W, H, { fill: '#fff', stroke: null }).at(to, 0)))
+        }, { width: W, height: H })
+        const codes = async (compiled: CompiledFilm) => (await checkFilm(compiled, { times: [0.5] })).diagnostics.map((found) => found.code)
+        expect(await codes(await wipe(0))).not.toContain('film.text_overlap')
+        expect(flatOps((await wipe(0)).frame(0.5).ops)).toHaveLength(5)
+        expect(flatOps((await wipe(-W)).frame(0.5).ops).length).toBeGreaterThanOrEqual(6)
     })
 
     it('lets the check read a text in a layer', async () => {
@@ -182,6 +243,53 @@ describe('sceneFade', () => {
         const arrives = Array.from({ length: 60 }, (_, i) => 2.1 + i / 40).filter((time) => layersOf(compiled, time).length > 0)
         expect(arrives.length).toBeGreaterThan(3)
         expect(layersOf(compiled, arrives[2]!)[0]!.ops).toHaveLength(2)
+    })
+
+    it('keeps a mark that blends as it is at rest when a fade starts and ends, and lets a later scene bring a node back', async () => {
+        let back!: ReturnType<typeof circle>
+        const compiled = await compileFilm(narrated({
+            width: W, height: H, fps: 20, background: '#806040', bloom: 0, intro: false, timing, sceneFade: 'picture',
+            scenes: {
+                a: (s) => { back = circle(10, { fill: '#00ff00', stroke: null }).at(-80, 0); s.add(red().set('blend', 'multiply'), back) },
+                b: (s) => { s.add(blue()); s.play(fadeIn(back, { duration: 0.2 })) },
+            },
+        }))
+        const leaves = 0.5 + 1.5 - 0.24
+        // The marks under a scene that fades are not counted two times by a tool.
+        expect(flatOps(compiled.frame(leaves + 0.05).ops)).toHaveLength(2)
+        near(draw(compiled, leaves - 0.001)(100, 50), [128, 0, 0])
+        near(draw(compiled, leaves + 0.005)(100, 50), [128, 0, 0], 4)
+        near(draw(compiled, 3.4)(20, 50), [0, 255, 0])
+    })
+
+    it('keeps the blend of a mark over a node that goes on from the scene before', async () => {
+        const build = (sceneFade: 'marks' | 'picture') => compileFilm(narrated({
+            width: W, height: H, fps: 20, background: '#e0c080', bloom: 0, intro: false, timing, sceneFade,
+            scenes: {
+                a: (s, c) => { const kept = circle(8, { fill: '#00ff00', stroke: null }).at(-90, 0); s.add(kept); c.keep(kept) },
+                b: (s, c) => { const taken = circle(8, { fill: '#00ff00', stroke: null }).at(-90, 0); s.add(taken); c.take(taken); s.add(rect(80, 60, { fill: '#0c0c0c', stroke: null }).set('blend', 'multiply')) },
+            },
+        }))
+        const picture = await build('picture'), marks = await build('marks')
+        expect(draw(picture, 3.2)(100, 50)).toEqual(draw(marks, 3.2)(100, 50))
+        expect(layersOf(picture, 3.2)).toHaveLength(0)
+        for (const compiled of [picture]) near(draw(compiled, 4.85)(100, 50), draw(compiled, 4.95)(100, 50), 30)
+    })
+
+    it('lets a verb change a drawing that has a matte', async () => {
+        const compiled = await compileFilm(film({ width: W, height: H, fps: 10, background: '#000000', bloom: 0 }, (s) => { const art = dynamic(() => red().matte(circle(15, { fill: '#fff', stroke: null }))); s.add(art); s.play(to(art, (n) => n.scale(1.3))); s.wait(1) }))
+        near(draw(compiled, 1.2)(100, 50), [255, 0, 0])
+    })
+
+    it('fades the title card as one picture', async () => {
+        const compiled = await compileFilm(narrated({
+            width: W, height: H, fps: 20, background: '#000000', bloom: 0, timing: { ...timing, intro: 1, lead: 1.5 }, sceneFade: 'picture',
+            intro: (s) => { s.add(red(), blue()) },
+            scenes: { a: (s) => { s.add(red()) }, b: (s) => { s.add(red()) } },
+        }))
+        expect(layersOf(compiled, 0.25)).toHaveLength(1)
+        expect(layersOf(compiled, 0.9)).toHaveLength(1)
+        expect(draw(compiled, 0.9)(100, 50)[0]).toBeLessThan(3)
     })
 
     it('keeps the fade of each node as the default', async () => {

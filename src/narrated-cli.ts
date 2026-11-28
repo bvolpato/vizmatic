@@ -63,7 +63,7 @@ export const NARRATED_STEPS = {
     build: { note: 'Bring the film up to date, from the script to the movie: the voice of each beat that changed, the mix, the beat list, the check, and the render. It says why it runs or skips each step. With --draft, the movie is <name>-draft.mp4.', options: { '--draft': '', '--scene': 'id,...', '--quality': 'draft|standard|high|master', '--dither': '', '--no-dither': '', '--workers': 'n', '--allow-findings': '', ...DRY_RUN } },
     voice: { note: 'Speak script.json on this machine. Writes audio/ and timing.json.', options: DRY_RUN },
     draft: { note: 'Write a timing with estimated times and no sound, for a first look at the scenes.', options: DRY_RUN },
-    mix: { note: 'Mix the voice, background pad, and selected sound effects into narration.wav.', options: DRY_RUN },
+    mix: { note: 'Mix the voice, the background pad or the score of the film, and selected sound effects into narration.wav.', options: DRY_RUN },
     check: {
         note: 'Check the layout of the film, at rest and with --motion in every frame.',
         options: {
