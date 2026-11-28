@@ -97,7 +97,8 @@ function sameMarks(a: readonly DrawOp[], b: readonly DrawOp[]): boolean {
             if (oa.alpha !== ob.alpha || oa.blend !== ob.blend || oa.blur !== ob.blur || oa.under !== ob.under || !sameClips(oa.clips, ob.clips) || oa.matte?.invert !== ob.matte?.invert
                 || !sameMarks(oa.ops, ob.ops) || !sameMarks(oa.matte?.ops ?? [], ob.matte?.ops ?? [])) return false
         } else if (oa.kind === 'image' && ob.kind === 'image') {
-            if (oa.image.pixels || ob.image.pixels) return false
+            // A light and its samples do not change, so the same object is the same picture.
+            if (oa.image.pixels || ob.image.pixels || oa.image.light !== ob.image.light) return false
             if (oa.alpha !== ob.alpha || oa.blend !== ob.blend || oa.dim !== ob.dim
                 || !samePaint(oa.backdrop, ob.backdrop) || !sameClips(oa.clips, ob.clips)
                 || !sameCrop(oa.image.crop, ob.image.crop)
@@ -174,7 +175,7 @@ function* filePictures(ops: readonly DrawOp[]): Generator<ImageOp> {
         if (op.kind === 'layer') {
             yield* filePictures(op.ops)
             if (op.matte) yield* filePictures(op.matte.ops)
-        } else if (op.kind === 'image' && !op.image.pixels) yield op
+        } else if (op.kind === 'image' && !op.image.pixels && !op.image.light) yield op
     }
 }
 

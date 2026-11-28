@@ -7,6 +7,7 @@ import { clock } from './track'
 import type { BlendMode, Node, StageImage } from './node'
 import { imageHasVisiblePixels, ImageAssetError } from './image'
 import { drawnDim } from './light'
+import { beginPainting, lightPixels } from './light-picture'
 import { pixelDataUri } from './pixels'
 import { encloses } from './enclose'
 
@@ -31,6 +32,8 @@ export interface PathOp {
     readonly glow: number
     readonly glowColor: Rgba | null
     readonly blend: BlendMode
+    /** The rings stand alone, so a painter may paint a path of thousands of them in parts. */
+    readonly parts?: boolean
     /** The node that produced this mark, for checks and tools. */
     readonly node?: Node
 }
@@ -156,6 +159,7 @@ function emit(node: Node, path: Path, m: Mat, alpha: number, blend: BlendMode, o
         glow: glow * scale,
         glowColor: node.get('glowColor'),
         blend,
+        ...(node.data['parts'] ? { parts: true } : {}),
         node,
     }
     if (op.stroke && isGradient(op.stroke) && op.stroke.type === 'along') splitAlong(op, op.stroke, ops)
@@ -282,8 +286,9 @@ function drawNode(node: Node, m: Mat, opacity: number, least: number, blend: Ble
         const built = node.draw(clockNow())
         if (built) {
             const list: readonly Node[] = Array.isArray(built) ? built as readonly Node[] : [built as Node]
+            // Before the first of them is drawn, because one of them can ask where another one is.
+            for (const child of list) child.drawer = node
             for (const child of inOrder(list)) {
-                child.drawer = node
                 walk(child, m, opacity, least, blend, pass)
             }
         }
@@ -528,9 +533,13 @@ function visibleParts(op: PathOp, frame: Frame, room = 0): { fill: boolean; stro
     return parts
 }
 
-/** Serialize a frame to standalone SVG. Text is already outlines, so no fonts are needed. */
-export function frameToSvg(frame: Frame, options: { scale?: number; transparent?: boolean } = {}): string {
-    const scale = options.scale ?? 1
+/**
+ * Serialize a frame to standalone SVG. Text is already outlines, so no fonts are needed. `detail` is how many pixels
+ * one pixel of the frame has where the SVG is shown, for the pictures of soft light. It is the `scale` by default.
+ */
+export function frameToSvg(frame: Frame, options: { scale?: number; detail?: number; transparent?: boolean } = {}): string {
+    beginPainting()
+    const scale = options.scale ?? 1, detail = options.detail ?? scale
     const w = frame.width, h = frame.height
     const defs: string[] = []
     const body: string[] = []
@@ -566,20 +575,24 @@ export function frameToSvg(frame: Frame, options: { scale?: number; transparent?
     const imageMark = (op: ImageOp, style: string): string => {
         const m = op.matrix
         const { image } = op, crop = image.crop
+        const light = image.light && lightPixels(image.light, image.width * Math.hypot(m[0], m[1]) * detail, image.height * Math.hypot(m[2], m[3]) * detail, detail, op.alpha)
+        const pixels = light ?? image.pixels
+        // A dim light is a light with less of it.
+        const alpha = light && !image.light!.sky ? op.alpha * (op.dim ?? 1) : op.alpha, dims = op.dim !== undefined && op.dim < 1 && op.backdrop && !(light && !image.light!.sky)
         if (crop && !image.asset) throw new ImageAssetError('Cropped image SVG needs a prepared image asset.')
-        const picture = `<image href="${escapeAttr(image.pixels ? pixelDataUri(image.pixels) : image.src)}" width="${crop ? image.asset!.width : image.width}" height="${crop ? image.asset!.height : image.height}" preserveAspectRatio="none"/>`
+        const picture = `<image href="${escapeAttr(pixels ? pixelDataUri(pixels) : image.src)}" width="${crop ? image.asset!.width : image.width}" height="${crop ? image.asset!.height : image.height}" preserveAspectRatio="none"${pixels?.coarse ? ' image-rendering="optimizeSpeed"' : ''}/>`
         const content = crop
             ? `<svg width="${fmt(image.width)}" height="${fmt(image.height)}" viewBox="${[crop.x, crop.y, crop.width, crop.height].map(fmt).join(' ')}" preserveAspectRatio="none" overflow="hidden">${picture}</svg>`
             : picture
         let filter = ''
-        if (op.dim !== undefined && op.dim < 1 && op.backdrop) {
+        if (dims) {
             // Each color is `dim` of the pixel and the rest of the backdrop. The alpha row is as it is, so clear pixels stay clear.
-            const id = `d${dimCount++}`, keep = exact(op.dim)
+            const id = `d${dimCount++}`, keep = exact(op.dim!)
             const [r, g, b] = [0, 1, 2].map((i) => exact((1 - op.dim!) * op.backdrop![i]! / 255))
             defs.push(`<filter id="${id}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="${keep} 0 0 0 ${r} 0 ${keep} 0 0 ${g} 0 0 ${keep} 0 ${b} 0 0 0 1 0"/></filter>`)
             filter = ` filter="url(#${id})"`
         }
-        return `<g transform="matrix(${m.map(fmt).join(' ')})"${op.alpha < 1 ? ` opacity="${fmt(op.alpha)}"` : ''}${filter}${style}>${content}</g>`
+        return `<g transform="matrix(${m.map(fmt).join(' ')})"${alpha < 1 ? ` opacity="${fmt(alpha)}"` : ''}${filter}${style}>${content}</g>`
     }
     const pathMark = (op: PathOp, room: number): string => {
         const { fill, stroke, glow } = visibleParts(op, frame, room)
