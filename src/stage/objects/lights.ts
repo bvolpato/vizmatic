@@ -5,7 +5,7 @@ import { easeOutCubic, linear } from '../ease'
 import type { Anim, AnimOptions } from '../anim'
 import { nodeOrPoint } from '../layout'
 import { noise, periodicNoise } from '../noise'
-import { darkPicture, frameSize, groundToken, radial, setGround, skyPicture, SoftLight, solidOf, stageImage, whiteShare, type Layer } from '../soft-light'
+import { darkPicture, frameSize, groundToken, onGround, radial, setGround, skyPicture, SoftLight, solidOf, stageImage, whiteShare, type Layer } from '../soft-light'
 import { clock } from '../track'
 import { reveal, said, stepAt } from './util'
 import { particles } from './particles'
@@ -232,7 +232,7 @@ class Backdrop extends Node {
         objectName(this, 'sky')
         this.rawOps = function (this: Backdrop, matrix, alpha, ops, blend) {
             const { width, height } = frameSize()
-            setGround(this.stops, alpha)
+            setGround(this, this.stops)
             ops.push({ kind: 'image', image: stageImage(skyPicture(this.stops), width, height), matrix: [matrix[0], matrix[1], matrix[2], matrix[3], matrix[4] - (matrix[0] * width + matrix[2] * height) / 2, matrix[5] - (matrix[1] * width + matrix[3] * height) / 2], alpha, blend: blend ?? 'normal', node: this })
         } as Node['rawOps']
     }
@@ -385,7 +385,7 @@ function ringNode(t0: number, span: number, radius: number, width: number, color
     const edge = new Node()
     edge.data['atmosphere'] = 'mark'
     edge.rawOps = (matrix, alpha, ops, blend) => {
-        const u = progress(t0, span), white = whiteShare(), dark = white < 0.5, fade = shows() * alpha * Math.abs(1 - 2 * white)
+        const u = progress(t0, span), white = onGround(edge, whiteShare), dark = white < 0.5, fade = shows() * alpha * Math.abs(1 - 2 * white)
         if (fade <= 0.002) return
         const r = radius * grown()
         const path = transformPath(circlePath(0, 0, r), matrix)

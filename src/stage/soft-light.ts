@@ -7,8 +7,9 @@ import { clock } from './track'
 
 /** Lights as nodes: what each one looks like, and what it does to the picture that it falls on. `light-picture` draws them. */
 
-const fields = new Kept<Float32Array>(10_000_000, (made) => made.length)
-const lights = new Kept<LightPicture>(10_000_000, (made) => made.field.length)
+const frame = (): number | null => (clock.mode === 'render' ? clock.frame : null)
+const fields = new Kept<Float32Array>(10_000_000, (made) => made.length, frame)
+const lights = new Kept<LightPicture>(10_000_000, (made) => made.field.length, frame)
 
 /** The light of a field at each sample. A light that fades, or that changes its color, has the same field. */
 export function sampled(key: string, width: number, height: number, field: Field): Float32Array {
@@ -65,27 +66,88 @@ export function frameSize(): { width: number; height: number } {
     return clock.canvas ?? { width: 1920, height: 1080 }
 }
 
-/** On a color that is nearly white, light does not show, so a light takes ink there, as a wash on paper does. */
-const nearlyWhite = (color: Rgba): boolean => luminance(color) > 0.75
+/** The node above a node: its parent, or the node whose `draw` built it. */
+const above = (node: Node): Node | null => node.parent ?? node.drawer
+
+/** How much of a node the frame shows now: its opacity, and that of all that it is in. A node that is not on the stage has none. */
+function shownOf(node: Node): number {
+    let shown = 1, top = node
+    for (let up: Node | null = node; up; up = above(up)) {
+        shown *= (up.get('visible') ? up.get('opacity') : 0) * (up.pictureOf?.get('opacity') ?? 1)
+        top = up
+    }
+    return top.mounted ? shown : 0
+}
+
+/** The matrix of a node on the stage, also in a drawing that a function makes again on each frame. */
+export function stageMatrix(node: Node): Mat {
+    let m = node.localMatrix()
+    for (let up = above(node); up; up = above(up)) m = mul(up.localMatrix(), m)
+    return m
+}
+
+/** On a color that is nearly white, light does not show, so a light takes ink there, as a wash on paper does. A blue sky at noon is not white. */
+const nearlyWhite = (color: Rgba): boolean => luminance(color) > 0.6
 
 const backdrop = (): Rgba => (clock.canvas as { backdrop?: Rgba } | null)?.backdrop ?? parseColor('bg')
 
-/** What is behind the lights of the frame that is drawn now: how much of it is nearly white, and its brightest channel. */
-const ground = { frame: -1, white: 0, peak: 0 }
+/** What is behind the lights: its color, and from 0 to 1 how much of it is nearly white. */
+interface Ground { readonly color: Rgba; readonly white: number }
 
-const groundNow = (): { white: number; peak: number } => {
-    if (clock.mode === 'render' && ground.frame === clock.frame) return ground
-    const color = backdrop()
-    return { white: nearlyWhite(color) ? 1 : 0, peak: Math.max(color[0], color[1], color[2]) }
+/** The skies of the frame that is drawn now, in their order. A sky that is cut by a matte or a clip is only behind what is in there with it. */
+let skies: (Ground & { readonly inside: Node | null })[] = [], skiesOf = -1
+
+/** The node that is drawn now. */
+let viewer: Node | null = null
+
+/** Draw a node on the ground that is behind it. */
+export function onGround<T>(node: Node, draw: () => T): T {
+    const before = viewer
+    viewer = node
+    try { return draw() } finally { viewer = before }
 }
 
-/** A sky of this frame, for the lights that are drawn after it. One that fades in covers a part of what is behind it. */
-export function setGround(stops: readonly (readonly [number, Rgba])[], alpha: number): void {
+function groundNow(): Ground {
+    if (clock.mode === 'render' && skiesOf === clock.frame) for (let i = skies.length - 1; i >= 0; i--) {
+        const sky = skies[i]!
+        let up = viewer
+        while (up && up !== sky.inside) up = above(up)
+        if (up === sky.inside) return sky
+    }
+    const color = backdrop()
+    return { color, white: nearlyWhite(color) ? 1 : 0 }
+}
+
+/** A sky of this frame, for the lights that are drawn after it. */
+export function setGround(node: Node, stops: readonly (readonly [number, Rgba])[]): void {
     if (clock.mode !== 'render') return
-    const behind = groundNow(), middle = sampleStops(stops, 0.5), share = Math.min(1, alpha)
-    ground.white = behind.white + ((nearlyWhite(middle) ? 1 : 0) - behind.white) * share
-    ground.peak = behind.peak + (Math.max(middle[0], middle[1], middle[2]) - behind.peak) * share
-    ground.frame = clock.frame
+    let inside: Node | null = node
+    while (inside && !inside.matteNode && !inside.clipPath) inside = above(inside)
+    const behind = onGround(node, groundNow), own = sampleStops(stops, 0.5), shown = Math.min(1, shownOf(node))
+    // At rest, one that is half clear is what it looks like over what is behind it.
+    const rest = (share: number): number => (share <= 0 ? behind.white : share >= 1 ? +nearlyWhite(own) : +nearlyWhite(mixColor(behind.color, own, share)))
+    let white = rest(shown)
+    // While it fades, the ground goes from what it was to what it will be, so nothing in front of it jumps.
+    const now = clock.now, fade = fadeOf(node)
+    if (fade) {
+        const [from, to] = fade.map((time) => {
+            clock.now = time
+            try { return Math.min(1, shownOf(node)) } finally { clock.now = now }
+        }) as [number, number]
+        if (from !== to) white = rest(from) + (rest(to) - rest(from)) * Math.min(1, Math.max(0, (shown - from) / (to - from)))
+    }
+    if (skiesOf !== clock.frame) skies = []
+    skiesOf = clock.frame
+    skies.push({ color: mixColor(behind.color, own, shown), white, inside })
+}
+
+/** The times of the fade of a node, or of what it is in, that is on now. */
+function fadeOf(node: Node): [from: number, to: number] | null {
+    for (let up: Node | null = node; up; up = above(up)) for (const one of [up, up.pictureOf]) {
+        const key = one?.tracks?.get('opacity')?.keys.find(({ t0, t1, at }) => at && t0 <= clock.now && clock.now < t1)
+        if (key) return [key.t0, key.t1]
+    }
+    return null
 }
 
 /** From 0 to 1, how much of what is behind the lights is nearly white. Between the two, one sky fades over another. */
@@ -95,7 +157,10 @@ export const whiteShare = (): number => groundNow().white
 export const darkPicture = (): boolean => whiteShare() < 0.5
 
 /** The brightest channel of what is behind everything. */
-const backdropPeak = (): number => groundNow().peak
+function backdropPeak(): number {
+    const { color } = groundNow()
+    return Math.max(color[0], color[1], color[2])
+}
 
 /** A color of the look by its name. Under a dark sky in a light look, and the other way around, it is the color of a look that fits. */
 export function groundToken(name: LookToken): Rgba {
@@ -206,7 +271,7 @@ export class SoftLight extends Node {
         objectName(this, name)
         // Not an arrow function: `this` is the node that draws, which is the copy in a copy.
         this.rawOps = function (this: SoftLight, matrix, alpha, ops, blend) {
-            for (const layer of this.layers) this.emitLayer(layer, matrix, alpha, ops, blend ?? 'normal')
+            onGround(this, () => { for (const layer of this.layers) this.emitLayer(layer, matrix, alpha, ops, blend ?? 'normal') })
         } as Node['rawOps']
     }
 
@@ -264,11 +329,9 @@ export class SoftLight extends Node {
      * is 1. A light that fades, or that is not on the stage, has that much less. Dust that is lit by it takes its light from here.
      */
     lightAt(x: number, y: number): number {
-        if (!this.mounted) return 0
-        let shown = 1
-        for (let up: Node | null = this; up; up = up.parent) shown *= up.get('visible') ? up.get('opacity') : 0
+        const shown = shownOf(this)
         if (shown <= 0) return 0
-        const [lx, ly] = apply(invert(this.worldMatrix()), x, y)
+        const [lx, ly] = apply(invert(stageMatrix(this)), x, y)
         let light = 0
         for (const layer of this.layers) {
             const { turn = 0, scale = 1 } = layer.move?.(clock.now) ?? {}
@@ -280,8 +343,14 @@ export class SoftLight extends Node {
         return Math.min(1, light * shown)
     }
 
+    /** The box of the stage that the light reaches now. */
+    litBox(): Bounds {
+        const [left, top, right, bottom] = this.reach
+        return pathBounds(transformPath(rectPath(left, top, right - left, bottom - top), stageMatrix(this)))!
+    }
+
     /** Where the light comes from, and not the middle of what it reaches: a lamp stays in its place as it turns or grows. */
-    override get center(): [number, number] { return apply(this.worldMatrix(), 0, 0) as [number, number] }
+    override get pivot(): [number, number] { return this.toWorld(0, 0) }
 
     protected override boundsFrom(parent: Mat): Bounds | null {
         const m = mul(parent, this.localMatrix())

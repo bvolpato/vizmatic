@@ -7,7 +7,7 @@ import { clock } from './track'
 import type { BlendMode, Node, StageImage } from './node'
 import { imageHasVisiblePixels, ImageAssetError } from './image'
 import { drawnDim } from './light'
-import { lightPixels } from './light-picture'
+import { beginPainting, lightPixels } from './light-picture'
 import { pixelDataUri } from './pixels'
 import { encloses } from './enclose'
 
@@ -286,8 +286,9 @@ function drawNode(node: Node, m: Mat, opacity: number, least: number, blend: Ble
         const built = node.draw(clockNow())
         if (built) {
             const list: readonly Node[] = Array.isArray(built) ? built as readonly Node[] : [built as Node]
+            // Before the first of them is drawn, because one of them can ask where another one is.
+            for (const child of list) child.drawer = node
             for (const child of inOrder(list)) {
-                child.drawer = node
                 walk(child, m, opacity, least, blend, pass)
             }
         }
@@ -536,6 +537,7 @@ function visibleParts(op: PathOp, frame: Frame, room = 0): { fill: boolean; stro
  * one pixel of the frame has where the SVG is shown, for the pictures of soft light. It is the `scale` by default.
  */
 export function frameToSvg(frame: Frame, options: { scale?: number; detail?: number; transparent?: boolean } = {}): string {
+    beginPainting()
     const scale = options.scale ?? 1, detail = options.detail ?? scale
     const w = frame.width, h = frame.height
     const defs: string[] = []

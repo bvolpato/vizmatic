@@ -1,7 +1,7 @@
 import { Resvg } from '@resvg/resvg-js'
 import { describe, expect, it } from 'vitest'
 import {
-    along, beam, checkFilm, compileFilm, dots, fadeIn, fadeOut, film, frameToSvg, hash, halo, horizon, impact, linear, noise, paintFrame, particles, polygons, rays, recolor, rect, segments, shockwave, sky, spark, spotlight, text, to, vignette,
+    along, beam, checkFilm, compileFilm, dots, dynamic, fadeIn, fadeOut, film, frameToSvg, group, hash, halo, horizon, impact, linear, noise, paintFrame, particles, polygons, rays, recolor, rect, segments, shockwave, sky, spark, spotlight, text, to, vignette,
     type CompiledFilm, type FilmOptions, type Frame, type ImageOp, type ParticleName, type ParticleOptions, type PathOp, type Rgba, type Stage,
 } from '../src/stage/index'
 import { flatOps } from '../src/stage/display'
@@ -191,6 +191,25 @@ describe('lights', () => {
         expect(await kinds('day')).toEqual(['screen'])
         expect(await kinds('dusk')).toEqual(['screen'])
         expect(await kinds(['#f4f6fa', '#fffaf0'])).toEqual(['multiply'])
+        expect(await kinds(['#e8dcc4', '#e8dcc4'])).toEqual(['multiply'])
+    })
+
+    it('takes ink on a cream background', async () => {
+        for (const background of ['#e8dcc4', '#d8d8d8']) expect(images((await small((s) => { s.add(halo()); s.wait(1) }, { look: 'paper', background })).frame(0))[0]!.blend).toBe('multiply')
+        expect(images((await small((s) => { s.add(halo()); s.wait(1) }, { look: 'paper', background: '#b0b0b0' })).frame(0))[0]!.blend).toBe('screen')
+    })
+
+    it('goes by what a sky looks like that is half clear for the whole film, and by the sky that it is cut out with', async () => {
+        for (const [opacity, blend] of [[0.5, 'screen'], [0.1, 'multiply']] as const) {
+            const half = await small((s) => { s.add(sky('night').opacity(opacity), halo(), particles('snow', { size: [3, 3], count: 300 })); s.wait(1) }, { look: 'paper', background: '#ffffff' })
+            expect(images(half.frame(0.5))[1]!.blend).toBe(blend)
+            expect(Math.max(...rings(half.frame(0.5)).map(({ alpha }) => alpha))).toBeGreaterThan(0.5)
+        }
+        const window = () => rect(100, 100, { fill: '#ffffff' })
+        const cut = await small((s) => { s.add(sky(['#ffffff', '#f4f4f4']).matte(window()), halo()); s.wait(1) })
+        expect(images(cut.frame(0))[1]!.blend).toBe('screen')
+        const scene = await small((s) => { s.add(group(sky(['#ffffff', '#f4f4f4']), halo()).matte(window()), halo()); s.wait(1) })
+        expect(images(scene.frame(0)).slice(1).map((op) => op.blend)).toEqual(['multiply', 'screen'])
     })
 
     it('does not jump while one sky fades over another, and neither do the particles', async () => {
@@ -299,6 +318,8 @@ describe('lights', () => {
         const lamp = beam().at(200, -300).rotate(0.7).scale(1.5)
         expect(lamp.toWorld(0, 0)).toEqual([expect.closeTo(200), expect.closeTo(-300)])
         expect((await look(lamp))[0]!.turn).toBeCloseTo(Math.PI / 2 + 0.7)
+        // For the layout it is the box that it reaches.
+        expect(beam({ length: 600, angle: 0.4 }).nextTo(rect(100, 100), 'down', 20).bounds().y).toBeCloseTo(70)
         // A spark has a flare, and it trembles.
         expect([(await look(spark())).length, (await look(spark({ flare: 0 }))).length]).toEqual([4, 2])
         const trembles = async (twinkle: number) => (await look(spark({ twinkle }), 0.2))[0]!.alpha - (await look(spark({ twinkle }), 0.5))[0]!.alpha
@@ -324,14 +345,36 @@ describe('lights', () => {
         }
     })
 
-    it('keeps only the pictures that fit', () => {
-        const kept = new Kept<{ size: number }>(10, ({ size }) => size), make = (size: number) => () => ({ size })
+    it('keeps only the pictures that fit, and all that a frame and the one before it use', () => {
+        let frame: number | null = null
+        const kept = new Kept<{ size: number }>(10, ({ size }) => size, () => frame), make = (size: number) => () => ({ size })
         const first = kept.get('first', make(4)), second = kept.get('second', make(4))
         expect(kept.get('first', make(4))).toBe(first)
         kept.get('third', make(4))
         // The one that was not used for the longest time is gone.
         expect(kept.get('first', make(4))).toBe(first)
         expect(kept.get('second', make(4))).not.toBe(second)
+        const use = (names: string[]) => names.map((name) => kept.get(name, make(4)))
+        frame = 1
+        const all = use(['a', 'b', 'c', 'd', 'e'])
+        frame = 2
+        kept.get('another', make(4))
+        expect(use(['a', 'b', 'c', 'd', 'e']).map((value, i) => value === all[i])).toEqual([true, true, true, true, true])
+        frame = 4
+        kept.get('much later', make(4))
+        expect(kept.get('a', make(4))).not.toBe(all[0])
+    })
+
+    it('has a limit for all of its pictures that does not grow with the film, and none for those of a frame', async () => {
+        // Two pictures of these rays have more than two million samples.
+        const changes = await compile((s) => { s.add(dynamic((time) => rays({ seed: Math.floor(time) }))); s.wait(7) }), light = (t: number) => images(changes.frame(t))[1]!.image.light
+        const first = light(0)
+        expect(light(0.5)).toBe(first)
+        for (const t of [1, 2, 3, 4, 5]) light(t)
+        expect(light(0)).not.toBe(first)
+        const still = await compile((s) => { for (let seed = 0; seed < 6; seed++) s.add(rays({ seed })); s.wait(1) }), lights = (t: number) => images(still.frame(t)).map((op) => op.image.light)
+        const before = lights(0), after = lights(0.5)
+        expect(after.every((each, i) => each === before[i])).toBe(true)
     })
 
     it('says which option is wrong', () => {
@@ -543,6 +586,13 @@ describe('particles', () => {
             return [1.5, 2.5, 3.1, 3.9].map((t) => rings(built.frame(t)).length)
         }
         expect(await at(true)).toEqual(await at(false))
+        const never = await compile((s) => {
+            const embers = particles('embers', { area: [0, 0], life: 1 })
+            s.play(embers.start())
+            s.play(embers.stop())
+            s.wait(3)
+        })
+        expect([0.5, 2].map((t) => rings(never.frame(t)).length)).toEqual([0, 0])
     })
 
     it('stays in its area', async () => {
@@ -662,6 +712,35 @@ describe('particles', () => {
         const before = await places(0.001), after = await places(0.2), same = after.filter((place) => before.includes(place)).length / after.length
         expect(same).toBeGreaterThan(0.15)
         expect(same).toBeLessThan(0.8)
+    })
+
+    it('is lit in its own area, in a group that moves, and in a drawing that is made again on each frame', async () => {
+        const boxed = rings((await compile((s) => {
+            const lamp = s.add(halo({ radius: 150 }).at(400, 0))
+            s.add(particles('snow', { lit: lamp, area: [800, 400], count: 3000 }).at(200, 0))
+            s.wait(1)
+        }, { bloom: 0 })).frame(0.5))
+        expect(boxed.length).toBeGreaterThan(200)
+        for (const { x, y } of boxed) expect(Math.hypot(x - 1360, y - 540)).toBeLessThan(165)
+        const places = async (build: (dust: ReturnType<typeof particles>, s: Stage) => void) => rings((await compile((s) => {
+            const lamp = s.add(beam({ length: 600, angle: 0.4 }).at(-300, -400))
+            build(particles('dust', { lit: lamp, count: 600 }), s)
+            s.wait(1)
+        }, { bloom: 0 })).frame(0.5)).map(({ x, y }) => `${x.toFixed(0)} ${y.toFixed(0)}`)
+        const plain = await places((dust, s) => s.add(dust)), moved = await places((dust, s) => s.add(group(dust).at(500, 0).scale(2).rotate(1)))
+        expect(moved.filter((place) => plain.includes(place)).length).toBeGreaterThan(plain.length * 0.9)
+        for (const turn of [0, 1]) {
+            const drawn = await compile((s) => {
+                s.add(dynamic(() => {
+                    const lamp = beam({ length: 600, angle: 0.4 }).at(-300, -400), dust = particles('dust', { lit: lamp, count: 600 })
+                    return turn ? [dust, lamp] : group(lamp, dust)
+                }).at(100, 0))
+                s.wait(1)
+            }, { bloom: 0 })
+            const found = rings(drawn.frame(0.5))
+            expect(found.length).toBeGreaterThan(plain.length * 0.8)
+            for (const { x } of found) expect(Math.abs(x - 760)).toBeLessThan(150)
+        }
     })
 
     it('copies its own bursts', async () => {

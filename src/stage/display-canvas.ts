@@ -2,7 +2,7 @@ import { pathBounds, type Path, type Ring } from './geometry'
 import { css, isGradient, sampleStops, type Gradient, type Paint, type Rgba } from './color'
 import type { BlendMode, StageImage } from './node'
 import { browserImageSource, ImageAssetError } from './image'
-import { lightCanvas, lightPixels } from './light-picture'
+import { beginPainting, lightCanvas, lightPixels } from './light-picture'
 import { pixelCanvas } from './pixels'
 import { BLUR_REACH, glowBounds, glowOf, glowProfile, marksBounds, type DrawOp, type Frame, type ImageOp, type LayerOp, type PathOp } from './display'
 
@@ -100,6 +100,7 @@ function dimCopy(source: CanvasImageSource, image: StageImage, dim: number, back
 
 /** Paint a frame to a 2D context at a device scale. Same result as the SVG backend. */
 export function paintFrame(ctx: Canvas2D, frame: Frame, scale = 1, images?: ImageLookup): void {
+    beginPainting()
     // Isolate retained paint state so earlier gradients cannot alter later glows.
     ctx.save()
     try {

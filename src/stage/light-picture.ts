@@ -72,25 +72,30 @@ export function grain(): Float32Array {
 
 // ── Memory ──────────────────────────────────────────────────────────────────
 
-/** Keeps the last things that were made, as long as they fit, for the next frame that asks for them. */
+/**
+ * Keeps the last things that were made, as long as they fit, for the next frame that asks for them. `frame` is the
+ * number of the frame now, or null between frames. What this frame and the one before it use stays, also when it
+ * does not fit: else each of them would be made again for each frame.
+ */
 export class Kept<T> {
-    private readonly items = new Map<string, { value: T; size: number }>()
+    private readonly items = new Map<string, { value: T; size: number; frame: number }>()
     private total = 0
-    constructor(private readonly room: number, private readonly sizeOf: (value: T) => number) {}
+    constructor(private readonly room: number, private readonly sizeOf: (value: T) => number, private readonly frame: () => number | null) {}
 
     get(key: string, make: () => T): T {
-        const known = this.items.get(key)
+        const known = this.items.get(key), now = this.frame()
         if (known) {
             // The map is in the order of the last use.
             this.items.delete(key)
             this.items.set(key, known)
+            known.frame = now ?? -1
             return known.value
         }
         const value = make(), size = this.sizeOf(value)
-        this.items.set(key, { value, size })
+        this.items.set(key, { value, size, frame: now ?? -1 })
         this.total += size
         for (const [name, old] of this.items) {
-            if (this.total <= this.room || name === key) break
+            if (this.total <= this.room || name === key || (now !== null && old.frame >= now - 1)) break
             this.items.delete(name)
             this.total -= old.size
         }
@@ -100,7 +105,14 @@ export class Kept<T> {
 
 // ── Pictures in bytes ───────────────────────────────────────────────────────
 
-const pictures = new Kept<PixelImage>(24_000_000, (made) => made.width * made.height)
+let painted = 0
+const pictures = new Kept<PixelImage>(24_000_000, (made) => made.width * made.height, () => painted)
+
+/** A painter begins a frame. */
+export function beginPainting(): void {
+    painted++
+}
+
 const SIZES = [48, 96, 160, 256, 384, 512, 640, 832, 1024, 1280, 1664, 2048, 2560, 3328, 4096]
 /** Under this many pixels of the output, for a frame of 1920 by 1080, a light is small. */
 const SMALL = 420

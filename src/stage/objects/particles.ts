@@ -5,7 +5,7 @@ import type { DrawOp, PathOp } from '../display'
 import type { Anim, AnimOptions } from '../anim'
 import { noise, scatter } from '../noise'
 import { dotRing } from '../marks'
-import { darkPicture, frameSize, groundToken, lightColor, lightPicture, sampled, shadeOf, SoftLight, solidOf, stageImage, whiteShare } from '../soft-light'
+import { darkPicture, frameSize, groundToken, lightColor, lightPicture, onGround, sampled, shadeOf, SoftLight, solidOf, stageImage, stageMatrix, whiteShare } from '../soft-light'
 import type { LookToken } from '../look'
 import { clock } from '../track'
 import { reveal, said } from './util'
@@ -251,7 +251,7 @@ export class Particles extends Node {
         this.data['atmosphere'] = 'mark'
         objectName(this, preset)
         // Not an arrow function: `this` is the node that draws, which is the copy in a copy.
-        this.rawOps = function (this: Particles, matrix, alpha, ops, blend) { this.emit(matrix, alpha, ops, blend ?? 'normal') } as Node['rawOps']
+        this.rawOps = function (this: Particles, matrix, alpha, ops, blend) { onGround(this, () => this.emit(matrix, alpha, ops, blend ?? 'normal')) } as Node['rawOps']
         if (clock.mode === 'compile' && clock.canvas && flow === 'burst') {
             clock.canvas.checks.push(() => {
                 if (this.mounted && this.bursts.length === 0 && this.windows.length === 0) throw new Error(`particles: the ${preset} are on the stage and never show, because nothing makes them burst. Play fire() on them, or start() for a stream, or give fire: the time of the burst`)
@@ -266,7 +266,7 @@ export class Particles extends Node {
     /** On a dark picture, the marks add their light to it, unless the film gives another blend, or a color with no light in it. */
     override get<K extends PropName>(prop: K): NodeProps[K] {
         const value = super.get(prop)
-        if (prop !== 'blend' || value !== 'normal' || !this.isLayer || this.kind.mark === 'paper' || !darkPicture() || this.takes(this.colorsNow(true))) return value
+        if (prop !== 'blend' || value !== 'normal' || !this.isLayer || this.kind.mark === 'paper' || onGround(this, () => !darkPicture() || this.takes(this.colorsNow(true)))) return value
         for (let up = this.parent; up; up = up.parent) if (up.get('blend') !== 'normal') return value
         return 'screen' as NodeProps[K]
     }
@@ -306,7 +306,7 @@ export class Particles extends Node {
         return {
             label: 'stop', duration: 0,
             schedule: (ctx) => {
-                const open = this.windows.find(({ from, to }) => from < ctx.t0 && ctx.t0 < to)
+                const open = this.windows.find(({ from, to }) => from <= ctx.t0 && ctx.t0 < to)
                 if (open) open.to = ctx.t0
                 else if (this.windows.length > 0) return
                 else if (this.kind.flow === 'burst') throw new Error(`particles: stop() has nothing to stop, because the ${this.preset} do not stream at ${Math.round(ctx.t0 * 1000) / 1000} s. Play start() before it`)
@@ -371,6 +371,7 @@ export class Particles extends Node {
         let most = 0
         const late = scatter(this.seed, index, 90) * 1.1
         for (const { from, to } of this.windows) {
+            if (from === to) continue
             const come = from === -Infinity ? 1 : ease((time - from - late) / 0.45), gone = to === Infinity ? 0 : ease((time - to - late) / 0.45)
             most = Math.max(most, Math.min(come, 1 - gone))
         }
@@ -386,8 +387,8 @@ export class Particles extends Node {
         const [w, h] = area ?? (box ? [box[2] - box[0], box[3] - box[1]] : [frame.width * 1.12, frame.height * 1.16])
         // A field with no area of its own repeats, so the picture is full wherever the camera is. A field that is lit
         // repeats over the stage, and it needs only the part that the light reaches.
-        const view = area ? null : lit ? lit.bounds() : batch.view(this.longest())
-        const ofStage = lit ? (area ? this.worldMatrix() : invert(this.worldMatrix())) : IDENTITY
+        const view = area ? null : lit ? lit.litBox() : batch.view(this.longest())
+        const ofStage = lit ? (area ? stageMatrix(this) : invert(stageMatrix(this))) : IDENTITY
         const direction = kind.direction === 'out' ? 0 : kind.direction
         for (let i = 0; i < this.count; i++) {
             const shown = this.presence(i, time)
@@ -520,7 +521,7 @@ export class Particles extends Node {
         if (kind.flow === 'burst' && this.windows.length === 0) return
         const windows = this.windows.length > 0 ? this.windows : this.bursts.length > 0 ? [] : [{ from: -Infinity, to: Infinity }]
         for (const { from, to } of windows) {
-            if (time < from || time > to + most) continue
+            if (from === to || time < from || time > to + most) continue
             // Each mark lives its life again and again, and the marks are spread over the period. So the count stays.
             for (let i = 0; i < count; i++) {
                 const beat = time / most - (i + scatter(seed, i, 31)) / count

@@ -407,6 +407,8 @@ export class Node {
         const b = this.bounds()
         return [b.x + b.width / 2, b.y + b.height / 2]
     }
+    /** The point that it turns and grows around, where a verb gives no other point. */
+    get pivot(): [number, number] { return this.center }
     get top(): [number, number] {
         const b = this.bounds()
         return [b.x + b.width / 2, b.y]
@@ -482,7 +484,7 @@ export class Node {
     /** Scale around the center, or around a given stage point. */
     scale(factor: number | Vec, about?: Vec): this {
         const [fx, fy] = typeof factor === 'number' ? [factor, factor] : factor
-        this.pivotAt(about ?? this.center)
+        this.pivotAt(about ?? this.pivot)
         this.set('sx', this.get('sx') * fx)
         this.set('sy', this.get('sy') * fy)
         return this
@@ -490,7 +492,7 @@ export class Node {
 
     /** Rotate around the center, or around a given stage point. */
     rotate(radians: number, about?: Vec): this {
-        this.pivotAt(about ?? this.center)
+        this.pivotAt(about ?? this.pivot)
         this.set('rotation', this.get('rotation') + radians)
         return this
     }
