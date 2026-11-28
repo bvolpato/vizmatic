@@ -53,8 +53,8 @@ export default film({ fps: 30 }, (s) => {
 import { block, film, lathe, pose, rig, solid, solid3d } from 'vizmatic/stage'
 
 export default film({ fps: 30, bloom: 0.1 }, (s) => {
-    const brass = { color: '#d8a63a', metal: 1, rough: 0.28 }
-    const wood = { color: '#8a5a33', rough: 0.5, texture: (u: number, v: number) => 0.85 + 0.15 * Math.sin(v * 40 + Math.sin(u * 12) * 2) }
+    const brass = { color: '#c98d3c', metal: 1, rough: 0.28 }
+    const wood = { color: '#8a5a33', rough: 0.5, texture: (u: number, v: number) => 0.85 + 0.15 * Math.sin(v * 40 + Math.sin(u * Math.PI * 4) * 2) }
     const scene = solid3d({ eye: [0, -6, 3], target: [0, 0, 0.5], lens: 1500, sun: { from: [-0.6, -0.5, 0.9] } })
     const top = [solid(lathe([[0, 0.1], [0.9, 0.9], [0.8, 1.1], [0.14, 1.25], [0.1, 1.7], [0, 1.72]]), brass), solid(block(0.1, 1.2, 0.08, 0.02), brass, pose({ at: [0, 0, 1] }))]
     scene.put(solid(lathe([[0, 0], [2.2, 0], [2.2, 0.08], [0, 0.1]]), wood), rig(top, (t) => pose({ turn: [0.16 * Math.cos(t * 3), 0.16 * Math.sin(t * 3), t * 12] })))
