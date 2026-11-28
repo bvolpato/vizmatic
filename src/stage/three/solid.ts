@@ -618,7 +618,7 @@ class Light {
         // More than about five texels around, and the looks would be so far from each other that they show as lines.
         this.reach = shade ? Math.max(1.7, Math.min(5.5, soft * shade.scale)) : 0
     }
-    /** How much of the sun reaches a place, from 0 to 1. The surface there looks to n. */
+    /** How much of the sun reaches a place, from 0 to 1. The triangle there looks to n. */
     sunAt(x: number, y: number, z: number, nx: number, ny: number, nz: number): number {
         const m = this.shade
         if (!m) return 1
@@ -682,7 +682,12 @@ function shadeAt(g: Geometry, t: number, px: number, py: number, m: Surface, lig
         } else { nx = -nx; ny = -ny; nz = -nz; facing = -facing }
     }
     const [lx, ly, lz] = light.to, lambert = nx * lx + ny * ly + nz * lz
-    const reach = lambert > 0 || m.catcher !== null ? light.sunAt(x, y, z, nx, ny, nz) : 0
+    // The map of the shadow has flat triangles, so the plane of the triangle counts there, and not the smooth normal.
+    const px1 = X[b * 3]! - X[a * 3]!, py1 = X[b * 3 + 1]! - X[a * 3 + 1]!, pz1 = X[b * 3 + 2]! - X[a * 3 + 2]!, px2 = X[c * 3]! - X[a * 3]!, py2 = X[c * 3 + 1]! - X[a * 3 + 1]!, pz2 = X[c * 3 + 2]! - X[a * 3 + 2]!
+    let fx = py1 * pz2 - pz1 * py2, fy = pz1 * px2 - px1 * pz2, fz = px1 * py2 - py1 * px2
+    const fl = 1 / (Math.sqrt(fx * fx + fy * fy + fz * fz) || 1)
+    fx *= fl; fy *= fl; fz *= fl
+    const reach = lambert > 0 || m.catcher !== null ? light.sunAt(x, y, z, fx, fy, fz) : 0
     if (m.catcher !== null) {
         out[0] = m.r; out[1] = m.g; out[2] = m.b
         out[3] = Math.min(1, ((1 - reach) + (1 - open) * 0.6) * m.catcher)
@@ -695,7 +700,7 @@ function shadeAt(g: Geometry, t: number, px: number, py: number, m: Surface, lig
     }
     const { sun, top, horizon, ground } = light
     const hemi = nz >= 0 ? nz : -nz, far1 = nz >= 0 ? top : ground
-    const front = Math.max(0, lambert) * reach, behind = m.through > 0 && lambert < 0 ? m.through * -lambert * light.sunAt(x, y, z, nx, ny, nz) : 0
+    const front = Math.max(0, lambert) * reach, behind = m.through > 0 && lambert < 0 ? m.through * -lambert * light.sunAt(x, y, z, fx, fy, fz) : 0
     const dull = 1 - m.metal
     const dr = (sun[0] * (front + behind) + (horizon[0] + (far1[0] - horizon[0]) * hemi) * open) * dull
     const dg = (sun[1] * (front + behind) + (horizon[1] + (far1[1] - horizon[1]) * hemi) * open) * dull
@@ -804,14 +809,14 @@ export class Solid3D extends Node {
         return this.last.picture
     }
 
-    /** Where a point of the scene is on the stage, and how many pixels one unit is there, for a label or a spark. Null behind the camera. */
-    stagePoint(point: Vec3, time: number = clock.now): { x: number; y: number; scale: number } | null {
+    /** Where a point of the scene is on the stage, and how many pixels one unit is there, for a label or a spark on the stage. Null behind the camera. */
+    stagePoint(point: Vec3, time: number = clock.now): [x: number, y: number, scale: number] | null {
         const view = viewOf(this.options, time), q = sub(point, view.eye)
         const d = q[0] * view.forward[0] + q[1] * view.forward[1] + q[2] * view.forward[2]
         if (d <= NEAR) return null
         const k = view.lens / d, m = this.worldMatrix()
         const [x, y] = apply(m, view.cx + (q[0] * view.right[0] + q[1] * view.right[1] + q[2] * view.right[2]) * k, view.cy - (q[0] * view.up[0] + q[1] * view.up[1] + q[2] * view.up[2]) * k)
-        return { x, y, scale: k * matScale(m) }
+        return [x, y, k * matScale(m)]
     }
 }
 

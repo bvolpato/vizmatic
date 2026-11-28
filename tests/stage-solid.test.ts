@@ -146,6 +146,14 @@ describe('a picture of solids', () => {
         const bright = draw([plate], { ...low })(0, 0)[0]!
         const alone = draw([part3d(sheet((u, v): Vec3 => [u * 4 - 2, v * 4 - 2, 0], 8, 8), paint('#ffffff', { shadow: false }))], low)(0, 0)[0]!
         expect(Math.abs(bright - alone)).toBeLessThan(3)
+        // A coarse mesh has flat triangles and smooth normals.
+        for (const sides of [6, 8]) {
+            const high: Solid3DOptions = { ...FRONT, eye: [0, -6, 4], sun: { from: [0.1, -0.15, 1], color: '#ffffff', strength: 1 } }, rod = (shadow: boolean) => draw([part3d(tube([[-1.5, 0, 0], [1.5, 0, 0]], 0.5, { sides }), paint('#ffffff', { shadow }))], high)
+            const [own, none] = [rod(true), rod(false)]
+            let dark = 0
+            for (let y = -90; y < 40; y += 2) for (let x = -150; x < 150; x += 3) if (none(x, y)[0]! - own(x, y)[0]! > 12) dark++
+            expect(dark).toBeLessThan(90)
+        }
         const orb = draw([part3d(ball(1.2), paint('#ffffff'))], { ...low, sun: { from: [0, -1, 0.6], color: '#ffffff', strength: 1 } }), clean = draw([part3d(ball(1.2), paint('#ffffff', { shadow: false }))], { ...low, sun: { from: [0, -1, 0.6], color: '#ffffff', strength: 1 } })
         let wrong = 0
         for (let y = -90; y < 90; y += 3) for (let x = -90; x < 90; x += 3) if (Math.abs(orb(x, y)[0]! - clean(x, y)[0]!) > 8) wrong++
@@ -270,7 +278,7 @@ describe('a picture of solids', () => {
         const corner = (corners: Solid3DOptions['corners']) => {
             const view: Solid3DOptions = { ...FRONT, width: 400, height: 300, eye: [0, -10, 4], corners, sun: { from: [0, -1, 1], strength: 0 }, sky: { top: '#ffffff', horizon: '#ffffff', ground: '#ffffff', strength: 0.6 } }
             const at = draw([part3d(sheet((u, v): Vec3 => [u * 4 - 2, 1, v * 4 - 2], 2, 2), paint('#ffffff')), part3d(sheet((u, v): Vec3 => [u * 4 - 2, v * 4 - 3, -0.5], 2, 2), paint('#ffffff'))], view)
-            const level = (z: number) => { const { x, y } = solid3d(view).stagePoint([0, 1, z], 0)!; return at(Math.round(x), Math.round(y))[0]! }
+            const level = (z: number) => { const [x, y] = solid3d(view).stagePoint([0, 1, z], 0)!; return at(Math.round(x), Math.round(y))[0]! }
             return { near: level(-0.46), far: level(-0.32) }
         }
         expect(corner(1).near).toBeLessThan(corner(0).near - 15)
@@ -296,8 +304,7 @@ describe('a picture of solids', () => {
     it('keeps a texture on its place in perspective', () => {
         // Half of a plank is dark. Seen from a low place, the line is far over the middle of the plank on the picture.
         const at = draw([part3d(sheet((u, v): Vec3 => [u * 2 - 1, v * 20 - 8, 0], 1, 1), paint('#ffffff', { glow: 1, shadow: false, texture: (_u: number, v: number) => (v < 0.5 ? 1 : 0.1) }))], { ...FRONT, eye: [0, -10, 1], target: [0, 2, 0], sun: { from: [0, 0, 1], strength: 0 } })
-        const line = drawSolids([], FRONT, 400, 300, 0) ?? solid3d({ ...FRONT, eye: [0, -10, 1], target: [0, 2, 0], width: 400, height: 300 }).stagePoint([0, 2, 0], 0)!
-        const y = Math.round((line as { y: number }).y)
+        const y = Math.round(solid3d({ ...FRONT, eye: [0, -10, 1], target: [0, 2, 0], width: 400, height: 300 }).stagePoint([0, 2, 0], 0)![1])
         expect(at(0, y + 4)[0]).toBeGreaterThan(200)
         expect(at(0, y - 3)[0]).toBeLessThan(140)
     })
@@ -317,10 +324,10 @@ describe('a picture of solids', () => {
         const scene = solid3d({ ...FRONT, width: 400, height: 300 }).add(part3d(ball(1), paint('#ff8800')), circle(20, { fill: '#ffffff' })).at(30, 0)
         const copy = scene.clone().add(part3d(box(1, 1, 1), paint('#ffffff')))
         expect([scene.parts.length, copy.parts.length]).toEqual([1, 2])
-        let spot: { x: number; y: number } | null = null
+        let spot: readonly number[] | null = null
         const compiled = await compileFilm(film({ width: 400, height: 300, fps: 10, bloom: 0 }, (s) => { s.add(scene); spot = scene.stagePoint([0, 0, 0]); s.wait(1) }))
         expect(compiled.frame(0.5).ops.map(({ kind }) => kind)).toEqual(['image', 'path'])
-        expect(spot).toMatchObject({ x: expect.closeTo(30, 6), y: expect.closeTo(0, 6) })
+        expect(spot).toEqual([expect.closeTo(30, 6), expect.closeTo(0, 6), expect.closeTo(100, 6)])
         expect(draw([part3d(sheet((u, v): Vec3 => [u * 4 - 2, 1, v * 4 - 2], 2, 2), paint('#000000', { catcher: 0 })), part3d(box(0.2, 0.2, 0.2), paint('#ffffff'))])(80, 0)[3]).toBe(0)
         expect(() => part3d(ball(1), { color: '#fff', clear: 0.5 as never })).toThrow('part3d: clear is 0.5. Give a function')
         expect(() => scene.add(3 as never)).toThrow('solid3d: a part is 3')
@@ -377,7 +384,7 @@ describe('a picture of solids', () => {
         const ops = compiled.frame(0.5).ops
         expect(ops).toHaveLength(1)
         expect(ops[0]).toMatchObject({ kind: 'image', alpha: 0.5 })
-        expect(scene.stagePoint([0, 0, 0], 0)).toMatchObject({ scale: expect.closeTo(1000 / Math.hypot(10, 2), 3) })
+        expect(scene.stagePoint([0, 0, 0], 0)![2]).toBeCloseTo(1000 / Math.hypot(10, 2), 3)
         expect(scene.stagePoint([0, -30, 0], 0)).toBeNull()
     })
 })
