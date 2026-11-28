@@ -83,6 +83,63 @@ export default film({ fps: 30, bloom: 0.3 }, (s) => {
 })
 ```
 
+## Layers
+
+In a `group`, opacity applies to each mark. When such a group fades, the marks that are behind other marks show through. `layer` is a group that is one picture: its opacity, its blend, its blur and its matte apply to the finished picture of all its children.
+
+```film paired label="A group and a layer at half opacity: the layer stays one picture"
+import { circle, film, group, layer, rect, text, to } from 'vizmatic/stage'
+
+export default film({ fps: 30 }, (s) => {
+    const parts = (name: string) => [
+        rect(620, 520, { radius: 40, fill: 'surface', stroke: 'dim' }),
+        circle(150, { fill: 'yellow', stroke: null }).at(-80, -50),
+        circle(150, { fill: 'blue', stroke: null }).at(90, 10),
+        text(name, { size: 64 }).at(0, 205),
+    ]
+    const plain = group(...parts('group')).at(-400, 0), one = layer(...parts('layer')).at(400, 0)
+    s.add(plain, one)
+    s.play(to(plain, (n) => n.opacity(0.35)), to(one, (n) => n.opacity(0.35)), { duration: 1 })
+    s.wait(1)
+})
+```
+
+`.blur(radius)` puts a node and everything in it out of focus. The radius is the standard deviation in stage units, as in CSS. The most that a frame shows is 144 in a film of 1080 lines. A change of two blurs is a pull of focus.
+
+```film paired label="Focus moves from a far layer to a near one"
+import { circle, film, layer, text, to } from 'vizmatic/stage'
+
+export default film({ fps: 30 }, (s) => {
+    const back = layer(...Array.from({ length: 24 }, (_, i) =>
+        circle(40 + (i * 37) % 60, { fill: i % 2 ? 'blue' : 'teal', stroke: null }).at((i * 331) % 1800 - 900, (i * 197) % 900 - 450)))
+    const front = text('in focus', { font: 'serif', size: 280 }).blur(16)
+    s.add(back, front)
+    s.wait(0.4)
+    s.play(to(back, (n) => n.blur(18)), to(front, (n) => n.blur(0)), { duration: 1.2 })
+    s.wait(0.8)
+})
+```
+
+`.matte(shape)` shows a node only where the shape is. The shape does not draw, it has the coordinates of the node, and it can move. Its alpha counts and its color does not, so a gradient to a clear color is a soft edge. `{ invert: true }` shows the node where the shape is not. A matte holds for the whole film, so set it before the node is on the stage, and move the shape to wipe.
+
+```film paired label="Color that moves behind the letters of a word"
+import { circle, film, layer, linearGradient, rect, text, to } from 'vizmatic/stage'
+
+export default film({ fps: 30 }, (s) => {
+    const spot = circle(260, { fill: 'yellow', stroke: null }).at(-700, 0)
+    const color = layer(rect(1600, 520, { fill: linearGradient([-800, 0], [800, 0], ['blue', 'pink']), stroke: null }), spot)
+    s.add(color.matte(text('MATTE', { weight: 700, size: 420 })))
+    s.play(to(spot, (n) => n.at(700, 0)), { duration: 2 })
+    s.wait(0.5)
+})
+```
+
+- A layer costs more than a group, because the picture of its children is made first. Use it for things that overlap and fade, and not for each label.
+- A blended mark in a layer blends with the marks of its layer, and not with what is behind the layer. Put the blend on the layer itself: `layer(a, b).set('blend', 'screen')`.
+- `vizmatic check` reads the marks in a layer as it reads other marks. It does not read the letters of a matte as a text.
+- A node that has a blur at some time of the film is one picture at each time, so nothing jumps when the blur comes to zero.
+- In a narrated film, `sceneFade: 'picture'` fades each scene as one picture.
+
 ## Make your own
 
 A look is a plain object. Pass it as `look` on the film.

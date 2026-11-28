@@ -3,7 +3,7 @@ import { css, isGradient, sampleStops, type Gradient, type Paint, type Rgba } fr
 import type { BlendMode, StageImage } from './node'
 import { browserImageSource, ImageAssetError } from './image'
 import { pixelCanvas } from './pixels'
-import { glowBounds, glowOf, glowProfile, type Frame } from './display'
+import { BLUR_REACH, glowBounds, glowOf, glowProfile, marksBounds, type DrawOp, type Frame, type LayerOp, type PathOp } from './display'
 
 // ── Canvas backend ──────────────────────────────────────────────────────────
 
@@ -103,6 +103,32 @@ function paintFrameContents(ctx: Canvas2D, frame: Frame, scale: number, images?:
         ctx.fillStyle = frame.background
         ctx.fillRect(0, 0, frame.width, frame.height)
     }
+    paintMarks(ctx, frame.ops, { frame, scale, images, left: 0, top: 0, room: 0, depth: 0, format: formatOf(ctx) })
+    ctx.globalAlpha = 1
+    ctx.globalCompositeOperation = 'source-over'
+}
+
+/** Does the stroke of a mark follow its whole path? A frame that came from Node has two copies of one path, with the same coordinates. */
+const wholeStroke = (op: PathOp) => op.strokePath === op.path || (op.strokePath.length === op.path.length && op.strokePath.every((ring, i) => ring.p === op.path[i]!.p))
+
+/** Where the marks of a list go: the frame itself, or the picture of a layer. */
+interface Sheet {
+    readonly frame: Frame
+    readonly scale: number
+    readonly images: ImageLookup | undefined
+    /** The place of the frame on the canvas, in device pixels. */
+    readonly left: number
+    readonly top: number
+    /** How far outside the frame a mark still counts, because a blur brings it in. In frame pixels. */
+    readonly room: number
+    /** How many layers hold this sheet. */
+    readonly depth: number
+    /** The pixel format of the canvas of the frame. A layer of a frame in half floats is in half floats too. */
+    readonly format: CanvasRenderingContext2DSettings
+}
+
+function paintMarks(ctx: Canvas2D, ops: readonly DrawOp[], sheet: Sheet): void {
+    const { frame, scale, images, left, top, room } = sheet
     // Adjacent marks from a clipped group share its paths, even when their clip arrays differ.
     let activeClips: readonly Path[] | undefined
     let hasDash = false
@@ -129,7 +155,7 @@ function paintFrameContents(ctx: Canvas2D, frame: Frame, scale: number, images?:
         lastJoin = ''
     }
     try {
-        for (const op of frame.ops) {
+        for (const op of ops) {
             const clips = op.clips?.length ? op.clips : undefined
             if (clips !== activeClips && (clips?.length !== activeClips?.length || clips?.some((clip, i) => clip !== activeClips?.[i]))) {
                 if (activeClips) {
@@ -141,6 +167,10 @@ function paintFrameContents(ctx: Canvas2D, frame: Frame, scale: number, images?:
                     ctx.save()
                     for (const clip of clips) ctx.clip(ringsToPath2D(clip))
                 }
+            }
+            if (op.kind === 'layer') {
+                paintLayer(ctx, op, sheet)
+                continue
             }
             if (op.kind === 'image') {
                 const source = op.image.pixels ? pixelCanvas(op.image.pixels, op.dim !== undefined && op.dim < 1 ? undefined : op.node) : images?.(op.image) ?? browserImageSource(op.image.asset)
@@ -167,7 +197,7 @@ function paintFrameContents(ctx: Canvas2D, frame: Frame, scale: number, images?:
                 const path = op.strokePath.length ? op.strokePath : op.path
                 const profile = glowProfile(op)
                 const rawBounds = pathBounds(path)
-                const bounds = rawBounds ? glowBounds(path, profile.width, profile.sigma, frame) : null
+                const bounds = rawBounds ? glowBounds(path, profile.width, profile.sigma, frame, room) : null
                 if (color && rawBounds && bounds) {
                     const base = Math.max(op.fillAlpha, op.strokeAlpha) * color[3] * (frame.dark ? 1 : 0.22)
                     ctx.save()
@@ -184,8 +214,8 @@ function paintFrameContents(ctx: Canvas2D, frame: Frame, scale: number, images?:
                     ctx.setLineDash(EMPTY_DASH)
                     // shadowBlur uses sigma = blur / 2 in device pixels, unaffected by setTransform.
                     // Drawing only the shadow is faster than ctx.filter on CPU canvases and also works without filter support.
-                    const offset = (frame.width - rawBounds.x + profile.width / 2 + 4 * profile.sigma) * scale
-                    ctx.setTransform(scale, 0, 0, scale, offset, 0)
+                    const offset = (frame.width + room - rawBounds.x + profile.width / 2 + 4 * profile.sigma) * scale
+                    ctx.setTransform(scale, 0, 0, scale, left + offset, top)
                     ctx.shadowColor = ctx.strokeStyle
                     ctx.shadowBlur = 2 * profile.sigma * scale
                     ctx.shadowOffsetX = -offset
@@ -193,6 +223,11 @@ function paintFrameContents(ctx: Canvas2D, frame: Frame, scale: number, images?:
                     ctx.stroke(ringsToPath2D(path))
                     ctx.restore()
                 }
+            }
+            if (op.blend !== 'normal' && op.fill && op.fillAlpha > 0 && op.stroke && op.strokeAlpha > 0 && wholeStroke(op)) {
+                // A fill and its stroke are one mark, so they blend with what is behind them one time, as in the SVG.
+                paintLayer(ctx, { kind: 'layer', ops: [{ ...op, blend: 'normal', glow: 0 }], alpha: 1, blend: op.blend, blur: 0, matte: null }, sheet)
+                continue
             }
             if (op.fill && op.fillAlpha > 0) {
                 ctx.globalAlpha = op.fillAlpha
@@ -239,6 +274,123 @@ function paintFrameContents(ctx: Canvas2D, frame: Frame, scale: number, images?:
     } finally {
         if (activeClips) ctx.restore()
     }
-    ctx.globalAlpha = 1
-    ctx.globalCompositeOperation = 'source-over'
+}
+
+// ── Layers ──────────────────────────────────────────────────────────────────
+
+interface Picture { canvas: HTMLCanvasElement | OffscreenCanvas; ctx: Canvas2D }
+/** Canvases for the pictures of layers. They only grow, and the layers at one depth use the same ones in turn. */
+const pictures = new Map<string, Picture>()
+
+function formatOf(ctx: Canvas2D): CanvasRenderingContext2DSettings {
+    const { colorType, colorSpace } = ('getContextAttributes' in ctx ? ctx.getContextAttributes() : {}) as { colorType?: string; colorSpace?: PredefinedColorSpace }
+    return { ...(colorType ? { colorType } : {}), ...(colorSpace ? { colorSpace } : {}) } as CanvasRenderingContext2DSettings
+}
+
+function picture(format: CanvasRenderingContext2DSettings, name: string, width: number, height: number): Picture {
+    const key = `${name} ${JSON.stringify(format)}`
+    let kept = pictures.get(key)
+    if (!kept) {
+        const canvas = typeof OffscreenCanvas === 'undefined' ? document.createElement('canvas') : new OffscreenCanvas(1, 1)
+        const ctx = canvas.getContext('2d', format) as Canvas2D | null
+        if (!ctx) throw new Error('A layer needs a canvas, and this browser gave none.')
+        pictures.set(key, kept = { canvas, ctx })
+    }
+    // A new size clears a canvas and its state.
+    if (kept.canvas.width < width) kept.canvas.width = width
+    if (kept.canvas.height < height) kept.canvas.height = height
+    kept.ctx.setTransform(1, 0, 0, 1, 0, 0)
+    kept.ctx.globalAlpha = 1
+    kept.ctx.globalCompositeOperation = 'source-over'
+    kept.ctx.clearRect(0, 0, width, height)
+    return kept
+}
+
+/** Draw a picture with a blur whose standard deviation is in device pixels. */
+function drawSoft(to: Canvas2D, from: Picture, width: number, height: number, x: number, y: number, sigma: number, sheet: Sheet): void {
+    if (sigma <= 0) to.drawImage(from.canvas, 0, 0, width, height, x, y, width, height)
+    else if ('filter' in to) {
+        // Without the clip, a canvas on the CPU filters all of its pixels.
+        to.save()
+        to.beginPath()
+        to.rect(x, y, width, height)
+        to.clip()
+        to.filter = `blur(${sigma}px)`
+        to.drawImage(from.canvas, 0, 0, width, height, x, y, width, height)
+        to.restore()
+    } else {
+        // A browser with no canvas filter: a weighted sum of moved copies, along each axis in turn.
+        const target = to as Canvas2D
+        const taps = Math.min(24, Math.max(4, Math.ceil(sigma * 1.5))), step = BLUR_REACH * sigma / taps
+        const weights = Array.from({ length: 2 * taps + 1 }, (_, i) => Math.exp(-0.5 * ((i - taps) * step / sigma) ** 2))
+        const total = weights.reduce((sum, weight) => sum + weight, 0)
+        let source = from
+        for (const [axis, dx, dy] of [['x', step, 0], ['y', 0, step]] as const) {
+            const next = picture(sheet.format, `soft-${axis} ${sheet.depth}`, width, height)
+            next.ctx.globalCompositeOperation = 'lighter'
+            weights.forEach((weight, i) => {
+                next.ctx.globalAlpha = weight / total
+                next.ctx.drawImage(source.canvas, 0, 0, width, height, (i - taps) * dx, (i - taps) * dy, width, height)
+            })
+            source = next
+        }
+        target.drawImage(source.canvas, 0, 0, width, height, x, y, width, height)
+    }
+}
+
+/** Paint the marks of a layer on a canvas of their own, blur it, cut it with its matte, and draw it as one picture. */
+function paintLayer(ctx: Canvas2D, op: LayerOp, sheet: Sheet): void {
+    const { frame, scale } = sheet
+    const tail = BLUR_REACH * op.blur, room = sheet.room + tail
+    const ink = op.under !== undefined && frame.background ? { x: 0, y: 0, width: frame.width, height: frame.height } : marksBounds(op.ops)
+    if (!ink) return
+    // The part of the frame that the picture reaches, in whole device pixels.
+    const x0 = Math.floor(Math.max(ink.x - tail, -room) * scale), y0 = Math.floor(Math.max(ink.y - tail, -room) * scale)
+    const width = Math.ceil(Math.min(ink.x + ink.width + tail, frame.width + room) * scale) - x0
+    const height = Math.ceil(Math.min(ink.y + ink.height + tail, frame.height + room) * scale) - y0
+    if (width <= 0 || height <= 0) return
+    const depth = sheet.depth + 1
+    const paintOn = (name: string, ops: readonly DrawOp[]): Picture => {
+        const made = picture(sheet.format, `${name} ${depth}`, width, height)
+        made.ctx.save()
+        try {
+            made.ctx.setTransform(scale, 0, 0, scale, -x0, -y0)
+            if (name === 'layer' && op.under !== undefined && frame.background) {
+                made.ctx.fillStyle = frame.background
+                made.ctx.fillRect(0, 0, frame.width, frame.height)
+            }
+            paintMarks(made.ctx, ops, { ...sheet, left: -x0, top: -y0, room, depth })
+        } finally {
+            made.ctx.restore()
+        }
+        return made
+    }
+    let shown = paintOn('layer', op.ops), sigma = op.blur * scale
+    if (op.matte) {
+        if (sigma > 0) {
+            const soft = picture(sheet.format, `blurred ${depth}`, width, height)
+            drawSoft(soft.ctx, shown, width, height, 0, 0, sigma, { ...sheet, depth })
+            shown = soft
+            sigma = 0
+        }
+        const cut = paintOn('matte', op.matte.ops)
+        shown.ctx.setTransform(1, 0, 0, 1, 0, 0)
+        shown.ctx.save()
+        shown.ctx.beginPath()
+        shown.ctx.rect(0, 0, width, height)
+        shown.ctx.clip()
+        shown.ctx.globalAlpha = 1
+        shown.ctx.globalCompositeOperation = op.matte.invert ? 'destination-out' : 'destination-in'
+        shown.ctx.drawImage(cut.canvas, 0, 0, width, height, 0, 0, width, height)
+        shown.ctx.restore()
+    }
+    ctx.save()
+    try {
+        ctx.setTransform(1, 0, 0, 1, 0, 0)
+        ctx.globalAlpha = op.alpha
+        ctx.globalCompositeOperation = BLEND[op.blend]
+        drawSoft(ctx, shown, width, height, x0 + sheet.left, y0 + sheet.top, sigma, { ...sheet, depth })
+    } finally {
+        ctx.restore()
+    }
 }
