@@ -353,6 +353,11 @@ function nodeBox(node: Node, what: string): Box {
  * it is drawn.
  */
 function everyBounds(node: Node, parent: Mat, lines = false): Bounds | null {
+    // The camera of its scene gives a panel its place, and what is in the panel has no place on the stage.
+    if (node.drawnChildren) {
+        const b = node.bounds()
+        return b.width > 0 || b.height > 0 ? b : null
+    }
     const m = mul(parent, node.localMatrix())
     let result: Bounds | null = null
     const path = node.get('path')

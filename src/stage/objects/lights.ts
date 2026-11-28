@@ -1,4 +1,4 @@
-import { Node, objectName } from '../node'
+import { Node, objectName, onStageOnly } from '../node'
 import { circlePath, transformPath, type Vec } from '../geometry'
 import { linearGradient, mixColor, parseColor, type ColorInput, type Rgba } from '../color'
 import { easeOutCubic, linear } from '../ease'
@@ -343,6 +343,7 @@ function moment(label: string, point: Vec | Node, duration: number, options: Ani
     return {
         label, duration: options.duration ?? duration, ease: options.ease ?? linear,
         schedule(ctx) {
+            onStageOnly(label, point)
             const center: Vec = point instanceof Node ? point.center : point
             for (const { node, until } of build(ctx.t0, ctx.t1 - ctx.t0)) {
                 node.at(center)

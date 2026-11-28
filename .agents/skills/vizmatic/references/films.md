@@ -14,7 +14,7 @@
 - Do not type an x or a y for a node. Lay the picture out: see "Layout" below. Node setters still place the origin, and `.moveTo([x, y])` moves the center of the bounds, for the one mark that follows a number of the data.
 - `morph(a, b)` hides `a` and leaves `b` on stage. Later code refers to `b`.
 - Things that overlap and fade together go in a `layer(a, b, c)`, which is one picture: its opacity, blend, blur and matte apply to the finished picture. In a `group`, opacity applies to each mark, so what is behind shows through. `node.blur(12)` is out of focus, `node.matte(text('WORD'))` shows a node only where the shape is, and `narrated({ sceneFade: 'picture' })` fades each scene as one picture.
-- A place that the viewer is in is a `scene3d({ eye, target })` with a film camera: `view.fly({ eye, target })`. `panel3d(drawing, { at, facing, width })` puts a drawing on a plane in it, such as a poster on a wall or a page that turns, and `back` is its other side. Curves and surfaces of the scene pass in front of it and behind it.
+- A place that the viewer is in is a `scene3d({ eye, target })` with a film camera: `view.fly({ eye, target })`. `panel3d(drawing, { at, facing, width })` puts a drawing on a plane in it, such as a poster on a wall or a page that turns, and `back` is its other side. Curves and surfaces of the scene pass in front of it and behind it. The camera can fly past a panel and over one. A panel has no images, lights or particles, and `circumscribe` and `morph` do not work on a node in it. For a panel that turns, give `facing` as a function, and `at` too when it turns around an edge.
 - Reparenting is not on the timeline. Do not wrap nodes that are already on stage in `group()`. Pass an array to the verb: `fadeOut([a, b])`.
 
 ## Layout

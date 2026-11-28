@@ -7,7 +7,7 @@ import {
 import { contrast, isGradient, over, sampleStops, toPaint, type ColorInput, type Paint, type Rgba } from './color'
 import { worldPaint } from './display'
 import { clock, Track } from './track'
-import { Node, writeBy, type NodeProps, type PropName } from './node'
+import { Node, onStageOnly, writeBy, type NodeProps, type PropName } from './node'
 import { Block, nodeOrPoint, nodesFor, oneNode } from './layout'
 import { matchKeys, pathMixer } from './morph'
 import { Pictogram } from './objects/pictograms'
@@ -859,6 +859,7 @@ export function morph(from: Target, to: Target, options: AnimOptions & { lag?: n
     return {
         label: 'morph', duration: options.duration ?? 1.2, ease: options.ease,
         schedule(ctx) {
+            for (const node of [...a, ...b]) onStageOnly('morph', node)
             prepareTargets(b, ctx)
             const fromLeaves = drawable(a).map(bake)
             const toLeaves = drawable(b).map(bake)
@@ -906,6 +907,7 @@ export function morphMatching(from: Node, to: Node, options: AnimOptions & { key
     return {
         label: 'morphMatching', duration: options.duration ?? 1.4, ease: options.ease,
         schedule(ctx) {
+            for (const node of [from, to]) onStageOnly('morphMatching', node)
             prepareTargets([to], ctx)
             const keyOf = options.key ?? ((leaf: Node) => leaf.data['key'])
             const fromLeaves = drawable(from), toLeaves = drawable(to)
@@ -1200,6 +1202,7 @@ export function circumscribe(target: Node, options: AnimOptions & { color?: Colo
     return {
         label: 'circumscribe', duration: options.duration ?? 1.3, ease: options.ease ?? smooth,
         schedule(ctx) {
+            onStageOnly('circumscribe', target)
             const b = target.bounds()
             const pad = options.pad ?? 14
             const outline = new Node(rectPath(b.x - pad, b.y - pad, b.width + pad * 2, b.height + pad * 2, options.radius ?? 12))
@@ -1233,6 +1236,7 @@ export function flash(point: Vec | Node, options: AnimOptions & { color?: ColorI
     return {
         label: 'flash', duration: options.duration ?? 0.7, ease: options.ease ?? smooth,
         schedule(ctx) {
+            onStageOnly('flash', point)
             const center: Vec = point instanceof Node ? point.center : point
             const radius = options.radius ?? 54
             const rays = options.rays ?? 12
@@ -1259,6 +1263,7 @@ export function ripple(point: Vec | Node, options: AnimOptions & { color?: Color
     return {
         label: 'ripple', duration: options.duration ?? 1, ease: options.ease ?? smooth,
         schedule(ctx) {
+            onStageOnly('ripple', point)
             const center: Vec = point instanceof Node ? point.center : point
             const ring = new Node(circlePath(0, 0, options.radius ?? 90)).stroke(options.color ?? 'blue', options.width ?? 3).at(center)
             ctx.stage.mountAt(ring, ctx.t0)
@@ -1282,6 +1287,7 @@ export function pulse(line: Node, options: AnimOptions & { color?: ColorInput; l
     return {
         label: 'pulse', duration: options.duration ?? 1.1, ease: options.ease ?? smooth,
         schedule(ctx) {
+            onStageOnly('pulse', line)
             const path = line.get('path')
             if (!path) return
             const lit = new Node(transformPath(path, line.worldMatrix()))

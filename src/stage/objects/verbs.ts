@@ -1,4 +1,4 @@
-import { Node, rebindCloneParts } from '../node'
+import { Node, onStageOnly, rebindCloneParts } from '../node'
 import { apply, invert, rectPath, type Vec } from '../geometry'
 import { text, type TextOptions } from '../text'
 import { smooth, linear } from '../ease'
@@ -35,6 +35,7 @@ export function typewriter(target: Target, options: TypewriterOptions = {}): Ani
             const span = ctx.t1 - ctx.t0
             let cursor: Node | null = null
             if (options.cursor) {
+                onStageOnly('typewriter with a cursor', leaves[0])
                 const first = leaves[0]!.bounds()
                 const height = first.height * 1.35 || 24
                 cursor = new Node(rectPath(0, -height / 2, Math.max(3, height * 0.1), height)).fill(options.cursorColor ?? 'ink')
@@ -234,6 +235,7 @@ export function highlightSweep(target: Target, options: HighlightOptions = {}): 
         mark,
         label: 'highlightSweep', duration: options.duration ?? 0.7, ease: options.ease,
         schedule(ctx) {
+            for (const node of nodes) onStageOnly('highlightSweep', node)
             let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
             for (const node of nodes) {
                 const b = node.bounds()

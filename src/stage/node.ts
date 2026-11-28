@@ -6,7 +6,7 @@ import { isGradient, mixColor, mixPaint, toPaint, type ColorInput, type Paint, t
 import { clock, Track, type Key } from './track'
 import type { Ease } from './ease'
 import { pathMixer } from './morph'
-import type { DrawOp } from './display'
+import type { DrawOp, Surroundings } from './display'
 import type { ImageAsset, ImageCrop } from './image'
 import type { Block } from './layout'
 import type { Anim, AnimOptions } from './anim'
@@ -178,8 +178,8 @@ export class Node {
     matteNode: Node | null = null
     /** True when the picture shows where the matte is not. */
     matteInvert = false
-    /** This node draws its children by itself, as a panel of a 3D scene does. The stage does not draw them. */
-    paintsChildren = false
+    /** The children that the stage draws, when it is not all of them. A panel of a 3D scene draws its own, so the stage draws none. */
+    drawnChildren: readonly Node[] | null = null
     /** The node whose opacity this node shares as one picture with its neighbors. A narrated film sets it for the fades of a scene. */
     pictureOf: Node | null = null
     base: NodeProps = Object.create(DEFAULT_PROPS) as NodeProps
@@ -191,7 +191,7 @@ export class Node {
     /** Rebuilt on every frame from timeline values. */
     draw: ((time: number) => Node | readonly Node[] | null) | null = null
     /** Emits draw operations directly, for objects with thousands of marks such as 3D meshes. */
-    rawOps: ((matrix: Mat, alpha: number, ops: DrawOp[], blend?: BlendMode) => void) | null = null
+    rawOps: ((matrix: Mat, alpha: number, ops: DrawOp[], blend?: BlendMode, around?: Surroundings) => void) | null = null
     /**
      * The node whose `draw` built this node for the frame that is on screen. A node that `draw` returns has no
      * parent, so this is the way from a mark of a dynamic drawing up to the object that made it.
@@ -658,6 +658,16 @@ export class Node {
      */
     labelsOf(_part: Node): readonly Node[] {
         return []
+    }
+}
+
+/**
+ * Stop a verb that draws on the stage for a node of a panel in a 3D scene. Such a node has a place in its drawing, and
+ * the camera of the scene shows it at another place, which moves.
+ */
+export function onStageOnly(verb: string, target: unknown): void {
+    for (let up = target instanceof Node ? target.parent : null; up; up = up.parent) {
+        if (up.drawnChildren) throw new Error(`${verb}: the node is in a panel3d, and ${verb} works with its place on the stage, which the camera of the scene changes. Put a mark in the drawing of the panel and bring it with draw or fadeIn, or give the panel`)
     }
 }
 

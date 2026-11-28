@@ -45,6 +45,11 @@ export default film({ fps: 30 }, (s) => {
 })
 ```
 
+- `eye`, `target` and `lens` of `scene3d` can also be functions of the time, for a camera that always moves. `fly` goes on from where it is.
+- `fly` ends a `spin` that is on. After `fly`, `orbit` goes around the target with the same lens.
+- Straight over its target, the camera has no heading of its own. It keeps the one that it came with. A way that goes past that point on the other side turns the picture around, so go past it at one side.
+- A scene with an `eye` has no fog. With `fog`, it starts as far from the camera as the first target is.
+
 ## Panels
 
 `panel3d(drawing)` puts a drawing of the stage on a plane: a poster on a wall, a page that turns, a card that flies. The drawing keeps its own timeline, so a text on a panel can be written. `at` is the place of its middle, and `facing` is the direction that its front looks to: `[0, -1, 0]` is a wall, and `[0, 0, 1]` is a floor. `width` is its width in units of the scene. Each of `at`, `facing` and `up` can be a function, for a panel that moves.
@@ -63,10 +68,36 @@ export default film({ fps: 30 }, (s) => {
 })
 ```
 
+A page of a book lies on a table, stands up, and lies down on the other side. Its first direction decides where its top is, so nothing jumps on the way.
+
+```film paired label="A page of a book turns over"
+import { film, group, panel3d, rect, scene3d, text, Value } from 'vizmatic/stage'
+
+export default film({ fps: 30 }, (s) => {
+    const view = s.add(scene3d({ eye: [0, -5, 5], target: [0, 0, 0.4] }))
+    const page = (words: string) => group(rect(400, 560, { fill: 'surface', stroke: 'ink' }), text(words, { font: 'serif', size: 90 }))
+    view.add(panel3d(page('page 1'), { at: [-1, 0, 0], facing: [0, 0, 1], width: 2 }))
+    view.add(panel3d(page('page 4'), { at: [1, 0, 0], facing: [0, 0, 1], width: 2 }))
+    const turn = new Value(0)
+    view.add(panel3d(page('page 2'), {
+        back: page('page 3'), width: 2,
+        at: () => [Math.cos(turn.value), 0, Math.sin(turn.value) + 0.01],
+        facing: () => [-Math.sin(turn.value), 0, Math.cos(turn.value)],
+    }))
+    s.wait(0.3)
+    s.play(turn.to(Math.PI), { duration: 2 })
+    s.wait(0.5)
+})
+```
+
 - Without `back`, the other side is the drawing from behind. `cull: true` leaves that side out.
 - `lit: true` gives a panel the light of the scene.
-- A panel is one place in the order of the scene: the place of its middle. A large floor needs a negative `bias`, so that what stands on it is drawn after it.
-- A panel draws shapes and texts. It has no images, and the blur and the matte of a layer do not apply on it.
+- A panel that the camera flies past is cut at the camera. So a floor can go under it, and a wall can go past it.
+- A panel is one place in the order of the scene: the middle of what is in front of the camera. A large floor needs a negative `bias`, so that what stands on it is drawn after it.
+- When a panel turns past straight up, give `up` as a function. Without it, the top of the panel changes sides there.
+- `fadeIn`, `grow`, `rotate` and `indicate` work on a panel, and `grow` and `rotate` stay in its plane. `panel.blur(12)` puts it out of focus. Layers, blurs and mattes work in its drawing.
+- `panel.bounds()` is the box of a panel on the stage. A node in a panel has the bounds that it has in the drawing. So `circumscribe`, `morph`, `focusOn` and the other verbs that work with the place of a node on the stage stop at such a node. Draw the mark in the drawing of the panel.
+- A panel draws shapes and texts. It has no images, lights or particles. Put a light on the stage, at `view.stagePoint([x, y, z])`. A radial gradient stays round, so it looks right on a panel that looks at the camera.
 
 ## Surfaces
 
