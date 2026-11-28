@@ -1217,7 +1217,7 @@ function markOf(ctx: AnimContext, mark: Node, target: Vec | Node): void {
     else ctx.stage.arrivals.set(mark, ctx.t0)
 }
 
-/** Radial burst at a point, for a moment of arrival. */
+/** Radial burst of short lines at a point, for a moment of arrival in a diagram. `impact` is the large one, with light and sparks. */
 export function flash(point: Vec | Node, options: AnimOptions & { color?: ColorInput; radius?: number; rays?: number } = {}): Anim {
     nodeOrPoint('flash', point, 'the first argument')
     return {
@@ -1243,7 +1243,7 @@ export function flash(point: Vec | Node, options: AnimOptions & { color?: ColorI
     }
 }
 
-/** Expanding ring that fades out, for a pulse from a point. */
+/** Expanding ring that fades out, for a pulse from a point. `shockwave` is the strong one, with light. */
 export function ripple(point: Vec | Node, options: AnimOptions & { color?: ColorInput; radius?: number; width?: number } = {}): Anim {
     nodeOrPoint('ripple', point, 'the first argument')
     return {

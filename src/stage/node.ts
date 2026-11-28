@@ -9,6 +9,7 @@ import { pathMixer } from './morph'
 import type { DrawOp } from './display'
 import type { ImageAsset, ImageCrop } from './image'
 import type { Block } from './layout'
+import type { LightPicture } from './light-picture'
 import type { PixelImage } from './pixels'
 
 /** Internal hook used by stage objects that store state outside their child nodes. */
@@ -69,6 +70,8 @@ export interface StageImage {
     readonly asset?: ImageAsset
     /** Generated scientific fields, with no external image to load. */
     readonly pixels?: PixelImage
+    /** A soft light. The painter makes its picture at the size of the output, so the same light is smooth at 4K. */
+    readonly light?: LightPicture
 }
 
 export type PropName = keyof NodeProps

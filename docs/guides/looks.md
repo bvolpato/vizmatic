@@ -70,7 +70,7 @@ export default film({ fps: 30 }, (s) => {
 
 ## Light
 
-`.glow(radius)` adds soft light around one shape. A look's `bloom` lets every bright mark spill a little light across the frame. Set `bloom` on the film to change it, and use `0` to turn it off. Looks on a light ground have no bloom.
+`.glow(radius)` adds soft light around one shape. A look's `bloom` lets every bright mark spill a little light across the frame. Set `bloom` on the film to change it, and use `0` to turn it off. Looks on a light ground have no bloom. For a light of its own, such as a sun, a beam or a sky, see [Light](objects.md#light).
 
 ```film paired label="A ring with a strong glow beside one with none"
 import { circle, draw, film } from 'vizmatic/stage'

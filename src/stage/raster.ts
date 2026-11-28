@@ -27,7 +27,7 @@ function embeddedMark(op: DrawOp): boolean {
     if (op.kind === 'layer') return op.ops.every(embeddedMark) && (op.matte === null || op.matte.ops.every(embeddedMark))
     if (op.kind === 'image') {
         const { asset, src, width, height } = op.image
-        return (!!op.image.pixels || (isImageAsset(asset) && src === asset.src)) && typeof width === 'number' && typeof height === 'number'
+        return (!!op.image.pixels || !!op.image.light || (isImageAsset(asset) && src === asset.src)) && typeof width === 'number' && typeof height === 'number'
     }
     return ['round', 'butt', 'square'].includes(op.cap) && ['round', 'miter', 'bevel'].includes(op.join)
 }
@@ -356,7 +356,7 @@ export function framesToJob(frames: readonly Frame[], width: number, parseBackgr
     const first = frames[0]!
     const scale = width / first.width
     const job: RasterJob = {
-        svgs: frames.map((frame) => frameToSvg(frame)),
+        svgs: frames.map((frame) => frameToSvg(frame, { detail: scale })),
         width,
         height: height ?? Math.round(first.height * scale),
         bloom: first.dark ? first.bloom : 0,

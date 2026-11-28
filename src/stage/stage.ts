@@ -503,7 +503,7 @@ export class CompiledFilm {
             }, stage.width, stage.height, stage.backdrop, stage.lights.length > 0 ? stage.marks : null)
             const prepared = (op: DrawOp): DrawOp => {
                 if (op.kind === 'layer') return { ...op, ops: op.ops.map(prepared), matte: op.matte && { ...op.matte, ops: op.matte.ops.map(prepared) } }
-                if (op.kind !== 'image' || op.image.pixels) return op
+                if (op.kind !== 'image' || op.image.pixels || op.image.light) return op
                 const asset = op.image.asset ?? this.imageAssets.get(op.image.src)
                 if (!asset) throw new Suspend(this.prepareImage(op.image))
                 if (!isImageAsset(asset)) throw new ImageAssetError('Image asset was not prepared by resolveImageAsset.')

@@ -2841,6 +2841,110 @@ The terminal keeps a record of the lines that are shown, so two prints in one `s
 
 `run.find(text, occurrence)` returns one node that holds the glyphs of a part of a line: color it, `indicate` it, or point a `callout` at it. It matches the exact characters, spaces included, in the commands, the output and the notes. `occurrence` counts the matches from 0, from the first line to the last. A text that is not there is an error, which says so when `clip` cut the text off. `codeBlock.find` is different: it returns the glyphs of every match as a list, and spaces do not count there. The second argument of `run.find` is an occurrence, and the second argument of `codeBlock.find` is a line. `run.p(line)` is the start of a line and `run.p(line, 'right')` is its end, in the coordinates of the panel, so `run.toWorld(...run.p(4, 'right'))` is that point on the stage. `run.frame`, `run.bar`, `run.title`, `run.note`, `run.lines`, and `run.prompts` are the parts.
 
+## Light
+
+A light is a node. A film fades it, moves it, scales it, recolors it and puts it in a group as any other node.
+
+| Object | Use |
+|---|---|
+| `sky(colors)` | A backdrop of the whole frame: `'night'`, `'dusk'`, `'dawn'`, `'day'`, or a list of colors from top to bottom. With no argument, it is the background of the look with a little depth. |
+| `horizon(options)` | The light along a horizon. The origin is the middle of the line. |
+| `halo(options)` | Soft light around a point: the air around a lamp, a sun behind a title. `.scale([1, 0.3])` makes it a pool of light on a floor. |
+| `spark(options)` | A point of light with a white core, a glow, and the flare of a lens. It trembles a little. |
+| `rays(options)` | Rays from a point. They drift on their own. `from` and `to` give a fan of rays, such as a sunrise. |
+| `beam(options)` | A cone of light from a lamp at the origin. It points down, or in a `direction`. |
+| `vignette(options)` | A soft shade at the edges of the frame. |
+
+Each one has a look with no options. `color` takes a token or a CSS color. `strength` is how bright the light is, from 0 to 1. Over 1, the middle of a halo or a spark burns white.
+
+```film paired label="A spark flies over a night horizon, leaves embers behind it, and hits"
+import { along, curve, fadeOut, film, horizon, impact, particles, sky, smooth, spark, vignette } from 'vizmatic/stage'
+
+export default film({ fps: 30 }, (s) => {
+    s.add(sky('night'), particles('stars'), horizon().at(0, 400), vignette())
+    const light = spark({ size: 12 }).at(-900, 300)
+    const embers = particles('embers', { follow: light, count: 300, life: 1.8, speed: 80, spread: 6.28, gravity: 80 })
+    const way = curve([[-900, 300], [-500, -160], [0, -260], [320, 20]])
+    s.play(embers.start(), along(light, way, { duration: 2.2, ease: smooth }))
+    s.play(embers.stop(), fadeOut(light, { duration: 0.1 }), impact([320, 20]))
+    s.wait(1)
+})
+```
+
+On a dark background, a light adds to the picture. On a light background, there is nothing to add to, so a light is a thin wash of its color, and it never hides a dark text. Under a sky that is darker or lighter than the look, the lights that are drawn after the sky follow the sky. To decide it yourself, set the blend of a light or of a group of lights: `.set('blend', 'screen')` adds, and `.set('blend', 'multiply')` takes away.
+
+A wide and dim gradient has only a few of the 256 levels of a channel, so it shows contour lines. A light has none. The painter makes its picture at the size of the output, so a light has the pixels of 4K in an export at 4K. A painter of bytes dithers the picture to the levels of the frame. A canvas in half floats needs no grain in a light, because the export rounds the frame once, at its end. So use `sky` and `halo` in place of a shape with a gradient when the change of color is slow.
+
+A vignette multiplies, and a flat background that is nearly black has few levels left. There the vignette also puts grain of one level on the background. An encoder can take that grain away: for a film with dark flat pictures, put `sky()` behind them, and export with `--dither` at `high` or `master`.
+
+`sky` and `vignette` stay on the screen when the camera moves. `sky` is behind everything, and `vignette` is over everything. The rest are in the picture, and the camera moves them.
+
+Use `.glow(radius)` for the light around one shape or one text, and the `bloom` of the film for the light that every bright mark gives off.
+
+## Particles
+
+`particles(kind, options)` is the air and the energy of a picture: thousands of marks as one node.
+
+| Kind | What it is |
+|---|---|
+| `'dust'` | Specks that drift, with a few that are near the lens and out of focus. |
+| `'snow'`, `'rain'` | Near and far flakes or drops. |
+| `'stars'` | A night sky. The bright ones have a flare. |
+| `'mist'` | Cloud in the lower part of the picture. `area: [0, 400]` sets its height. |
+| `'speed'` | Lines that rush away from the origin. With a `direction`, they all go one way. |
+| `'embers'` | Hot specks that rise and cool. With no area, they rise over the whole picture. |
+| `'smoke'` | Soft puffs that rise from the origin and grow. |
+| `'sparks'` | Streaks that fly from the origin, slow down and fall. |
+| `'confetti'` | Pieces of paper that turn in the air. |
+
+Dust, snow, rain, stars, mist and speed lines are there from the start, and they fill the picture, also when the camera moves. Embers and smoke stream from the start. Sparks and confetti wait for `fire()`.
+
+```film paired label="Dust shows in a beam of light, and then sparks burst from a point"
+import { beam, fadeIn, film, particles } from 'vizmatic/stage'
+
+export default film({ fps: 30 }, (s) => {
+    const lamp = beam({ length: 1150, angle: 0.7 }).at(0, -520)
+    const dust = particles('dust', { lit: lamp })
+    s.play(fadeIn(lamp), fadeIn(dust), { duration: 1 })
+    s.wait(0.6)
+    const sparks = particles('sparks').at(0, 200)
+    s.play(sparks.fire())
+    s.wait(0.6)
+})
+```
+
+- `s.play(sparks.fire())` is one burst. Each call is one more. The kinds that leave a point have it: sparks, confetti, embers and smoke.
+- `s.play(rain.start())` and `s.play(rain.stop())` are the two ends of a stream. The marks that are there at the stop live on to their end.
+- In a drawing that a function makes again on each frame, give the times of the film: `fire: 2.4`, `fire: [2.4, 3]` or `stream: [2, 5]`.
+- `follow: node` lets the marks leave a node, so a node that moves has a trail. A node that `s.update` moves has no place in the past, so give the function that moves it: `follow: (time) => [x, y]`.
+- `lit: lamp` puts the marks in a light. Each mark is as bright as the light at its place.
+- `area: [width, height]` is a box around the origin in place of the whole picture.
+- `life` is in seconds, `speed` in pixels per second, and `size` in pixels. A number is the largest, and `[smallest, largest]` gives both.
+- `direction` and `spread` are in radians, with 0 to the right and a quarter turn down. `gravity` pulls down, and `wind` carries to the right. A negative number does the opposite.
+- `color` takes one color or a list. Embers and sparks go through the list as they cool. `twinkle` is how much they blink, from 0 to 1, and `seed` gives another scatter.
+
+The marks of one emitter are one layer, which adds to a dark picture. So `.blur(6)` puts an emitter out of focus, and its opacity is the opacity of the whole.
+
+The particles are a function of time. The same seed gives the same picture on each machine, and a frame needs no frame before it. The film check does not take light or particles as marks near a text. At 1080p on one thread of an Apple M5 Max, the CPU renderer took 7 to 19 ms for 200 marks, 13 to 50 ms for 2,000, and 37 to 177 ms for 10,000. Speed lines were the slowest kind. A canvas on the GPU took under 1 ms, 3 to 5 ms, and 8 to 17 ms to draw snow and embers.
+
+## Many marks
+
+`dots(points, style)`, `segments(lines, style)` and `polygons(shapes, style)` draw thousands of marks of one color as one node. Use them in `dynamic` for a drawing with many parts, such as a field of grass or the faces of a solid. A third number of a point is a share of the radius.
+
+`hash(n)` is a random number from 0 up to 1 that belongs to a number, so a drawing that is made again on each frame keeps its scatter. `noise(x, y)` is smooth noise from 0 to 1, for a thing that wanders. Both give the same numbers on each machine. `seededRandom(seed)` gives a row of random numbers.
+
+```film paired label="A thousand dots form a wave that moves"
+import { dots, dynamic, film, hash, noise } from 'vizmatic/stage'
+
+export default film({ fps: 30 }, (s) => {
+    s.add(dynamic((time) => dots(Array.from({ length: 1000 }, (_, i) => {
+        const x = hash(i) * 1800 - 900
+        return [x, (noise(x / 260 + time * 0.6, i % 12) - 0.5) * 700, 0.4 + hash(i, 1)] as const
+    }), { radius: 5, fill: 'teal' })))
+    s.wait(3)
+})
+```
+
 ## One font for a film
 
 `film({ font })` sets the font of every text of the film that names no font. Set it once, and no object needs its own `font`.

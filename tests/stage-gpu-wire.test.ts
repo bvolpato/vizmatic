@@ -112,7 +112,7 @@ describe('GPU binary frame transport', () => {
         { $array: 1, type: 'f64', length: 1 },
         { $array: 0.5, type: 'f64', length: 1 },
         { $array: '0', type: 'f64', length: 1 },
-        { $array: 0, type: 'f32', length: 1 },
+        { $array: 0, type: 'i32', length: 1 },
         { $array: 0, type: 'u8', length: -1 },
         { $array: 0, type: 'u8', length: 0.5 },
         { $array: 0, type: 'u8', length: '1' },

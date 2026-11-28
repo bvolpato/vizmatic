@@ -286,6 +286,21 @@ export default film({ fps: 30 }, (s) => {
 })
 ```
 
+### impact and shockwave
+
+`impact` is the moment of a hit or an arrival: a white flash, rays, a ring and sparks in one call. `size` is how far the ring goes, and the rest follows it. `shockwave` is the ring alone, and `flat: 0.35` puts it on a floor. For a mark in a diagram, use `flash` and `ripple`.
+
+```film paired label="A flash of light with sparks, and then a ring of light on a floor"
+import { film, impact, shockwave } from 'vizmatic/stage'
+
+export default film({ fps: 30 }, (s) => {
+    s.play(impact([0, 0]))
+    s.wait(0.4)
+    s.play(shockwave([0, 120], { radius: 700, flat: 0.35, color: 'blue' }))
+    s.wait(0.2)
+})
+```
+
 ### pulse
 
 `pulse` sends a short lit segment along a line: a packet on an edge, or a signal on a wire.
