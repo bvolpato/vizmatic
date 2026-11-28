@@ -2848,14 +2848,14 @@ A light is a node. A film fades it, moves it, scales it, recolors it and puts it
 | Object | Use |
 |---|---|
 | `sky(colors)` | A backdrop of the whole frame: `'night'`, `'dusk'`, `'dawn'`, `'day'`, or a list of colors from top to bottom. With no argument, it is the background of the look with a little depth. |
-| `horizon(options)` | The light along a horizon. The origin is the middle of the line. |
+| `horizon(options)` | The light over a horizon. The origin is the middle of the line, and there is no light under it. |
 | `halo(options)` | Soft light around a point: the air around a lamp, a sun behind a title. `.scale([1, 0.3])` makes it a pool of light on a floor. |
 | `spark(options)` | A point of light with a white core, a glow, and the flare of a lens. It trembles a little. |
 | `rays(options)` | Rays from a point. They drift on their own. `from` and `to` give a fan of rays, such as a sunrise. |
 | `beam(options)` | A cone of light from a lamp at the origin. It points down, or in a `direction`. |
 | `vignette(options)` | A soft shade at the edges of the frame. |
 
-Each one has a look with no options. `color` takes a token or a CSS color. `strength` is how bright the light is, from 0 to 1. Over 1, the middle of a halo or a spark burns white.
+Each one has a look with no options. `color` takes a token or a CSS color. `strength` is how bright the light is, from 0 to 1. Over 1, the middle of a halo or a spark burns white. A light turns and grows around its lamp, so `.rotate(0.4)` points a beam another way.
 
 ```film paired label="A spark flies over a night horizon, leaves embers behind it, and hits"
 import { along, curve, fadeOut, film, horizon, impact, particles, sky, smooth, spark, vignette } from 'vizmatic/stage'
@@ -2871,7 +2871,7 @@ export default film({ fps: 30 }, (s) => {
 })
 ```
 
-On a dark background, a light adds to the picture. On a light background, there is nothing to add to, so a light is a thin wash of its color, and it never hides a dark text. Under a sky that is darker or lighter than the look, the lights that are drawn after the sky follow the sky. To decide it yourself, set the blend of a light or of a group of lights: `.set('blend', 'screen')` adds, and `.set('blend', 'multiply')` takes away.
+A light adds to what is behind it. On a background or a sky that is nearly white, there is nothing to add to, so a light is a thin wash of its color, and it never hides a dark text. A sky decides for the lights that are drawn after it. While one sky fades over another, the lights and the particles change over with it. To decide it yourself, set the blend of a light or of a group of lights: `.set('blend', 'screen')` adds, and `.set('blend', 'multiply')` takes away.
 
 A wide and dim gradient has only a few of the 256 levels of a channel, so it shows contour lines. A light has none. The painter makes its picture at the size of the output, so a light has the pixels of 4K in an export at 4K. A painter of bytes dithers the picture to the levels of the frame. A canvas in half floats needs no grain in a light, because the export rounds the frame once, at its end. So use `sky` and `halo` in place of a shape with a gradient when the change of color is slow.
 
@@ -2879,7 +2879,9 @@ A vignette multiplies, and a flat background that is nearly black has few levels
 
 `sky` and `vignette` stay on the screen when the camera moves. `sky` is behind everything, and `vignette` is over everything. The rest are in the picture, and the camera moves them.
 
-Use `.glow(radius)` for the light around one shape or one text, and the `bloom` of the film for the light that every bright mark gives off.
+Use `.glow(radius)` for the light around one shape or one text, and the `bloom` of the film for the light that every bright mark gives off. The bloom of a look also makes a bright sky brighter. `bloom: 0` gives the exact colors of a sky. A `spotlight` takes the marks that it dims toward the background of the film, and not toward a sky in front of it. So give a film with a sky a `background` that is close to the sky.
+
+A `recolor` of a light makes a new picture for each step of the color, which takes 10 ms for a halo and 50 ms for wide rays at 1080p. For a fast render, fade one light out while another fades in.
 
 ## Particles
 
@@ -2891,7 +2893,7 @@ Use `.glow(radius)` for the light around one shape or one text, and the `bloom` 
 | `'snow'`, `'rain'` | Near and far flakes or drops. |
 | `'stars'` | A night sky. The bright ones have a flare. |
 | `'mist'` | Cloud in the lower part of the picture. `area: [0, 400]` sets its height. |
-| `'speed'` | Lines that rush away from the origin. With a `direction`, they all go one way. |
+| `'speed'` | Lines that rush away from the origin. With a `direction`, they all go one way. With no area, they stay on the screen. |
 | `'embers'` | Hot specks that rise and cool. With no area, they rise over the whole picture. |
 | `'smoke'` | Soft puffs that rise from the origin and grow. |
 | `'sparks'` | Streaks that fly from the origin, slow down and fall. |
@@ -2914,14 +2916,14 @@ export default film({ fps: 30 }, (s) => {
 ```
 
 - `s.play(sparks.fire())` is one burst. Each call is one more. The kinds that leave a point have it: sparks, confetti, embers and smoke.
-- `s.play(rain.start())` and `s.play(rain.stop())` are the two ends of a stream. The marks that are there at the stop live on to their end.
+- `s.play(rain.start())` and `s.play(rain.stop())` are the two ends of a stream. The marks that are there at the stop live on to their end. A start while they stream, or a stop while nothing streams, changes nothing.
 - In a drawing that a function makes again on each frame, give the times of the film: `fire: 2.4`, `fire: [2.4, 3]` or `stream: [2, 5]`.
 - `follow: node` lets the marks leave a node, so a node that moves has a trail. A node that `s.update` moves has no place in the past, so give the function that moves it: `follow: (time) => [x, y]`.
-- `lit: lamp` puts the marks in a light. Each mark is as bright as the light at its place.
+- `lit: lamp` puts the marks in a light that is on the stage. The marks are in the air and do not move with the lamp. Each one is as bright as the light at its place, so it goes dark when the lamp fades or turns away.
 - `area: [width, height]` is a box around the origin in place of the whole picture.
 - `life` is in seconds, `speed` in pixels per second, and `size` in pixels. A number is the largest, and `[smallest, largest]` gives both.
 - `direction` and `spread` are in radians, with 0 to the right and a quarter turn down. `gravity` pulls down, and `wind` carries to the right. A negative number does the opposite.
-- `color` takes one color or a list. Embers and sparks go through the list as they cool. `twinkle` is how much they blink, from 0 to 1, and `seed` gives another scatter.
+- `color` takes one color or a list. Embers and sparks go through the list as they cool. `twinkle` is how much they blink, from 0 to 1, and `seed` gives another scatter. Marks of a color that is nearly black, such as ash or black smoke, cover what is behind them in place of adding to it.
 
 The marks of one emitter are one layer, which adds to a dark picture. So `.blur(6)` puts an emitter out of focus, and its opacity is the opacity of the whole.
 

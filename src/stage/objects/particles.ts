@@ -5,7 +5,7 @@ import type { DrawOp, PathOp } from '../display'
 import type { Anim, AnimOptions } from '../anim'
 import { noise, scatter } from '../noise'
 import { dotRing } from '../marks'
-import { darkPicture, frameSize, groundToken, lightColor, lightPicture, sampled, SoftLight, solidOf, stageImage } from '../soft-light'
+import { darkPicture, frameSize, groundToken, lightColor, lightPicture, sampled, shadeOf, SoftLight, solidOf, stageImage, whiteShare } from '../soft-light'
 import type { LookToken } from '../look'
 import { clock } from '../track'
 import { reveal, said } from './util'
@@ -29,8 +29,9 @@ export interface ParticleOptions {
     count?: number
     /**
      * Where they are, as the width and the height of a box around the origin, in pixels. Without it, dust, embers,
-     * snow, rain, mist, stars and speed lines fill the picture, also when the camera moves. The rest start at the
-     * origin. Mist is as wide as the picture, and its area sets its height.
+     * snow, rain, mist and stars fill the picture, also when the camera moves. Speed lines without it stay on the
+     * screen, around its middle, as a HUD does. The rest start at the origin. Mist is as wide as the picture, and its
+     * area sets its height.
      */
     area?: readonly [width: number, height: number]
     /** How long a mark lives, in seconds: the longest, or the shortest and the longest. */
@@ -51,7 +52,10 @@ export interface ParticleOptions {
     color?: ColorInput | readonly ColorInput[]
     /** How much they blink, from 0 to 1. */
     twinkle?: number
-    /** A light, such as a beam or a halo. The marks fill it, and each one is as bright as the light at its place. */
+    /**
+     * A light on the stage, such as a beam or a halo. The marks are in the air of the stage, and each one is as bright
+     * as the light at its place now, so a lamp that turns or fades shows other dust.
+     */
     lit?: SoftLight
     /** A node that the marks leave, or the place to leave at a time of the film: `(time) => [x, y]`. */
     follow?: Node | ((time: number) => Vec)
@@ -207,6 +211,7 @@ export class Particles extends Node {
         if (!(this.kind.life[0] > 0)) fail('life', options.life, 'a number of seconds, more than 0')
         this.seed = Math.round(numberOf('seed', options.seed ?? 0, 'a whole number'))
         if (options.area !== undefined && (!Array.isArray(options.area) || options.area.length !== 2 || !options.area.every((n) => Number.isFinite(n) && n >= 0))) fail('area', options.area, 'the width and the height of a box around the origin, such as [600, 400]')
+        if (base.flow === 'field' && options.area?.some((n, axis) => n === 0 && !(axis === 0 && base.mark === 'mist'))) throw new Error(`particles: area is ${said(options.area)}, and ${preset} fills an area. Give a width and a height of more than 0, such as [600, 400]`)
         if (options.lit !== undefined && !(options.lit instanceof SoftLight)) fail('lit', options.lit, 'a light, such as beam() or halo()')
         if (options.follow !== undefined && !(options.follow instanceof Node) && typeof options.follow !== 'function') fail('follow', options.follow, 'a node, or a function of time such as (time) => [time * 100, 0]')
         this.lit = options.lit ?? null
@@ -216,12 +221,12 @@ export class Particles extends Node {
         if (flow === 'field' && options.gravity !== undefined) throw new Error(`particles: gravity is for marks that leave a point, and ${preset} fills an area. Give speed and direction`)
         if (flow === 'field' && mark !== 'line' && options.life !== undefined) throw new Error(`particles: life is for marks that are born and die, and ${preset} is always there. Use start() and stop()`)
         if (this.lit && (flow !== 'field' || mark === 'mist' || mark === 'line')) throw new Error(`particles: lit is for 'dust', 'snow', 'rain' or 'stars', and these are ${preset}. Put the ${preset} over the light instead`)
-        const box = this.lit ? this.lit.reach : null
-        this.area = options.area ?? (box ? [box[2] - box[0], box[3] - box[1]] : null)
-        const frame = frameSize()
-        // A field of a size of its own has the same number of marks in the same room, and a light shows many marks.
-        const room = flow !== 'field' || mark === 'mist' || mark === 'line' ? 1 : this.lit ? 2 : this.area ? Math.max(0.05, this.area[0] * this.area[1] / 2073600) : frame.width * frame.height / 2073600
-        const count = options.count ?? Math.max(1, Math.round(this.kind.count * room))
+        this.area = options.area ?? null
+        const frame = frameSize(), reach = this.lit?.reach
+        const [w, h] = this.area ?? (reach ? [reach[2] - reach[0], reach[3] - reach[1]] : [frame.width, frame.height])
+        // A field of a size of its own has the same number of marks in the same room. A light shows few of the marks that are in it, so it has more.
+        const room = flow !== 'field' || mark === 'mist' || mark === 'line' ? 1 : Math.max(0.05, w * h / 2073600) * (this.lit ? 6 : 1)
+        const count = options.count ?? Math.max(1, Math.round(this.kind.count * Math.min(this.lit ? 8 : Infinity, room)))
         if (!Number.isInteger(count) || count < 1 || count > 50000) fail('count', count, 'a whole number from 1 to 50000')
         this.count = count
         const given = options.color
@@ -231,15 +236,18 @@ export class Particles extends Node {
         // A node with no shape draws no fill, so the fill is the color of the marks: `recolor` and `indicate` change it.
         this.base.fill = first ?? this.kind.colors(darkPicture())[0]!
         this.palette = { list: list ?? (first ? null : []), first: this.base.fill }
-        this.bursts = options.fire === undefined ? [] : (typeof options.fire === 'number' ? [options.fire] : [...options.fire]).map((time) => numberOf('fire', time, 'a time of the film in seconds, or a list of times'))
+        const times = 'a time of the film in seconds, or a list of times'
+        this.bursts = options.fire === undefined ? [] : Array.isArray(options.fire) ? options.fire.map((time) => numberOf('fire', time, times)) : [numberOf('fire', options.fire, times)]
         this.windows = []
         if (options.stream !== undefined) {
-            if (!Array.isArray(options.stream) || options.stream.length !== 2 || !(options.stream[1] > options.stream[0])) fail('stream', options.stream, 'the times of the film between which they stream, such as [2, 5]')
+            if (!Array.isArray(options.stream) || options.stream.length !== 2 || !options.stream.every((time) => typeof time === 'number') || !(options.stream[1] > options.stream[0])) fail('stream', options.stream, 'the times of the film between which they stream, such as [2, 5]')
             this.windows.push({ from: options.stream[0], to: options.stream[1] })
         }
         if (this.bursts.length > 0 && flow === 'field') throw new Error(`particles: ${preset} fills an area, so it does not burst. Use start() and stop(), or a kind that leaves a point: ${LEAVE}`)
         // The marks are one picture, which blends with what is behind it. Mist and smoke are pictures already.
         this.isLayer = mark !== 'mist' && mark !== 'puff'
+        // Lines that rush past the camera fill the picture wherever it is.
+        if (mark === 'line' && !this.area) this.base.fixed = true
         this.data['atmosphere'] = 'mark'
         objectName(this, preset)
         // Not an arrow function: `this` is the node that draws, which is the copy in a copy.
@@ -255,12 +263,17 @@ export class Particles extends Node {
         Object.assign(copy, { bursts: [...this.bursts], windows: this.windows.map((window) => ({ ...window })), palette: { ...this.palette } })
     }
 
-    /** On a dark picture, the marks add their light to it, unless the film gives another blend. */
+    /** On a dark picture, the marks add their light to it, unless the film gives another blend, or a color with no light in it. */
     override get<K extends PropName>(prop: K): NodeProps[K] {
         const value = super.get(prop)
-        if (prop !== 'blend' || value !== 'normal' || !this.isLayer || this.kind.mark === 'paper' || !darkPicture()) return value
+        if (prop !== 'blend' || value !== 'normal' || !this.isLayer || this.kind.mark === 'paper' || !darkPicture() || this.takes(this.colorsNow(true))) return value
         for (let up = this.parent; up; up = up.parent) if (up.get('blend') !== 'normal') return value
         return 'screen' as NodeProps[K]
+    }
+
+    /** Has the film given colors so dark that they add next to nothing, as those of ash or of a black smoke? */
+    private takes(colors: readonly Rgba[]): boolean {
+        return (this.get('fill') !== this.palette.first || this.palette.list?.length !== 0) && colors.every((color) => Math.max(color[0], color[1], color[2]) < 72)
     }
 
     // ── Verbs ─────────────────────────────────────────────────────────────
@@ -277,24 +290,25 @@ export class Particles extends Node {
         }
     }
 
-    /** Begin to stream, now. Without it, a kind that streams is there from the start. */
+    /** Begin to stream, now. Without it, a kind that streams is there from the start. While they stream, it changes nothing. */
     start(): Anim {
         return {
             label: 'start', duration: 0,
             schedule: (ctx) => {
                 reveal(this, ctx.t0, ctx.stage)
-                this.windows.push({ from: ctx.t0, to: Infinity })
+                if (!this.windows.some(({ from, to }) => from <= ctx.t0 && ctx.t0 < to)) this.windows.push({ from: ctx.t0, to: Infinity })
             },
         }
     }
 
-    /** Stop the stream, now. The marks that are there live on to their end. */
+    /** Stop the stream, now. The marks that are there live on to their end. While nothing streams, it changes nothing. */
     stop(): Anim {
         return {
             label: 'stop', duration: 0,
             schedule: (ctx) => {
-                const open = this.windows.filter((window) => window.from < ctx.t0 && window.to === Infinity)
-                if (open.length > 0) for (const window of open) window.to = ctx.t0
+                const open = this.windows.find(({ from, to }) => from < ctx.t0 && ctx.t0 < to)
+                if (open) open.to = ctx.t0
+                else if (this.windows.length > 0) return
                 else if (this.kind.flow === 'burst') throw new Error(`particles: stop() has nothing to stop, because the ${this.preset} do not stream at ${Math.round(ctx.t0 * 1000) / 1000} s. Play start() before it`)
                 else this.windows.push({ from: -Infinity, to: ctx.t0 })
             },
@@ -302,6 +316,7 @@ export class Particles extends Node {
     }
 
     protected override boundsFrom(parent: Mat): Bounds | null {
+        if (this.lit && !this.area) return this.lit.bounds()
         const m = mul(parent, this.localMatrix())
         const frame = frameSize()
         const [w, h] = this.area ?? (this.kind.flow === 'field' || this.preset === 'embers' ? [frame.width, frame.height] : [0, 0])
@@ -333,11 +348,17 @@ export class Particles extends Node {
     // ── Marks ─────────────────────────────────────────────────────────────
 
     private emit(matrix: Mat, alpha: number, ops: DrawOp[], blend: BlendMode): void {
-        const dark = darkPicture()
+        // Scaled to nothing, they have no place in the frame.
+        if (!(Math.abs(matrix[0] * matrix[3] - matrix[1] * matrix[2]) > 1e-9)) return
+        const white = whiteShare(), dark = white < 0.5
+        // Marks are light on a dark picture and ink on a light one. While one sky fades over another, they go out and come back as the other.
+        if (blend === 'normal' && this.kind.mark !== 'paper') alpha *= Math.abs(1 - 2 * white)
         const colors = this.colorsNow(dark)
         const frame = frameSize()
         const time = clock.now
-        const batch = new Batch(this, matrix, alpha, colors, blend, frame, dark)
+        // A picture of cloud adds its light, or takes what it covers.
+        const adds = blend === 'normal' ? dark && !this.takes(colors) : blend !== 'multiply'
+        const batch = new Batch(this, matrix, alpha, colors, blend, frame, dark, adds)
         if (this.kind.mark === 'mist') this.emitMist(matrix, alpha, ops, batch, time, dark)
         else if (this.kind.flow === 'field') this.emitField(batch, time)
         else this.emitBorn(batch, time)
@@ -361,13 +382,12 @@ export class Particles extends Node {
         const { kind, seed } = this
         const frame = batch.frame
         if (kind.mark === 'line') return this.emitLines(batch, time)
-        // A field with no area of its own repeats, so the picture is full wherever the camera is.
-        const endless = this.area === null
-        const [w, h] = this.area ?? [frame.width * 1.12, frame.height * 1.16]
-        const view = endless ? batch.view() : null
-        const lit = this.lit, box = lit?.reach
-        // The light is where it is on the stage, also when the particles are in a group that moves.
-        const ofLight = lit ? lit.worldMatrix() : IDENTITY, toOwn = lit ? invert(this.worldMatrix()) : IDENTITY
+        const { lit, area } = this, box = lit?.reach
+        const [w, h] = area ?? (box ? [box[2] - box[0], box[3] - box[1]] : [frame.width * 1.12, frame.height * 1.16])
+        // A field with no area of its own repeats, so the picture is full wherever the camera is. A field that is lit
+        // repeats over the stage, and it needs only the part that the light reaches.
+        const view = area ? null : lit ? lit.bounds() : batch.view(this.longest())
+        const ofStage = lit ? (area ? this.worldMatrix() : invert(this.worldMatrix())) : IDENTITY
         const direction = kind.direction === 'out' ? 0 : kind.direction
         for (let i = 0; i < this.count; i++) {
             const shown = this.presence(i, time)
@@ -394,8 +414,13 @@ export class Particles extends Node {
             if (view) {
                 x += sx
                 y += sy
-                const [x0, x1] = tiles(view.x0, view.x1, x, w), [y0, y1] = tiles(view.y0, view.y1, y, h)
-                for (let kx = x0; kx <= x1; kx++) for (let ky = y0; ky <= y1; ky++) this.mark(batch, i, x + kx * w, y + ky * h, vx, vy, size, light, near)
+                const [x0, x1] = tiles(view.x, view.x + view.width, x, w), [y0, y1] = tiles(view.y, view.y + view.height, y, h)
+                for (let kx = x0; kx <= x1; kx++) for (let ky = y0; ky <= y1; ky++) {
+                    const bright = lit ? light * shine(lit.lightAt(x + kx * w, y + ky * h)) : light
+                    if (bright === 0) continue
+                    const at = lit ? apply(ofStage, x + kx * w, y + ky * h) : [x + kx * w, y + ky * h] as const
+                    this.mark(batch, i, at[0], at[1], vx, vy, size, bright, near)
+                }
                 continue
             }
             // In a box, a mark fades before it leaves one side and comes back on the other.
@@ -403,14 +428,15 @@ export class Particles extends Node {
             if (kind.mark !== 'star' || kind.speed[1] > 0) light *= Math.max(0, edge)
             x += sx
             y += sy
-            if (lit && box) {
-                const at = apply(ofLight, x + (box[0] + box[2]) / 2, y + (box[1] + box[3]) / 2)
-                light *= Math.min(1, lit.lightAt(at[0], at[1]) * 2.6)
-                if (light <= 0.01) continue
-                ;[x, y] = apply(toOwn, at[0], at[1])
-            }
+            if (lit) light *= shine(lit.lightAt(...apply(ofStage, x, y)))
             this.mark(batch, i, x, y, vx, vy, size, light, near)
         }
+    }
+
+    /** The longest way from the place of a mark to its end, in pixels. */
+    private longest(): number {
+        const { mark, speed, size } = this.kind
+        return mark === 'drop' ? speed[1] * 0.05 + size[1] : mark === 'star' ? size[1] * 5 : size[1]
     }
 
     private mark(batch: Batch, i: number, x: number, y: number, vx: number, vy: number, size: number, light: number, near: number): void {
@@ -522,8 +548,8 @@ export class Particles extends Node {
         const ambient = this.area === null && this.preset === 'embers' && !this.follow && !burst
         const [w, h] = this.area ?? (ambient ? [batch.frame.width * 1.1, batch.frame.height * 0.75] : [0, 0])
         // Embers with no area of their own rise from the lower part of what the camera sees.
-        const seen = ambient ? batch.view() : null
-        const sx = (scatter(seed, key, 13) - 0.5) * w + (seen ? (seen.x0 + seen.x1) / 2 : 0), sy = (scatter(seed, key, 14) - 0.5) * h + (seen ? (seen.y0 + seen.y1) / 2 + batch.frame.height * 0.34 : 0)
+        const seen = ambient ? batch.shown : null
+        const sx = (scatter(seed, key, 13) - 0.5) * w + (seen ? seen.x + seen.width / 2 : 0), sy = (scatter(seed, key, 14) - 0.5) * h + (seen ? seen.y + seen.height / 2 + batch.frame.height * 0.34 : 0)
         let angle = kind.direction === 'out' ? (w > 0 || h > 0 ? Math.atan2(sy, sx) : TAU * scatter(seed, key, 15)) : kind.direction
         angle += (scatter(seed, key, 16) - 0.5) * kind.spread
         const vx = Math.cos(angle) * speed + drift[0], vy = Math.sin(angle) * speed + drift[1]
@@ -618,18 +644,18 @@ export class Particles extends Node {
         const height = this.area ? this.area[1] : kind.size[1]
         const shown = this.presence(0, time)
         if (shown <= 0) return
-        const look = lightColor(batch.colors[0]!, dark)
+        const look = batch.look(0), { adds } = batch
         const low = this.area ? 0 : batch.frame.height * 0.31
-        const view = batch.view()
+        const view = batch.shown
         for (let i = 0; i < this.count; i++) {
             const tile = 1520 + 440 * i, v = (kind.speed[0] + (kind.speed[1] - kind.speed[0]) * (this.count > 1 ? i / (this.count - 1) : 1)) * (kind.direction === 'out' ? 1 : Math.cos(kind.direction) || 1) + kind.wind
             const level = Math.min(1, alpha * shown * kind.opacity * look.peak * (1 - 0.18 * i) * (dark ? 0.8 : 0.9))
             const key = `mist ${this.seed} ${i}`
-            const light = lightPicture(`${key} ${look.color.join(' ')} ${dark}`, () => ({ width: 416, height: 184, field: sampled(key, 416, 184, cloud(this.seed * 31 + i, 5 + i * 2)), color: look.color, adds: dark, gain: 1, room: 160_000 }))
+            const light = lightPicture(`${key} ${look.color.join(' ')} ${adds}`, () => ({ width: 416, height: 184, field: sampled(key, 416, 184, cloud(this.seed * 31 + i, 5 + i * 2)), color: look.color, adds, gain: 1, room: 160_000 }))
             const start = wrap(v * time + i * 611, tile) - tile
-            for (let x = start + Math.floor((view.x0 - start) / tile) * tile - tile * LAP, k = 0; x < view.x1 && k <= MOST_TILES; x += tile, k++) {
+            for (let x = start + Math.floor((view.x - start) / tile) * tile - tile * LAP, k = 0; x < view.x + view.width && k <= MOST_TILES; x += tile, k++) {
                 const [px, py] = apply(matrix, x, low - height / 2 + (i - 1) * height * 0.05)
-                ops.push({ kind: 'image', image: stageImage(light, tile * (1 + LAP), height), matrix: [matrix[0], matrix[1], matrix[2], matrix[3], px, py], alpha: level, blend: dark ? 'screen' : 'multiply', node: this })
+                ops.push({ kind: 'image', image: stageImage(light, tile * (1 + LAP), height), matrix: [matrix[0], matrix[1], matrix[2], matrix[3], px, py], alpha: level, blend: batch.pictureBlend, node: this })
             }
         }
     }
@@ -670,6 +696,9 @@ function tiles(from: number, to: number, at: number, size: number): [number, num
 
 const MOST_TILES = 6
 
+/** How much a mark in a light shows. A mark is small, so it needs less light to show than the air does. */
+const shine = (light: number): number => Math.min(1, light * 3.2)
+
 const wrap = (value: number, size: number): number => value - Math.floor(value / size) * size
 const ease = (value: number): number => {
     const u = value < 0 ? 0 : value > 1 ? 1 : value
@@ -684,28 +713,41 @@ class Batch {
     /** The marks that are behind the sharp ones: soft marks, and puffs. */
     private readonly behind: DrawOp[] = []
     private readonly scale: number
-    private seen: { x0: number; x1: number; y0: number; y1: number } | null = null
+    /** How a picture of cloud goes on what is behind it. */
+    readonly pictureBlend: BlendMode
+    private seen: Bounds | null = null
 
     constructor(
         private readonly node: Node,
         private readonly m: Mat,
         private readonly alpha: number,
         readonly colors: readonly Rgba[],
-        private readonly blend: BlendMode,
+        blend: BlendMode,
         readonly frame: { width: number; height: number },
         private readonly dark: boolean,
+        readonly adds: boolean,
     ) {
+        this.pictureBlend = blend !== 'normal' ? blend : adds ? 'screen' : 'multiply'
         this.scale = Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]))
     }
 
-    /** The part of the node's plane that the frame shows, with room for the largest mark. */
-    view(): { x0: number; x1: number; y0: number; y1: number } {
-        if (this.seen) return this.seen
-        const back = invert(this.m)
-        const { width, height } = this.frame
-        const corners = [apply(back, -60, -60), apply(back, width + 60, -60), apply(back, width + 60, height + 60), apply(back, -60, height + 60)]
+    /** The part of the plane of the node that the frame shows. */
+    get shown(): Bounds { return this.seen ??= this.view(0) }
+
+    /** The same, with room for a mark that is `long` around its place. */
+    view(long: number): Bounds {
+        const back = invert(this.m), { width, height } = this.frame, room = long * this.scale
+        const corners = [apply(back, -room, -room), apply(back, width + room, -room), apply(back, width + room, height + room), apply(back, -room, height + room)]
         const xs = corners.map((c) => c[0]), ys = corners.map((c) => c[1])
-        return this.seen = { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) }
+        const x = Math.min(...xs), y = Math.min(...ys)
+        return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y }
+    }
+
+    /** The color of a picture of cloud, and how much of the picture is left. */
+    look(tint: number): { color: [number, number, number]; peak: number } {
+        const color = this.colors[tint]!
+        // A dark color on a dark picture is a shade: it takes all but itself.
+        return !this.adds && this.dark ? shadeOf(color) : lightColor(color, this.adds)
     }
 
     /** The sharp marks of one tint and one level of light. */
@@ -750,7 +792,8 @@ class Batch {
         const dx = bx - ax, dy = by - ay, long = Math.hypot(dx, dy)
         let a = r0 * this.scale, b = r1 * this.scale
         if (Math.max(a, b) < 0.5) { const k = Math.max(a, b) / 0.5; light *= k; a /= k; b /= k }
-        if (Math.max(ax, bx) + b < 0 || Math.max(ay, by) + b < 0 || Math.min(ax, bx) - b > this.frame.width || Math.min(ay, by) - b > this.frame.height) return
+        const wide = Math.max(a, b)
+        if (Math.max(ax, bx) + wide < 0 || Math.max(ay, by) + wide < 0 || Math.min(ax, bx) - wide > this.frame.width || Math.min(ay, by) - wide > this.frame.height) return
         const rings = this.group(tint, light)
         if (!rings) return
         if (long < Math.max(a, b)) { rings.push(round(bx, by, b)); return }
@@ -768,7 +811,7 @@ class Batch {
         let w = r * this.scale
         if (long < 0.5) return
         if (w < 0.5) { light *= w / 0.5; w = 0.5 }
-        if (Math.max(ax, bx) < 0 || Math.max(ay, by) < 0 || Math.min(ax, bx) > this.frame.width || Math.min(ay, by) > this.frame.height) return
+        if (Math.max(ax, bx) + w < 0 || Math.max(ay, by) + w < 0 || Math.min(ax, bx) - w > this.frame.width || Math.min(ay, by) - w > this.frame.height) return
         const nx = -dy / long * w, ny = dx / long * w
         this.group(tint, light)?.push(straight([
             ax, ay, ax + dx * 0.3 + nx * 0.7, ay + dy * 0.3 + ny * 0.7, ax + dx * 0.6 + nx, ay + dy * 0.6 + ny, ax + dx * 0.85 + nx * 0.6, ay + dy * 0.85 + ny * 0.6,
@@ -793,14 +836,14 @@ class Batch {
     puff(x: number, y: number, r: number, tint: number, light: number, turn: number, shape: number): void {
         const px = this.px(x, y), py = this.py(x, y), radius = r * this.scale
         if (radius < 0.5 || this.outside(px, py, radius)) return
-        const look = lightColor(this.colors[tint]!, this.dark), alpha = Math.min(1, light * this.alpha * look.peak)
+        const look = this.look(tint), { adds } = this, alpha = Math.min(1, light * this.alpha * look.peak)
         if (alpha < 0.004) return
         const key = `puff ${shape}`
-        const picture = lightPicture(`${key} ${look.color.join(' ')} ${this.dark}`, () => ({ width: PUFF, height: PUFF, field: sampled(key, PUFF, PUFF, puff(shape)), color: look.color, adds: this.dark, gain: 1, fixed: true, steady: [PUFF, PUFF] }))
+        const picture = lightPicture(`${key} ${look.color.join(' ')} ${adds}`, () => ({ width: PUFF, height: PUFF, field: sampled(key, PUFF, PUFF, puff(shape)), color: look.color, adds, gain: 1, fixed: true, steady: [PUFF, PUFF] }))
         const c = Math.cos(turn) * radius * 2 / PUFF, k = Math.sin(turn) * radius * 2 / PUFF
         this.behind.push({
             kind: 'image', image: stageImage(picture, PUFF, PUFF), matrix: [c, k, -k, c, px - (c - k) * PUFF / 2, py - (k + c) * PUFF / 2], alpha,
-            blend: this.blend !== 'normal' ? this.blend : this.dark ? 'screen' : 'multiply', node: this.node,
+            blend: this.pictureBlend, node: this.node,
         })
     }
 

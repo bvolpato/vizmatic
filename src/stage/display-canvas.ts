@@ -34,8 +34,9 @@ function ringsToPath2D(path: Path): Path2D {
 const PART = 48
 const partsCache = new WeakMap<Path & object, readonly Path2D[]>()
 
-function partsOf(path: Path, parts: boolean | undefined): readonly Path2D[] | null {
-    if (!parts || path.length <= PART * 2) return null
+function partsOf(op: PathOp, path: Path, paint: Paint, alpha: number): readonly Path2D[] | null {
+    // Two parts that overlap add up, and two shapes of one path do not. So each part hides all that is under it.
+    if (!op.parts || path.length <= PART * 2 || alpha < 1 || op.blend !== 'normal' || (isGradient(paint) ? paint.stops.some(([, color]) => color[3] < 1) : (paint as Rgba)[3] < 1)) return null
     let made = partsCache.get(path as Path & object)
     if (!made) {
         made = Array.from({ length: Math.ceil(path.length / PART) }, (_, i) => ringsToPath2D(path.slice(i * PART, (i + 1) * PART)))
@@ -255,7 +256,7 @@ function paintMarks(ctx: Canvas2D, ops: readonly DrawOp[], sheet: Sheet): void {
                     lastFillStyle = canvasPaint(ctx, op.fill)
                     ctx.fillStyle = lastFillStyle
                 }
-                const parts = partsOf(op.path, op.parts)
+                const parts = partsOf(op, op.path, op.fill, op.fillAlpha)
                 if (parts) for (const part of parts) ctx.fill(part)
                 else ctx.fill(ringsToPath2D(op.path))
             }
@@ -289,7 +290,7 @@ function paintMarks(ctx: Canvas2D, ops: readonly DrawOp[], sheet: Sheet): void {
                     ctx.lineDashOffset = op.dashOffset
                     lastDashOffset = op.dashOffset
                 }
-                const parts = partsOf(op.strokePath, op.parts)
+                const parts = partsOf(op, op.strokePath, op.stroke, op.strokeAlpha)
                 if (parts) for (const part of parts) ctx.stroke(part)
                 else ctx.stroke(ringsToPath2D(op.strokePath))
             }

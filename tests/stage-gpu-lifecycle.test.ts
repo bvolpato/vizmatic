@@ -4,6 +4,7 @@ import { GpuBrowser } from '../src/stage/gpu-browser'
 import { GpuRasterizer } from '../src/stage/gpu-raster'
 import { encodeGpuJob } from '../src/stage/gpu-wire'
 import * as sourceBundle from '../src/stage/gpu-source'
+import type { Frame } from '../src/stage/index'
 
 vi.mock('../src/stage/gpu-browser', () => ({ GpuBrowser: { launch: vi.fn() } }))
 vi.mock('../src/stage/display-canvas', () => ({ paintFrame: vi.fn() }))
@@ -169,11 +170,9 @@ describe('GPU startup settlement', () => {
     })
 })
 
-async function startRuntime(upload: 'ok' | 'network error' | 'HTTP error', unavailableSource = false) {
-    const packet = encodeGpuJob({
-        frames: [{ width: 2, height: 2, background: null, bloom: 0, dark: true, ops: [] }],
-        width: 2, height: 2, dither: false,
-    })
+const packetOf = (ops: Frame['ops']) => encodeGpuJob({ frames: [{ width: 2, height: 2, background: null, bloom: 0, dark: true, ops }], width: 2, height: 2, dither: false })
+
+async function startRuntime(upload: 'ok' | 'network error' | 'HTTP error', unavailableSource = false, packets = [packetOf([])]) {
     const readback = deferred<PlaneLayout[]>(), copying = deferred<void>(), next = deferred<Response>()
     const closed = vi.fn(), errors: string[] = [], uploads: Uint8Array[] = [], headers: Headers[] = []
     if (unavailableSource) vi.stubGlobal('location', { href: 'file:///unavailable-source/' })
@@ -193,12 +192,13 @@ async function startRuntime(upload: 'ok' | 'network error' | 'HTTP error', unava
         }
         if (url === './error') { errors.push(String(init!.body)); return new Response(null) }
         if (url === './next') {
-            if (polls++ === 0) return new Response(Uint8Array.from(packet).buffer, { headers: { 'x-frame-id': '0' } })
+            const packet = packets[polls++]
+            if (packet) return new Response(Uint8Array.from(packet).buffer, { headers: { 'x-frame-id': String(polls - 1) } })
             pollSignal = init?.signal
             pollSignal?.addEventListener('abort', () => next.reject(pollSignal!.reason), { once: true })
             return next.promise
         }
-        if (url === './result/0') {
+        if (url.startsWith('./result/')) {
             uploads.push(init!.body as Uint8Array)
             headers.push(new Headers(init!.headers))
             if (upload === 'network error') throw new Error('Upload disconnected')
@@ -232,6 +232,22 @@ describe('GPU runtime final-frame delivery', () => {
             expect(runtime.pollAborted()).toBe(true)
             expect(runtime.closed).toHaveBeenCalledTimes(1)
             expect(runtime.uploads).toHaveLength(failure === 'readback' ? 0 : 1)
+        } finally {
+            await runtime.finish()
+        }
+    })
+
+    it('paints a frame again when only its light is another one', async () => {
+        const light = (key: string): Frame['ops'][number] => ({
+            kind: 'image', matrix: [1, 0, 0, 1, 0, 0], alpha: 1, blend: 'screen',
+            image: { src: '', width: 2, height: 2, light: { key, width: 1, height: 1, field: Float32Array.of(1), color: [1, 1, 1], adds: true, gain: 1 } },
+        })
+        const runtime = await startRuntime('ok', false, [packetOf([light('a')]), packetOf([light('b')]), packetOf([]), packetOf([])])
+        try {
+            runtime.readback.resolve([])
+            await expect.poll(() => runtime.uploads.length, { timeout: 2000, interval: 5 }).toBe(4)
+            expect(runtime.headers.map((sent) => sent.get('x-frame-repeat'))).toEqual([null, null, null, '1'])
+            expect(runtime.errors).toEqual([])
         } finally {
             await runtime.finish()
         }

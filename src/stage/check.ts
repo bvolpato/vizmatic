@@ -1583,9 +1583,10 @@ function occupied(frame: Frame): boolean[] {
         for (const r of path) for (let o = 0; o + 7 < r.p.length; o += 6) pieces(r, o, along)
     }
     for (const op of marksOf(frame)) {
+        // A light, a sky and the air of a scene are behind the content of a frame, so they do not use its room.
+        if (op.node?.data['atmosphere']) continue
         if (op.kind === 'image') {
-            // A light and a sky are behind the content of a frame, so they do not use its room.
-            if (op.node?.data['atmosphere'] || op.alpha < BLANK_ALPHA || !imageHasVisiblePixels(op.image.asset, op.image.crop)) continue
+            if (op.alpha < BLANK_ALPHA || !imageHasVisiblePixels(op.image.asset, op.image.crop)) continue
             const box = clipBounds(imageOpBounds(op), op.clips), asset = op.image.asset
             if (!box) continue
             if (!asset) { markBox(box); continue }

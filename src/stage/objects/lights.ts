@@ -5,7 +5,7 @@ import { easeOutCubic, linear } from '../ease'
 import type { Anim, AnimOptions } from '../anim'
 import { nodeOrPoint } from '../layout'
 import { noise, periodicNoise } from '../noise'
-import { darkPicture, frameSize, groundToken, radial, setGround, skyPicture, SoftLight, solidOf, stageImage, type Layer } from '../soft-light'
+import { darkPicture, frameSize, groundToken, radial, setGround, skyPicture, SoftLight, solidOf, stageImage, whiteShare, type Layer } from '../soft-light'
 import { clock } from '../track'
 import { reveal, said, stepAt } from './util'
 import { particles } from './particles'
@@ -14,6 +14,12 @@ const TAU = Math.PI * 2
 
 function positive(object: string, option: string, value: unknown, what: string): number {
     if (!(typeof value === 'number' && Number.isFinite(value) && value > 0)) throw new Error(`${object}: ${option} is ${said(value)}. Give ${what}, more than 0`)
+    return value
+}
+
+/** How bright a light is. A light with no strength draws nothing. */
+function brightness(object: string, value: unknown, example: number): number {
+    if (!(typeof value === 'number' && Number.isFinite(value) && value >= 0)) throw new Error(`${object}: strength is ${said(value)}. Give a number such as ${example}, 0 or more`)
     return value
 }
 
@@ -53,7 +59,7 @@ export interface HaloOptions {
  */
 export function halo(options: HaloOptions = {}): SoftLight {
     const radius = positive('halo', 'radius', options.radius ?? 420, 'the reach of the light in pixels')
-    const strength = positive('halo', 'strength', options.strength ?? 0.55, 'a number such as 0.55')
+    const strength = brightness('halo', options.strength ?? 0.55, 0.55)
     return new SoftLight('halo', options.color ?? 'gold', [around('halo', LAMP, radius, strength)])
 }
 
@@ -94,9 +100,10 @@ function flares(radius: number, strength: Layer['strength'], more: Partial<Layer
 /** A point of light with a white core, a glow around it, and the flare of a lens. It trembles a little, as a live light does. */
 export function spark(options: SparkOptions = {}): SoftLight {
     const size = positive('spark', 'size', options.size ?? 14, 'the radius of the core in pixels')
-    const strength = positive('spark', 'strength', options.strength ?? 1, 'a number such as 1')
+    const strength = brightness('spark', options.strength ?? 1, 1)
     const flare = finite('spark', 'flare', options.flare ?? 1, 'a share of the usual length, such as 1. 0 gives no flare')
     const twinkle = finite('spark', 'twinkle', options.twinkle ?? 0.5, 'a share from 0 to 1')
+    if (twinkle < 0 || twinkle > 1) throw new Error(`spark: twinkle is ${twinkle}. Give a share from 0 to 1`)
     const share = Math.min(1, strength), gain = Math.max(1, strength)
     const beat = (time: number, rate: number, seed: number) => 1 - twinkle * 0.5 * noise(time * rate, 0, seed)
     const layers: Layer[] = [
@@ -126,7 +133,7 @@ export interface RaysOptions {
 export function rays(options: RaysOptions = {}): SoftLight {
     const radius = positive('rays', 'radius', options.radius ?? 900, 'the reach of the rays in pixels')
     const count = Math.round(positive('rays', 'count', options.count ?? 34, 'a number of rays, such as 34'))
-    const strength = positive('rays', 'strength', options.strength ?? 0.5, 'a number such as 0.5')
+    const strength = brightness('rays', options.strength ?? 0.5, 0.5)
     const seed = finite('rays', 'seed', options.seed ?? 0, 'a whole number')
     const from = finite('rays', 'from', options.from ?? 0, 'an angle in radians'), to = finite('rays', 'to', options.to ?? from + TAU, 'an angle in radians')
     if (!(to > from)) throw new Error(`rays: to is ${to}, and from is ${from}. Give a to that is larger than from`)
@@ -189,7 +196,7 @@ export function beam(options: BeamOptions = {}): SoftLight {
     if (angle > 2.4) throw new Error(`beam: angle is ${angle}. Give an angle in radians up to 2.4. For light in each direction, use halo`)
     const direction = finite('beam', 'direction', options.direction ?? Math.PI / 2, 'an angle in radians')
     const lamp = positive('beam', 'lamp', options.lamp ?? 26, 'the width of the lamp in pixels')
-    const strength = positive('beam', 'strength', options.strength ?? 0.8, 'a number such as 0.8')
+    const strength = brightness('beam', options.strength ?? 0.8, 0.8)
     // The picture has the beam along x, and the light turns it.
     const open = Math.tan(angle / 2), half = open * length * 1.16 + lamp
     const cone: Layer['field'] = (x, y) => {
@@ -225,7 +232,7 @@ class Backdrop extends Node {
         objectName(this, 'sky')
         this.rawOps = function (this: Backdrop, matrix, alpha, ops, blend) {
             const { width, height } = frameSize()
-            if (alpha > 0.5) setGround(this.stops)
+            setGround(this.stops, alpha)
             ops.push({ kind: 'image', image: stageImage(skyPicture(this.stops), width, height), matrix: [matrix[0], matrix[1], matrix[2], matrix[3], matrix[4] - (matrix[0] * width + matrix[2] * height) / 2, matrix[5] - (matrix[1] * width + matrix[3] * height) / 2], alpha, blend: blend ?? 'normal', node: this })
         } as Node['rawOps']
     }
@@ -263,7 +270,11 @@ export function sky(colors?: SkyName | readonly ColorInput[] | readonly (readonl
         list = known
     } else list = colors
     if (!Array.isArray(list) || list.length < 2) throw new Error(`sky: the colors are ${said(colors)}. Give two colors or more, from top to bottom`)
-    return new Backdrop(linearGradient([0, 0], [0, 1], list).stops)
+    const { stops } = linearGradient([0, 0], [0, 1], list)
+    stops.forEach(([at], i) => {
+        if (!(at >= 0 && at <= 1) || (i > 0 && at < stops[i - 1]![0])) throw new Error(`sky: the place of color ${i} is ${said(at)}. Give shares of the height from 0 to 1, from top to bottom, such as [[0, '#03050c'], [0.6, '#101b40'], [1, '#1b2a58']]`)
+    })
+    return new Backdrop(stops)
 }
 
 export interface HorizonOptions {
@@ -281,23 +292,21 @@ export interface HorizonOptions {
 export function horizon(options: HorizonOptions = {}): SoftLight {
     const width = positive('horizon', 'width', options.width ?? frameSize().width * 1.3, 'the width of the light in pixels')
     const height = positive('horizon', 'height', options.height ?? 360, 'how far the light rises, in pixels')
-    const strength = positive('horizon', 'strength', options.strength ?? 0.7, 'a number such as 0.7')
-    const below = height * 0.45
-    const glow = (above: number, under: number): Layer['field'] => (x, y) => {
-        const up = (1 - (y + 1) / 2) * (above + under) - under
-        const side = Math.max(0, 1 - x * x) ** 2
-        const v = up > 0 ? up / above : -up / under
-        const tail = Math.max(0, 1 - v) ** (up > 0 ? 2.4 : 3.4)
-        // The light rises highest in the middle.
-        return side * tail * (0.22 + 0.78 * Math.exp(-(x * x) * (1.2 + 5 * v)))
+    const strength = brightness('horizon', options.strength ?? 0.7, 0.7)
+    // The sky is the lit side of a horizon. The light is as wide as its picture, high up it is a little narrower, and
+    // under the line there is nothing.
+    const glow = (fall: number, narrow: number): Layer['field'] => (x, y) => {
+        const up = (1 - y) / 2, side = Math.max(0, 1 - x * x)
+        return side ** (1.2 + narrow * up) * Math.max(0, Math.exp(-up * fall) - Math.exp(-fall)) / (1 - Math.exp(-fall)) * (0.45 + 0.55 * Math.exp(-((x / 0.55) ** 2)))
     }
-    const field = glow(height, below), near = glow(height * 0.5, below * 0.6)
-    const line: Layer['field'] = (x, y) => Math.max(0, 1 - x * x) ** 4 * Math.exp(-((y / 0.22) ** 2)) * (1 - y * y)
+    const line: Layer['field'] = (x, y) => Math.max(0, 1 - x * x) ** 2 * (0.35 + 0.65 * Math.exp(-((x / 0.34) ** 2))) * Math.exp(-((1 - y) / 0.5)) * (1 - ((1 - y) / 2) ** 4)
+    const band = (name: string, share: number, fall: number, narrow: number, more: Partial<Layer> & Pick<Layer, 'strength'>): Layer =>
+        ({ key: `horizon ${name}`, field: glow(fall, narrow), left: -width / 2, top: -height * share, width, height: height * share, room: 180_000, ...more })
     return new SoftLight('horizon', options.color ?? 'orange', [
         // High up, the light is cooler.
-        { key: `horizon ${width} ${height}`, field, left: -width / 2, top: -height, width, height: height + below, strength: strength * 0.5, room: 180_000, color: (own) => mixColor(own, groundToken('purple'), 0.55) },
-        { key: `horizon ${width} ${height * 0.5}`, field: near, left: -width / 2, top: -height * 0.5, width, height: height * 0.5 + below * 0.6, strength, room: 180_000 },
-        { key: 'horizon line', field: line, left: -width * 0.46, top: -height * 0.05, width: width * 0.92, height: height * 0.1, strength: strength * 0.8, fine: true, color: (own) => mixColor(own, [255, 255, 255, 1], 0.5) },
+        band('high', 1, 2.6, 1.6, { strength: strength * 0.5, color: (own) => mixColor(own, groundToken('purple'), 0.4) }),
+        band('low', 0.55, 3.2, 1, { strength: strength * 0.95 }),
+        { key: 'horizon line', field: line, left: -width * 0.5, top: -height * 0.06, width, height: height * 0.06, strength: strength * 0.9, fine: true, color: (own) => mixColor(own, [255, 255, 255, 1], 0.4) },
     ])
 }
 
@@ -311,7 +320,7 @@ export interface VignetteOptions {
 /** A soft shade at the edges of the frame, so that the eye stays in the middle. The camera does not move it, and it is over everything. */
 export function vignette(options: VignetteOptions = {}): SoftLight {
     const dark = darkPicture()
-    const strength = positive('vignette', 'strength', options.strength ?? (dark ? 0.6 : 0.12), 'a number such as 0.6')
+    const strength = brightness('vignette', options.strength ?? (dark ? 0.6 : 0.12), 0.6)
     if (strength > 1) throw new Error(`vignette: strength is ${strength}. Give a number from 0 to 1`)
     const color = options.color ?? (dark ? mixColor(parseColor('bg'), [0, 0, 0, 1], 0.6) : mixColor(parseColor('ink'), parseColor('gold'), 0.2))
     const { width, height } = frameSize()
@@ -376,9 +385,9 @@ function ringNode(t0: number, span: number, radius: number, width: number, color
     const edge = new Node()
     edge.data['atmosphere'] = 'mark'
     edge.rawOps = (matrix, alpha, ops, blend) => {
-        const u = progress(t0, span), fade = shows() * alpha
+        const u = progress(t0, span), white = whiteShare(), dark = white < 0.5, fade = shows() * alpha * Math.abs(1 - 2 * white)
         if (fade <= 0.002) return
-        const dark = darkPicture(), r = radius * grown()
+        const r = radius * grown()
         const path = transformPath(circlePath(0, 0, r), matrix)
         // The line is thin while the ring is small, and thin again at its end.
         const line = Math.min(width * (0.08 + 0.92 * (1 - u) ** 2.2), r * 0.09)
@@ -409,7 +418,7 @@ export function shockwave(point: Vec | Node, options: ShockwaveOptions = {}): An
 
 export interface ImpactOptions extends AnimOptions {
     /** How far the ring goes, in pixels. The light and the sparks follow it. Defaults to 420. */
-    size?: number
+    radius?: number
     /** Defaults to gold. */
     color?: ColorInput
     /** How many sparks fly. 0 gives none. Defaults to 90. */
@@ -424,26 +433,28 @@ export interface ImpactOptions extends AnimOptions {
  * one, for a mark in a diagram. Put the cut of the film or the sound of the hit at its start.
  */
 export function impact(point: Vec | Node, options: ImpactOptions = {}): Anim {
-    const size = positive('impact', 'size', options.size ?? 420, 'how far the ring goes, in pixels')
+    const radius = positive('impact', 'radius', options.radius ?? 420, 'how far the ring goes, in pixels')
     const count = finite('impact', 'sparks', options.sparks ?? 90, 'a number of sparks. 0 gives none')
+    if (!Number.isInteger(count) || count < 0 || count > 50000) throw new Error(`impact: sparks is ${count}. Give a whole number from 0 to 50000. 0 gives no sparks`)
     const flat = positive('impact', 'flat', options.flat ?? 1, 'a share of the width, such as 0.35')
+    const seed = finite('impact', 'seed', options.seed ?? 0, 'a whole number')
     const color = options.color ?? 'gold'
     return moment('impact', point, 1.1, options, (t0, span) => {
         const age = () => Math.max(0, clock.now - t0) * 1.1 / (span || 1.1)
         const decay = (life: number) => Math.exp(-age() / life)
-        const burst = rays({ radius: size * 2.1, count: 40, color, seed: (options.seed ?? 0) + 11 })
+        const burst = rays({ radius: radius * 2.1, count: 40, color, seed: seed + 11 })
         const shine = new SoftLight('impact', color, [
-            around('halo', LAMP, size * 3, () => 0.5 * decay(0.17), { room: 80_000, steady: true }),
-            around('core', CORE, size * 1.15, () => decay(0.13), { gain: 2.6, sharp: true, room: 140_000, steady: true, move: () => ({ scale: 0.55 + 0.5 * easeOutCubic(Math.min(1, age() / 0.3)) }) }),
-            ...flares(size * 2.2, () => decay(0.16), { gain: 1.8, steady: true, move: () => ({ scale: 0.5 + 0.6 * easeOutCubic(Math.min(1, age() / 0.25)) }) }),
+            around('halo', LAMP, radius * 3, () => 0.5 * decay(0.17), { room: 80_000, steady: true }),
+            around('core', CORE, radius * 1.15, () => decay(0.13), { gain: 2.6, sharp: true, room: 140_000, steady: true, move: () => ({ scale: 0.55 + 0.5 * easeOutCubic(Math.min(1, age() / 0.3)) }) }),
+            ...flares(radius * 2.2, () => decay(0.16), { gain: 1.8, steady: true, move: () => ({ scale: 0.5 + 0.6 * easeOutCubic(Math.min(1, age() / 0.25)) }) }),
             ...burst.layers.map((layer): Layer => ({ ...layer, room: layer.fine ? 240_000 : 80_000, steady: true, strength: () => 0.95 * Math.min(1, age() / 0.04) * decay(0.26), move: () => ({ turn: 0.4, scale: 0.6 + 0.5 * easeOutCubic(Math.min(1, age() / 0.7)) }) })),
         ])
         const parts: { node: Node; until: number }[] = [
             { node: shine.prepare(), until: t0 + span },
-            { node: ringNode(t0, span * 0.95, size, size / 62, color, flat), until: t0 + span },
-            { node: ringNode(t0 + span * 0.03, span * 0.8, size * 1.55, size / 160, color, flat, 0.45, 0.12), until: t0 + span },
+            { node: ringNode(t0, span * 0.95, radius, radius / 62, color, flat), until: t0 + span },
+            { node: ringNode(t0 + span * 0.03, span * 0.8, radius * 1.55, radius / 160, color, flat, 0.45, 0.12), until: t0 + span },
         ]
-        if (count > 0) parts.push({ node: particles('sparks', { count, color, speed: size * 4.2, fire: t0, seed: options.seed ?? 0 }), until: t0 + 2.2 })
+        if (count > 0) parts.push({ node: particles('sparks', { count, color, speed: radius * 4.2, fire: t0, seed }), until: t0 + 2.2 })
         return parts
     })
 }

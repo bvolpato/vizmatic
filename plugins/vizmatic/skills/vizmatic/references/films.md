@@ -703,7 +703,7 @@ Use `fromSvg` for a company mark supplied as SVG paths. For catalog imports, PNG
 
 ### Light and particles
 
-Each call has a look with no options. Lights add on a dark background, and on a light one they are a thin wash of color.
+Each call has a look with no options. Lights add to what is behind them, and on a background or a sky that is nearly white they are a thin wash of color.
 
 ```ts
 s.add(sky('night'), particles('stars'), horizon().at(0, 400), vignette())        // also sky(), 'dusk', 'dawn', 'day', or colors from top to bottom
@@ -716,7 +716,7 @@ s.play(sparks.fire())                                                           
 ```
 
 - `halo`, `rays`, `spark`, `beam` and `horizon` are lights. `.scale([1, 0.3])` makes a halo a pool of light on a floor. Use `sky` and `halo` in place of a wide shape with a gradient: they have no bands.
-- Dust, snow, rain, stars, mist and speed lines fill the picture, also when the camera moves. `start()` and `stop()` are the ends of rain. In a `dynamic` drawing, give `fire: time` or `stream: [from, to]`.
+- Dust, snow, rain, stars, mist and speed lines fill the picture, also when the camera moves. `start()` and `stop()` are the ends of rain. Dust that is `lit` by a lamp shows where the light is, so the lamp must be on the stage. In a `dynamic` drawing, give `fire: time` or `stream: [from, to]`.
 - `dots`, `segments` and `polygons` draw thousands of marks as one node. `hash(i)` and `noise(x, y)` give random numbers that stay the same on each frame.
 - The check does not take light and particles as marks. Keep the light of a picture behind its text, and keep one thing the brightest.
 

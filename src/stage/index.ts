@@ -49,7 +49,8 @@ export { capHeight, textWidth, fitSize, type TextMeasureOptions, type TextFontOp
 export { seededRandom } from './objects/util'
 export { hash, noise } from './noise'
 export { dots, segments, polygons, type DotPoint } from './marks'
-export { SoftLight } from './soft-light'
+export { SoftLight, type Layer as LightLayer } from './soft-light'
+export type { Field as LightField } from './light-picture'
 export { focusOn, resetCamera, type FocusOptions } from './camera'
 export {
     stableSoftmax,

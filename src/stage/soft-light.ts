@@ -8,7 +8,7 @@ import { clock } from './track'
 /** Lights as nodes: what each one looks like, and what it does to the picture that it falls on. `light-picture` draws them. */
 
 const fields = new Kept<Float32Array>(10_000_000, (made) => made.length)
-const lights = new Kept<LightPicture>(4000, () => 1)
+const lights = new Kept<LightPicture>(10_000_000, (made) => made.field.length)
 
 /** The light of a field at each sample. A light that fades, or that changes its color, has the same field. */
 export function sampled(key: string, width: number, height: number, field: Field): Float32Array {
@@ -65,35 +65,42 @@ export function frameSize(): { width: number; height: number } {
     return clock.canvas ?? { width: 1920, height: 1080 }
 }
 
-/** The sky of the frame that is drawn now, for the lights that are drawn after it. */
-const ground = { frame: -1, dark: true, peak: 0 }
+/** On a color that is nearly white, light does not show, so a light takes ink there, as a wash on paper does. */
+const nearlyWhite = (color: Rgba): boolean => luminance(color) > 0.75
 
-export function setGround(stops: readonly (readonly [number, Rgba])[]): void {
+const backdrop = (): Rgba => (clock.canvas as { backdrop?: Rgba } | null)?.backdrop ?? parseColor('bg')
+
+/** What is behind the lights of the frame that is drawn now: how much of it is nearly white, and its brightest channel. */
+const ground = { frame: -1, white: 0, peak: 0 }
+
+const groundNow = (): { white: number; peak: number } => {
+    if (clock.mode === 'render' && ground.frame === clock.frame) return ground
+    const color = backdrop()
+    return { white: nearlyWhite(color) ? 1 : 0, peak: Math.max(color[0], color[1], color[2]) }
+}
+
+/** A sky of this frame, for the lights that are drawn after it. One that fades in covers a part of what is behind it. */
+export function setGround(stops: readonly (readonly [number, Rgba])[], alpha: number): void {
     if (clock.mode !== 'render') return
+    const behind = groundNow(), middle = sampleStops(stops, 0.5), share = Math.min(1, alpha)
+    ground.white = behind.white + ((nearlyWhite(middle) ? 1 : 0) - behind.white) * share
+    ground.peak = behind.peak + (Math.max(middle[0], middle[1], middle[2]) - behind.peak) * share
     ground.frame = clock.frame
-    const middle = sampleStops(stops, 0.5)
-    ground.dark = luminance(sampleStops(stops, 0.35)) < 0.3
-    ground.peak = Math.max(middle[0], middle[1], middle[2])
 }
 
-/** True when the film has a dark background, or a dark sky, so that a light adds to it. */
-export function darkPicture(): boolean {
-    if (clock.mode === 'render' && ground.frame === clock.frame) return ground.dark
-    return luminance((clock.canvas as { backdrop?: Rgba } | null)?.backdrop ?? parseColor('bg')) < 0.35
-}
+/** From 0 to 1, how much of what is behind the lights is nearly white. Between the two, one sky fades over another. */
+export const whiteShare = (): number => groundNow().white
+
+/** True when a light adds to what is behind it. */
+export const darkPicture = (): boolean => whiteShare() < 0.5
 
 /** The brightest channel of what is behind everything. */
-function backdropPeak(): number {
-    if (clock.mode === 'render' && ground.frame === clock.frame) return ground.peak
-    const backdrop = (clock.canvas as { backdrop?: Rgba } | null)?.backdrop ?? parseColor('bg')
-    return Math.max(backdrop[0], backdrop[1], backdrop[2])
-}
+const backdropPeak = (): number => groundNow().peak
 
 /** A color of the look by its name. Under a dark sky in a light look, and the other way around, it is the color of a look that fits. */
 export function groundToken(name: LookToken): Rgba {
-    const dark = darkPicture()
-    if (luminance(parseColor('bg')) < 0.35 === dark) return parseColor(name)
-    return parseColor((dark ? midnight : paper).colors[name])
+    const white = whiteShare(), own = nearlyWhite(parseColor('bg')) ? 1 : 0
+    return mixColor(parseColor(name), parseColor((own ? midnight : paper).colors[name]), Math.abs(white - own))
 }
 
 export function solidOf(input: ColorInput | Paint): Rgba {
@@ -206,12 +213,8 @@ export class SoftLight extends Node {
     private emitLayer(layer: Layer, matrix: Mat, alpha: number, ops: Parameters<NonNullable<Node['rawOps']>>[2], blend: BlendMode): void {
         const strength = typeof layer.strength === 'number' ? layer.strength : layer.strength(clock.now)
         if (!(strength > 0)) return
-        const adds = !layer.shade && (blend === 'normal' ? darkPicture() : blend !== 'multiply')
-        const own = solidOf(this.get('fill') ?? 'ink')
-        const look = layer.shade ? shadeOf(own) : lightColor(layer.color ? layer.color(own) : own, adds)
         const gain = layer.gain ?? (typeof layer.strength === 'number' ? Math.max(1, strength) : 1)
-        const shown = alpha * look.peak * Math.min(1, strength)
-        if (shown < 0.002) return
+        const given = alpha * Math.min(1, strength), own = solidOf(this.get('fill') ?? 'ink')
         let m = matrix
         const moved = layer.move?.(clock.now)
         if (moved) {
@@ -229,17 +232,24 @@ export class SoftLight extends Node {
         if (Math.max(...xs) < 0 || Math.min(...xs) > frame.width || Math.max(...ys) < 0 || Math.min(...ys) > frame.height) return
         // A shade multiplies. Over a dark background, one level of the frame is many levels of the shade.
         const shade = layer.shade ? Math.max(1, Math.min(6, Math.round(160 / Math.max(8, backdropPeak())))) : undefined
-        if (shade && shade > 3) {
+        if (shade && shade > 3 && given >= 0.002) {
             // A shade multiplies, and a dark color has too few levels to be rounded two ways. So the color gets its grain first.
             const [columns, rows] = samplesOf(layer, Math.max(layer.width, layer.height)), field = sampled(layer.key, columns, rows, layer.field)
             const dust = lightPicture(`${layer.key} grain`, () => ({ width: columns, height: rows, field, color: [1, 1, 1], adds: true, gain: 1, grain: true, room: 520_000 }))
             ops.push({ kind: 'image', image: stageImage(dust, layer.width, layer.height), matrix: [m[0], m[1], m[2], m[3], x, y], alpha, blend: 'screen', node: this })
         }
-        const light = pictureOf(layer, layer.steady ? Math.max(layer.width, layer.height) : Math.max(wide, tall), look.color, adds, gain, shade)
-        ops.push({
-            kind: 'image', image: stageImage(light, layer.width, layer.height), matrix: [m[0], m[1], m[2], m[3], x, y],
-            alpha: Math.min(1, shown), blend: adds ? (blend === 'normal' || blend === 'multiply' ? 'screen' : blend) : 'multiply', node: this,
-        })
+        // While one sky fades over another, a light can be on both: it comes off the one as it comes on the other.
+        const white = layer.shade || blend === 'multiply' ? 1 : blend === 'normal' ? whiteShare() : 0
+        for (const [adds, part] of [[true, 1 - white], [false, white]] as const) {
+            if (part === 0) continue
+            const look = layer.shade ? shadeOf(own) : lightColor(layer.color ? layer.color(own) : own, adds), shown = given * look.peak * part
+            if (shown < 0.002) continue
+            const light = pictureOf(layer, layer.steady ? Math.max(layer.width, layer.height) : Math.max(wide, tall), look.color, adds, gain, shade)
+            ops.push({
+                kind: 'image', image: stageImage(light, layer.width, layer.height), matrix: [m[0], m[1], m[2], m[3], x, y],
+                alpha: Math.min(1, shown), blend: !adds ? 'multiply' : blend === 'normal' ? 'screen' : blend, node: this,
+            })
+        }
     }
 
     /** Find the light of each layer now, for a light that comes at one moment of the film. */
@@ -249,18 +259,29 @@ export class SoftLight extends Node {
         return this
     }
 
-    /** How bright this light is at a point of the stage, from 0 to 1. Dust that is lit by it takes its light from here. */
+    /**
+     * How bright this light is at a point of the stage, now: 0 is none, and 1 is the middle of a light whose strength
+     * is 1. A light that fades, or that is not on the stage, has that much less. Dust that is lit by it takes its light from here.
+     */
     lightAt(x: number, y: number): number {
+        if (!this.mounted) return 0
+        let shown = 1
+        for (let up: Node | null = this; up; up = up.parent) shown *= up.get('visible') ? up.get('opacity') : 0
+        if (shown <= 0) return 0
         const [lx, ly] = apply(invert(this.worldMatrix()), x, y)
         let light = 0
         for (const layer of this.layers) {
             const { turn = 0, scale = 1 } = layer.move?.(clock.now) ?? {}
             const cos = Math.cos(turn) / scale, sin = Math.sin(turn) / scale, px = lx * cos + ly * sin, py = ly * cos - lx * sin
             const u = (px - layer.left) / layer.width * 2 - 1, v = (py - layer.top) / layer.height * 2 - 1
-            if (u > -1 && u < 1 && v > -1 && v < 1) light += Math.max(0, layer.field(u, v))
+            if (!(u > -1 && u < 1 && v > -1 && v < 1)) continue
+            light += Math.max(0, layer.field(u, v)) * (typeof layer.strength === 'number' ? layer.strength : Math.max(0, layer.strength(clock.now)))
         }
-        return Math.min(1, light)
+        return Math.min(1, light * shown)
     }
+
+    /** Where the light comes from, and not the middle of what it reaches: a lamp stays in its place as it turns or grows. */
+    override get center(): [number, number] { return apply(this.worldMatrix(), 0, 0) as [number, number] }
 
     protected override boundsFrom(parent: Mat): Bounds | null {
         const m = mul(parent, this.localMatrix())
@@ -270,7 +291,7 @@ export class SoftLight extends Node {
 }
 
 /** A shade takes every channel but a little of its own color. */
-function shadeOf(color: Rgba): { color: [number, number, number]; peak: number } {
+export function shadeOf(color: Rgba): { color: [number, number, number]; peak: number } {
     const lost = [1 - color[0] / 255, 1 - color[1] / 255, 1 - color[2] / 255]
     const peak = Math.max(0.05, ...lost)
     return { color: lost.map((value) => value / peak) as [number, number, number], peak: peak * color[3] }

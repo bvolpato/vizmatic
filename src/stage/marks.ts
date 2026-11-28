@@ -66,6 +66,10 @@ function runs(name: string, lines: readonly (readonly Vec[])[], closed: boolean)
     return lines.flatMap((run, index) => {
         list(name, 'lists of points', '[[[0, 0], [40, 10]]]', run)
         run.forEach((at, k) => point(name, `point ${k} of item ${index}`, at))
-        return polyPath(run, closed)
+        // All shapes go around in one direction. In one path, two that go around in opposite directions leave a hole where they overlap.
+        return polyPath(closed && turns(run) < 0 ? [...run].reverse() : run, closed)
     })
 }
+
+/** More than 0 for a shape that goes around with the clock, and less than 0 for one that goes against it. */
+const turns = (run: readonly Vec[]): number => run.reduce((sum, [x, y], i) => sum + x * run[(i + 1) % run.length]![1] - run[(i + 1) % run.length]![0] * y, 0)
