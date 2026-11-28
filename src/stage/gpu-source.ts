@@ -18,7 +18,7 @@ export function rememberGpuSource(film: CompiledFilm, file: string): void {
         file: resolve(file),
         // A film of an older engine has no such method. The page then does not draw the film.
         fontFile: async (font) => film.fontFile(font),
-        overrides: { look: film.look, fps: film.fps, bloom: film.bloom, background: film.background, imageNetwork: 'deny' },
+        overrides: { look: film.look, fps: film.fps, ...(film.ownBloom ? { bloom: film.bloom } : {}), background: film.background, imageNetwork: 'deny' },
         expected: { width: film.width, height: film.height, fps: film.fps, duration: film.duration, title: film.title },
     })
 }

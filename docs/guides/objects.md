@@ -2985,6 +2985,137 @@ The film sets its font while its callback runs and while a frame is drawn. So a 
 
 Two films can compile at the same time, as the film elements of one page do, and each has its own font. One case is not safe: the callbacks of both films await, and one of them makes a text after its `await` and before its next call to the stage. That text can have the font of the other film. Compile such films one after the other, or call the stage first, for example `s.wait(0)`.
 
+## Materials
+
+`material(kind)` is a surface that looks real: a wall of bricks, a sheet of paper, a chalk board. It is a picture that the library makes from its options, with a color and a height for each texel and a light on it. `(0, 0)` is its middle, and it moves, turns and fades as any node.
+
+```ts
+import { contactShadow, fadeIn, film, material } from 'vizmatic/stage'
+
+export default film((s) => {
+    const wall = material('brick')
+    const word = wall.write('IMPOSSIBLE', { size: 260, weight: 700, at: [0, -330] })
+    s.add(wall)
+    s.play(fadeIn(word), { duration: 0.4 })
+
+    const letter = material('old-paper', { width: 560, height: 600 })
+    letter.write('Dear friend,', { size: 72, font: 'serif', at: [0, -200] })
+    letter.at(-500, 170).set('rotation', -0.04)
+    s.play(fadeIn([contactShadow(letter), letter]))
+    s.wait(2)
+})
+```
+
+| Kind | What it is | `write` |
+|---|---|---|
+| `brick` | Bricks of varied clay, with kiln flashing and chips, in mortar with sand grain | `paint` |
+| `concrete` | A cast wall: sand grain, holes of air, and in a large one the joints of the form and the holes of its ties. With age, water stains | `paint` |
+| `plaster` | Strokes of a trowel that lie over each other | `paint` |
+| `paper` | A clean sheet with fiber and tooth | `ink` |
+| `newsprint` | A gray sheet with flecks and the folds of a newspaper | `ink` |
+| `old-paper` | A brown sheet with spots, folds and a torn edge | `ink` |
+| `wood` | Boards with rings, pores and knots | `paint` |
+| `brushed-metal` | Fine lines from side to side, with a band of light across them. A yellow color is brass | `engrave` |
+| `slate` | A chalk board with the dust that a felt left | `chalk` |
+| `leather` | A skin of pebbles with creases | `press` |
+| `fabric` | Linen of uneven threads | `ink` |
+| `sand` | Dry sand with the ripples of the wind | `press` |
+
+A wall fills the frame by default, and a sheet of paper is 820 by 1060.
+
+- `width`, `height`: the size in stage pixels.
+- `color`: the color with no light on it. The bricks, the fibers and the grain vary around it.
+- `seed`: another piece of the same material.
+- `light`: `from` is a side, such as `'left'`, or an angle in radians: 0 is the right, and `Math.PI / 2` is the bottom. `elevation` is how high the light is over the surface, in radians: 0.2 rakes over the relief, and 1 makes it flat. `strength`, `color` (`'warm'`, `'cold'` or a color) and `ambient` set the rest.
+- `age`: what the years did, from 0 to 1: chips and soot on brick, stains on concrete, gray and splits in wood, dust on slate.
+- `relief`: how far the surface goes up and down. 1 is natural.
+- `grain`: the size of the grain. 1 is natural.
+- `bond`, `brick`, `joint`, `mortar`: the courses of a brick wall, the size of a face, the width of a joint, and the color of the mortar. The bonds are `running`, `third`, `stack`, `english` and `flemish`.
+- `detail`: texels for each stage pixel. The default of 2 is sharp at 3840 by 2160.
+
+Bloom and materials do not mix. A look such as `midnight` has bloom, which takes light from all that is brighter than the background, so the dark ink on a sheet would turn gray. The bloom of the look goes away as materials fill the frame, and it is off from a fifth of the frame. A film that sets `bloom` keeps what it sets.
+
+`fadeIn`, `fadeOut` and each change of the place, the turn and the size work on a material. `morph` does not, because a material is a picture, and it stops with a message.
+
+### A shape of a material
+
+`shape` cuts a material to a path or to the outline of a node, such as a rounded rect, a polygon or the letters of a text. `edge` is the width of its round edge, which catches the light on one side and is in the shade on the other.
+
+`contactShadow(node)` is the shadow of an object on the surface under it. Add it before the object. It follows the object, and it fades with it. `height` is how far the object stands over the surface. `innerShadow(path)` is the shadow in a hollow: add it on top of the floor of the hollow.
+
+```ts
+import { contactShadow, film, innerShadow, material, rectPath, text } from 'vizmatic/stage'
+
+export default film((s) => {
+    const table = material('wood')
+    const plate = material('brushed-metal', { shape: rectPath(-300, -130, 600, 260, 28), edge: 7, color: '#b08d57' })
+    plate.write('No. 1903', { size: 120, font: 'serif' })
+    plate.at(-460, -200)
+    const word = material('concrete', { shape: text('STONE', { size: 220, weight: 700 }), edge: 9 }).at(460, -200)
+    const tray = rectPath(-400, 80, 800, 320, 24)
+    const floor = material('fabric', { shape: rectPath(-400, -160, 800, 320, 24), edge: 0, color: '#23473b' }).at(0, 240)
+    s.add(table, contactShadow(plate), plate, contactShadow(word), word, floor, innerShadow(tray, { depth: 16 }))
+    s.wait(2)
+})
+```
+
+### Letters on a material
+
+`material.write(text, options)` puts a text, or a node, on the surface, and the marks take its relief. A node gives its fills and its lines, so a circle with no fill is a ring, and an arrow is an arrow. `at` is the place of the middle of the text on the material. The marks end at the edge of the material. The text options `size`, `font`, `weight`, `align`, `maxWidth` and the others of `text` apply. `color` is the color of the marks, and `wear` is how much of them the years took. The default color is one that shows on the color of the material.
+
+- `paint` lies over the relief and comes off first where hands get to it.
+- `ink` has the fiber of the paper in it, and it is pressed into the sheet.
+- `chalk` stays on the high grains, with dust around it.
+- `engrave` is a cut with steep walls, `press` is a soft hollow with a rim, and `raise` stands out. `depth` is their depth. They have the color of the material, or the `color` that you give.
+
+The result is a child of the material, and it goes where the material goes. Each letter is a node in `chars`, and `find('SIB')` gives some of them, so a film can fade letters in one after the other. When the material fades, it fades with its letters as one picture. Do not move a letter on its material: it has the relief of its own place.
+
+### The bricks of a wall
+
+`wall.bricks` is one node for each brick, and `wall.brickAt(x, y)` is the brick at a place of the wall. A brick at its place is a part of the picture of the wall, so a wall at rest has no seam. When a film moves, turns or fades a brick, the bed of that brick opens, and the brick throws a shadow on the wall and on its paint. Paint on a brick goes with the brick. `fadeOut(wall.mortar)` takes the mortar and the beds away, so that a burst leaves only bricks.
+
+```ts
+import { fadeOut, film, material, rotate, shift } from 'vizmatic/stage'
+
+export default film((s) => {
+    const wall = material('brick')
+    wall.write('NO', { size: 420, weight: 700 })
+    s.add(wall)
+    const one = wall.brickAt(0, 0)
+    s.play(shift(one, 60, 420), rotate(one, 0.4), { duration: 1.2 })
+    s.play(...wall.bricks.filter((brick) => brick !== one).map((brick) => shift(brick, brick.place.x * 2, brick.place.y * 2 + 300)), fadeOut(wall.mortar), { duration: 1 })
+})
+```
+
+### A lamp that moves
+
+With `lamp`, a material is dark, and `material.lamp` is a lamp near it: a node that a film moves. Each bump is lit from the side of the lamp, so a lamp that sweeps over a brick wall shows every joint. The opacity of the node is the strength of the light, and its scale is the size of the pool. `height`, `reach`, `strength` and `color` set the lamp, and `light` sets the light in the dark parts.
+
+```ts
+import { film, material, shift } from 'vizmatic/stage'
+
+export default film((s) => {
+    const wall = material('brick', { lamp: { at: [-1000, -80], height: 140 } })
+    wall.write('LOOK', { size: 340, weight: 700 })
+    s.add(wall)
+    s.play(shift(wall.lamp!, 2000, 0), { duration: 5 })
+})
+```
+
+### What a material costs
+
+The library makes a texture when a painter first needs it, and one time for all nodes with the same options. A wall that fills the frame has 8.3 megapixels, takes 1 to 3 seconds on one core of a laptop, and holds 33 MB and a PNG of 25 MB. A sheet or a plate costs in proportion to its area, and `detail: 1` costs a quarter. The bytes are the same on each machine.
+
+After that, a frame with one wall takes about 80 ms of a worker at 1920 by 1080 and 220 ms at 3840 by 2160 on the CPU. The workers share the bytes of a texture, and the GPU page gets them one time. A frame that does not change is not drawn again.
+
+A lamp makes a new picture for each place that it goes to: about 70 ms at 1920 by 1080 and 300 ms at 3840 by 2160 for a wall that fills the frame, on the main thread, for each sample of the shutter in which the lamp moved a pixel or more. A lamp at rest costs nothing.
+
+A pan and a zoom are steady. A texture has about two texels for each pixel and a half size for a wall that is far away, and between the two sizes both show. A zoom that passes such a place makes the two sizes one time.
+
+A long film does not keep all its walls. Over 512 MB, the texture that the film did not show for the longest time goes, and it is made again if it comes back. The preview and the player make textures on the thread of the page. So the picture stops for about a second when a wall shows for the first time, and an export does not. Use `detail: 1` while you work on a film, or put the wall on the first frame.
+
+The check reads no pixels of a material. It judges letters that `write` made as text, with their size and place, and it reports text with too little contrast as `film.text_contrast`: see [the CLI guide](cli.html).
+
 ## Images
 
 Prepare an image once, then place it with the existing `image` stage primitive.
@@ -3079,7 +3210,8 @@ Image destination bounds now participate in `frameInkBounds`, blank-content
 checks and `film.off_canvas` diagnostics. Fully transparent PNGs and crops do not
 count as visible content; opaque white paper does. Legacy PNGs retain 16-bit and
 Adam7 support with the same bounded scanline preflight. The checks inspect the image rectangle;
-they do not read text inside raster pixels. Keep citations and captions as stage
+they do not read text inside raster pixels, other than the letters of a
+[material](#materials). Keep citations and captions as stage
 text so ordinary text checks can inspect them.
 
 Asset discovery and source citation belong to the calling application. Include

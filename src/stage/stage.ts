@@ -1,6 +1,6 @@
-import { getColorTokens, parseColor, setColorTokens, type Rgba } from './color'
+import { getColorTokens, isGradient, parseColor, setColorTokens, type Rgba } from './color'
 import { smooth, type Ease } from './ease'
-import { buildOps, frameToSvg, type DrawOp, type Frame } from './display'
+import { buildOps, flatOps, frameToSvg, imageOpBounds, type DrawOp, type Frame } from './display'
 import { resolveLook, type Look, type LookName } from './look'
 import { Node, allWithMattes, mountTree, type StageImage } from './node'
 import { isImageAsset, resolveLegacyImage, validateStageImage, ImageAssetError, type ImageAsset } from './image'
@@ -8,7 +8,8 @@ import { clock } from './track'
 import { fadeOut, stagger, Value, type Anim, type Target } from './anim'
 import { focusOn, resetCamera, type FocusOptions } from './camera'
 import { fontBytes, fontNames, fontSources, type FontFamily } from './font'
-import type { Vec } from './geometry'
+import { encloses } from './enclose'
+import { apply, IDENTITY, invert, pathBounds, type Vec } from './geometry'
 import { settleLights, type Light, type MorphRecord } from './light'
 import { Block, nodesFor, oneNode, type LayoutItem } from './layout'
 
@@ -412,6 +413,8 @@ export class CompiledFilm {
     readonly description: string
     readonly look: Look
     readonly bloom: number
+    /** The film says its bloom. With none, it has the one of its look, which gives way to a material. */
+    readonly ownBloom: boolean
     readonly background: string | null
     /** The author's chosen poster time, when set. */
     readonly posterTime: number | undefined
@@ -432,6 +435,7 @@ export class CompiledFilm {
         this.description = options.description ?? ''
         this.look = stage.look
         this.bloom = overrides.bloom ?? options.bloom ?? stage.look.bloom
+        this.ownBloom = overrides.bloom !== undefined || options.bloom !== undefined
         const background = overrides.background !== undefined ? overrides.background
             : options.background !== undefined ? options.background : stage.look.background
         // A look token is valid here too, but SVG and canvas need the real color.
@@ -519,7 +523,8 @@ export class CompiledFilm {
                 validateStageImage(op.image, asset)
                 return { ...op, image: { ...op.image, src: asset.src, asset } }
             }
-            return { width: stage.width, height: stage.height, background: this.background, bloom: this.bloom, dark: stage.look.dark, ops: ops.map(prepared) }
+            const preparedOps = ops.map(prepared)
+            return { width: stage.width, height: stage.height, background: this.background, bloom: this.ownBloom || this.bloom === 0 ? this.bloom : this.bloom * bloomBeside(preparedOps, stage.width, stage.height), dark: stage.look.dark, ops: preparedOps }
         } finally {
             setColorTokens(previous.colors)
             clock.mode = previous.mode
@@ -533,6 +538,48 @@ export class CompiledFilm {
     svg(time: number, options: { transparent?: boolean; scale?: number } = {}): string {
         return frameToSvg(this.frame(time), options)
     }
+}
+
+/** The part of the frame that materials fill from which the bloom of the look is off. */
+const MATERIAL_SHARE = 0.2
+/**
+ * The points of a frame at which the materials are counted, from 0 to 1. They are spread with no rows, so that the edge
+ * of a wall that slides in passes them one by one, and the bloom does not go in steps.
+ */
+const BLOOM_POINTS = Array.from({ length: 640 }, (_, n): readonly [number, number] => [(0.5 + n * 0.7548776662466927) % 1, (0.5 + n * 0.5698402909980532) % 1])
+
+/**
+ * How much of the bloom of a look stays in a frame with materials. Bloom takes light from all that is brighter than the
+ * background, and a wall or a sheet of paper is, so its dark ink would turn gray. The more of the frame shows a
+ * material, the less bloom there is. A material that is behind a fill, or that a shape cuts away, does not count.
+ */
+function bloomBeside(all: readonly DrawOp[], width: number, height: number): number {
+    const ops = flatOps(all), first = ops.findIndex((op) => op.kind === 'image' && op.node?.data['tone'])
+    if (first < 0) return 1
+    const marks = ops.slice(first).flatMap((op) => {
+        const material = op.kind === 'image' && !!op.node?.data['tone'], alpha = op.kind === 'image' ? op.alpha : op.fill && !isGradient(op.fill) ? op.fillAlpha * op.fill[3] : 0
+        // A letter, a loose brick and a shadow are a part of the picture of their material. A light does not hide it.
+        if (alpha < 0.02 || (op.kind === 'image' && op.image.light) || (op.kind === 'image' && !material && op.node?.data['decoration'])) return []
+        const box = op.kind === 'image' ? imageOpBounds(op) : pathBounds(op.path)
+        return box ? [{ material, alpha, box, path: op.kind === 'image' ? null : op.path, back: op.kind === 'image' ? invert(op.matrix) : IDENTITY, image: op.kind === 'image' ? op.image : null, clips: op.clips ?? [] }] : []
+    })
+    let share = 0
+    for (const [px, py] of BLOOM_POINTS) {
+        const x = px * width, y = py * height
+        let shown = 0
+        for (const { material, alpha, box, path, back, image, clips } of marks) {
+            if (x < box.x || y < box.y || x > box.x + box.width || y > box.y + box.height) continue
+            if (path && !encloses(path, x, y)) continue
+            if (image) {
+                const [u, v] = apply(back, x, y)
+                if (u < 0 || v < 0 || u > image.width || v > image.height) continue
+            }
+            if (!clips.every((clip) => encloses(clip, x, y))) continue
+            shown = material ? shown + alpha * (1 - shown) : shown * (1 - alpha)
+        }
+        share += shown / BLOOM_POINTS.length
+    }
+    return Math.max(0, 1 - share / MATERIAL_SHARE)
 }
 
 /** A film whose callback runs now, and the clock that it found when it started. */
