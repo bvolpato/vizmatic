@@ -395,7 +395,6 @@ export function frameToSvg(frame: Frame, options: { scale?: number; transparent?
     const body: string[] = []
     let gradientCount = 0, dimCount = 0, glowCount = 0
     const clipIds = new Map<Path, string>()
-    let closeClips = ''
     const paintAttr = (paint: Paint, attr: 'fill' | 'stroke', alpha: number): string => {
         if (isGradient(paint)) {
             const id = `g${gradientCount++}`
@@ -406,61 +405,63 @@ export function frameToSvg(frame: Frame, options: { scale?: number; transparent?
         const a = rgba[3] * alpha
         return `${attr}="${css([rgba[0], rgba[1], rgba[2], 1])}"${a < 1 ? ` ${attr}-opacity="${fmt(a)}"` : ''}`
     }
-    if (frame.background && !options.transparent) body.push(`<rect width="${w}" height="${h}" fill="${frame.background}"/>`)
-    for (const op of frame.ops) {
-        if (closeClips) body.push(closeClips)
-        closeClips = ''
-        if (op.kind === 'image' && !reaches(imageOpBounds(op), 0, frame)) continue
-        const parts = op.kind === 'path' ? visibleParts(op, frame) : null
-        if (parts && !parts.fill && !parts.stroke && !parts.glow) continue
-        for (const clip of op.clips ?? []) {
+    const blendStyle = (blend: BlendMode) => (blend !== 'normal' ? ` style="mix-blend-mode:${blend}"` : '')
+    /** A mark in its clips. A group with a clip is a picture of its own, so the blend of the mark is on the outer group. */
+    const clipped = (clips: readonly Path[] | undefined, blend: BlendMode, mark: (style: string) => string): string => {
+        if (!clips?.length) return mark(blendStyle(blend))
+        let open = '', close = ''
+        for (const clip of clips) {
             let id = clipIds.get(clip)
             if (!id) {
                 id = `c${clipIds.size}`
                 clipIds.set(clip, id)
                 defs.push(`<clipPath id="${id}" clipPathUnits="userSpaceOnUse"><path d="${pathData(clip)}"/></clipPath>`)
             }
-            body.push(`<g clip-path="url(#${id})">`)
-            closeClips += '</g>'
+            open += `<g clip-path="url(#${id})"${open === '' ? blendStyle(blend) : ''}>`
+            close += '</g>'
         }
-        if (op.kind === 'image') {
-            const m = op.matrix
-            const { image } = op, crop = image.crop
-            if (crop && !image.asset) throw new ImageAssetError('Cropped image SVG needs a prepared image asset.')
-            const picture = `<image href="${escapeAttr(image.pixels ? pixelDataUri(image.pixels) : image.src)}" width="${crop ? image.asset!.width : image.width}" height="${crop ? image.asset!.height : image.height}" preserveAspectRatio="none"/>`
-            const content = crop
-                ? `<svg width="${fmt(image.width)}" height="${fmt(image.height)}" viewBox="${[crop.x, crop.y, crop.width, crop.height].map(fmt).join(' ')}" preserveAspectRatio="none" overflow="hidden">${picture}</svg>`
-                : picture
-            let filter = ''
-            if (op.dim !== undefined && op.dim < 1 && op.backdrop) {
-                // Each color is `dim` of the pixel and the rest of the backdrop. The alpha row is as it is, so clear pixels stay clear.
-                const id = `d${dimCount++}`, keep = exact(op.dim)
-                const [r, g, b] = [0, 1, 2].map((i) => exact((1 - op.dim!) * op.backdrop![i]! / 255))
-                defs.push(`<filter id="${id}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="${keep} 0 0 0 ${r} 0 ${keep} 0 0 ${g} 0 0 ${keep} 0 ${b} 0 0 0 1 0"/></filter>`)
-                filter = ` filter="url(#${id})"`
-            }
-            const imageStyle = op.blend && op.blend !== 'normal' ? ` style="mix-blend-mode:${op.blend}"` : ''
-            body.push(`<g transform="matrix(${m.map(fmt).join(' ')})"${op.alpha < 1 ? ` opacity="${fmt(op.alpha)}"` : ''}${filter}${imageStyle}>${content}</g>`)
-            continue
+        return open + mark('') + close
+    }
+    const imageMark = (op: ImageOp, style: string): string => {
+        const m = op.matrix
+        const { image } = op, crop = image.crop
+        if (crop && !image.asset) throw new ImageAssetError('Cropped image SVG needs a prepared image asset.')
+        const picture = `<image href="${escapeAttr(image.pixels ? pixelDataUri(image.pixels) : image.src)}" width="${crop ? image.asset!.width : image.width}" height="${crop ? image.asset!.height : image.height}" preserveAspectRatio="none"/>`
+        const content = crop
+            ? `<svg width="${fmt(image.width)}" height="${fmt(image.height)}" viewBox="${[crop.x, crop.y, crop.width, crop.height].map(fmt).join(' ')}" preserveAspectRatio="none" overflow="hidden">${picture}</svg>`
+            : picture
+        let filter = ''
+        if (op.dim !== undefined && op.dim < 1 && op.backdrop) {
+            // Each color is `dim` of the pixel and the rest of the backdrop. The alpha row is as it is, so clear pixels stay clear.
+            const id = `d${dimCount++}`, keep = exact(op.dim)
+            const [r, g, b] = [0, 1, 2].map((i) => exact((1 - op.dim!) * op.backdrop![i]! / 255))
+            defs.push(`<filter id="${id}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="${keep} 0 0 0 ${r} 0 ${keep} 0 0 ${g} 0 0 ${keep} 0 ${b} 0 0 0 1 0"/></filter>`)
+            filter = ` filter="url(#${id})"`
         }
-        const style = op.blend !== 'normal' ? ` style="mix-blend-mode:${op.blend}"` : ''
-        const { fill, stroke, glow } = parts!
+        return `<g transform="matrix(${m.map(fmt).join(' ')})"${op.alpha < 1 ? ` opacity="${fmt(op.alpha)}"` : ''}${filter}${style}>${content}</g>`
+    }
+    const pathMark = (op: PathOp): string => {
+        const { fill, stroke, glow } = visibleParts(op, frame)
+        let out = ''
         if (glow) {
             const { color, path, profile, bounds } = glow
             const base = Math.max(op.fillAlpha, op.strokeAlpha) * color[3] * (frame.dark ? 1 : 0.22)
-            const mode = frame.dark ? ' style="mix-blend-mode:screen"' : ''
             const id = `h${glowCount++}`
             defs.push(`<filter id="${id}" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" x="${fmt(bounds.x)}" y="${fmt(bounds.y)}" width="${fmt(bounds.width)}" height="${fmt(bounds.height)}" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="${fmt(profile.sigma)}"/></filter>`)
-            body.push(`<path d="${pathData(path)}" fill="none" stroke="${css([color[0], color[1], color[2], 1])}" stroke-opacity="${fmt(profile.alpha * base)}" stroke-width="${fmt(profile.width)}" stroke-linecap="round" stroke-linejoin="round" filter="url(#${id})"${mode}/>`)
+            out += clipped(op.clips, frame.dark ? 'screen' : 'normal', (style) => `<path d="${pathData(path)}" fill="none" stroke="${css([color[0], color[1], color[2], 1])}" stroke-opacity="${fmt(profile.alpha * base)}" stroke-width="${fmt(profile.width)}" stroke-linecap="round" stroke-linejoin="round" filter="url(#${id})"${style}/>`)
         }
         if (fill && stroke && op.strokePath === op.path) {
-            body.push(`<path d="${pathData(op.path)}" ${paintAttr(op.fill!, 'fill', op.fillAlpha)} ${paintAttr(op.stroke!, 'stroke', op.strokeAlpha)} stroke-width="${fmt(op.strokeWidth)}"${strokeAttrs(op)}${style}/>`)
-            continue
+            return out + clipped(op.clips, op.blend, (style) => `<path d="${pathData(op.path)}" ${paintAttr(op.fill!, 'fill', op.fillAlpha)} ${paintAttr(op.stroke!, 'stroke', op.strokeAlpha)} stroke-width="${fmt(op.strokeWidth)}"${strokeAttrs(op)}${style}/>`)
         }
-        if (fill) body.push(`<path d="${pathData(op.path)}" ${paintAttr(op.fill!, 'fill', op.fillAlpha)}${style}/>`)
-        if (stroke) body.push(`<path d="${pathData(op.strokePath)}" fill="none" ${paintAttr(op.stroke!, 'stroke', op.strokeAlpha)} stroke-width="${fmt(op.strokeWidth)}"${strokeAttrs(op)}${style}/>`)
+        if (fill) out += clipped(op.clips, op.blend, (style) => `<path d="${pathData(op.path)}" ${paintAttr(op.fill!, 'fill', op.fillAlpha)}${style}/>`)
+        if (stroke) out += clipped(op.clips, op.blend, (style) => `<path d="${pathData(op.strokePath)}" fill="none" ${paintAttr(op.stroke!, 'stroke', op.strokeAlpha)} stroke-width="${fmt(op.strokeWidth)}"${strokeAttrs(op)}${style}/>`)
+        return out
     }
-    if (closeClips) body.push(closeClips)
+    if (frame.background && !options.transparent) body.push(`<rect width="${w}" height="${h}" fill="${frame.background}"/>`)
+    for (const op of frame.ops) {
+        if (op.kind === 'path') body.push(pathMark(op))
+        else if (reaches(imageOpBounds(op), 0, frame)) body.push(clipped(op.clips, op.blend ?? 'normal', (style) => imageMark(op, style)))
+    }
     const defsBlock = defs.length ? `<defs>${defs.join('')}</defs>` : ''
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${w * scale}" height="${h * scale}" viewBox="0 0 ${w} ${h}">${defsBlock}${body.join('')}</svg>`
 }

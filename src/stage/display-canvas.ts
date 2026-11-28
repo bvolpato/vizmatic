@@ -107,7 +107,7 @@ function paintFrameContents(ctx: Canvas2D, frame: Frame, scale: number, images?:
     let activeClips: readonly Path[] | undefined
     let hasDash = false
     let lastDashOffset = 0
-    let lastBlend: GlobalCompositeOperation = 'source-over'
+    let lastBlend: GlobalCompositeOperation | null = 'source-over'
     let lastStrokePaint: Paint | null = null
     let lastStrokeStyle: string | CanvasGradient | null = null
     let lastFillPaint: Paint | null = null
@@ -115,10 +115,11 @@ function paintFrameContents(ctx: Canvas2D, frame: Frame, scale: number, images?:
     let lastLineWidth = -1
     let lastCap = ''
     let lastJoin = ''
+    // After a restore, the context has the state that it had at the save, which this function does not know.
     const resetStyleCache = () => {
-        hasDash = false
-        lastDashOffset = 0
-        lastBlend = 'source-over'
+        hasDash = true
+        lastDashOffset = Number.NaN
+        lastBlend = null
         lastStrokePaint = null
         lastStrokeStyle = null
         lastFillPaint = null
