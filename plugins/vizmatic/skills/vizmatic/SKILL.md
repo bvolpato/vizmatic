@@ -76,12 +76,14 @@ npx vizmatic narrated build <folder>           # full delivery render
 
 Other `vizmatic narrated <step> <folder>` commands (`--dry-run` previews any step):
 - `draft`: estimate `timing.json` without audio for early visual layout.
-- `voice` / `mix` / `resound`: synthesize speech, mix `narration.wav`, or remux updated audio into an existing MP4 without re-rendering frames.
+- `voice` / `score` / `mix` / `resound`: synthesize speech, compose the score of `score.json`, mix `narration.wav`, or remux updated audio into an existing MP4 without re-rendering frames.
 - `beats --words`: print beat timestamps and spoken words to pick exact cues.
 - `check --motion` / `stills` / `sheet`: run layout scans (`--scene <id,...>` scopes stills and sheets).
 - `transcribe` / `sync` / `lag` / `probe`: verify TTS pronunciation against `script.json`, check rendered audio-to-video alignment, and inspect streams, chapters, captions, and file hash.
 
 Generate subtle sound effects (`tap`, `slide`, `latch`, `resolve`, `bell`) or ambient beds with `npx vizmatic sounds list`, `npx vizmatic sounds render <name> --out cue.wav`, and `npx vizmatic sounds bed --voice narration.wav --out bed.wav --palette warm --timing timing.json`. Read the [narrated films guide](https://github.com/bvolpato/vizmatic/blob/main/docs/guides/narrated-films.md) for the full folder contract.
+
+To compose a score, write `score.json` beside `script.json`. `film.json` needs no line for it. Three lines are a complete plan: `{ "tempo": 100, "key": "D major", "mood": "wonder" }`. The moods are `calm`, `intimate`, `wonder`, `tense`, `drive` and `triumph`. `sections` place a mood and an `energy` from 0 to 1 at a scene, a beat or a word. `moments` put a word on the beat: the step adds the silence before its take to `timing.json` and leaves `script.json` as it is. Plan two or three large moments, each with a `hold` of 3 to 5 seconds after its word, quiet music (energy 0.2 to 0.5) under an explanation, and a `tail` of 3 seconds or more for the last chord. The build runs the step by itself. Read what `npx vizmatic narrated score <folder>` prints: it says how far each moment moved and how loud each section is. You cannot hear the score, so say in the report that a person must listen to it.
 
 To bring a score of the film's own, set `"mix": { "music": { "wav": "assets/score.wav" } }` in `film.json`. The mix keeps its level and makes room in the band of the voice (`carve`). Add `"polish": true` for a studio voice chain.
 

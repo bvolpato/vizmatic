@@ -1,4 +1,4 @@
-"""The checks of the files of a film, in one place: film.json, script.json, and the timing against the script.
+"""The checks of the files of a film, in one place: film.json, script.json, score.json, and the timing against them.
 
 Every step runs them before it does anything, so a mistake in a file is one line that names the file,
 the field, what is wrong and what is allowed, and never a stack of the tool that met it first."""
@@ -8,6 +8,10 @@ import math
 import re
 import shutil
 from pathlib import Path
+
+import harmony
+import tempo
+from tempo import words_of
 
 # A scene id goes into the names of files, so it has letters, digits and hyphens only.
 SCENE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*\Z")
@@ -23,6 +27,8 @@ LEVELS = {"under": -22.0, "pause": -15.0, "card": -10.0}
 # the voice only: `level` and `duck` and `carve` are in decibels.
 MUSIC = {"level": -13.0, "carve": 9.0, "duck": 1.5, "attack": 2.0, "release": 3.0, "minPause": 2.5}
 LOUDNESS = -16.0
+# The WAV of a composed score, for a film that names no other. Git ignores the folder, as it ignores the takes.
+COMPOSED = "audio/score.wav"
 TIMELINE = {"intro": 0.0, "pause": 0.6, "gap": 0.4, "tail": 0.5}
 RENDER = {"workers": 6, "draftWorkers": 3}
 HOLD = 0.25
@@ -39,6 +45,16 @@ SOUND_EFFECTS = {
 }
 EFFECT_KEYS = ANCHOR_KEYS | {"sound", "wav", "gain", "until"}
 
+# What a plan can ask for in score.json. compose.py plays them.
+MOODS = ("calm", "intimate", "wonder", "tense", "drive", "triumph")
+INSTRUMENTS = ("pad", "drone", "strings", "spiccato", "choir", "horns", "lead", "keys", "pluck", "bells", "bass", "sub", "kick", "clap", "snap", "hats", "shaker", "toms", "taiko", "tick")
+LEAD_INS = ("riser", "reverse", "fill", "impact", "drop", "bell", "taiko")
+ACCENTS = ("bell", "hit", "taiko", "impact", "drop", "snap", "none")
+PLACE_KEYS = {"scene", "beat", "word", "last", "edge"}
+MOMENT_KEYS = PLACE_KEYS | {"grid", "accent"}
+SECTION_KEYS = PLACE_KEYS | {"grid", "until", "mood", "energy", "chords", "bars", "instruments", "add", "without", "into", "level"}
+SCORE_KEYS = {"tempo", "meter", "key", "mood", "seed", "maxWait", "sections", "moments"}
+
 # What each step reads beside film.json and script.json: the timing, the takes of the voice, and programs.
 # A build starts with the voice, so it does not need a timing. Its later steps do: "render" is the build
 # after its voice step, and "record" writes the timing of a picture beside its movie.
@@ -48,12 +64,14 @@ STEPS = {
     "build": {"programs": ["ffmpeg", "ffprobe"]},
     "render": {"takes": True, "programs": ["ffmpeg", "ffprobe"]},
     "record": {"timing": True, "programs": ["ffmpeg"]},
+    "score": {"timing": True, "offBeat": True, "compose": True},
     "mix": {"takes": True, "programs": ["ffmpeg"]},
     "check": {"timing": True},
     "stills": {"timing": True},
     "sheet": {"timing": True},
-    "beats": {"timing": True},
-    "transcribe": {"takes": True},
+    # These two help an author to correct a plan, so they work beside one that cannot be where it wants.
+    "beats": {"timing": True, "offBeat": True},
+    "transcribe": {"takes": True, "offBeat": True},
     "sync": {"takes": True, "programs": ["ffprobe", "ffmpeg"]},
     "lag": {"takes": True},
     "probe": {"programs": ["ffprobe", "ffmpeg"]},
@@ -148,8 +166,8 @@ def check_effect_anchor(spec, file, field, report):
         report.add(file, field, 'has both "word" and "edge"', "Give one reference within the beat")
 
 
-def check_film(given, root, looks, report):
-    """film.json: the particulars of one film. Every key has a default."""
+def check_film(given, root, looks, report, composed=False):
+    """film.json: the particulars of one film. Every key has a default. `composed` is true beside a score.json."""
     file = "film.json"
     if not isinstance(given, dict):
         return report.add(file, "the file", "does not hold one object", 'Give an object, such as { "output": "My-Film" }')
@@ -188,17 +206,16 @@ def check_film(given, root, looks, report):
     before = given.get("before", [])
     if not (isinstance(before, list) and all(isinstance(command, list) and command and all(isinstance(word, str) for word in command) for command in before)):
         report.add(file, "before", "is not a list of commands", 'Give each command as a list of words, such as [["uv", "run", "data/make_numbers.py"]]')
-    check_mix(given.get("mix", {}), root, file, report)
+    check_mix(given.get("mix", {}), root, file, report, composed)
 
 
-def check_effect_wav(value, root, file, field, report, hint='Give a mono WAV in the film folder, such as "assets/clock.wav"', made=True):
+def check_effect_wav(value, root, file, field, report, hint='Give a mono WAV in the film folder, such as "assets/clock.wav"', made=True, generated=("audio", "dist", "stills", "node_modules", "narration.wav")):
     path = Path(value) if isinstance(value, str) else None
     if not path or path.is_absolute() or ".." in path.parts or path.suffix.lower() != ".wav":
         return report.add(file, field, f"{shown(value)} is not a relative WAV path", hint)
     source = root / path
     try:
         target = source.resolve().relative_to(root.resolve())
-        generated = {"audio", "dist", "stills", "node_modules", "narration.wav"}
         if path.parts[0].lower() in generated or (target.parts and target.parts[0].lower() in generated):
             return report.add(file, field, f"{value} is in generated output or dependencies", hint)
         if not source.is_file() and (made or source.exists()):
@@ -212,16 +229,17 @@ def check_effect_wav(value, root, file, field, report, hint='Give a mono WAV in 
         report.add(file, field, f"{value} does not resolve to a file inside the film folder", hint)
 
 
-def check_music(music, mix, root, file, report):
-    """A score that the film brings, in place of the pad."""
+def check_music(music, mix, root, file, report, composed=False):
+    """A score that the film brings, in place of the pad. Beside a score.json, the score step makes its WAV."""
     if not isinstance(music, dict):
         return report.add(file, "mix.music", f"{shown(music)} is not an object", 'Give { "wav": "assets/score.wav" }')
     keys(music, {"wav", *MUSIC}, file, "mix.music.", report)
     hint = 'Give a mono or stereo WAV in the film folder, such as "assets/score.wav"'
     if "wav" in music:
         # A score is composed to the times of the voice, so it does not have to be there before the voice is.
-        check_effect_wav(music["wav"], root, file, "mix.music.wav", report, hint, made=False)
-    else:
+        if not (composed and music["wav"] == COMPOSED):
+            check_effect_wav(music["wav"], root, file, "mix.music.wav", report, hint, made=False)
+    elif not composed:
         report.add(file, "mix.music.wav", "is missing", hint)
     if "level" in music and not (number(music["level"]) and music["level"] <= 0):
         report.add(file, "mix.music.level", f"{shown(music['level'])} is not a level", f"Give decibels under the voice, 0 or less, such as {MUSIC['level']:g}")
@@ -235,11 +253,13 @@ def check_music(music, mix, root, file, report):
         report.add(file, "mix.music.minPause", f"{shown(music['minPause'])} is not a time", f"Give seconds of silence from 0 to 30, such as {MUSIC['minPause']:g}")
     # These shape the pad, and a film with music has none. A setting that does nothing would look like one that works.
     for key in ("seed", "levels", "swells"):
-        if key in mix:
+        if key in mix and composed:
+            report.add(file, f"mix.{key}", "shapes the pad, and the score of score.json takes its place", f'Remove "{key}"' + (' here, and give it in score.json' if key == "seed" else ""))
+        elif key in mix:
             report.add(file, f"mix.{key}", 'shapes the pad, and "music" takes its place', f'Remove "{key}", or remove "music"')
 
 
-def check_mix(mix, root, file, report):
+def check_mix(mix, root, file, report, composed=False):
     if not isinstance(mix, dict):
         return report.add(file, "mix", f"{shown(mix)} is not an object", 'Give { "seed": 7 }')
     keys(mix, {"seed", "levels", "swells", "chimes", "effects", "music", "polish", "loudness"}, file, "mix.", report)
@@ -247,8 +267,8 @@ def check_mix(mix, root, file, report):
         report.add(file, "mix.polish", f"{shown(mix['polish'])} is not true or false", "Give true for a voice with the chain of a studio")
     if "loudness" in mix and not (number(mix["loudness"]) and -30 <= mix["loudness"] <= -9):
         report.add(file, "mix.loudness", f"{shown(mix['loudness'])} is not a loudness", f"Give LUFS from -30 to -9, such as {LOUDNESS:g}")
-    if "music" in mix:
-        check_music(mix["music"], mix, root, file, report)
+    if "music" in mix or composed:
+        check_music(mix.get("music", {}), mix, root, file, report, composed)
     if "chimes" in mix and "effects" in mix:
         report.add(file, "mix", 'has both "chimes" and "effects"', "Give only one of these lists")
     if "seed" in mix and not (whole(mix["seed"]) and mix["seed"] >= 0):
@@ -314,12 +334,6 @@ def check_timeline(line, file, report):
 def plain(text):
     """The text without the phoneme notes of the voice engine: "[Toto](/tˈOtO/)" becomes "Toto"."""
     return re.sub(r"\[([^\]]+)\]\(/[^)]*/\)", r"\1", text)
-
-
-def words_of(text):
-    """The words of a text as a cue of the film reads them: its letters and its digits, without case and
-    punctuation. A period stays inside a number, such as 3.8."""
-    return [word.strip(".") for word in re.sub(r"[^\w.]|_", " ", text.lower()).split() if word.strip(".")]
 
 
 def says(text, phrase):
@@ -391,6 +405,120 @@ def check_scene(scene, field, seen, file, report, pronounce=None):
             report.add(file, f"{where}.hold", f"{shown(beat['hold'])} is not a time", "Give the silence after the beat in seconds, 0 or more")
 
 
+def check_place(spec, file, field, scenes, pronounce, report):
+    """Where a section starts or a moment is: a scene, a beat of it, and a word of the beat. Returns True when it is there."""
+    example = 'Give a place, such as { "scene": "hook", "beat": 0 } or { "scene": "hook", "beat": 1, "word": "Project" }'
+    if not isinstance(spec, dict):
+        report.add(file, field, f"{shown(spec)} is not an object", example)
+        return False
+    before = len(report.lines)
+    beats = scenes.get(spec.get("scene")) if isinstance(spec.get("scene"), str) else None
+    if beats is None:
+        report.add(file, f"{field}.scene", "is missing" if "scene" not in spec else f"the script has no scene {shown(spec['scene'])}", f"The scenes are: {', '.join(scenes)}")
+        return False
+    beat = spec.get("beat", 0)
+    if not whole(beat) or not -len(beats) <= beat < len(beats):
+        report.add(file, f"{field}.beat", f"the scene \"{spec['scene']}\" has {len(beats)} beats, and {shown(beat)} is not one of them", f"Give a place from 0 to {len(beats) - 1}, or a negative one that counts from the end")
+        return False
+    if "edge" in spec and spec["edge"] not in ("start", "end"):
+        report.add(file, f"{field}.edge", f"{shown(spec['edge'])} is not an edge", 'Give "start" or "end"')
+    said, word = plain(spoken(beats[beat]["say"], pronounce)), spec.get("word")
+    if "last" in spec and ("word" not in spec or not isinstance(spec["last"], bool)):
+        report.add(file, f"{field}.last", f"{shown(spec['last'])} is not true or false" if "word" in spec else 'needs "word"', "Give true for the last time that the beat says the word, or false for the first")
+    elif "word" in spec:
+        if not (isinstance(word, str) and words_of(word)):
+            report.add(file, f"{field}.word", f"{shown(word)} has no word", f'Give a word or a phrase of the beat, which says: "{said}"')
+        else:
+            times = says(said, word)
+            if times == 0:
+                report.add(file, f"{field}.word", f'the beat {spec["scene"]}/{beat} does not say "{word}"', f'It says: "{said}"')
+            elif "last" not in spec and times > 1:
+                report.add(file, f"{field}.word", f'the beat {spec["scene"]}/{beat} says "{word}" {times} times', 'Add "last": true for the last time, or "last": false for the first. Or give a longer phrase')
+    return len(report.lines) == before
+
+
+def check_names(value, known, file, field, what, report):
+    """A list of names from a catalog."""
+    if not isinstance(value, list) or not all(isinstance(name, str) and name in known for name in value):
+        wrong = [name for name in value if name not in known] if isinstance(value, list) else [value]
+        report.add(file, field, f"{', '.join(shown(name) for name in wrong)} is not {what}", f"Give a list of: {', '.join(known)}")
+
+
+def check_energy(value, file, field, report):
+    part = lambda v: number(v) and 0 <= v <= 1
+    if not (part(value) or (isinstance(value, list) and len(value) == 2 and all(part(v) for v in value))):
+        report.add(file, field, f"{shown(value)} is not an energy", "Give a number from 0 to 1, or two for a section that grows or fades, such as [0.3, 0.8]")
+
+
+def check_score(plan, written, report):
+    """score.json: the plan of a score that the score step composes."""
+    file = "score.json"
+    if not isinstance(plan, dict):
+        return report.add(file, "the file", "does not hold one object", 'Give an object, such as { "tempo": 100, "key": "D major", "mood": "wonder" }')
+    keys(plan, SCORE_KEYS, file, "", report)
+    if "tempo" in plan and not (number(plan["tempo"]) and 40 <= plan["tempo"] <= 200):
+        report.add(file, "tempo", f"{shown(plan['tempo'])} is not a tempo", f"Give beats in one minute, from 40 to 200, such as {tempo.TEMPO:g}")
+    if "meter" in plan and not (whole(plan["meter"]) and plan["meter"] in (3, 4)):
+        report.add(file, "meter", f"{shown(plan['meter'])} beats in a bar cannot be composed", "Give 4, or 3 for a waltz")
+    if "maxWait" in plan and not (number(plan["maxWait"]) and 0 < plan["maxWait"] <= 10):
+        report.add(file, "maxWait", f"{shown(plan['maxWait'])} is not a time", f"Give the most silence that may be added before a take, in seconds, such as {tempo.MAX_WAIT:g}")
+    if "seed" in plan and not (whole(plan["seed"]) and plan["seed"] >= 0):
+        report.add(file, "seed", f"{shown(plan['seed'])} is not a seed", "Give a whole number, 0 or more, such as 7")
+    if "mood" in plan and plan["mood"] not in MOODS:
+        report.add(file, "mood", f"{shown(plan['mood'])} is not a mood", f"The moods are: {', '.join(MOODS)}")
+    key = None
+    try:
+        key = harmony.key_of(plan.get("key", tempo.KEY))
+    except harmony.Wrong as error:
+        report.add(file, "key", f"{shown(plan['key'])} {error.wrong}", error.allowed)
+    scenes = {scene["id"]: scene["beats"] for scene in written["scenes"]}
+    pronounce = written.get("pronounce", {})
+    for name in ("sections", "moments"):
+        if name in plan and not (isinstance(plan[name], list) and (plan[name] or name == "moments")):
+            report.add(file, name, "is not a list" if not isinstance(plan[name], list) else "is empty", "Give a list of places" + (", or remove it: each scene is then a section" if name == "sections" else ""))
+            continue
+        for index, spec in enumerate(plan.get(name, [])):
+            field = f"{name}[{index}]"
+            check_place(spec, file, field, scenes, pronounce, report)
+            if not isinstance(spec, dict):
+                continue
+            keys(spec, MOMENT_KEYS if name == "moments" else SECTION_KEYS, file, f"{field}.", report)
+            if "grid" in spec and spec["grid"] not in ("beat", "bar", "none"):
+                report.add(file, f"{field}.grid", f"{shown(spec['grid'])} is not a grid", 'Give "beat", "bar", or "none" to leave the silence before the take as it is')
+            if "accent" in spec and spec["accent"] not in ACCENTS:
+                report.add(file, f"{field}.accent", f"{shown(spec['accent'])} is not an accent", f"The accents are: {', '.join(ACCENTS)}")
+            if name == "sections":
+                check_section(spec, file, field, key, scenes, pronounce, report)
+
+
+def check_section(spec, file, field, key, scenes, pronounce, report):
+    """What a section of a score plays."""
+    if "until" in spec:
+        check_place(spec["until"], file, f"{field}.until", scenes, pronounce, report)
+        if isinstance(spec["until"], dict):
+            keys(spec["until"], PLACE_KEYS, file, f"{field}.until.", report)
+    if "mood" in spec and spec["mood"] not in MOODS:
+        report.add(file, f"{field}.mood", f"{shown(spec['mood'])} is not a mood", f"The moods are: {', '.join(MOODS)}")
+    if "energy" in spec:
+        check_energy(spec["energy"], file, f"{field}.energy", report)
+    if "bars" in spec and not (whole(spec["bars"]) and 1 <= spec["bars"] <= 8):
+        report.add(file, f"{field}.bars", f"{shown(spec['bars'])} is not a length", "Give the bars for each chord, from 1 to 8")
+    if "level" in spec and not (number(spec["level"]) and -12 <= spec["level"] <= 6):
+        report.add(file, f"{field}.level", f"{shown(spec['level'])} is not a level", "Give decibels from -12 to 6 beside what the energy gives")
+    for name in ("instruments", "add", "without"):
+        if name in spec:
+            check_names(spec[name], INSTRUMENTS, file, f"{field}.{name}", "an instrument", report)
+    if "into" in spec and spec["into"] != "none":
+        check_names(spec["into"] if isinstance(spec["into"], list) else [spec["into"]], LEAD_INS, file, f"{field}.into", "a way into a section", report)
+    if "chords" in spec and key is not None:
+        try:
+            if not isinstance(spec["chords"], str) and not (isinstance(spec["chords"], list) and all(isinstance(name, str) for name in spec["chords"])):
+                raise harmony.Wrong(f"{shown(spec['chords'])} is not a row of chords", 'Give a line such as "D A Bm G", a list, or the name of a progression')
+            harmony.chords(spec["chords"], key)
+        except harmony.Wrong as error:
+            report.add(file, f"{field}.chords", error.wrong, error.allowed)
+
+
 def voice_of(given):
     """The voice and its speed. The speed is a float, because the name of a take on disk has it as "1.12" or "1.0"."""
     merged = {**VOICE, **given.get("voice", {})}
@@ -435,7 +563,10 @@ def cue_record(beat):
 
 def changes(header, scenes, measured):
     """What the script and film.json say now that the timing does not have. An empty list: the timing is current."""
-    found = [f"{key} ({header[key]} now, {measured.get(key)} in the timing)" for key in header if measured.get(key) != header[key]]
+    # The silence that a plan of a score adds is in the timing only. The script has the silence of the author.
+    silent = lambda given, own: number(given.get(own)) and round(given[own] - given.get("wait", 0), 6)
+    found = [f"{key} ({header[key]} now, {measured.get(key)} in the timing)" for key in header
+             if (silent(measured, key) != round(header[key], 6) if key == "lead" else measured.get(key) != header[key])]
     old = {scene.get("id"): scene for scene in measured.get("scenes", []) if isinstance(scene, dict)}
     if [scene["id"] for scene in scenes] != list(old):
         found.append(f"the scenes ({', '.join(scene['id'] for scene in scenes)} now, {', '.join(map(str, old)) or 'none'} in the timing)")
@@ -450,7 +581,9 @@ def changes(header, scenes, measured):
             found.append(f"{scene['id']} ({len(scene['beats'])} beats now, {len(takes)} in the timing)")
             continue
         for index, (beat, take) in enumerate(zip(scene["beats"], takes)):
-            what = [name for key, name in (("say", "the text"), ("text", "the spoken form"), ("hold", "the hold")) if take.get(key) != beat.get(key)]
+            what = [name for key, name in (("say", "the text"), ("text", "the spoken form")) if take.get(key) != beat.get(key)]
+            if silent(take, "hold") != round(beat["hold"], 6):
+                what.append("the hold")
             if cue_record(take) != cue_record(beat):
                 what.append("the cues")
             if what:
@@ -467,6 +600,8 @@ def timing_defect(measured):
     for key in ("lead", "gap", "tail"):
         if not (number(measured.get(key)) and measured[key] >= 0):
             return key, "is missing" if key not in measured else f"{shown(measured[key])} is not a time"
+    if "wait" in measured and not (number(measured["wait"]) and 0 <= measured["wait"] <= measured["lead"]):
+        return "wait", f"{shown(measured['wait'])} is not a part of the lead"
     if "intro" in measured and not (number(measured["intro"]) and measured["intro"] >= 0):
         return "intro", f"{shown(measured['intro'])} is not a time"
     scenes = measured.get("scenes")
@@ -499,6 +634,8 @@ def timing_defect(measured):
                 return f"{where}.duration", "is missing" if "duration" not in beat else f"{shown(beat['duration'])} is not a length"
             if not (number(beat.get("hold")) and beat["hold"] >= 0):
                 return f"{where}.hold", "is missing" if "hold" not in beat else f"{shown(beat['hold'])} is not a time"
+            if "wait" in beat and not (number(beat["wait"]) and 0 <= beat["wait"] <= beat["hold"]):
+                return f"{where}.wait", f"{shown(beat['wait'])} is not a part of the hold"
             words = beat.get("words")
             if not isinstance(words, list) or not all(isinstance(word, dict) and isinstance(word.get("text"), str) and number(word.get("start")) and number(word.get("end")) for word in words):
                 return f"{where}.words", "is not a list of words with their times"
@@ -553,8 +690,19 @@ def missing_takes(root, measured):
     return found
 
 
-def timing_state(root, written, voice, needs_takes):
-    """timing.json against the script. Returns the timing, or None, and what is wrong with it: the field, what
+def beat_state(written, voice, measured, plan):
+    """The silence of a timing against the plan of its score: what is wrong, and the step that corrects it. A timing that
+    follows its script is not enough when words must land on a beat."""
+    header, scenes = outline(written, voice)
+    if tempo.on_the_beat(header, scenes, measured, plan):
+        return None
+    if plan is None:
+        return "has the silence of a score.json, and there is none now", "draft" if measured.get("draft") else "voice"
+    return "does not have the beat of score.json, which changed after it", "score"
+
+
+def timing_state(root, written, voice, needs_takes, plan=None, off_beat=False):
+    """timing.json against the script and the plan of the score. Returns the timing, or None, and what is wrong with it: the field, what
     is wrong, and the step that corrects it. A script that changed after the voice was made must not pass in silence."""
     path = root / "timing.json"
     if not path.exists():
@@ -570,6 +718,9 @@ def timing_state(root, written, voice, needs_takes):
     found = changes(*outline(written, voice), measured)
     if found:
         return measured, [("the script", f"changed after the {maker} was made: {', '.join(found)}", maker)]
+    off = None if off_beat else beat_state(written, voice, measured, plan)
+    if off:
+        return measured, [("the beat", *off)]
     if needs_takes and measured.get("draft"):
         return measured, [("the file", "is a draft: its times are estimates, and there is no voice", "voice")]
     if needs_takes:
@@ -577,26 +728,43 @@ def timing_state(root, written, voice, needs_takes):
     return measured, []
 
 
-def check_timing(root, written, voice, needs_takes, folder, report):
+def check_timing(root, written, voice, needs_takes, folder, report, plan=None, off_beat=False):
     """timing.json for a step that reads it: every problem is one line that names the file and the step to run."""
-    measured, wrong = timing_state(root, written, voice, needs_takes)
+    measured, wrong = timing_state(root, written, voice, needs_takes, plan, off_beat)
     for field, what, step in wrong:
         lead = f"Run the {step} step first" if what == "is missing" or what.startswith("is a draft") else "Run"
         report.add("timing.json", field, what, f"{lead}: vizmatic narrated {step} {folder}")
     return measured
 
 
-def voice_state(root, written, voice):
+def check_starts(root, report):
+    """A timing whose scenes have starts of their own is laid out by another tool. A plan moves each take after the one
+    before it, so it cannot put such a timing on its beat."""
+    measured = usable_timing(root)
+    for at, scene in enumerate(measured["scenes"] if measured else []):
+        if "start" in scene:
+            return report.add("timing.json", f"scenes[{at}].start", "is a start of its own, and score.json puts the takes on the beat one after another", 'Remove "start" from the scenes, or remove score.json and give the WAV of a score in mix.music of film.json')
+
+
+def check_beat(written, voice, measured, report, plan):
+    """The moments of a plan on the times of the voice: each one that cannot be where the plan wants it is one line."""
+    score = tempo.align(tempo.authored(*outline(written, voice), measured), plan)
+    for field, wrong, allowed in score.problems:
+        report.add("score.json", field, wrong, allowed)
+
+
+def voice_state(root, written, voice, plan=None):
     """For a build: is timing.json the measured voice of this script, with every take on the disk? Returns the
-    answer, and one sentence that says why."""
-    measured, wrong = timing_state(root, written, voice, True)
+    answer, and one sentence that says why. A timing that is off the beat of its plan is the work of the score step."""
+    # A silence of a plan that is gone is a new voice. With a plan, the score step moves the silence.
+    measured, wrong = timing_state(root, written, voice, True, plan, off_beat=plan is not None)
     if not wrong:
         takes = sum(len(scene["beats"]) for scene in measured["scenes"])
         return True, f"timing.json is the voice of this script, and its {takes} takes are on the disk"
     field, what, _ = wrong[0]
     if field == "the script":
         return False, f"the script {what}"
-    if field == "the file":
+    if field in ("the file", "the beat"):
         return False, f"timing.json {what}"
     if measured is None:
         return False, f"timing.json is not whole: {field} {what}"
@@ -609,15 +777,23 @@ def problems(root, step, looks=None, folder="."):
     needs = STEPS[step]
     given = read(root / "film.json", report) if (root / "film.json").exists() else {}
     if given is not None:
-        check_film(given, root, looks, report)
+        check_film(given, root, looks, report, (root / "score.json").exists())
     written = read(root / "script.json", report, "It holds what the voice says, one entry for each scene and beat")
     if written is not None:
         check_script(written, report)
+    plan = read(root / "score.json", report) if (root / "score.json").exists() else None
+    if not report.lines and plan is not None:
+        check_score(plan, written, report)
+        check_starts(root, report)
+    if step == "score" and plan is None and not report.lines:
+        report.add("score.json", "the file", "is missing", 'It holds the plan of the score, such as { "tempo": 100, "key": "D major", "mood": "wonder" }')
     measured = None
     # The timing is compared with files that are right. With a problem above, the comparison has no meaning.
     if not report.lines and (needs.get("timing") or needs.get("takes")):
-        measured = check_timing(root, written, voice_of(given), bool(needs.get("takes")), folder, report)
+        measured = check_timing(root, written, voice_of(given), bool(needs.get("takes")), folder, report, plan, bool(needs.get("offBeat")))
+        if needs.get("compose") and not report.lines:
+            check_beat(written, voice_of(given), measured, report, plan)
     for program in needs.get("programs", []):
         if shutil.which(program) is None:
             report.add("this machine", program, "is not installed", f"The {step} step needs it. It comes with FFmpeg")
-    return report.lines, given, written, measured
+    return report.lines, given, written, measured, plan
