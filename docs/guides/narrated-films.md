@@ -642,7 +642,7 @@ Then read the whole film as contact sheets, for its pace: `npx vizmatic narrated
 
 ## After the render
 
-1. `npx vizmatic narrated probe .` prints the streams, the chapters, and the caption count, and says what a narrated film has and this movie does not. A film of 1080p at 60 frames per second must report level 42 or lower, because QuickTime can refuse a higher level.
+1. `npx vizmatic narrated probe .` prints the streams, the chapters, and the caption count, and says what a narrated film has and this movie does not. A film of 1080p at 60 frames per second must report H.264 level 42 or lower, because QuickTime can refuse a higher level. A larger picture may have the level that it needs: a film of 3840x2160 at 60 frames per second needs level 52.
 2. `npx vizmatic narrated sync .` compares the timing that the picture was rendered with and the timing of now, scene by scene. Then it transcribes the movie and compares the voice with the timeline. `lag` gives the lag of each take to a sample. Each one fails, and says why in its last line, when the movie is not in step.
 3. Extract frames of the movie around each change of scene, and read them. An encoded movie can show a blank frame that a scan of the source missed.
 4. Write the README of the film: its status, what it covers, how to build it, what was checked, and what was not checked. Record the hash of the movie with each review.
