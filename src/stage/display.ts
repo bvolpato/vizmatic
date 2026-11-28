@@ -347,6 +347,46 @@ function escapeAttr(value: string): string {
     return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
 }
 
+/**
+ * How far outside the frame a part of a mark is before the SVG leaves it out, in frame pixels. resvg draws a thin
+ * stroke wider than it is, and blends an edge into the pixel beside it, so a part that only just misses the frame
+ * stays. resvg stops with an error at two frame widths.
+ */
+const OUTSIDE = 16
+
+/** Can anything inside these bounds, with this much room around them, put a pixel in the frame? A place that is not a number stays. */
+function reaches(b: { x: number; y: number; width: number; height: number } | null, pad: number, frame: Frame): boolean {
+    const room = pad + OUTSIDE
+    return b !== null && !(b.x - room > frame.width || b.y - room > frame.height || b.x + b.width + room < 0 || b.y + b.height + room < 0)
+}
+
+/** Does a path start in the frame? Most marks do, and this costs less than their bounds. */
+function startsInside(path: Path, frame: Frame): boolean {
+    const p = path[0]?.p
+    return p !== undefined && p[0]! >= 0 && p[0]! <= frame.width && p[1]! >= 0 && p[1]! <= frame.height
+}
+
+/**
+ * The parts of a mark that can put a pixel in the frame. The SVG leaves out the others. They cost a path that
+ * nobody sees, and resvg stops with an error on a blended or clipped part that is far outside the frame. Each
+ * part has its own place: a stroke that is drawn in part is not where its path is, and a glow reaches into the
+ * frame from a fill that does not. A miter join reaches four half widths from its corner, and a square cap
+ * reaches past a half width.
+ */
+function visibleParts(op: PathOp, frame: Frame): { fill: boolean; stroke: boolean; glow: { color: Rgba; path: Path; profile: ReturnType<typeof glowProfile>; bounds: NonNullable<ReturnType<typeof glowBounds>> } | null } {
+    const fills = op.fill !== null && op.fillAlpha > 0, strokes = op.stroke !== null && op.strokeAlpha > 0 && op.strokePath.length > 0
+    const pad = op.strokeWidth * (op.join === 'miter' ? 2 : 0.5) * (op.cap === 'square' ? 1.5 : 1)
+    const shows = (path: Path, room: number) => startsInside(path, frame) || reaches(pathBounds(path), room, frame)
+    const parts: ReturnType<typeof visibleParts> = { fill: fills && shows(op.path, 0), stroke: strokes && shows(op.strokePath, pad), glow: null }
+    const color = op.glow > 0 ? glowOf(op) : null
+    if (color) {
+        const path = op.strokePath.length ? op.strokePath : op.path, profile = glowProfile(op), bounds = glowBounds(path, profile.width, profile.sigma, frame)
+        // The region of a glow has the room that its blur needs, and it can be outside the frame.
+        if (bounds && reaches(bounds, 0, frame)) parts.glow = { color, path, profile, bounds }
+    }
+    return parts
+}
+
 /** The pixels of the output for each texel of a texture, when a frame is `scale` times its own size. */
 export function texelScale(op: ImageOp, pixels: PixelImage, scale: number): number {
     return matScale(op.matrix) * op.image.width / pixels.width * scale
@@ -379,6 +419,9 @@ export function frameToSvg(frame: Frame, options: { scale?: number; transparent?
     for (const op of frame.ops) {
         if (closeClips) body.push(closeClips)
         closeClips = ''
+        if (op.kind === 'image' && !reaches(imageOpBounds(op), 0, frame)) continue
+        const parts = op.kind === 'path' ? visibleParts(op, frame) : null
+        if (parts && !parts.fill && !parts.stroke && !parts.glow) continue
         for (const clip of op.clips ?? []) {
             let id = clipIds.get(clip)
             if (!id) {
@@ -414,27 +457,21 @@ export function frameToSvg(frame: Frame, options: { scale?: number; transparent?
             continue
         }
         const style = op.blend !== 'normal' ? ` style="mix-blend-mode:${op.blend}"` : ''
-        if (op.glow > 0) {
-            const color = glowOf(op)
-            const path = op.strokePath.length ? op.strokePath : op.path
-            const profile = glowProfile(op)
-            const bounds = glowBounds(path, profile.width, profile.sigma, frame)
-            if (color && bounds) {
-                const base = Math.max(op.fillAlpha, op.strokeAlpha) * color[3] * (frame.dark ? 1 : 0.22)
-                const mode = frame.dark ? ' style="mix-blend-mode:screen"' : ''
-                const id = `h${glowCount++}`
-                defs.push(`<filter id="${id}" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" x="${fmt(bounds.x)}" y="${fmt(bounds.y)}" width="${fmt(bounds.width)}" height="${fmt(bounds.height)}" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="${fmt(profile.sigma)}"/></filter>`)
-                body.push(`<path d="${pathData(path)}" fill="none" stroke="${css([color[0], color[1], color[2], 1])}" stroke-opacity="${fmt(profile.alpha * base)}" stroke-width="${fmt(profile.width)}" stroke-linecap="round" stroke-linejoin="round" filter="url(#${id})"${mode}/>`)
-            }
+        const { fill, stroke, glow } = parts!
+        if (glow) {
+            const { color, path, profile, bounds } = glow
+            const base = Math.max(op.fillAlpha, op.strokeAlpha) * color[3] * (frame.dark ? 1 : 0.22)
+            const mode = frame.dark ? ' style="mix-blend-mode:screen"' : ''
+            const id = `h${glowCount++}`
+            defs.push(`<filter id="${id}" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" x="${fmt(bounds.x)}" y="${fmt(bounds.y)}" width="${fmt(bounds.width)}" height="${fmt(bounds.height)}" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="${fmt(profile.sigma)}"/></filter>`)
+            body.push(`<path d="${pathData(path)}" fill="none" stroke="${css([color[0], color[1], color[2], 1])}" stroke-opacity="${fmt(profile.alpha * base)}" stroke-width="${fmt(profile.width)}" stroke-linecap="round" stroke-linejoin="round" filter="url(#${id})"${mode}/>`)
         }
-        if (op.fill && op.fillAlpha > 0 && op.stroke && op.strokeAlpha > 0 && op.strokePath === op.path) {
-            body.push(`<path d="${pathData(op.path)}" ${paintAttr(op.fill, 'fill', op.fillAlpha)} ${paintAttr(op.stroke, 'stroke', op.strokeAlpha)} stroke-width="${fmt(op.strokeWidth)}"${strokeAttrs(op)}${style}/>`)
+        if (fill && stroke && op.strokePath === op.path) {
+            body.push(`<path d="${pathData(op.path)}" ${paintAttr(op.fill!, 'fill', op.fillAlpha)} ${paintAttr(op.stroke!, 'stroke', op.strokeAlpha)} stroke-width="${fmt(op.strokeWidth)}"${strokeAttrs(op)}${style}/>`)
             continue
         }
-        if (op.fill && op.fillAlpha > 0) body.push(`<path d="${pathData(op.path)}" ${paintAttr(op.fill, 'fill', op.fillAlpha)}${style}/>`)
-        if (op.stroke && op.strokeAlpha > 0 && op.strokePath.length) {
-            body.push(`<path d="${pathData(op.strokePath)}" fill="none" ${paintAttr(op.stroke, 'stroke', op.strokeAlpha)} stroke-width="${fmt(op.strokeWidth)}"${strokeAttrs(op)}${style}/>`)
-        }
+        if (fill) body.push(`<path d="${pathData(op.path)}" ${paintAttr(op.fill!, 'fill', op.fillAlpha)}${style}/>`)
+        if (stroke) body.push(`<path d="${pathData(op.strokePath)}" fill="none" ${paintAttr(op.stroke!, 'stroke', op.strokeAlpha)} stroke-width="${fmt(op.strokeWidth)}"${strokeAttrs(op)}${style}/>`)
     }
     if (closeClips) body.push(closeClips)
     const defsBlock = defs.length ? `<defs>${defs.join('')}</defs>` : ''
