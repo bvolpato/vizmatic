@@ -29,7 +29,7 @@ export default film({ fps: 30 }, (s) => {
 
 ### write
 
-`write` handwrites text and equations. Each glyph is outlined and then filled, with a small lag between glyphs.
+`write` handwrites text and equations. Each glyph is outlined and then filled, with a small lag between glyphs. A [`handwriting()`](text-and-math.md#handwriting) is written by its pen, stroke by stroke.
 
 ```film paired label="An equation handwrites itself"
 import { film, tex, write } from 'vizmatic/stage'

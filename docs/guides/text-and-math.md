@@ -147,6 +147,39 @@ export default film({ fps: 30 }, (s) => {
 })
 ```
 
+## Handwriting
+
+`handwriting(text, options)` is a text that a pen writes. The engine finds the way of a pen through the middle of each letter of the font, so the ink appears where the pen is. Use a script font, which a film brings with `registerFont`. With no font of its own and no font of the film, the letters are the italic of `serif`.
+
+```typescript
+const script = registerFont('script', new URL('./fonts/script.ttf', import.meta.url))
+const note = handwriting('I am an enthusiast,\nbut not a crank', { font: script, size: 80, anchor: 'left' }).at(-700, 0)
+note.hold(dipPen())
+s.play(note.write())
+```
+
+| Call | What it does |
+|---|---|
+| `note.write()` | Brings the text to the stage and writes the rest of it. The default length is `note.seconds`, the time that an unhurried hand needs. `write(note)` does the same. |
+| `note.progress` | The part that is written, from 0 to 1, as a value: `s.play(note.progress.to(0.5))`. A motion of it brings the text to the stage. |
+| `note.range('not a crank')` | The part of the writing that some words are: `{ from, to }`. Use it to follow a voice. |
+| `note.hold(pen)` | Puts a pen at the point of the writing while the text is written. The origin of the pen is the point of its nib. You can turn and scale the pen first. |
+| `note.ink(0.4)`, `note.tip(0.4)` | The ink as a path, and the place of the pen, at a part of the writing. |
+
+A range is words of the text, letter for letter, from the border of a word to the border of a word. When the text has the words at several places, give the place: `note.range({ words: 'the', occurrence: 1 })`. The first place is occurrence 0.
+
+```typescript
+const note = s.add(handwriting('I am an enthusiast, but not a crank', { font: script, size: 80 }))
+const crank = note.range('not a crank')
+s.play(note.progress.to(crank.from, { duration: 4 }))
+s.wait(1)
+s.play(note.progress.to(crank.to, { duration: 2 }))
+```
+
+`dipPen({ length, angle, color, nib })` is a pen with a steel nib and a wooden holder. The option `written` gives the part that is written when the text comes to the stage: a text with `written: 0` is empty until it is written, so `fadeIn` shows nothing of it. `color()`, `fill()` and `recolor()` change the ink.
+
+The engine knows how a hand writes the letters, the digits and the common signs of Latin text: where each one starts, in which direction the pen goes, and which stroke is first. An accent comes after its letter. A letter that it does not know is written from its shape: from the top and the left, with few lifts. The pen is slow in curves and at the ends of a stroke, and it rests between words. Letters that touch in the font join without a lift, and their dots and bars come after the letters that they are joined to. `vizmatic check` does not read handwriting as a text: check its size and its place by eye. A character that no font has stops the build.
+
 ## Readouts
 
 `decimal(read, options)` draws a number that follows a function of the timeline. Use the `mono` font so digits do not jump.
