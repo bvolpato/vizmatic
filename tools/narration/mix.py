@@ -317,6 +317,10 @@ def report(line, levels, mix, voice, bed, level, spoke, track, parts, swells, ch
 
 def main(found, _words, _options):
     root = found.root
+    if found.plan is not None:
+        composed, why = film.score_state(found)
+        if not composed:
+            film.fail(f"{found.score_wav} is not the score of this film: {why}. Compose it first: {found.next('score')}")
     line = film.place(found.timing)
     settings = found.mix
     levels = settings["levels"]

@@ -6,7 +6,7 @@
  * and `film` commands of this command line. Each command here is a plan: a list of steps that run in
  * the folder, in order, and stop at the first failure.
  *
- * `build` is the one command of a film: it brings the voice, the mix, the check and the movie up to date,
+ * `build` is the one command of a film: it brings the voice, the score, the mix, the check and the movie up to date,
  * runs only the steps that have work to do, and says why it ran or skipped each one.
  *
  * The files of the film are checked in one place, the `verify` tool, before any step runs.
@@ -38,6 +38,11 @@ export interface NarratedParticulars {
     before: string[][]
     /** For a build: is timing.json the voice of this script, with its takes on the disk, and why. */
     voice: { current: boolean; why: string }
+    /**
+     * For a build of a film with a score.json: is the WAV of mix.music the score of this timing and of this plan, and why.
+     * `moves` is true when the step also puts the timing on the beat. A film with no score.json has no score to compose.
+     */
+    score?: { current: boolean; why: string; moves: boolean }
     /** For a build: is narration.wav the mix of this timing and of the mix of film.json, and why. */
     mix: { current: boolean; why: string }
     /** Where each scene is in the film, in seconds, when the timing is current: its first word, and the end of its last hold. */
@@ -60,9 +65,10 @@ const DRY_RUN = { '--dry-run': '' }
 const MOVIE = { '--draft': '', ...DRY_RUN }
 
 export const NARRATED_STEPS = {
-    build: { note: 'Bring the film up to date, from the script to the movie: the voice of each beat that changed, the mix, the beat list, the check, and the render. It says why it runs or skips each step. With --draft, the movie is <name>-draft.mp4.', options: { '--draft': '', '--scene': 'id,...', '--quality': 'draft|standard|high|master', '--dither': '', '--no-dither': '', '--workers': 'n', '--allow-findings': '', ...DRY_RUN } },
+    build: { note: 'Bring the film up to date, from the script to the movie: the voice of each beat that changed, the score of score.json, the mix, the beat list, the check, and the render. It says why it runs or skips each step. With --draft, the movie is <name>-draft.mp4.', options: { '--draft': '', '--scene': 'id,...', '--quality': 'draft|standard|high|master', '--dither': '', '--no-dither': '', '--workers': 'n', '--allow-findings': '', ...DRY_RUN } },
     voice: { note: 'Speak script.json on this machine. Writes audio/ and timing.json.', options: DRY_RUN },
     draft: { note: 'Write a timing with estimated times and no sound, for a first look at the scenes.', options: DRY_RUN },
+    score: { note: 'Compose the score of score.json, locked to the words of timing.json. Puts its moments on the beat, and writes the WAV that mix.music of film.json names.', options: DRY_RUN },
     mix: { note: 'Mix the voice, background pad, and selected sound effects into narration.wav.', options: DRY_RUN },
     check: {
         note: 'Check the layout of the film, at rest and with --motion in every frame.',
@@ -260,12 +266,19 @@ function sceneRange(film: NarratedParticulars, scenes: readonly string[]): [numb
     return [round(Math.max(0, chosen[0]!.start - film.gap - 0.3)), round(end)]
 }
 
+/** What the score step of a build did, or does: it composed the score, and it moved the takes of the voice. */
+interface ScoreWork {
+    ran: boolean
+    moved: boolean
+}
+
 /**
- * The steps of a build, in order: the commands of the film, the voice, the mix, the beat list, the check
- * with motion, the render, and the record of the timing of the picture. A step with `skip` has no work to
- * do, and says why. `voiceRan` is true when the voice step ran, or runs: the mix and the beat list follow it.
+ * The steps of a build, in order: the commands of the film, the voice, the score of a film that has a plan
+ * for one, the mix, the beat list, the check with motion, the render, and the record of the timing of the
+ * picture. A step with `skip` has no work to do, and says why. `voiceRan` is true when the voice step ran, or
+ * runs: the score, the mix and the beat list follow it. `score` is the work of the score step, when it is known.
  */
-export function buildSteps(request: NarratedRequest, film: NarratedParticulars, self: readonly string[], voiceRan = !film.voice.current): NarratedStep[] {
+export function buildSteps(request: NarratedRequest, film: NarratedParticulars, self: readonly string[], voiceRan = !film.voice.current, score?: ScoreWork): NarratedStep[] {
     const target = buildTarget(request, film)
     const workers = value(request, '--workers') ?? String(target.draft ? film.render.draftWorkers : film.render.workers)
     const [node, ...script] = self
@@ -280,11 +293,13 @@ export function buildSteps(request: NarratedRequest, film: NarratedParticulars, 
         ...[...request.options.keys()].filter((name) => name === '--dither' || name === '--no-dither'),
     ], partial ? { VIZMATIC_SCENES: target.scenes.join(',') } : undefined)
     const again = `vizmatic narrated beats ${request.shown}`
+    const composed = score ?? { ran: film.score?.current === false, moved: film.score?.moves ?? false }
     return [
         ...film.before.map(([command, ...args]): NarratedStep => ({ kind: 'run', label: 'before', command: command!, args, words: [command!, ...args], why: 'film.json lists it under "before"' })),
         { ...tool('voice', request.folder), ...(film.voice.current ? { skip: film.voice.why } : { why: film.voice.why }) },
-        { ...tool('mix', request.folder), ...(voiceRan ? { why: 'the voice was made again' } : film.mix.current ? { skip: film.mix.why } : { why: film.mix.why }) },
-        { ...tool('beats', request.folder), ...(voiceRan ? { why: 'the times of the beats are new' } : { skip: `the timing did not change. To print the beats: ${again}` }) },
+        ...(film.score ? [{ ...tool('score', request.folder), ...(composed.ran ? { why: voiceRan ? 'the voice was made again' : film.score.why } : { skip: film.score.why }) }] : []),
+        { ...tool('mix', request.folder), ...(voiceRan ? { why: 'the voice was made again' } : composed.ran ? { why: 'the score was composed again' } : film.mix.current ? { skip: film.mix.why } : { why: film.mix.why }) },
+        { ...tool('beats', request.folder), ...(voiceRan || composed.moved ? { why: 'the times of the beats are new' } : { skip: `the timing did not change. To print the beats: ${again}` }) },
         partial
             ? { kind: 'check', label: 'check', command: node!, args: [...script, ...check], words: ['vizmatic', ...check], allowFindings: true, skip: `a check of some scenes would report the other scenes as empty frames. To check the film: vizmatic narrated check ${request.shown} --motion` }
             : { kind: 'check', label: 'check', command: node!, args: [...script, ...check], words: ['vizmatic', ...check], allowFindings: request.options.has('--allow-findings'), why: 'the picture can change with any file of the film' },
@@ -438,14 +453,15 @@ function readParticulars(request: NarratedRequest, step: string = request.comman
 }
 
 /**
- * Run a build: each step that has work to do, in order. The voice step can change the timing, so the steps
- * after it are planned again when it ran. Returns the names of the steps that ran and of those that did not.
+ * Run a build: each step that has work to do, in order. The voice step and the score step can change the timing, so
+ * the steps after them are planned again. Returns the names of the steps that ran and of those that did not.
  */
 function runBuild(request: NarratedRequest, self: readonly string[], dryRun: boolean): { film: NarratedParticulars; ran: string[]; skipped: string[] } {
     let film = readParticulars(request)
     let steps = buildSteps(request, film, self)
     const ran: string[] = [], skipped: string[] = []
     let timingHash: string | undefined
+    let voiceRan = false
     for (let index = 0; index < steps.length; index++) {
         let step = steps[index]!
         console.error(stepLine(step))
@@ -464,10 +480,16 @@ function runBuild(request: NarratedRequest, self: readonly string[], dryRun: boo
             if (!dryRun) runStep(step, request)
             ran.push(step.label)
         }
-        // After the voice, the timing and its takes are current: read what the mix and the render need.
+        // After the voice, the timing and its takes are current, and after the score, the timing is on its beat: read what the next steps need.
         if (step.label === 'voice' && !dryRun) {
+            voiceRan = step.skip === undefined
+            film = readParticulars(request, film.score ? 'score' : 'render')
+            steps = buildSteps(request, film, self, voiceRan)
+        }
+        if (step.label === 'score' && !dryRun) {
+            const work = { ran: step.skip === undefined, moved: film.score?.moves ?? false }
             film = readParticulars(request, 'render')
-            steps = buildSteps(request, film, self, step.skip === undefined)
+            steps = buildSteps(request, film, self, voiceRan, work)
         }
     }
     return { film, ran, skipped }

@@ -60,6 +60,7 @@ my-film/
   README.md          the status of the film, how to build it, what was checked, and what was not
   timing.json        the measured voice. The build writes it
   audio/             one WAV for each beat. The build writes it, and git ignores it
+  score.json         optional: the plan of a score that the build composes
 ```
 
 ## The script
@@ -468,13 +469,14 @@ The delivered movie has the `standard` quality: the full size and frame rate, an
 The build runs these steps in the folder, in this order. It skips a step that has no work to do, says why, and stops at the first step that fails.
 
 1. `voice` speaks each beat of the script. It keeps each take by the hash of its voice, its speed and its text, so only the beats that changed are made again. It writes `timing.json`. The build skips it when the script did not change.
-2. `mix` places the recorded voice, background pad, and selected sound effects on the timeline. It writes `narration.wav`. The build reuses that file while the timing, mix settings, and authored WAVs are current.
-3. `beats` prints where each beat starts and ends, when the timing is new.
-4. `check` checks the layout of the film at rest and in every frame. A finding stops the build before the render, because a render takes minutes. `--allow-findings` builds with them.
-5. The render writes the movie under its name, with the title, the chapters, and the captions inside it.
-6. `record` writes `<name>.timing.json` beside the movie: the timing that its picture was rendered with.
+2. `score` composes the score of a film that has a `score.json`, and puts its moments on the beat. A film without that file has no such step.
+3. `mix` places the recorded voice, background pad or score, and selected sound effects on the timeline. It writes `narration.wav`. The build reuses that file while the timing, mix settings, and authored WAVs are current.
+4. `beats` prints where each beat starts and ends, when the timing is new.
+5. `check` checks the layout of the film at rest and in every frame. A finding stops the build before the render, because a render takes minutes. `--allow-findings` builds with them.
+6. The render writes the movie under its name, with the title, the chapters, and the captions inside it.
+7. `record` writes `<name>.timing.json` beside the movie: the timing that its picture was rendered with.
 
-A run with no change still runs the check, the render and the record: the picture has no cache, so the build cannot know that no scene file changed. It skips the voice, the mix and the beat list.
+A run with no change still runs the check, the render and the record: the picture has no cache, so the build cannot know that no scene file changed. It skips the voice, the score, the mix and the beat list.
 
 The build is made so that it cannot spoil a delivered movie:
 
@@ -490,6 +492,7 @@ Each step also runs alone: `npx vizmatic narrated <step> .`
 |---|---|
 | `voice` | The voice and `timing.json`. |
 | `draft` | A timing with estimated times and no sound, for a look at the scenes on a machine that has no voice model. It never replaces a measured timing: beside one, it writes `timing.draft.json`. |
+| `score` | The score of `score.json`, locked to the words of the voice. |
 | `mix` | The sound mix. |
 | `check` | Run the layout check. Use `--text-size 26` for small labels or `--empty-space 0.5` for unused space. Add `--empty-seconds 2` to use a two-second window. The check also accepts `--motion`, `--json`, `--content-top`, `--text-margin`, `--reading-speed` and `--stepped`. |
 | `stills` | One full-size still for each beat. `--scene <id,...>` builds only those scenes, which is fast. `--frame`, `--name` and `--width` choose the times, the folder and the size. |
@@ -500,7 +503,7 @@ Each step also runs alone: `npx vizmatic narrated <step> .`
 | `probe` | The streams, the chapters, the captions and the hash of the movie, and if its picture was rendered with this timing. |
 | `resound` | A new `narration.wav` in the rendered movie, without a new render of the picture. |
 
-- Before any step, the files of the film are checked in one place. A mistake in `film.json`, `script.json` or `timing.json` is one line: the file, the field, what is wrong, and what to do.
+- Before any step, the files of the film are checked in one place. A mistake in `film.json`, `script.json`, `score.json` or `timing.json` is one line: the file, the field, what is wrong, and what to do.
 - An option that a step does not have is an error that names the options of the step.
 - Each step ends with one line on the error stream: what passed, what did not, and the next command. A check that did not pass ends with a failure. The output of `check --json` and of `probe` is the data and nothing else.
 - `sync`, `probe` and `resound` read the delivered movie. `--draft` reads the draft, and a path reads that movie.
@@ -551,7 +554,7 @@ The clip starts at the measured end of the first take in `arrivals`. A WAV uses 
 
 ### A score of your own
 
-A film can bring its own music in place of the pad. Save a mono or stereo WAV with the film source, and name it in `film.json`:
+A film can bring its own music in place of the pad. The build can [compose it](#compose-a-score), or you save a mono or stereo WAV with the film source. Name the WAV in `film.json`:
 
 ```json
 { "mix": { "polish": true, "music": { "wav": "assets/score.wav", "level": -11, "carve": 10 } } }
@@ -566,6 +569,125 @@ A film can bring its own music in place of the pad. Save a mono or stereo WAV wi
 - An edit of the WAV makes the mix again on the next build.
 
 `npx vizmatic narrated sync .` transcribes the sound of the movie. Read what it finds: a word that the transcript misses is a word that the score covers.
+
+### Compose a score
+
+The build composes a score from a short plan, `score.json`, beside `script.json`. The score is as long as the film, changes with the story, and has its beat on the words that you choose. Each sound is made on your machine, and no sample is read. The WAV goes to the name that `mix.music` of `film.json` gives:
+
+```json
+{ "mix": { "polish": true, "music": { "wav": "assets/score.wav" } } }
+```
+
+Three lines are a complete plan. Each scene is then one section of the music, and the sections rise to the end of the film:
+
+```json
+{
+  "tempo": 100,
+  "key": "D major",
+  "mood": "wonder"
+}
+```
+
+A plan with sections says where the music changes and how. A plan with moments says which words land on the beat:
+
+```json
+{
+  "tempo": 120,
+  "key": "D major",
+  "sections": [
+    { "scene": "question", "mood": "tense", "energy": [0.2, 0.4] },
+    { "scene": "answer", "mood": "drive", "energy": 0.6 },
+    { "scene": "answer", "beat": 1, "word": "faster", "mood": "triumph", "energy": 0.95 }
+  ],
+  "moments": [
+    { "scene": "question", "beat": 1, "word": "again", "grid": "bar", "accent": "bell" },
+    { "scene": "answer", "beat": 0, "word": "cache" }
+  ]
+}
+```
+
+#### The beat
+
+A voice has no tempo, so the step moves the voice to the music: it makes the silence before a take longer, until the moment of the take is on a beat.
+
+- A moment and a section name a place: a `scene`, a `beat` (0 by default, and a negative one counts from the end), and a `word` or a phrase of that beat if you want. `nth` chooses between two times that the beat says the word: 0 is the first, and -1 is the last. `"edge": "end"` takes the end of the word, or of the voice of the beat.
+- `grid` is `"beat"`, `"bar"` or `"none"`. The default is `"beat"`. A bar counts from the start of its section. With `"none"`, the silence stays as you wrote it, and the accent of a moment plays at its own time.
+- A section start is a moment too. The first section starts with the film when it names the first beat of the script.
+- The silence before a take can put one moment on the grid. A moment that you list comes first, then a section that starts on a word, then a section that starts with the take. The music of another section in that take starts on the nearest beat, and the step says how far that is. Another moment in that take is an error.
+- `most` is the most silence that the step may add before one take. The default is 2 seconds. A moment that needs more is an error that says what to change.
+
+The step writes the silence that it adds into `timing.json`, as the `wait` of a hold. Your holds in `script.json` do not change. The step starts from them each time, so a second run changes nothing, and another tempo never adds to the silence of the last one. The voice step and the draft step add the same silence. Without `score.json`, the next build takes it out again.
+
+Run `npx vizmatic narrated score .` alone to see where each moment went:
+
+```text
+120 beats in one minute, 4 in a bar, D major
+  0:03.00     1.1  sections[0]   question/0           from the start of the film
+  0:12.00     7.1  moments[0]    question/1 "again"   on a bar, +1.243 s of silence
+  0:15.18     1.1  sections[1]   answer/0             the music starts 0.18 s before it
+  0:15.50     1.2  moments[1]    answer/0 "cache"     on the beat, +0.487 s of silence
+  0:22.50     1.1  sections[2]   answer/1 "faster"    on the beat, +0.355 s of silence
+silence added: 2.08 s in 3 pauses
+```
+
+The picture follows the voice, so a change on the same word is on the beat with no work:
+
+```ts
+import { circle, indicate, text, type SceneClock, type Stage } from 'vizmatic/stage'
+
+/** Beats in one minute, as in score.json. */
+const BEAT = 60 / 120
+
+export function answer(s: Stage, c: SceneClock) {
+    const ring = circle(180)
+    s.add(ring, text('5 ms', { size: 96 }))
+    // The plan puts the word on a beat, so the first move and each one after it are on the beat.
+    const first = c.cue('faster').start - c.start
+    for (let k = 0; k < 4; k++) c.at(first + k * BEAT, () => s.play(indicate(ring), { duration: BEAT }))
+}
+```
+
+#### The music
+
+A mood chooses the chords, the instruments, the rhythm, and how a moment sounds. The energy, from 0 to 1, says how many of the instruments play and how loud the section is.
+
+| Mood | Energy | Sounds like |
+|---|---|---|
+| `calm` | 0.3 | A pad and soft keys, with room. |
+| `intimate` | 0.25 | A felt piano, near, and a cello line when the energy is higher. |
+| `wonder` | 0.45 | A bright pad, a high arpeggio, bells, and voices. |
+| `tense` | 0.4 | A low drone, a clock, a heartbeat, short low strings, and drums as it grows. |
+| `drive` | 0.6 | An arpeggio, a bass that moves, a kick and a clap, and short strings. |
+| `triumph` | 0.9 | Strings, horns, voices, large drums, and the tune of the film. |
+
+The keys of a section, beside its place. All are optional.
+
+| Key | What it is |
+|---|---|
+| `mood` | One of the table. The default is the `mood` of the plan. |
+| `energy` | A number from 0 to 1, or two numbers for a section that grows or fades. The default is the energy of the mood. |
+| `chords` | A line such as `"D A/C# Bm7 Gmaj7"`, numerals such as `"vi IV I V"`, a list, or a progression by name: `anthem`, `epic`, `hope`, `rise`, `ballad`, `drift`, `open`, `lament`, `shadow`, `vow`. |
+| `bars` | The bars for each chord. The default is about 2.4 to 4 seconds for a chord, by the mood. |
+| `instruments` | Exactly what plays: `pad`, `drone`, `strings`, `spiccato`, `choir`, `horns`, `lead`, `keys`, `pluck`, `bells`, `bass`, `sub`, `kick`, `clap`, `snap`, `hats`, `shaker`, `toms`, `taiko`, `tick`. An empty list is silence. |
+| `add`, `without` | Instruments beside those of the mood, and instruments that do not play. |
+| `into` | What leads into the section: `riser`, `reverse`, `fill`, `impact`, `drop`, `bell`, `taiko`, a list of them, or `"none"`. By default, the step chooses it from the change of energy. |
+| `until` | A place where the music of the section ends. It is silent until the next section. |
+| `level` | Decibels beside the level that the energy gives, from -12 to 6. |
+
+The keys of the plan: `tempo` (beats in one minute, 100 by default), `meter` (4, or 3 for a waltz), `key` (`"D major"` by default, and `"F# minor"` is one too), `mood`, `seed`, `most`, `sections` and `moments`. The `accent` of a moment is `bell`, `hit`, `taiko`, `impact`, `drop`, `snap` or `none`, and the mood chooses it by default. The seed chooses the chords of a mood, the tune and each small difference in time and level. Without a seed, the name of the film chooses it, so two films do not share their music.
+
+What the step does without being asked:
+
+- **The voice.** A pause that is shorter than 2 seconds, from word to word, is a part of the speech, so no part comes and goes between two sentences. Under the voice, the arpeggio is softer and darker, and there is no tune. In a longer pause, the score answers, and a strong section plays its tune. In a pause of more than 2.5 seconds, a section with an energy of 0.55 or more also comes up, slowly, by 3 dB at most, and it is back before the next word.
+- **The changes.** A step up in energy gets a riser, a fill, one beat of silence at most, and a blow. A small step gets a swell. A step down gets a low end and room.
+- **The end.** The chord before the last one leads home, and the last chord starts on a beat after the last word. Give it a `tail` of 3 seconds or more in `script.json`, or the last word covers it.
+- **The desk.** Each section gets the loudness of its energy, and a small correction to the balance of a record. The bass is in the middle of the image, and the true peak is -1.5 dB.
+
+Read the plan as a producer. A film needs two or three large moments, and quiet music before each one. Give a large moment a pause of 3 to 5 seconds in the script, because the music is free where the voice is silent. Keep the energy of a section that explains between 0.2 and 0.5.
+
+The step leaves a WAV that is the score of this timing and of this plan. It refuses to write over a WAV that it did not make. The mix refuses a score of another timing or of another plan. A score takes about one second for 6 seconds of film.
+
+All of it is synthesis. Pads, drums, plucks and bells are near to what a producer uses. Strings, horns and voices are a group of players and not a recording: they work under a voice and in a wide arrangement, and a solo line of them sounds synthetic.
 
 Use `"effects": []` to play only the voice and pad. Films that omit both `effects` and `chimes` use the original title and ending bells. To use the same sound in another mixer, run `vizmatic sounds render latch --out latch.wav`. The WAV file contains just the effect, ready to place on a timeline.
 

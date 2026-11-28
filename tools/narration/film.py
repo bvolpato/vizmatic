@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import checks
+import tempo
 
 # Two times of a timeline are the same time when they differ by less than this: a millisecond.
 TICK = 0.001
@@ -37,6 +38,7 @@ class Film:
     given: dict       # film.json as written.
     script: dict      # script.json.
     timing: dict      # timing.json, for a step that reads it.
+    plan: dict | None = None  # score.json, for a film whose score is composed.
 
     @property
     def voice(self):
@@ -62,6 +64,16 @@ class Film:
             "polish": mix.get("polish", False),
             "loudness": float(mix.get("loudness", checks.LOUDNESS)),
         }
+
+    @property
+    def score_wav(self):
+        """The WAV that the score step writes, as a path relative to film.json."""
+        return self.given["mix"]["music"]["wav"]
+
+    @property
+    def score_seed(self):
+        seed = (self.plan or {}).get("seed")
+        return self.mix["seed"] if seed is None else seed
 
     def movie(self, words, options, writes=False):
         """The movie that a step reads: the path that the command gives, the draft with --draft, or the
@@ -89,10 +101,10 @@ class Film:
 def open_film(root, step, looks=None, shown=None):
     """Check the files of a film for one step. Every problem is one line, and all of them stop the step."""
     shown = shown or os.environ.get("VIZMATIC_FOLDER") or "."
-    lines, given, written, measured = checks.problems(root, step, looks, shown)
+    lines, given, written, measured, plan = checks.problems(root, step, looks, shown)
     if lines:
         fail("\n".join(lines))
-    return Film(root, shown, given, written, measured)
+    return Film(root, shown, given, written, measured, plan)
 
 
 @dataclass(frozen=True)
@@ -220,6 +232,17 @@ def write_timing(path, timing):
     write_json(path, timing)
 
 
+def on_the_beat(found, timing):
+    """A new timing with the silence that the plan of the score asks for. A film with no plan keeps its timing. A plan
+    with a moment that cannot be where it wants stops here, before the timing of another plan is written."""
+    if found.plan is None:
+        return timing
+    score = tempo.align(timing, found.plan)
+    if score.problems:
+        fail("\n".join(f"score.json: {field}: {wrong}. {allowed}" for field, wrong, allowed in score.problems))
+    return score.timing
+
+
 # ── The record of a mix: what narration.wav was made from ────────────────────────────────────────
 
 def mix_record(root):
@@ -271,6 +294,49 @@ def mix_state(found):
     if written != file_hash(sound):
         return False, "narration.wav is not the file that the last mix wrote"
     return True, "narration.wav is the mix of this timing and of this film.json"
+
+
+# ── The record of a score: what the WAV of mix.music was composed from ───────────────────────────
+
+SCORE_TOOLS = ("score.py", "compose.py", "harmony.py", "instruments.py", "desk.py", "tempo.py", "studio.py")
+
+
+def score_record(root):
+    return root / "audio" / "score.json"
+
+
+def score_inputs(found):
+    """A short name for all that a score is composed from: the times of the voice, the plan, the seed, and the tools
+    that compose. A new chapter title or a new cue does not change the music."""
+    heard = [found.timing["lead"], found.timing["gap"], found.timing["tail"], [[scene["id"], [[take[key] for key in ("duration", "hold", "words")] for take in scene["beats"]]] for scene in found.timing["scenes"]]]
+    tools = hashlib.sha256(b"".join((Path(__file__).parent / name).read_bytes() for name in SCORE_TOOLS)).hexdigest()
+    return hashlib.sha256(json.dumps([heard, found.plan, found.score_seed, tools], sort_keys=True).encode()).hexdigest()[:16]
+
+
+def written_score(found):
+    """The record of the score when its WAV is the one that the score step wrote, or None."""
+    try:
+        record = json.loads(score_record(found.root).read_text())
+        return record if record["sound"] == file_hash(found.root / found.score_wav) else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def write_score_record(found):
+    write_json(score_record(found.root), {"inputs": score_inputs(found), "sound": file_hash(found.root / found.score_wav)})
+
+
+def score_state(found):
+    """Is the WAV of mix.music the score of this timing and of this plan? Returns the answer, and why."""
+    name = found.score_wav
+    if not (found.root / name).exists():
+        return False, f"{name} is missing"
+    record = written_score(found)
+    if record is None:
+        return False, f"{name} is not a file that the score step wrote"
+    if record.get("inputs") != score_inputs(found):
+        return False, "the timing or score.json changed after the last score"
+    return True, f"{name} is the score of this timing and of this score.json"
 
 
 # ── The record of a picture: the timing that a movie was rendered with ───────────────────────────
