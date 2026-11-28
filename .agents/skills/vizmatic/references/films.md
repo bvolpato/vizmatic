@@ -406,6 +406,17 @@ s.play(said.enter())
 s.wait(readingSeconds(said.reading))
 ```
 
+For a letter, a signature or a note that a person writes, use `handwriting` with a script font that the film brings with `registerFont`. The pen writes each letter stroke by stroke as a hand does, so do not fade the words in or wipe a mask over them. `note.range(words)` is the part of the writing that some words are, and a motion of `note.progress` to its ends follows the voice. Give it a `size` of 40 or more, and check its size and place by eye: the film check does not read it as a text.
+
+```ts
+registerFont('script', new URL('./fonts/script.ttf', import.meta.url))
+const note = handwriting('I am an enthusiast, but not a crank', { font: 'script', size: 70 }).hold(dipPen())
+const crank = note.range('not a crank')
+s.play(note.progress.to(crank.from, { duration: 4 }))
+s.wait(1)
+s.play(note.write())
+```
+
 Use `passage` for prose that a viewer follows through an edit. Name a span by its words. Mark a claim with `mark(words, kind)`, connect it to its source with `link()`, and call `break()` on the link when the source contradicts the claim. Each kind has a color and a distinct sign. `diff(next)` displays the revision and `accept()` removes the deleted words.
 
 For document chunking, `cut({ size: 12, overlap: 3 })` makes windows of words. Use `select({ chunk: 0 })` to move the selection, `counter('words')` for a readout, and `slip()` with `lift()` to pull a copy out. The films in `examples/films/passage/` show how to lay out a runbook, an answer with supporting sources, and a prompt with a JSON reply.

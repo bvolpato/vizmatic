@@ -68,7 +68,6 @@ export class TextNode extends Node {
     }
 }
 
-/** Glyphs center on their own origin, so each one scales and rotates about itself. */
 /** Where the outline of a letter of a text comes from, and how far its middle is from the origin of the glyph. */
 export interface GlyphSource { font: LoadedFont; glyph: number; x: number; y: number }
 const glyphs = new WeakMap<Node, GlyphSource>()
@@ -76,6 +75,7 @@ const glyphs = new WeakMap<Node, GlyphSource>()
 /** The glyph of one letter of a text. */
 export const glyphOf = (leaf: Node): GlyphSource | undefined => glyphs.get(leaf)
 
+/** Glyphs center on their own origin, so each one scales and rotates about itself. */
 function centered(path: Path): { path: Path; x: number; y: number } {
     const b = pathBounds(path)
     if (!b) return { path, x: 0, y: 0 }
