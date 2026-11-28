@@ -126,9 +126,9 @@ const CUE_LEAD = 0.1
 /** Seconds of a fade in and of a fade out. */
 const CUE_FADE = 0.3
 /** The way that a spoken word moves up while it fades in, as a part of the size of its text. */
-const SPEAK_RISE = 0.22
+const WORD_RISE = 0.22
 /** Seconds of the fade of one spoken word. It is shorter than the fade of a node: a voice says two or three words in a second. */
-const SPEAK_FADE = 0.22
+const WORD_FADE = 0.22
 /** Seconds from one item of a staggered list to the next. */
 const CUE_STAGGER = 0.3
 /** The least seconds from one item of a staggered list to the next. Under it, a viewer does not see an order. */
@@ -141,7 +141,7 @@ const SWAP_WAIT = 0.2
 /** The picture of a scene starts to leave this long before the end of the scene: `clear` starts its fade then, and so does the shell of `narrated()`. */
 const LEAVE_LEAD = 0.24
 const CUE_OPTIONS = ['beat', 'lead', 'fade', 'stagger', 'skipShown', 'after']
-const SPEAK_OPTIONS = ['beat', 'lead', 'fade', 'rise']
+const WORDS_OPTIONS = ['beat', 'lead', 'fade', 'rise']
 /** A node with less opacity than this is not on the screen for a viewer. */
 const SEEN_LEAST = 0.01
 /** Two times that are nearer than this are one time. */
@@ -196,7 +196,7 @@ export interface CueOptions {
     skipShown?: boolean
 }
 
-export interface SpeakOptions {
+export interface ShowWordsOptions {
     /** Search the words in this beat only. Use it when the voice says them in two beats. */
     beat?: number
     /** Seconds before each word. Defaults to 0.1. */
@@ -217,22 +217,25 @@ export interface SpokenWord {
 /** What `show`, `hide` and `swap` take: a node, a block of the layout, an animation to play as it is, or a list of these. */
 export type Showable = Node | Block | Anim | readonly Showable[]
 
-/** The words of a text with the glyphs of each, in their order. A letter that draws nothing has no glyph. */
-function wordGlyphs(node: TextNode): { text: string; glyphs: Node[] }[] {
-    let at = 0
-    const words = node.source.split(/\s+/).filter(Boolean).map((text) => {
-        const glyphs: Node[] = []
-        for (const char of text) {
-            const glyph = node.chars[at]
-            // `uppercase` changes the glyphs and not the source.
-            if (!glyph || String(glyph.data['key']).toLowerCase() !== char.toLowerCase()) continue
-            glyphs.push(glyph)
-            at += 1
-        }
-        return { text, glyphs }
-    })
-    if (at !== node.chars.length) throw new Error(`narration: speak: the glyphs of ${JSON.stringify(node.source)} do not follow its letters, so they cannot come word by word. Use show for this text`)
-    return words
+/** The words of a text with the glyphs of each, in their order. A letter that draws nothing has no glyph. Null when the glyphs do not follow the letters. */
+function wordGlyphs(node: TextNode): { text: string; glyphs: Node[] }[] | null {
+    const drawn = node.chars.filter((glyph) => String(glyph.data['key']).trim() !== '')
+    const follow = (source: string) => {
+        let at = 0
+        const words = source.split(/\s+/).filter(Boolean).map((text) => {
+            const glyphs: Node[] = []
+            for (const char of text) {
+                const glyph = drawn[at]
+                if (!glyph || glyph.data['key'] !== char) continue
+                glyphs.push(glyph)
+                at += 1
+            }
+            return { text, glyphs }
+        })
+        return at === drawn.length ? words : null
+    }
+    // `uppercase` changes the glyphs and not the source, and it can make two letters from one.
+    return follow(node.source) ?? follow(node.source.toUpperCase())
 }
 
 const isAnim = (item: unknown): item is Anim => typeof item === 'object' && item !== null && typeof (item as Anim).schedule === 'function'
@@ -338,7 +341,7 @@ export class SceneClock {
     }
 
     /** Where the voice says a phrase: its time, its beat, and its spoken words. */
-    private locate(phrase: string, beat?: number): { start: number; end: number; beat: number; words: { token: string; start: number; end: number; word: number }[] } {
+    private locate(phrase: string, beat?: number, what: 'cue' | 'text' = 'cue'): { start: number; end: number; beat: number; words: { token: string; start: number; end: number; word: number }[] } {
         const want = tokens(phrase)
         if (want.length === 0) {
             const ids = this.cues.length > 0 ? ` The cues that the script declares for this scene are: ${this.cues.map((cue) => cue.id).join(', ')}` : ''
@@ -357,12 +360,25 @@ export class SceneClock {
         const where = beat === undefined ? '' : ` in beat ${beat}`
         if (found.length === 0) {
             const ids = this.cues.map((cue) => cue.id)
+            // The words of a text can be in the takes of two beats, where no cue finds them.
+            const run = spoken.flatMap((said, index) => said.map((word) => ({ token: word.token, beat: index })))
+            const across = what === 'text' && beat === undefined ? run.findIndex((_, at) => want.every((token, j) => run[at + j]?.token === token)) : -1
+            if (across >= 0) {
+                const [from, to] = [run[across]!.beat, run[across + want.length - 1]!.beat]
+                throw new Error(`narration: scene "${this.id}": showWords: the voice says ${JSON.stringify(phrase)} in the beats ${from} to ${to}, and a text comes with the words of one beat. Make one text for each beat`)
+            }
             const help = ids.length ? `. Use a spoken phrase or one of the declared ids: ${ids.join(', ')}` : ''
             throw new Error(`narration: scene "${this.id}": the voice never says "${phrase}"${where}${help}`)
         }
         const time = (one: { beat: number; at: number }) => ({ start: spoken[one.beat]![one.at]!.start, end: spoken[one.beat]![one.at + want.length - 1]!.end })
         if (found.length > 1) {
             const said = found.map((one) => `in beat ${one.beat} at ${stamp(time(one).start)}`)
+            const times = `${said.slice(0, -1).join(', ')} and ${said[said.length - 1]}`
+            const apart = new Set(found.map((one) => one.beat)).size === found.length
+            if (what === 'text') {
+                // A longer phrase is another text on the screen, so only the beat can pick one.
+                throw new Error(`narration: scene "${this.id}": showWords: the voice says ${JSON.stringify(phrase)} ${found.length} times: ${times}. ${apart ? 'Name the beat, such as { beat: ' + found[0]!.beat + ' }' : 'Take the time of each word from c.words, and play the text with s.at'}`)
+            }
             // A longer phrase picks one place. With more words after it, the phrase starts at the same word, so the
             // cue keeps its time. With words before it, the phrase starts earlier: the message says by how much.
             const MORE = 5
@@ -382,14 +398,14 @@ export class SceneClock {
             })
             const picks = longer.filter((words): words is string => words !== null)
             const alone = found.filter((_, index) => longer[index] === null).map((one) => stamp(time(one).start))
-            const byBeat = beat === undefined && new Set(found.map((one) => one.beat)).size === found.length
+            const byBeat = beat === undefined && apart
             const ways = [
                 picks.length > 0 ? `Use a longer phrase: ${picks.join('; ')}` : 'No longer phrase picks one of them',
                 picks.length > 0 && alone.length > 0 ? `No longer phrase picks the one at ${alone.join(' or at ')}` : '',
-                byBeat ? `${picks.length > 0 ? 'Or name' : 'Name'} the beat: the option \`beat\` of show, hide, swap and speak, and the last argument of on and after` : '',
+                byBeat ? `${picks.length > 0 ? 'Or name' : 'Name'} the beat: the option \`beat\` of show, showWords, hide and swap, and the last argument of on and after` : '',
                 picks.length === 0 && !byBeat ? 'Use the index of the beat as the cue, with a lead, or change the words of the script' : '',
             ].filter(Boolean)
-            throw new Error(`narration: scene "${this.id}": the voice says "${phrase}" ${found.length} times: ${said.slice(0, -1).join(', ')} and ${said[said.length - 1]}. ${ways.join('. ')}`)
+            throw new Error(`narration: scene "${this.id}": the voice says "${phrase}" ${found.length} times: ${times}. ${ways.join('. ')}`)
         }
         const one = found[0]!
         return { ...time(one), beat: one.beat, words: spoken[one.beat]!.slice(one.at, one.at + want.length) }
@@ -408,7 +424,9 @@ export class SceneClock {
         if (typeof cue === 'number') {
             if (beat !== undefined) throw new Error(`narration: scene "${this.id}": words: the cue is the beat ${cue}, so the second argument has no job. It picks the beat of a spoken phrase`)
             if (!this.beats[cue]) throw new Error(`narration: scene "${this.id}" has no beat ${cue}`)
-            return this.beats[cue]!.words.flatMap((word, at) => (tokens(word.text).length > 0 ? [entry(cue, at)] : []))
+            const all = this.beats[cue]!.words.flatMap((word, at) => (tokens(word.text).length > 0 ? [entry(cue, at)] : []))
+            if (all.length === 0) throw new Error(`narration: scene "${this.id}": words: the timing has no word times for the beat ${cue}. Make the voice again, or give the beat its words`)
+            return all
         }
         const { phrase, beat: declaredBeat } = this.cue(cue, beat) as CueTime
         const found = this.locate(phrase ?? cue, declaredBeat ?? beat)
@@ -416,21 +434,23 @@ export class SceneClock {
     }
 
     /**
-     * Bring a text in word by word, each word as the voice says it: `c.speak(text('Be the one they call.'))`.
-     * The words of the text are the phrase, so the voice must say them, in their order. `beat` picks the beat
-     * when the voice says them two times. Each word fades in over 0.22 seconds and rises to its place.
+     * Bring a text in word by word, each word as the voice says it: `c.showWords(text('Be the one they call.'))`.
+     * The words of the text are the phrase, so the voice must say them, in their order and in one beat. `beat` picks
+     * the beat when the voice says them two times. Each word fades in over 0.22 seconds and rises to its place.
      */
-    speak(node: TextNode, options: SpeakOptions = {}): this {
-        const where = `narration: scene "${this.id}": speak`
-        if (!(node instanceof TextNode)) throw new Error(`${where} takes a text, such as c.speak(text('Be the one they call.')). For another node, use show`)
+    showWords(node: TextNode, options: ShowWordsOptions = {}): this {
+        const where = `narration: scene "${this.id}": showWords`
+        if (!(node instanceof TextNode)) throw new Error(`${where} takes a text, such as c.showWords(text('Be the one they call.')). For another node, use show`)
         if (typeof options !== 'object' || options === null || Array.isArray(options)) throw new Error(`${where}: the options are ${JSON.stringify(options)}, and they are an object such as { beat: 2 }`)
-        const unknown = Object.keys(options).filter((name) => !SPEAK_OPTIONS.includes(name))
-        if (unknown.length > 0) throw new Error(`${where} has no option "${unknown[0]}". Its options are: ${SPEAK_OPTIONS.join(', ')}`)
-        const lead = options.lead ?? CUE_LEAD, length = options.fade ?? SPEAK_FADE, rise = options.rise ?? node.size * SPEAK_RISE
+        const unknown = Object.keys(options).filter((name) => !WORDS_OPTIONS.includes(name))
+        if (unknown.length > 0) throw new Error(`${where} has no option "${unknown[0]}". Its options are: ${WORDS_OPTIONS.join(', ')}`)
+        const lead = options.lead ?? CUE_LEAD, length = options.fade ?? WORD_FADE, rise = options.rise ?? node.size * WORD_RISE
         if (!(Number.isFinite(lead) && Number.isFinite(rise) && Number.isFinite(length) && length > 0)) throw new Error(`${where}: lead, fade and rise are numbers, and the fade is more than 0`)
-        const shown = wordGlyphs(node).map((word) => ({ ...word, said: tokens(word.text).length }))
+        const words = wordGlyphs(node)
+        if (!words) throw new Error(`${where}: the glyphs of ${JSON.stringify(node.source)} do not follow its letters, so they cannot come word by word. Use show for this text`)
+        const shown = words.map((word) => ({ ...word, said: tokens(word.text).length }))
         // The text is the phrase, also when it has the same letters as the id of a declared cue.
-        const spoken = this.locate(node.source, options.beat).words
+        const spoken = this.locate(node.source, options.beat, 'text').words
         const from = this.window.from
         if (options.lead !== undefined && spoken[0]!.start - lead < from - SAME_TIME) {
             throw new Error(`${where}: with a lead of ${lead}, the text ${JSON.stringify(node.source)} starts at ${stamp(spoken[0]!.start - lead)}, and the picture of the scene opens at ${stamp(from)}. The most lead that fits is ${Math.floor((spoken[0]!.start - from) * 100 + SAME_TIME) / 100}`)
@@ -444,9 +464,9 @@ export class SceneClock {
         })
         const name = JSON.stringify(node.source)
         const first = Math.min(...times), last = Math.max(...times)
-        this.arrivals('speak', name, 1, last, length, undefined)
+        this.arrivals('showWords', name, 1, last, length, undefined)
         // The text arrives until its last word is there: a hide before that would leave words that never show.
-        this.bring('speak', name, node, first, last + length - first)
+        this.bring('showWords', name, node, first, last + length - first)
         this.stage.at(first, () => {
             for (const word of shown) for (const glyph of word.glyphs) glyph.hide()
             this.stage.play(...shown.map((word, index) => delay(fadeIn(word.glyphs, { duration: length, ...(rise === 0 ? {} : { shift: [0, rise] as const }) }), times[index]! - first)))
@@ -661,8 +681,9 @@ export class SceneClock {
     /** Check and record that a node fades in at a time. A node shows one time: a second fade in would make it blink, or leave it at no opacity. */
     private bring(what: string, name: string, node: Node, time: number, length: number): void {
         const where = `narration: scene "${this.id}": ${what}`, { before, after } = this.around(node, time)
-        const skip = 'To bring the rest of a list and skip the nodes that show already, pass { skipShown: true }'
-        const twice = (other: Change) => new Error(`${where}: ${describe(node)} comes with ${other.cue} and with ${name}. A node shows one time. Leave it out of one of the two lists, or hide it between the two cues with c.hide. ${skip}`)
+        // A text of showWords is not in a list.
+        const single = what === 'showWords', skip = single ? '' : ' To bring the rest of a list and skip the nodes that show already, pass { skipShown: true }'
+        const twice = (other: Change) => new Error(`${where}: ${describe(node)} comes with ${other.cue} and with ${name}. A node shows one time. ${single ? 'Remove one of the two calls' : 'Leave it out of one of the two lists'}, or hide it between the two cues with c.hide.${skip}`)
         if (before?.kind === 'show') throw twice(before)
         if (after?.kind === 'show') throw twice(after)
         if (before && before.end > time + SAME_TIME) {
@@ -672,7 +693,7 @@ export class SceneClock {
             throw new Error(`${where}: ${describe(node)} comes with ${name} at ${stamp(time)}, and ${after.cue} hides it at ${stamp(after.at)}, before its fade ends. A viewer would see it blink. Use a later phrase for the hide, or leave the node out of ${name}`)
         }
         if (!before && seenAt(node, time) > SEEN_LEAST) {
-            throw new Error(`${where}: ${describe(node)} shows already at ${name}: the scene put it on the stage before, with s.add or with a play of its own. A node shows one time. Leave it out of the list. ${skip}`)
+            throw new Error(`${where}: ${describe(node)} shows already at ${name}: the scene put it on the stage before, with s.add or with a play of its own. A node shows one time. ${single ? 'Remove that play, or hide the text before' : 'Leave it out of the list'}.${skip}`)
         }
         this.record(node, { kind: 'show', at: time, end: time + length, cue: name, what })
     }
