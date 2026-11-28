@@ -3,7 +3,7 @@ import { css, isGradient, sampleStops, type Gradient, type Paint, type Rgba } fr
 import type { BlendMode, StageImage } from './node'
 import { browserImageSource, ImageAssetError } from './image'
 import { pixelCanvas } from './pixels'
-import { BLUR_REACH, glowBounds, glowOf, glowProfile, marksBounds, type DrawOp, type Frame, type LayerOp } from './display'
+import { BLUR_REACH, glowBounds, glowOf, glowProfile, marksBounds, type DrawOp, type Frame, type LayerOp, type PathOp } from './display'
 
 // ── Canvas backend ──────────────────────────────────────────────────────────
 
@@ -107,6 +107,9 @@ function paintFrameContents(ctx: Canvas2D, frame: Frame, scale: number, images?:
     ctx.globalAlpha = 1
     ctx.globalCompositeOperation = 'source-over'
 }
+
+/** Does the stroke of a mark follow its whole path? A frame that came from Node has two copies of one path, with the same coordinates. */
+const wholeStroke = (op: PathOp) => op.strokePath === op.path || (op.strokePath.length === op.path.length && op.strokePath.every((ring, i) => ring.p === op.path[i]!.p))
 
 /** Where the marks of a list go: the frame itself, or the picture of a layer. */
 interface Sheet {
@@ -221,7 +224,7 @@ function paintMarks(ctx: Canvas2D, ops: readonly DrawOp[], sheet: Sheet): void {
                     ctx.restore()
                 }
             }
-            if (op.blend !== 'normal' && op.fill && op.fillAlpha > 0 && op.stroke && op.strokeAlpha > 0 && op.strokePath === op.path) {
+            if (op.blend !== 'normal' && op.fill && op.fillAlpha > 0 && op.stroke && op.strokeAlpha > 0 && wholeStroke(op)) {
                 // A fill and its stroke are one mark, so they blend with what is behind them one time, as in the SVG.
                 paintLayer(ctx, { kind: 'layer', ops: [{ ...op, blend: 'normal', glow: 0 }], alpha: 1, blend: op.blend, blur: 0, matte: null }, sheet)
                 continue

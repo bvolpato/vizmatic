@@ -41,6 +41,7 @@ export const FILM_OBJECTS: readonly FilmObjectEntry[] = [
     { name: 'svgPath', group: SHAPES, usage: "svgPath('M0 0C...', style): any SVG path data" },
     { name: 'brace', group: SHAPES, usage: 'brace(from, to, { depth: 24 }): a curly brace beside a span' },
     { name: 'group', group: SHAPES, usage: 'group(a, b, c): nodes that move, turn and scale together. To lay nodes out, use row, column and grid' },
+    { name: 'layer', group: SHAPES, usage: "layer(sky, wall, sign): a group that is one picture, so a fade shows nothing through it. layer(...).blur(12) puts it out of focus, .matte(text('WORD')) shows it only where a shape is, and .set('blend', 'screen') blends the picture" },
     { name: 'dynamic', group: SHAPES, usage: 'dynamic(() => line(p(v.value), q)): rebuilt every frame from timeline values' },
     { name: 'axes', group: MATH, usage: "axes({ x: [-1, 4], y: [0, 9], grid: true }). plot(f), world(x, y), dotAt(x, y), guides(x, y). plot takes a function or the points of a series, plot(points, { to: () => t.value }) draws it up to a value, marker({ x: () => t.value, label: 'now' }) draws a line across the plot with a label at its end, and x: () => [t.value - 8, t.value + 4] is a window that moves, which every mark on the axes follows" },
     { name: 'plane', group: MATH, usage: 'plane({ unit: 120 }): a grid that bends under applyMatrix and warp' },
