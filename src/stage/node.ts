@@ -57,6 +57,8 @@ export interface NodeProps {
     glow: number
     glowColor: Rgba | null
     blend: BlendMode
+    /** How far the picture of a node and of everything in it is out of focus, in stage units. 0 is sharp. */
+    blur: number
     /** Ignore the camera. Use it for titles, captions, and other screen-space marks. */
     fixed: boolean
     image: StageImage | null
@@ -83,12 +85,12 @@ export const DEFAULT_PROPS: Readonly<NodeProps> = {
     path: null, fill: null, fillOpacity: 1, stroke: null, strokeOpacity: 1, strokeWidth: 3,
     cap: 'round', join: 'round', dash: null, dashOffset: 0,
     trimFrom: 0, trimTo: 1, trimEach: false,
-    glow: 0, glowColor: null, blend: 'normal', fixed: false, image: null,
+    glow: 0, glowColor: null, blend: 'normal', blur: 0, fixed: false, image: null,
 }
 
 const NUMERIC: ReadonlySet<PropName> = new Set<PropName>([
     'x', 'y', 'rotation', 'sx', 'sy', 'px', 'py', 'opacity', 'dim', 'z', 'fillOpacity', 'strokeOpacity',
-    'strokeWidth', 'dashOffset', 'trimFrom', 'trimTo', 'glow',
+    'strokeWidth', 'dashOffset', 'trimFrom', 'trimTo', 'glow', 'blur',
 ])
 
 /** Build the value function for a key between two values of a property. */
@@ -167,6 +169,14 @@ export class Node {
     layoutBox: readonly [left: number, top: number, right: number, bottom: number] | null = null
     /** Clip this node and its descendants to a path in this node's coordinates. */
     clipPath: Path | null = null
+    /** Draw this node and everything in it as one picture. `layer` makes such a node. */
+    isLayer = false
+    /** The shape that says where the picture of this node shows. `matte` sets it. Its parent is this node, and it is not a child. */
+    matteNode: Node | null = null
+    /** True when the picture shows where the matte is not. */
+    matteInvert = false
+    /** The node whose opacity this node shares as one picture with its neighbors. A narrated film sets it for the fades of a scene. */
+    pictureOf: Node | null = null
     base: NodeProps = Object.create(DEFAULT_PROPS) as NodeProps
     tracks: Map<PropName, Track<unknown>> | null = null
     overlay: Map<string, unknown> | null = null
@@ -262,11 +272,12 @@ export class Node {
     drop(child: Node): this {
         const index = this.children.indexOf(child)
         if (index >= 0) this.children.splice(index, 1)
+        if (this.matteNode === child) this.matteNode = null
         child.parent = null
         return this
     }
 
-    /** Self and all descendants, parents first. */
+    /** Self and all descendants, parents first. A matte is not a part of the picture, so it is not here: see `allWithMattes`. */
     all(): Node[] {
         const out: Node[] = []
         const visit = (node: Node) => {
@@ -318,6 +329,7 @@ export class Node {
         Object.assign(copy, this)
         ;(copy as { id: number }).id = nextId++
         copy.parent = null
+        copy.pictureOf = null
         copy.drawer = null
         copy.mounted = false
         copy.tracks = null
@@ -333,6 +345,10 @@ export class Node {
             next.parent = copy
             return next
         })
+        if (this.matteNode) {
+            copy.matteNode = this.matteNode.copyTree(copies)
+            copy.matteNode.parent = copy
+        }
         copies.set(this, copy)
         return copy
     }
@@ -572,6 +588,36 @@ export class Node {
         return this
     }
 
+    /**
+     * Put this node and everything in it out of focus. `radius` is the standard deviation of the blur in stage
+     * units, as in CSS: 4 is soft, 20 is a background far behind the subject. 0 is sharp.
+     * A pull of focus: `s.play(to(back, (n) => n.blur(0)), to(front, (n) => n.blur(14)))`.
+     */
+    blur(radius: number): this {
+        if (!Number.isFinite(radius) || radius < 0) throw new Error(`blur: the radius is ${String(radius)}. Give zero or more stage units, such as 12`)
+        return this.set('blur', radius)
+    }
+
+    /**
+     * Show this node only where `shape` is: a soft edge, a wipe, text filled with a picture. The shape is in the
+     * coordinates of this node. Its alpha counts and its color does not, so a gradient from 'white' to a clear
+     * color is a soft edge. The shape does not draw, and it can move during the film. With `invert`, the node shows
+     * where the shape is not. Set it before the node is on the stage: a matte holds for the whole film. To wipe, move
+     * the shape.
+     */
+    matte(shape: Node | null, options: { invert?: boolean } = {}): this {
+        if (shape !== null && !(shape instanceof Node)) throw new Error(`matte: the shape is ${isBlock(shape) ? 'a block of the layout' : notNode(shape)}. Give a node, such as a circle or a text, or null for no matte`)
+        for (let up: Node | null = this; shape && up; up = up.parent) if (up === shape) throw new Error('matte: the shape holds the node that it is the matte of. Give a shape of its own')
+        if (this.mounted) throw new Error('matte: the node is on the stage, and a matte holds for the whole film. Set it before s.add or the first play. To wipe or to reveal, move the shape of the matte')
+        if (this.matteNode && this.matteNode !== shape) this.drop(this.matteNode)
+        this.matteInvert = options.invert ?? false
+        if (!shape || this.matteNode === shape) return this
+        shape.parent?.drop(shape)
+        shape.parent = this
+        this.matteNode = shape
+        return this
+    }
+
     dash(pattern: readonly number[] | null, offset = 0): this {
         this.set('dash', pattern)
         return this.set('dashOffset', offset)
@@ -623,10 +669,15 @@ export function direction(side: Side): Vec {
     return [0, 1]
 }
 
+/** A node and all that it draws with: its descendants, and their mattes. */
+export function allWithMattes(node: Node): Node[] {
+    return node.all().flatMap((entry) => (entry.matteNode ? [entry, ...allWithMattes(entry.matteNode)] : [entry]))
+}
+
 /** Mark a subtree as on stage. Future writes become keys on the timeline. */
 export function mountTree(node: Node, time: number): void {
     const wasVisible = node.base.visible
-    for (const entry of node.all()) entry.mounted = true
+    for (const entry of allWithMattes(node)) entry.mounted = true
     if (time > 0 || !wasVisible) {
         const track = node.track('visible')
         track.initial = false
@@ -671,6 +722,17 @@ export function objectName<T extends Node>(node: T, name: string): T {
 /** A group. Children keep their own transforms inside it. */
 export function group(...children: (Node | Block)[]): Node {
     return new Node().add(...children)
+}
+
+/**
+ * A group that is one picture: its opacity, its blend, its `blur` and its `matte` apply to the finished picture
+ * of all its children. In a plain group, opacity applies to each mark, so a group that fades shows the marks that
+ * are behind other marks.
+ */
+export function layer(...children: (Node | Block)[]): Node {
+    const node = new Node().add(...children)
+    node.isLayer = true
+    return node
 }
 
 /** A node that rebuilds its contents on every frame from timeline values. */

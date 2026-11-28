@@ -1,5 +1,5 @@
 import {
-    apply, compose, matScale, mul, pathBounds, pathLength, pathToD, transformPath, trimPath,
+    apply, compose, matScale, mul, pathBounds, pathLength, pathToD, rectPath, transformPath, trimPath, unionBounds,
     type Mat, type Path,
 } from './geometry'
 import { css, dimPaint, isGradient, sampleStops, type Gradient, type Paint, type Rgba } from './color'
@@ -8,6 +8,7 @@ import type { BlendMode, Node, StageImage } from './node'
 import { imageHasVisiblePixels, ImageAssetError } from './image'
 import { drawnDim } from './light'
 import { pixelDataUri } from './pixels'
+import { encloses } from './enclose'
 
 const clockNow = () => clock.now
 
@@ -51,7 +52,28 @@ export interface ImageOp {
     readonly backdrop?: Rgba
 }
 
-export type DrawOp = PathOp | ImageOp
+/** Marks that are one picture. The picture is made first, then blurred, then cut by its matte, then drawn with its alpha and its blend. */
+export interface LayerOp {
+    readonly kind: 'layer'
+    /** Intersecting clip paths in frame coordinates. */
+    readonly clips?: readonly Path[]
+    readonly ops: readonly DrawOp[]
+    readonly alpha: number
+    readonly blend: BlendMode
+    /** The standard deviation of the blur in frame pixels. 0 is sharp. */
+    readonly blur: number
+    /**
+     * The picture starts from the background of the frame, and from this many marks that are a copy of the marks
+     * before the layer.
+     */
+    readonly under?: number
+    /** The marks whose alpha cuts the picture. With `invert`, the picture shows where they are not. */
+    readonly matte: { readonly ops: readonly DrawOp[]; readonly invert: boolean } | null
+    /** The node that produced this layer, for checks and tools. */
+    readonly node?: Node
+}
+
+export type DrawOp = PathOp | ImageOp | LayerOp
 
 export interface Frame {
     readonly width: number
@@ -190,6 +212,8 @@ interface Pass {
 function dimOps(ops: DrawOp[], first: number, dim: number, backdrop: Rgba): void {
     for (let i = first; i < ops.length; i++) {
         const op = ops[i]!
+        // A layer is the marks of children, which were dimmed as they were drawn.
+        if (op.kind === 'layer') continue
         ops[i] = op.kind === 'image' ? { ...op, dim, backdrop } : {
             ...op,
             fill: op.fill && dimPaint(op.fill, dim, backdrop),
@@ -221,39 +245,20 @@ function walk(node: Node, parent: Mat, alpha: number, dim: number, inheritedBlen
     const base = node.get('fixed') ? screen : parent
     const m = mul(base, node.localMatrix())
     const first = ops.length
-    const path = node.get('path')
-    if (path && path.length > 0) emit(node, path, m, opacity, blend, ops)
-    const image = node.get('image')
-    if (image) ops.push({ kind: 'image', image, matrix: m, alpha: opacity, blend, node })
-    if (node.rawOps) node.rawOps(m, opacity, ops, blend)
-    if (least < 1) dimOps(ops, first, least, pass.backdrop)
-    if (node.draw) {
-        const built = node.draw(clockNow())
-        if (built) {
-            const list: readonly Node[] = Array.isArray(built) ? built as readonly Node[] : [built as Node]
-            let needsSort = false
-            for (let i = 0; i < list.length; i++) {
-                if (list[i]!.get('z') !== 0) { needsSort = true; break }
-            }
-            const orderedBuilt = needsSort ? list.map((child, index) => ({ child, index, z: child.get('z') }))
-                .sort((a, b) => a.z - b.z || a.index - b.index).map((entry) => entry.child) : list
-            for (const child of orderedBuilt) {
-                child.drawer = node
-                walk(child, m, opacity, least, blend, pass)
-            }
+    // The blur of a picture has a limit that both painters can draw. It is 144 in a film of 1080 lines.
+    const blur = Math.min(node.get('blur') * matScale(m), MOST_BLUR * Math.min(screen[4], screen[5])), { matteNode } = node
+    // A node whose blur can change is a picture at each time, so that nothing jumps when its blur comes to zero.
+    if (node.isLayer || matteNode || blur > MIN_BLUR || node.base.blur > 0 || node.tracks?.has('blur')) {
+        const inner: DrawOp[] = []
+        drawNode(node, m, 1, least, 'normal', { ...pass, ops: inner })
+        let matte: LayerOp['matte'] = null
+        if (matteNode) {
+            const cut: DrawOp[] = []
+            walk(matteNode, m, 1, 1, 'normal', { ...pass, ops: cut })
+            matte = { ops: cut, invert: node.matteInvert }
         }
-    }
-    const children = node.children
-    let sorted = false
-    for (let i = 0; i < children.length; i++) {
-        if (children[i]!.get('z') !== 0) {
-            sorted = true
-            break
-        }
-    }
-    const ordered = sorted ? children.map((child, index) => ({ child, index, z: child.get('z') }))
-        .sort((a, b) => a.z - b.z || a.index - b.index).map((entry) => entry.child) : children
-    for (const child of ordered) walk(child, m, opacity, least, blend, pass)
+        pushLayer({ kind: 'layer', ops: inner, alpha: opacity, blend, blur: blur > MIN_BLUR ? blur : 0, matte, node }, ops)
+    } else drawNode(node, m, opacity, least, blend, pass)
     if (node.clipPath) {
         const clip = transformPath(node.clipPath, m)
         for (let i = first; i < ops.length; i++) {
@@ -261,6 +266,119 @@ function walk(node: Node, parent: Mat, alpha: number, dim: number, inheritedBlen
             ops[i] = { ...op, clips: [clip, ...(op.clips ?? [])] }
         }
     }
+}
+
+/** The marks of a node and of everything in it, under its matrix. */
+function drawNode(node: Node, m: Mat, opacity: number, least: number, blend: BlendMode, pass: Pass): void {
+    const { ops, backdrop } = pass
+    const first = ops.length
+    const path = node.get('path')
+    if (path && path.length > 0) emit(node, path, m, opacity, blend, ops)
+    const image = node.get('image')
+    if (image) ops.push({ kind: 'image', image, matrix: m, alpha: opacity, blend, node })
+    if (node.rawOps) node.rawOps(m, opacity, ops, blend)
+    if (least < 1) dimOps(ops, first, least, backdrop)
+    if (node.draw) {
+        const built = node.draw(clockNow())
+        if (built) {
+            const list: readonly Node[] = Array.isArray(built) ? built as readonly Node[] : [built as Node]
+            for (const child of inOrder(list)) {
+                child.drawer = node
+                walk(child, m, opacity, least, blend, pass)
+            }
+        }
+    }
+    const ordered = inOrder(node.children)
+    for (let i = 0; i < ordered.length; i++) {
+        const child = ordered[i]!
+        if (!child.pictureOf) {
+            walk(child, m, opacity, least, blend, pass)
+            continue
+        }
+        // Neighbors that arrive or leave together are one picture. At full opacity they are drawn as they are.
+        const { pictureOf } = child, alpha = pictureOf.get('opacity')
+        let end = i + 1
+        while (end < ordered.length && ordered[end]!.pictureOf === pictureOf) end++
+        const run = ordered.slice(i, end)
+        i = end - 1
+        if (alpha * opacity <= 0.002) continue
+        if (alpha >= 1) {
+            for (const one of run) walk(one, m, opacity, least, blend, pass)
+            continue
+        }
+        // A mark that blends needs what is under it, so that it looks in a fade as it looks at rest. Then the picture
+        // starts from the background of the film and from a copy of the marks before it.
+        const inner: DrawOp[] = [...ops], under = ops.length
+        for (const one of run) walk(one, m, 1, least, 'normal', { ...pass, ops: inner })
+        const own = inner.slice(under), blends = !own.every(plain)
+        pushLayer({ kind: 'layer', ops: blends ? inner : own, alpha: alpha * opacity, blend, blur: 0, matte: null, node: pictureOf, ...(blends && own.length > 0 ? { under } : {}) }, ops)
+    }
+}
+
+/** Nodes by their z, and by their place in the list where the z is the same. */
+function inOrder(nodes: readonly Node[]): readonly Node[] {
+    if (nodes.every((node) => node.get('z') === 0)) return nodes
+    return nodes.map((node, index) => ({ node, index, z: node.get('z') })).sort((a, b) => a.z - b.z || a.index - b.index).map((entry) => entry.node)
+}
+
+/** A blur that no eye sees. It costs a layer and changes nothing. */
+const MIN_BLUR = 0.05
+/** The most blur, as a part of half the shorter side of the frame. The room of a blur around the frame is three times as much. */
+const MOST_BLUR = 0.8 / 3
+
+/** A mark that looks the same in a picture of its own as on what is behind it. */
+const plain = (op: DrawOp): boolean => (op.blend ?? 'normal') === 'normal' && (op.kind !== 'path' || op.glow <= 0)
+
+/**
+ * Add a layer to a draw list. A layer that changes nothing adds its marks instead: normal marks in a picture
+ * that is opaque, sharp, and whole are the same without the picture.
+ */
+function pushLayer(op: LayerOp, ops: DrawOp[]): void {
+    if (op.ops.length === (op.under ?? 0) || (op.matte && !op.matte.invert && op.matte.ops.length === 0)) return
+    const matte = op.matte && op.matte.ops.length > 0 ? op.matte : null
+    if (!matte && op.blur === 0 && op.blend === 'normal' && op.alpha >= 1 && op.ops.every(plain)) {
+        for (const inner of op.ops) ops.push(inner)
+        return
+    }
+    ops.push(matte === op.matte ? op : { ...op, matte })
+}
+
+/** Is all of a mark inside a shape? The corners and the middle of its box say so. */
+function hides(shape: Path, op: PathOp | ImageOp): boolean {
+    const b = marksBounds([op])
+    if (!b) return false
+    return [[b.x, b.y], [b.x + b.width, b.y], [b.x, b.y + b.height], [b.x + b.width, b.y + b.height], [b.x + b.width / 2, b.y + b.height / 2]].every(([x, y]) => encloses(shape, x!, y!))
+}
+
+/**
+ * The marks of a frame with no layers, for tools that read marks and not pictures: each mark has the alpha of the
+ * layers that it is in, and the box of a matte clips it. A mark that an inverted matte covers is not there.
+ */
+export function flatOps(ops: readonly DrawOp[]): readonly (PathOp | ImageOp)[] {
+    if (!ops.some((op) => op.kind === 'layer')) return ops as readonly (PathOp | ImageOp)[]
+    const out: (PathOp | ImageOp)[] = []
+    const visit = (list: readonly DrawOp[], alpha: number, clips: readonly Path[], covered: readonly PathOp[]) => {
+        for (const op of list) {
+            let covers = covered
+            if (op.kind === 'layer') {
+                const own = [...clips, ...(op.clips ?? [])]
+                if (op.matte?.invert) covers = [...covers, ...op.matte.ops.filter((mark): mark is PathOp => mark.kind === 'path' && mark.fill !== null && !isGradient(mark.fill) && mark.fillAlpha * mark.fill[3] > 0.95)]
+                else if (op.matte) {
+                    const box = frameInkBounds({ width: 0, height: 0, background: null, bloom: 0, dark: false, ops: op.matte.ops })
+                    if (!box) continue
+                    own.push(rectPath(box.x, box.y, box.width, box.height))
+                }
+                visit(op.ops.slice(op.under ?? 0), alpha * op.alpha, own, covers)
+            } else if (covered.some((mark) => hides(mark.path, op))) continue
+            else if (alpha === 1 && clips.length === 0) out.push(op)
+            else {
+                const held = clips.length > 0 ? { clips: [...clips, ...(op.clips ?? [])] } : {}
+                out.push(op.kind === 'image' ? { ...op, ...held, alpha: op.alpha * alpha } : { ...op, ...held, fillAlpha: op.fillAlpha * alpha, strokeAlpha: op.strokeAlpha * alpha })
+            }
+        }
+    }
+    visit(ops, 1, [], [])
+    return out
 }
 
 /**
@@ -286,13 +404,13 @@ export function glowProfile(op: PathOp): { width: number; sigma: number; alpha: 
 }
 
 /** Include the round stroke and four standard deviations; retain offscreen source pixels that can bleed into view. */
-export function glowBounds(path: Path, width: number, sigma: number, frame: Frame): { x: number; y: number; width: number; height: number } | null {
+export function glowBounds(path: Path, width: number, sigma: number, frame: Frame, room = 0): { x: number; y: number; width: number; height: number } | null {
     const b = pathBounds(path)
     if (!b) return null
     const tail = 4 * sigma, pad = width / 2 + tail
-    const x = Math.max(b.x - pad, -tail), y = Math.max(b.y - pad, -tail)
-    const right = Math.min(b.x + b.width + pad, frame.width + tail)
-    const bottom = Math.min(b.y + b.height + pad, frame.height + tail)
+    const x = Math.max(b.x - pad, -tail - room), y = Math.max(b.y - pad, -tail - room)
+    const right = Math.min(b.x + b.width + pad, frame.width + tail + room)
+    const bottom = Math.min(b.y + b.height + pad, frame.height + tail + room)
     return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : null
 }
 
@@ -302,6 +420,28 @@ export function glowOf(op: PathOp): Rgba | null {
     if (!paint) return null
     return isGradient(paint) ? sampleStops(paint.stops, 0.5) : paint as Rgba
 }
+
+/** Where the marks of a list have ink, with their strokes, their glow, and the blur of the layers among them. */
+export function marksBounds(ops: readonly DrawOp[]): { x: number; y: number; width: number; height: number } | null {
+    let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity
+    for (const op of ops) {
+        let box = op.kind === 'layer' ? marksBounds(op.ops) : op.kind === 'image' ? imageOpBounds(op) : pathBounds(op.path), pad = op.kind === 'layer' ? BLUR_REACH * op.blur : 0
+        if (op.kind === 'path') {
+            if (op.strokePath !== op.path) box = unionBounds(box, pathBounds(op.strokePath))
+            if (op.stroke) pad = op.strokeWidth * (op.join === 'miter' ? 2 : 0.5) * (op.cap === 'square' ? 1.5 : 1)
+            if (op.glow > 0) pad = Math.max(pad, glowProfile(op).width / 2 + 4 * glowProfile(op).sigma)
+        }
+        if (!box) continue
+        left = Math.min(left, box.x - pad)
+        top = Math.min(top, box.y - pad)
+        right = Math.max(right, box.x + box.width + pad)
+        bottom = Math.max(bottom, box.y + box.height + pad)
+    }
+    return right >= left ? { x: left, y: top, width: right - left, height: bottom - top } : null
+}
+
+/** A blur has no visible light past this many standard deviations. */
+export const BLUR_REACH = 3
 
 // ── SVG backend ─────────────────────────────────────────────────────────────
 
@@ -373,16 +513,16 @@ function startsInside(path: Path, frame: Frame): boolean {
  * frame from a fill that does not. A miter join reaches four half widths from its corner, and a square cap
  * reaches past a half width.
  */
-function visibleParts(op: PathOp, frame: Frame): { fill: boolean; stroke: boolean; glow: { color: Rgba; path: Path; profile: ReturnType<typeof glowProfile>; bounds: NonNullable<ReturnType<typeof glowBounds>> } | null } {
+function visibleParts(op: PathOp, frame: Frame, room = 0): { fill: boolean; stroke: boolean; glow: { color: Rgba; path: Path; profile: ReturnType<typeof glowProfile>; bounds: NonNullable<ReturnType<typeof glowBounds>> } | null } {
     const fills = op.fill !== null && op.fillAlpha > 0, strokes = op.stroke !== null && op.strokeAlpha > 0 && op.strokePath.length > 0
     const pad = op.strokeWidth * (op.join === 'miter' ? 2 : 0.5) * (op.cap === 'square' ? 1.5 : 1)
-    const shows = (path: Path, room: number) => startsInside(path, frame) || reaches(pathBounds(path), room, frame)
-    const parts: ReturnType<typeof visibleParts> = { fill: fills && shows(op.path, 0), stroke: strokes && shows(op.strokePath, pad), glow: null }
+    const shows = (path: Path, pad: number) => startsInside(path, frame) || reaches(pathBounds(path), pad, frame)
+    const parts: ReturnType<typeof visibleParts> = { fill: fills && shows(op.path, room), stroke: strokes && shows(op.strokePath, pad + room), glow: null }
     const color = op.glow > 0 ? glowOf(op) : null
     if (color) {
-        const path = op.strokePath.length ? op.strokePath : op.path, profile = glowProfile(op), bounds = glowBounds(path, profile.width, profile.sigma, frame)
+        const path = op.strokePath.length ? op.strokePath : op.path, profile = glowProfile(op), bounds = glowBounds(path, profile.width, profile.sigma, frame, room)
         // The region of a glow has the room that its blur needs, and it can be outside the frame.
-        if (bounds && reaches(bounds, 0, frame)) parts.glow = { color, path, profile, bounds }
+        if (bounds && reaches(bounds, room, frame)) parts.glow = { color, path, profile, bounds }
     }
     return parts
 }
@@ -393,7 +533,7 @@ export function frameToSvg(frame: Frame, options: { scale?: number; transparent?
     const w = frame.width, h = frame.height
     const defs: string[] = []
     const body: string[] = []
-    let gradientCount = 0, dimCount = 0, glowCount = 0
+    let gradientCount = 0, dimCount = 0, glowCount = 0, blurCount = 0, matteCount = 0
     const clipIds = new Map<Path, string>()
     const paintAttr = (paint: Paint, attr: 'fill' | 'stroke', alpha: number): string => {
         if (isGradient(paint)) {
@@ -440,8 +580,8 @@ export function frameToSvg(frame: Frame, options: { scale?: number; transparent?
         }
         return `<g transform="matrix(${m.map(fmt).join(' ')})"${op.alpha < 1 ? ` opacity="${fmt(op.alpha)}"` : ''}${filter}${style}>${content}</g>`
     }
-    const pathMark = (op: PathOp): string => {
-        const { fill, stroke, glow } = visibleParts(op, frame)
+    const pathMark = (op: PathOp, room: number): string => {
+        const { fill, stroke, glow } = visibleParts(op, frame, room)
         // The parts of a mark that do not blend share one group for their clips, so an edge of a clip cuts them as one.
         const parts: { blend: BlendMode; mark: (style: string) => string }[] = []
         if (glow) {
@@ -460,18 +600,65 @@ export function frameToSvg(frame: Frame, options: { scale?: number; transparent?
         let out = ''
         for (let i = 0; i < parts.length;) {
             let end = i + 1
-            while (parts[i]!.blend === 'normal' && parts[end]?.blend === 'normal') end++
+            // The blur of a glow and a mark in one group with a clip can stop resvg.
+            while (!(glow && i === 0) && parts[i]!.blend === 'normal' && parts[end]?.blend === 'normal') end++
             const run = parts.slice(i, end)
             out += clipped(op.clips, run[0]!.blend, (style) => run.map((part) => part.mark(style)).join(''))
             i = end
         }
         return out
     }
-    if (frame.background && !options.transparent) body.push(`<rect width="${w}" height="${h}" fill="${frame.background}"/>`)
-    for (const op of frame.ops) {
-        if (op.kind === 'path') body.push(pathMark(op))
-        else if (reaches(imageOpBounds(op), 0, frame)) body.push(clipped(op.clips, op.blend ?? 'normal', (style) => imageMark(op, style)))
+    const layerMark = (op: LayerOp, room: number): string => {
+        // resvg stops with an error on a group that is a frame away, so the room around the frame has a limit.
+        const tail = Math.max(0, Math.min(BLUR_REACH * op.blur, 0.4 * Math.min(w, h) - room)), reach = room + tail
+        const marked = marks(op.ops, reach)
+        if (!marked) return ''
+        const content = op.under !== undefined && frame.background && !options.transparent ? `<rect width="${w}" height="${h}" fill="${frame.background}"/>${marked}` : marked
+        let attrs = op.alpha < 1 ? ` opacity="${fmt(op.alpha)}"` : ''
+        const ink = marksBounds(op.ops)
+        if (!ink) return ''
+        // The part of the frame, and of the room around it, that the picture reaches. A blur or a mask of the whole
+        // frame costs far more than one of a small mark.
+        const x = Math.max(ink.x - tail - 2, -reach), y = Math.max(ink.y - tail - 2, -reach)
+        const wide = Math.min(ink.x + ink.width + tail + 2, w + reach) - x, tall = Math.min(ink.y + ink.height + tail + 2, h + reach) - y
+        if (wide <= 0 || tall <= 0) return ''
+        const region = op.under !== undefined ? `x="${fmt(-reach)}" y="${fmt(-reach)}" width="${fmt(w + 2 * reach)}" height="${fmt(h + 2 * reach)}"` : `x="${fmt(x)}" y="${fmt(y)}" width="${fmt(wide)}" height="${fmt(tall)}"`
+        // resvg counts that frame from the corner of the picture that a group is in. A mark that starts outside the
+        // frame moves the corner, and the region of a filter holds it. The filter changes no pixel.
+        const far = ink.x < -room - w / 8 || ink.y < -room - h / 8
+        if (op.blur > 0 || far) {
+            const id = `b${blurCount++}`
+            defs.push(`<filter id="${id}" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" ${region} color-interpolation-filters="sRGB">${op.blur > 0 ? `<feGaussianBlur stdDeviation="${fmt(op.blur)}"/>` : '<feOffset/>'}</filter>`)
+            attrs += ` filter="url(#${id})"`
+        }
+        if (op.matte) {
+            const cut = marks(op.matte.ops, room)
+            if (!cut && !op.matte.invert) return ''
+            if (cut) {
+                const id = `m${matteCount++}`
+                if (op.matte.invert) {
+                    // Black marks on white, as light: the picture shows where the matte is not.
+                    defs.push(`<filter id="k${id}" filterUnits="userSpaceOnUse" ${region} color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0"/></filter>`)
+                    defs.push(`<mask id="${id}" maskUnits="userSpaceOnUse" ${region} mask-type="luminance"><rect ${region} fill="#fff"/><g filter="url(#k${id})">${cut}</g></mask>`)
+                } else defs.push(`<mask id="${id}" maskUnits="userSpaceOnUse" ${region} mask-type="alpha">${cut}</mask>`)
+                attrs += ` mask="url(#${id})"`
+            }
+        }
+        return clipped(op.clips, op.blend, (style) => `<g${attrs}${style || ' style="isolation:isolate"'}>${content}</g>`)
     }
+    /** The marks of a list that can put a pixel in the frame, or in a room around it that a blur brings into the frame. */
+    const marks = (ops: readonly DrawOp[], room: number): string => {
+        let out = ''
+        for (const op of ops) {
+            if (op.kind === 'layer') out += layerMark(op, room)
+            else if (op.kind === 'image') {
+                if (reaches(imageOpBounds(op), room, frame)) out += clipped(op.clips, op.blend ?? 'normal', (style) => imageMark(op, style))
+            } else out += pathMark(op, room)
+        }
+        return out
+    }
+    if (frame.background && !options.transparent) body.push(`<rect width="${w}" height="${h}" fill="${frame.background}"/>`)
+    body.push(marks(frame.ops, 0))
     const defsBlock = defs.length ? `<defs>${defs.join('')}</defs>` : ''
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${w * scale}" height="${h * scale}" viewBox="0 0 ${w} ${h}">${defsBlock}${body.join('')}</svg>`
 }
@@ -479,7 +666,7 @@ export function frameToSvg(frame: Frame, options: { scale?: number; transparent?
 /** Pixel-space bounds of a frame's ink, used by checks for off-canvas marks. */
 export function frameInkBounds(frame: Frame): { x: number; y: number; width: number; height: number } | null {
     let result: { x: number; y: number; width: number; height: number } | null = null
-    for (const op of frame.ops) {
+    for (const op of flatOps(frame.ops)) {
         if (op.kind === 'image' && !imageHasVisiblePixels(op.image.asset, op.image.crop)) continue
         const b = op.kind === 'image' ? imageOpBounds(op) : pathBounds(op.path)
         if (!b) continue

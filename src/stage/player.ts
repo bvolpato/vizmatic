@@ -1,7 +1,7 @@
 import { paintCanvasBloom, type CanvasBloom } from './bloom-canvas'
 import { createWebGLBloomPresenter, supportsWebGLBloom, type WebGLBloomPresenter } from './bloom-webgl'
 import { parseColor } from './color'
-import { paintFrame, type Frame } from './display'
+import { paintFrame, type DrawOp, type Frame } from './display'
 import { isSuspend, type CompiledFilm } from './stage'
 import type { StageImage } from './node'
 import { browserImageSource, ImageAssetError } from './image'
@@ -400,14 +400,21 @@ export class FilmPlayer {
 }
 
 function samePaintedFrame(a: Frame, b: Frame): boolean {
-    if (a.ops.length !== b.ops.length || a.background !== b.background || a.bloom !== b.bloom || a.dark !== b.dark) return false
-    for (let i = 0; i < a.ops.length; i++) {
-        const oa = a.ops[i]!, ob = b.ops[i]!
+    return a.background === b.background && a.bloom === b.bloom && a.dark === b.dark && samePaintedMarks(a.ops, b.ops)
+}
+
+function samePaintedMarks(a: readonly DrawOp[], b: readonly DrawOp[]): boolean {
+    if (a.length !== b.length) return false
+    for (let i = 0; i < a.length; i++) {
+        const oa = a[i]!, ob = b[i]!
         if (oa.kind !== ob.kind || oa.blend !== ob.blend || oa.clips?.length !== ob.clips?.length) return false
         if (oa.clips && ob.clips) {
             for (let c = 0; c < oa.clips.length; c++) if (oa.clips[c] !== ob.clips[c]) return false
         }
-        if (oa.kind === 'image' && ob.kind === 'image') {
+        if (oa.kind === 'layer' && ob.kind === 'layer') {
+            if (oa.alpha !== ob.alpha || oa.blur !== ob.blur || oa.under !== ob.under || oa.matte?.invert !== ob.matte?.invert
+                || !samePaintedMarks(oa.ops, ob.ops) || !samePaintedMarks(oa.matte?.ops ?? [], ob.matte?.ops ?? [])) return false
+        } else if (oa.kind === 'image' && ob.kind === 'image') {
             if (oa.image !== ob.image || oa.alpha !== ob.alpha || oa.dim !== ob.dim) return false
             for (let k = 0; k < 6; k++) if (oa.matrix[k] !== ob.matrix[k]) return false
         } else if (oa.kind === 'path' && ob.kind === 'path') {
