@@ -13,6 +13,7 @@
 - `s.play(a, b)` runs together. Pass `{ duration, ease }` last to set both. Inside one animation, use `par`, `seq`, and `lagged`.
 - Do not type an x or a y for a node. Lay the picture out: see "Layout" below. Node setters still place the origin, and `.moveTo([x, y])` moves the center of the bounds, for the one mark that follows a number of the data.
 - `morph(a, b)` hides `a` and leaves `b` on stage. Later code refers to `b`.
+- An object that must look real, such as a machine or a tool, is a `solid3d` scene. Its parts are meshes with materials, `part3d(mesh3d.lathe(profile), { color, rough, metal }, pose3d({ at, turn }))`, with a sun, soft shadows, and a camera. The makers are `mesh3d.box`, `ball`, `tube`, `capsule`, `lathe`, `sheet`, `loft`, `extrude` and `merge`. Give it the light of the picture behind it. Things that fill a frame cost about 2 seconds at 4K, and 0.7 seconds at 1080p with `detail: 1`.
 - Things that overlap and fade together go in a `layer(a, b, c)`, which is one picture: its opacity, blend, blur and matte apply to the finished picture. In a `group`, opacity applies to each mark, so what is behind shows through. `node.blur(12)` is out of focus, `node.matte(text('WORD'))` shows a node only where the shape is, and `narrated({ sceneFade: 'picture' })` fades each scene as one picture.
 - Reparenting is not on the timeline. Do not wrap nodes that are already on stage in `group()`. Pass an array to the verb: `fadeOut([a, b])`.
 
