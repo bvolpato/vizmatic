@@ -92,7 +92,7 @@ import { circle, film, group, layer, rect, text, to } from 'vizmatic/stage'
 
 export default film({ fps: 30 }, (s) => {
     const parts = (name: string) => [
-        rect(620, 520, { radius: 40, fill: 'surface', stroke: 'muted' }),
+        rect(620, 520, { radius: 40, fill: 'surface', stroke: 'dim' }),
         circle(150, { fill: 'yellow', stroke: null }).at(-80, -50),
         circle(150, { fill: 'blue', stroke: null }).at(90, 10),
         text(name, { size: 64 }).at(0, 205),
