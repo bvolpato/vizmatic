@@ -442,19 +442,29 @@ export function frameToSvg(frame: Frame, options: { scale?: number; transparent?
     }
     const pathMark = (op: PathOp): string => {
         const { fill, stroke, glow } = visibleParts(op, frame)
-        let out = ''
+        // The parts of a mark that do not blend share one group for their clips, so an edge of a clip cuts them as one.
+        const parts: { blend: BlendMode; mark: (style: string) => string }[] = []
         if (glow) {
             const { color, path, profile, bounds } = glow
             const base = Math.max(op.fillAlpha, op.strokeAlpha) * color[3] * (frame.dark ? 1 : 0.22)
             const id = `h${glowCount++}`
             defs.push(`<filter id="${id}" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" x="${fmt(bounds.x)}" y="${fmt(bounds.y)}" width="${fmt(bounds.width)}" height="${fmt(bounds.height)}" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="${fmt(profile.sigma)}"/></filter>`)
-            out += clipped(op.clips, frame.dark ? 'screen' : 'normal', (style) => `<path d="${pathData(path)}" fill="none" stroke="${css([color[0], color[1], color[2], 1])}" stroke-opacity="${fmt(profile.alpha * base)}" stroke-width="${fmt(profile.width)}" stroke-linecap="round" stroke-linejoin="round" filter="url(#${id})"${style}/>`)
+            parts.push({ blend: frame.dark ? 'screen' : 'normal', mark: (style) => `<path d="${pathData(path)}" fill="none" stroke="${css([color[0], color[1], color[2], 1])}" stroke-opacity="${fmt(profile.alpha * base)}" stroke-width="${fmt(profile.width)}" stroke-linecap="round" stroke-linejoin="round" filter="url(#${id})"${style}/>` })
         }
         if (fill && stroke && op.strokePath === op.path) {
-            return out + clipped(op.clips, op.blend, (style) => `<path d="${pathData(op.path)}" ${paintAttr(op.fill!, 'fill', op.fillAlpha)} ${paintAttr(op.stroke!, 'stroke', op.strokeAlpha)} stroke-width="${fmt(op.strokeWidth)}"${strokeAttrs(op)}${style}/>`)
+            parts.push({ blend: op.blend, mark: (style) => `<path d="${pathData(op.path)}" ${paintAttr(op.fill!, 'fill', op.fillAlpha)} ${paintAttr(op.stroke!, 'stroke', op.strokeAlpha)} stroke-width="${fmt(op.strokeWidth)}"${strokeAttrs(op)}${style}/>` })
+        } else {
+            if (fill) parts.push({ blend: op.blend, mark: (style) => `<path d="${pathData(op.path)}" ${paintAttr(op.fill!, 'fill', op.fillAlpha)}${style}/>` })
+            if (stroke) parts.push({ blend: op.blend, mark: (style) => `<path d="${pathData(op.strokePath)}" fill="none" ${paintAttr(op.stroke!, 'stroke', op.strokeAlpha)} stroke-width="${fmt(op.strokeWidth)}"${strokeAttrs(op)}${style}/>` })
         }
-        if (fill) out += clipped(op.clips, op.blend, (style) => `<path d="${pathData(op.path)}" ${paintAttr(op.fill!, 'fill', op.fillAlpha)}${style}/>`)
-        if (stroke) out += clipped(op.clips, op.blend, (style) => `<path d="${pathData(op.strokePath)}" fill="none" ${paintAttr(op.stroke!, 'stroke', op.strokeAlpha)} stroke-width="${fmt(op.strokeWidth)}"${strokeAttrs(op)}${style}/>`)
+        let out = ''
+        for (let i = 0; i < parts.length;) {
+            let end = i + 1
+            while (parts[i]!.blend === 'normal' && parts[end]?.blend === 'normal') end++
+            const run = parts.slice(i, end)
+            out += clipped(op.clips, run[0]!.blend, (style) => run.map((part) => part.mark(style)).join(''))
+            i = end
+        }
         return out
     }
     if (frame.background && !options.transparent) body.push(`<rect width="${w}" height="${h}" fill="${frame.background}"/>`)
