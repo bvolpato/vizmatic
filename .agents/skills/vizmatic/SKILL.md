@@ -72,7 +72,7 @@ npx vizmatic narrated build <folder> --draft   # local voice, sound mix, layout 
 npx vizmatic narrated build <folder>           # full delivery render
 ```
 
-`narrated({ title, timing, scenes })` renders the title card, manages scene entry and exit fades, attaches chapters and captions, and exposes phrase cues (`c.show`, `c.hide`, `c.swap`, `c.on`) that fail the build if a spoken phrase is missing or ambiguous. Put `{ after: true }` on computed results so numbers appear as the voice finishes saying them rather than spoiling the prediction.
+`narrated({ title, timing, scenes })` renders the title card, manages scene entry and exit fades, attaches chapters and captions, and exposes phrase cues (`c.show`, `c.showWords`, `c.hide`, `c.swap`, `c.on`) that fail the build if a spoken phrase is missing or ambiguous. Put `{ after: true }` on computed results so numbers appear as the voice finishes saying them rather than spoiling the prediction.
 
 Other `vizmatic narrated <step> <folder>` commands (`--dry-run` previews any step):
 - `draft`: estimate `timing.json` without audio for early visual layout.
@@ -82,6 +82,8 @@ Other `vizmatic narrated <step> <folder>` commands (`--dry-run` previews any ste
 - `transcribe` / `sync` / `lag` / `probe`: verify TTS pronunciation against `script.json`, check rendered audio-to-video alignment, and inspect streams, chapters, captions, and file hash.
 
 Generate subtle sound effects (`tap`, `slide`, `latch`, `resolve`, `bell`) or ambient beds with `npx vizmatic sounds list`, `npx vizmatic sounds render <name> --out cue.wav`, and `npx vizmatic sounds bed --voice narration.wav --out bed.wav --palette warm --timing timing.json`. Read the [narrated films guide](https://github.com/bvolpato/vizmatic/blob/main/docs/guides/narrated-films.md) for the full folder contract.
+
+To bring a score of the film's own, set `"mix": { "music": { "wav": "assets/score.wav" } }` in `film.json`. The mix keeps its level and makes room in the band of the voice (`carve`). Add `"polish": true` for a studio voice chain.
 
 Derive displayed results from the model, label hand-authored inputs and timings as illustrative, and check invariants with `assertEqual`. Keep every visible heading true for its entire lifetime on screen. Report which passages were played with sound and which were reviewed as stills; a person must watch the complete lesson at full speed with sound before publication.
 

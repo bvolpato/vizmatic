@@ -5,6 +5,8 @@ import type { CompiledFilm, CompileOverrides } from './stage'
 export interface GpuFilmSource {
     file: string
     overrides: CompileOverrides
+    /** The bytes of a font that the film brings, such as 'poster/400'. */
+    fontFile(file: string): Promise<ArrayBuffer>
     expected: { width: number; height: number; fps: number; duration: number; title: string }
 }
 
@@ -14,6 +16,8 @@ const sources = new WeakMap<CompiledFilm, GpuFilmSource>()
 export function rememberGpuSource(film: CompiledFilm, file: string): void {
     sources.set(film, {
         file: resolve(file),
+        // A film of an older engine has no such method. The page then does not draw the film.
+        fontFile: async (font) => film.fontFile(font),
         overrides: { look: film.look, fps: film.fps, bloom: film.bloom, background: film.background, imageNetwork: 'deny' },
         expected: { width: film.width, height: film.height, fps: film.fps, duration: film.duration, title: film.title },
     })

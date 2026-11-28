@@ -156,6 +156,11 @@ export class GpuRasterizer {
             response.writeHead(200, { 'Content-Type': 'text/javascript' }).end(this.source)
         } else if (request.method === 'GET' && route === 'config') {
             response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ float: this.float, source: this.files.has('film.js') && this.filmSource && { overrides: this.filmSource.overrides, expected: this.filmSource.expected } }))
+        } else if (request.method === 'GET' && this.filmSource && route.startsWith('film-fonts/')) {
+            // The font comes from Node by its name. An address beside the page can be another file with the same path.
+            const bytes = await this.filmSource.fontFile(route.slice('film-fonts/'.length)).catch(() => null)
+            if (bytes) response.writeHead(200, { 'Content-Type': 'font/ttf' }).end(new Uint8Array(bytes))
+            else response.writeHead(404).end()
         } else if (request.method === 'GET' && this.files.has(route)) {
             response.writeHead(200, { 'Content-Type': route.endsWith('.js') ? 'text/javascript' : 'font/ttf' }).end(this.files.get(route))
         } else if (request.method === 'POST' && route === 'ready') {
