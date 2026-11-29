@@ -294,6 +294,16 @@ describe('the blur of a shutter', () => {
         expect(Math.max(...middle) - Math.min(...middle)).toBeLessThan(0.06)
     })
 
+    it('keeps the color of a bright thing that starts to move, and holds a thin bright line still', () => {
+        const orb = (speed: number) => draw([rig3d([part3d(ball(0.6), { color: '#ff8030', glow: 5 })], (t) => pose3d({ at: [(t - 1) * speed, 0, 0] }), { shutter: 1 / 50 })], { ...DARK, tone: 'film' }, 1)(0, 0)
+        // One pixel of way, and a half.
+        for (const speed of [0.5, 0.75]) orb(speed).slice(0, 3).forEach((value, c) => expect(Math.abs(value - orb(0)[c]!)).toBeLessThan(12))
+        // A fast line that is thinner than a pixel: what changes in a ten-thousandth of a second. Without the limit it is 2,574 pixels.
+        const line = (time: number) => pixels([rig3d([part3d(mesh3d.tube([[-6, 0, 0], [6, 0, 0.9]], 0.006, { sides: 8 }), { color: '#ffffff', glow: 3 })], (t) => pose3d({ at: [0, 0, (t - 0.7) * 30] }), { shutter: 1 / 50 }), part3d(sheet((u, v): Vec3 => [u * 400 - 200, 60, v * 400 - 200], 1, 1), chalk('#08090c', { shadow: false }))], { eye: [0, -6, 0], target: [0, 0, 0], lens: 900, corners: 0, detail: 1, tone: 'film' }, time)
+        const [a, b] = [line(0.7), line(0.7001)]
+        expect(Array.from({ length: a.length / 4 }, (_, k) => k * 4).filter((k) => Math.abs(a[k]! - b[k]!) > 12).length).toBeLessThan(1400)
+    })
+
     it('leaves the light of a thing that turns where the light is', () => {
         // A drum that turns fast under a lamp from the left. It is the same at each angle, so the blur changes nothing.
         const drum = (shutter: number) => draw([rig3d([part3d(lathe([[0, -1], [0.8, -1], [0.8, 1], [0, 1]], { sides: 96 }), { color: '#c0c0c0', rough: 0.4 })], (t) => pose3d({ turn: [0, 0, t * 200] }), { shutter })], { ...DARK, eye: [0, -10, 3], lights: [{ at: [-4, -4, 3], reach: 14, color: '#ffffff' }] }, 1), [turning, still] = [drum(1 / 60), drum(0)]
