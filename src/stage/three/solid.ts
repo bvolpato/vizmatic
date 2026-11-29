@@ -7,7 +7,7 @@ import { Node, objectName } from '../node'
 import type { Block } from '../layout'
 import type { ColorInput } from '../color'
 import { apply, matScale, rectPath, type Vec } from '../geometry'
-import { clock } from '../track'
+import { clock, standsIn } from '../track'
 import { sub } from './solid-geometry'
 import { checkKeys, shown } from './solid-light'
 import { isPart, type Moving, type Part3D } from './solid-part'
@@ -132,7 +132,7 @@ export class Solid3D extends Node {
         this.number = numberOf(this)
         objectName(this, 'solids')
         this.rawOps = function (this: Solid3D, matrix, alpha, ops, blend) {
-            const picture = this.imageAt(clock.now)
+            const { shown } = this, picture = shown?.made && shown.part === clock.part && standsIn(shown.time) ? shown.made : this.imageAt(clock.now)
             if (!picture) return
             const [a, b, c, d, e, f] = matrix
             ops.push({

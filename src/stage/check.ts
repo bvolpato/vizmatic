@@ -621,12 +621,12 @@ function withLetters(frame: Frame): Frame {
     return { ...frame, ops: frame.ops.map(markOf) }
 }
 
-function frameAt(film: CompiledFilm, time: number): Frame | Promise<Frame> {
+function frameAt(film: CompiledFilm, time: number, late = 0): Frame | Promise<Frame> {
     try {
-        return withLetters(film.frame(time))
+        return withLetters(film.frame(time, null, late))
     } catch (error) {
         if (!isSuspend(error)) throw error
-        return error.promise.then(() => frameAt(film, time))
+        return error.promise.then(() => frameAt(film, time, late))
     }
 }
 
@@ -2067,7 +2067,8 @@ async function inspectFilm(film: FilmDefinition | CompiledFilm, options: FilmChe
             const time = index * step
             const zoomed = zoomAt(compiled, time) !== 1
             const unchangedStatic: boolean = prevFrame !== null && schedule !== null && zoomed === prevZoomed && unchangedBetween(schedule, prevTime, time)
-            const frame: Frame = unchangedStatic ? prevFrame! : await frameAt(compiled, time)
+            // Each frame has its texts and its marks. A picture that a GPU draws is made for a look, and stands in for the frames up to the next one.
+            const frame: Frame = unchangedStatic ? prevFrame! : await frameAt(compiled, time, emptyIndices.has(index) || lookAt(index) >= 0 ? 0 : 1 / rate)
             const identical = unchangedStatic || (prevFrame !== null && zoomed === prevZoomed && sameFrameOps(prevFrame, frame))
             if (!identical) {
                 prevFrame = frame

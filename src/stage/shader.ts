@@ -12,14 +12,14 @@ import type { ShaderPoints } from './gpu-points'
 import { CAMERA_NUMBERS, type ShaderData, type ShaderTexture, type ShaderType, type ShaderUniform } from './gpu-shader'
 import type { Develop, GpuLayer, GpuPicture } from './gpu-picture'
 import { isImageAsset, type ImageAsset } from './image'
-import { Node, objectName } from './node'
+import { Node, objectName, type StageImage } from './node'
 import { joined, outlineOf } from './materials/outline'
 import { outlineSegments } from './outline-segments'
 import { penShape } from './three/sight'
 import { image } from './shapes'
 import type { Value } from './anim'
 import { text, type TextOptions } from './text'
-import { clock } from './track'
+import { clock, standsIn } from './track'
 
 type Vec3 = readonly [number, number, number]
 /** A value, or a function of the time of the film in seconds. */
@@ -226,6 +226,7 @@ export class ShaderNode extends Node {
     private readonly lists = new Map<unknown, ShaderNumbers>()
     private readonly layersBefore: GpuLayer[] = []
     private last: { time: number; part: unknown; picture: GpuPicture } | null = null
+    private drawn: { time: number; part: unknown; image: StageImage } | null = null
 
     constructor(readonly options: ShaderOptions) {
         const who = `shader${options?.name ? ` '${options.name}'` : ''}`
@@ -269,10 +270,11 @@ export class ShaderNode extends Node {
         this.who = who
         objectName(this, 'shader')
         this.rawOps = function (this: ShaderNode, matrix, alpha, ops, blend, around) {
-            const picture = this.pictureAt(clock.now, around)
+            const { drawn } = this, image = drawn && drawn.part === clock.part && standsIn(drawn.time) ? drawn.image : { src: '', width, height, gpu: this.pictureAt(clock.now, around) }
+            if (image !== drawn?.image) this.drawn = { time: clock.now, part: clock.part, image }
             const [a, b, c, d, e, f] = matrix, x = -width / 2, y = -height / 2
             ops.push({
-                kind: 'image', image: { src: '', width, height, gpu: picture }, matrix: [a, b, c, d, e + a * x + c * y, f + b * x + d * y],
+                kind: 'image', image, matrix: [a, b, c, d, e + a * x + c * y, f + b * x + d * y],
                 alpha, blend: this.get('blend') !== 'normal' ? this.get('blend') : (blend ?? 'normal'), node: this,
             })
         } as Node['rawOps']

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { compileFilm, field3d, film, floor3d, instances3d, mesh3d, part3d, pose3d, rig3d, solid3d, type ImageOp, type Mesh3D, type Solid3DOptions, type Vec3 } from '../src/stage'
+import { compileFilm, field3d, film, floor3d, instances3d, mesh3d, part3d, pose3d, rig3d, shader, solid3d, text, type ImageOp, type Mesh3D, type Solid3DOptions, type Vec3 } from '../src/stage'
+import { checkFilm } from '../src/stage/check'
 import type { GpuPicture } from '../src/stage/gpu-picture'
 import { fieldFragment } from '../src/stage/three/gpu/field-glsl'
 import { gpuSolids } from '../src/stage/three/gpu/data'
@@ -194,5 +195,54 @@ describe('a frame of solids for the GPU', () => {
         expect(body.values[0]).toBeCloseTo(1 - 0.05 + 0.1 * 0.5 / moments, 5)
         expect(fieldFragment({ glsl: 'sdSphere(p, 1.0)', paint: '', names: [] }, 'surface', false).author).toBe('float map(vec3 p) { return sdSphere(p, 1.0); }')
         expect(fieldFragment({ glsl: 'float map(vec3 p) { return p.x; }', paint: 'vec3(1.0)', names: [] }, 'surface', false).author).toContain('vec3 paint(vec3 p) { return vec3(1.0); }')
+    })
+})
+
+describe('a check of each frame of a film with pictures', () => {
+    const FILM = { width: 400, height: 300, fps: 40 }
+    const cubes = (place: (time: number) => boolean) => solid3d({ ...VIEW, width: 200, height: 200 }).add(instances3d(box(1, 1, 1), gray, 2, (i, time) => (place(time) ? { at: [i, 0, 0] } : null)))
+
+    it('makes a picture four times in a second, and looks at the texts over it in each frame', async () => {
+        const solid = new Set<number>(), shade = new Set<number>(), seen = new Set<number>()
+        const compiled = await compileFilm(film(FILM, (s) => {
+            s.add(cubes((time) => !!solid.add(time)))
+            s.add(shader({ glsl: 'uniform float a; vec4 paint(vec2 at) { return vec4(a); }', width: 100, height: 100, shutter: 0, samples: 4, uniforms: { a: (time) => { shade.add(time); return time } } }))
+            const a = s.add(text('One text', { size: 30 })), b = s.add(text('Two texts', { size: 30 }))
+            // The two are over each other for four frames, between two looks.
+            s.update(a, (node, time) => { seen.add(time); node.set('opacity', time > 2.52 && time < 2.63 ? 1 : 0); b.set('opacity', node.get('opacity')) })
+            s.wait(5)
+        }))
+        solid.clear(); shade.clear(); seen.clear()
+        const { diagnostics } = await checkFilm(compiled, { times: [1], motion: true })
+        expect(seen.size).toBe(5 * FILM.fps)
+        for (const made of [solid, shade]) { expect(made.size).toBeGreaterThanOrEqual(20); expect(made.size).toBeLessThanOrEqual(22) }
+        expect(diagnostics.find((found) => found.code === 'film.text_overlap')?.time).toBeCloseTo(2.525, 6)
+    })
+
+    it('sees when a picture is gone, and the frame where it is there again', async () => {
+        const compiled = await compileFilm(film(FILM, (s) => {
+            s.add(cubes((time) => time < 1 || time > 2.31))
+            s.wait(5)
+        }))
+        const { diagnostics } = await checkFilm(compiled, { times: [0.5], motion: true })
+        const blank = diagnostics.find((found) => found.code === 'film.blank')!
+        expect(Math.abs(blank.time - 1)).toBeLessThanOrEqual(0.25)
+        expect(blank.until).toBeCloseTo(2.3, 1)
+    })
+
+    it('has the picture of its own time in each frame that is not a check', async () => {
+        const compiled = await compileFilm(film(FILM, (s) => {
+            const node = s.add(solid3d({ ...VIEW, width: 200, height: 200 }).add(part3d(box(1, 1, 1), gray, (time) => pose3d({ at: [time, 0, 0] }))))
+            s.add(shader({ glsl: 'uniform float a; vec4 paint(vec2 at) { return vec4(a); }', width: 100, height: 100, uniforms: { a: (time) => time } }))
+            s.update(node, (one, time) => one.set('x', time * 10))
+            s.wait(5)
+        }))
+        const ops = (time: number, late = 0) => compiled.frame(time, null, late).ops as ImageOp[], keys = (list: ImageOp[]) => list.map((op) => op.image.gpu!.key)
+        const first = ops(1), late = ops(1.1, 0.25), own = ops(1.1)
+        expect(keys(late)).toEqual(keys(first))
+        expect(late.map((op, i) => op.image === first[i]!.image)).toEqual([true, true])
+        expect(late[0]!.matrix[4] - first[0]!.matrix[4]).toBeCloseTo(1, 6)
+        expect(keys(own).some((key) => keys(first).includes(key))).toBe(false)
+        for (const [time, since] of [[1.3, 0.1], [1.05, 0.25]] as const) expect(keys(ops(time, since))).toEqual(keys(ops(time)))
     })
 })

@@ -36,7 +36,13 @@ export const clock = {
      * motion itself takes only its part of the samples and of the time.
      */
     part: null as { readonly index: number; readonly of: number; readonly open: number } | null,
+    /** The seconds that the picture of a shader or of solids may be late, for one who looks at what is drawn over it. */
+    late: 0,
 }
+
+/** True when a picture of a time before can stand for the picture of this time. */
+export const standsIn = (time: number): boolean => time < clock.now && clock.now - time <= clock.late
+
 
 export interface Overlayable {
     overlay: Map<string, unknown> | null
