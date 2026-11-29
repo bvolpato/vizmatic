@@ -75,9 +75,17 @@ export async function gpuPainted(): Promise<void> {
 export async function readGpuPicture(picture: GpuPicture, shot: GpuShot, sources: GpuSources): Promise<Uint8Array<ArrayBuffer>> {
     const painter = painterOf(picture)
     return withRetries(async () => {
-        const now = gpuOfPage()
+        const now = gpuOfPage(), before = failed
         try {
-            return await now.read(picture, painter, shot, sources)
+            failed = null
+            const bytes = now.read(picture, painter, shot, sources), inside = failed
+            failed = before
+            // A draft goes on without a picture in a drawing that the GPU did not draw.
+            if (inside !== null) {
+                bytes.catch(() => {})
+                throw new GpuLostError(inside)
+            }
+            return await bytes
         } catch (error) {
             // A page knows some time later that its context is lost, and calls can fail before that.
             if (!(error instanceof GpuPictureError)) await pause(100)

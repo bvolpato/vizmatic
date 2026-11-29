@@ -29,6 +29,8 @@ const part = (name: string, usage: string, code: string, more: { calls?: readonl
 part('time', 'float time: the time of the film in seconds', '')
 part('size', 'vec2 size: the size of the picture in stage units', '')
 part('eye', 'vec3 eye: where the camera is', '')
+part('focus', 'float focus: how far from the camera it is sharp', '')
+part('aperture', 'float aperture: how far its lens is open, as the camera has it', '', { inside: 'vz_open' })
 part('pixel', 'vec2 pixel: the pixel of the output, from the top left', '')
 part('UP', 'vec3 UP: the direction that goes up', '')
 part('Ray', 'struct Ray { vec3 origin; vec3 direction; }', 'struct vz_Ray { vec3 origin; vec3 direction; };\n')
@@ -276,24 +278,28 @@ vec3 vz_normal(vec3 p, float e) {
 }
 vec3 vz_normal(vec3 p) { return vz_normal(p, 0.001); }
 `, { calls: ['map'] })
-part('march', 'Hit march(Ray ray), march(ray, far) and march(ray, far, steps): the first place of the map on a ray. far is 100 and steps is 160 when left out', `
-vz_Hit vz_march(vz_Ray ray, float far, int steps) {
-    float t = 0.0, d = 0.0, fine = 0.0;
-    for (int i = 0; i < steps && t < far; i++) {
+part('march', 'Hit march(Ray ray), march(ray, far), march(ray, far, steps) and march(ray, far, steps, true): the first place of the map on a ray. far is 100 and steps is 160 when left out. A ray that has no more steps near a surface is a hit, and with true it is not, where it goes past', `
+vz_Hit vz_march(vz_Ray ray, float far, int steps, bool sure) {
+    float t = 0.0, d = 0.0, fine = 0.0, before = 0.0, way = 0.0;
+    for (int i = 0; i < (sure ? steps + 48 : steps) && t < far; i++) {
         d = vz_scene(ray.origin + ray.direction * t);
         fine = max(0.00015, vz_footprint(t) * 0.4);
-        if (d < fine) break;
-        t += d;
+        if (d < fine || sure && i == steps - 1 && d > fine * 24.0) break;
+        // A ray that is to be sure goes on: straight to the surface that it runs along, or past it.
+        way = i >= steps && d < before && d < fine * 24.0 ? way * d / (before - d) : d;
+        before = d;
+        t += way;
     }
     // A ray that runs along a surface ends before it is on it, and it is near enough.
-    if (t >= far || d > fine * 24.0) return vz_Hit(false, far, ray.origin + ray.direction * far, vec3(0.0), -1.0);
+    if (t >= far || d > fine * (sure ? 1.0 : 24.0)) return vz_Hit(false, far, ray.origin + ray.direction * far, vec3(0.0), -1.0);
     // A map that is not quite a distance lets the ray go in. It comes back to the surface.
     for (int i = 0; i < 3; i++) { t += d; d = vz_scene(ray.origin + ray.direction * t); }
     vec3 p = ray.origin + ray.direction * t;
     return vz_Hit(true, t, p, vz_normal(p, max(0.0004, vz_footprint(t) * 0.75)), vz_sceneId(p));
 }
-vz_Hit vz_march(vz_Ray ray, float far) { return vz_march(ray, far, 160); }
-vz_Hit vz_march(vz_Ray ray) { return vz_march(ray, 100.0, 160); }
+vz_Hit vz_march(vz_Ray ray, float far, int steps) { return vz_march(ray, far, steps, false); }
+vz_Hit vz_march(vz_Ray ray, float far) { return vz_march(ray, far, 160, false); }
+vz_Hit vz_march(vz_Ray ray) { return vz_march(ray, 100.0, 160, false); }
 `, { calls: ['map'] })
 part('marchLand', 'Hit marchLand(Ray ray, float far, int steps): the first place of a land on a ray, for a float land(vec2 p) of yours that gives its height', `
 vec3 vz_landNormal(vec2 p, float e) {

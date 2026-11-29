@@ -468,6 +468,8 @@ describe('the GLSL of an author', () => {
         expect(of('float noise(vec2 p) { return 0.5; }\nvec4 paint(vec2 at) { return vec4(noise(at)); }').names).not.toContain('noise')
         expect(of('struct Hit { float t; };\nvec4 paint(vec2 at) { Hit h; return vec4(h.t); }').names).not.toContain('Hit')
         expect(of('vec4 paint(vec2 at) { return vec4(snowfall); }', ['snowfall']).names).not.toContain('snowfall')
+        expect(of('const float focus = 2.0;\nvec4 paint(vec2 at) { return vec4(focus); }').names).not.toContain('focus')
+        expect(of('vec3 light(Ray ray) { return vec3(focus * aperture); }').names).toMatch(/focus vz_focus[^]*aperture vz_open/)
         expect(of('#define hash(p) fract(sin(p) * 43758.5453)\nvec4 paint(vec2 at) { return vec4(hash(at.x)); }').names).not.toContain('hash')
     })
 

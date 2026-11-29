@@ -225,8 +225,8 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('a shader in a browse
     })
 
     it('keeps one bad sample out of the sum, and takes the light of a spotlight', async () => {
-        // Half of the samples are no numbers.
-        const half = await stillOf(paint('vec3 paint(vec2 at) { float no = at.x * 0.0; return vec3(random(3) < 0.5 ? no / no : 1.0); }', { samples: 64 }))
+        // Half of the samples are no numbers, or have no end.
+        const half = await stillOf(paint('vec3 paint(vec2 at) { float no = at.x * 0.0; return vec3(random(3) < 0.25 ? no / no : random(3) < 0.5 ? exp2(200.0 + no) : 1.0); }', { samples: 64 }))
         expect(lightOf(half.at(40, 45)[0]!)).toSatisfy((v: number) => v > 0.3 && v < 0.7)
         const frame = (await filmOf(paint('vec3 paint(vec2 at) { return fromScreen(vec3(1.0, 0.0, 0.0)); }'))).frame(1), op = frame.ops[0] as ImageOp
         const pixelOf = async (ops: ImageOp[]) => [...((await held.frame({ ...frame, ops }, 160)).ops[0] as ImageOp).image.pixels!.data.slice(0, 4)]
@@ -262,6 +262,9 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('a shader in a browse
             ['0.5 + 0.5 * noise(vec3(0.0))', 0.5], ['noises(0)', 0.5, 0.06], ['noises(1)', 0.25, 0.1], ['noises(2)', 0.5, 0.06], ['noises(3)', 0.25, 0.1], ['noises(4)', 0.5, 0.03], ['noises(5)', 0.29, 0.02],
             // A ball, a floor, a block with its edge at x = 20, a sheet that is thinner than the steps of a ray, seen straight and from the side, and one with no inside.
             ['march(Ray(vec3(5.0, -5.0, 1.0), vec3(0.0, 1.0, 0.0))).t / 9.0', 0.5], ['0.5 - 0.5 * march(Ray(vec3(5.0, -5.0, 1.0), vec3(0.0, 1.0, 0.0))).n.y', 1], ['march(Ray(vec3(5.0, -5.0, 5.0), vec3(0.0, 1.0, 0.0))).found ? 0.0 : 1.0', 1], ['0.5 + 0.5 * normal(vec3(5.5, 0.0, 1.0)).x', 1],
+            // With few steps, beside the ball, in it, and along the floor.
+            ['march(Ray(vec3(5.503, -5.0, 1.0), vec3(0.0, 1.0, 0.0)), 100.0, 8).found ? 1.0 : 0.0', 1], ['march(Ray(vec3(5.503, -5.0, 1.0), vec3(0.0, 1.0, 0.0)), 100.0, 8, true).found ? 1.0 : 0.0', 0], ['march(Ray(vec3(5.49, -5.0, 1.0), vec3(0.0, 1.0, 0.0)), 100.0, 8, true).found ? 1.0 : 0.0', 1], ['march(Ray(vec3(8.0, 100.0, 0.002), vec3(0.0, 1.0, 0.0)), 100.0, 8, true).found ? 1.0 : 0.0', 0],
+            ['march(Ray(vec3(8.0, 100.0, 1.0), normalize(vec3(0.0, 1.0, -0.05))), 100.0, 40, true).t / 40.0', Math.hypot(20, 1) / 40], ['focus / 10.0', 0.5], ['aperture', 0.25],
             ['shadow(vec3(5.0, 0.0, 0.0), UP)', 0], ['shadow(vec3(8.0, 0.0, 0.0), UP)', 1], ['shadow(vec3(20.002, 0.0, 0.0), UP, 30.0, 0.1)', 0.5, 0.03], ['shadow(vec3(19.998, 0.0, 0.0), UP, 30.0, 0.1)', 0.5, 0.03], ['shadow(vec3(21.5, 0.0, 0.0), UP, 30.0, 0.1)', 0], ['shadow(vec3(18.5, 0.0, 0.0), UP, 30.0, 0.1)', 1],
             ['shadow(vec3(-10.0, 0.0, 0.0), UP)', 0], ['shadow(vec3(-10.0, 0.0, 0.0), UP, 30.0, 0.1)', 0], ['shadow(vec3(-10.0, 0.0, 0.0), normalize(vec3(0.3, 0.2, 1.0)), 30.0, 0.005)', 0], ['shadowTo(vec3(-10.0, 0.0, 0.0), vec3(-10.0, 0.0, 4.0), 0.1)', 0], ['shadowTo(vec3(8.0, 0.0, 0.0), vec3(8.0, 0.0, 4.0), 0.1)', 1],
             ['shadow(vec3(-30.0, 0.0, 0.0), UP)', 0], ['shadow(vec3(60.0, 0.0, 0.0), normalize(vec3(1.0, 0.0, 0.14)))', 1], ['occlusion(vec3(8.0, 0.0, 0.0), UP, 1.0)', 1], ['occlusion(vec3(5.0, 0.0, 0.0), UP, 1.0)', 0.3, 0.15], ['thin(vec3(5.0, 0.0, 1.5), UP, 0.2)', 0, 0.02],
@@ -274,7 +277,7 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('a shader in a browse
         // All of them in one program take a processor half a minute.
         const own = values.filter((_, k) => k % 3 === part)
         const still = await stillOf((s) => { s.add(shader({
-            samples: 1, shutter: 0, tone: 'plain', glare: 0, camera: { eye: [8, -20, 3], target: [0, 0, 0], lens: 1000 }, textures: { word: letters(circle(50, { fill: '#ffffff', stroke: null }), { size: 1, detail: 512 }), ring: letters(circle(50, { stroke: '#ffffff', width: 3 }), { size: 1, detail: 512 }) },
+            samples: 1, shutter: 0, tone: 'plain', glare: 0, camera: { eye: [8, -20, 3], target: [0, 0, 0], lens: 1000, focus: 5, aperture: 0.25 }, textures: { word: letters(circle(50, { fill: '#ffffff', stroke: null }), { size: 1, detail: 512 }), ring: letters(circle(50, { stroke: '#ffffff', width: 3 }), { size: 1, detail: 512 }) },
             glsl: `float map(vec3 p) {
                     float d = min(sdBox(p - vec3(30.0, 0.0, 7.0), vec3(10.0, 40.0, 2.0)), sdBox(p - vec3(-10.0, 0.0, 1.5), vec3(3.0, 3.0, 0.01)));
                     return min(min(d, length(vec2(max(abs(p.x + 30.0) - 3.0, 0.0), p.z - 1.5))), min(p.z, sdSphere(p - vec3(5.0, 0.0, 1.0), 0.5)));
@@ -404,6 +407,34 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('a shader in a browse
                 mend()
                 return { bytes, wrong: !same(wrong, canvas), found, mended, message, last: same([...await bytesOf(compiled)], right) }`)
             expect(result).toMatchObject({ bytes: [true, true, true, true], wrong: true, found: 'GpuLostError', mended: true, last: true, message: expect.stringMatching(/^GpuPictureError: shader: the GPU stopped while it drew this picture, 3 times/) })
+        }, 60_000)
+
+        it('finds a sample that the GPU did not do where each draw has a good answer, and a picture in a drawing that a draft leaves out', async () => {
+            const result = await run<Record<string, unknown>>(`
+                const compiled = await filmOf((s) => { s.add(shader({ samples: 4, glsl: ${JSON.stringify(GLSL)} })) }), right = [...await bytesOf(compiled)], { getQueryParameter } = gl
+                await bytesOf(compiled)
+                let on = true
+                gl.getQueryParameter = function (query, name) { return name === this.QUERY_RESULT ? 1 : getQueryParameter.call(this, query, name) }
+                drop((call) => on && call === 2)
+                const read = bytesOf(compiled)
+                setTimeout(() => { on = false }, 100)
+                const sample = same([...await read], right)
+                mend()
+                Object.assign(gl, { getQueryParameter })
+                const page = await filmOf((s) => s.add(shader({ samples: 2, textures: { page: engine.picture(shader({ width: 200, height: 100, samples: 2, glsl: 'vec3 paint(vec2 at) { return vec3(0.5, 0.2, 0.1); }' })) }, glsl: 'vec4 paint(vec2 at) { return page(at); }' })))
+                const frame = page.frame(1), op = frame.ops[0], shot = engine.placeOf(op, op.image.gpu, frame, 1, 0, 'draft').shot
+                let fails = false
+                const inside = () => engine.readGpuPicture(op.image.gpu, shot, { layer: (layer) => {
+                    // The first draws of a new program are measured, and that fails in place.
+                    if (fails) { fails = false; gl.readPixels = () => {} }
+                    try { return engine.gpuLayer(layer, undefined, 'draft') } finally { mend() }
+                } })
+                engine.gpuOfPage().broken = true
+                const shown = [...await inside()]
+                engine.gpuOfPage().broken = true
+                fails = true
+                return { sample, drawn: shown[0] > 50, inside: same([...await inside()], shown), tried: !fails }`)
+            expect(result).toEqual({ sample: true, drawn: true, inside: true, tried: true })
         }, 60_000)
 
         it.each(['shader', 'solids', 'a shader in a picture'])('finds each call that the GPU did not do: %s', async (kind) => {

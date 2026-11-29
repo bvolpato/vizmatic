@@ -197,6 +197,7 @@ Each function is there when the GLSL names it. A function of your own with the s
 | The picture and the camera | |
 |---|---|
 | `float time`, `vec2 size`, `vec2 pixel`, `vec3 eye`, `vec3 UP` | The time of the film in seconds, the size of the picture, the pixel of the output from the top left, where the camera is, and the direction that goes up. |
+| `float focus`, `float aperture` | How far from the camera it is sharp, and how far its lens is open, as the camera has them at this moment. |
 | `struct Ray { vec3 origin; vec3 direction; }` | A ray. `Ray(p, d)` makes one. |
 | `struct Hit { bool found; float t; vec3 p; vec3 n; float id; }` | What a ray meets: the distance on the ray, the place, and the direction that the surface looks to. |
 | `struct Surface { vec3 color; float rough; float metal; vec3 glow; }` | A surface. `surface(color, rough)` and `surface(color, rough, metal)` make one. |
@@ -230,7 +231,7 @@ Each function is there when the GLSL names it. A function of your own with the s
 
 | Rays | |
 |---|---|
-| `Hit march(ray)`, `march(ray, far)`, `march(ray, far, steps)` | The first place of the map on a ray. |
+| `Hit march(ray)`, `march(ray, far)`, `march(ray, far, steps)`, `march(ray, far, steps, true)` | The first place of the map on a ray. A ray that has no more steps near a surface is a hit there. With `true`, it goes on, and is a hit only where it comes to a surface: use it where edges are too wide. |
 | `Hit marchLand(ray, far, steps)`, `Hit ground(ray, height)` | The first place of a land, and of a flat ground. |
 | `vec3 normal(p, step)` | The direction that the surface of the map looks to. |
 | `float shadow(p, toLight)`, `shadow(p, toLight, far, soft)`, `shadow(p, toLight, far, soft, steps)` | How much of a light far away comes to a place. `soft` is its size over its distance: 0.01 is the sun, and 0.1 is a window. A ray has 44 `steps`, and a light near the horizon can need more. |
