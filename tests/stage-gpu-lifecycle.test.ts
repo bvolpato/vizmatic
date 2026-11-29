@@ -119,6 +119,29 @@ describe('GPU startup settlement', () => {
         } finally { vi.useRealTimers() }
     })
 
+    it.each([['Hardware GPU', 31_000, '30 seconds'], ['SwiftShader', 901_000, '900 seconds']])('stops a picture that takes too long on %s', async (glRenderer, limit, said) => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        vi.mocked(GpuBrowser.launch).mockResolvedValue({
+            async close() {},
+            async send(method: string, params?: { url: string }) {
+                if (method === 'Target.createTarget') await fetch(new URL('./ready', params!.url), { method: 'POST' })
+                return { gpu: { auxAttributes: { glRenderer }, featureStatus: { '2d_canvas': 'enabled' } } }
+            },
+        } as unknown as GpuBrowser)
+        try {
+            const renderer = await GpuRasterizer.create(undefined, undefined, false, true)
+            const asked = renderer.picture({ picture: { painter: 'shader', key: '', name: "shader 'sea'", width: 1, height: 1, data: {}, develop: { tone: 'plain' }, samples: { film: 1, draft: 1 }, seed: 0 }, shot: { width: 1, height: 1, matrix: [1, 0, 0, 1, 0, 0], quality: 'film' } })
+            let settled = false
+            asked.catch(() => {}).finally(() => { settled = true })
+            vi.advanceTimersByTime(limit - 2000)
+            await setImmediate()
+            expect(settled).toBe(false)
+            vi.advanceTimersByTime(2000)
+            await expect(asked).rejects.toThrow(`shader 'sea': the picture of one frame took more than ${said}. Give it fewer samples`)
+            await renderer.close()
+        } finally { vi.useRealTimers() }
+    })
+
     it('serves a font of the film by its name', async () => {
         vi.spyOn(sourceBundle, 'bundleGpuFilm').mockResolvedValue(new Uint8Array())
         const own = Uint8Array.of(1, 2, 3), got: Record<string, Uint8Array | number> = {}

@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { readFile, readdir } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { dirname, join } from 'node:path'
@@ -11,6 +11,8 @@ import { bundleGpuFilm, type GpuFilmSource } from './gpu-source'
 
 /** How long a page may take to answer at all, then for each step to load a film, and for each shutter sample of a frame. */
 const ANSWER_MS = 10_000, STEP_MS = 60_000, SAMPLE_MS = 30_000
+/** How long a page for GPU pictures may take to start. A machine with much to do is slow. */
+const START_MS = 45_000
 /** How long one GPU picture may take on a machine with no GPU, where the processor draws it. */
 const SOFTWARE_MS = 900_000
 /** A GPU picture that takes longer than this gets a warning, one time. */
@@ -57,6 +59,8 @@ async function body(request: IncomingMessage, maximum: number): Promise<Buffer> 
 export class GpuRasterizer {
     device = ''
     usesFilmSource = false
+    /** The hash of the film that the page compiles itself. */
+    filmHash?: string
     rasterMs = 0
     bloomMs = 0
     readbackMs = 0
@@ -129,6 +133,7 @@ export class GpuRasterizer {
         const filmBundle = this.filmSource && await bundleGpuFilm(this.filmSource).catch(() => undefined)
         if (filmBundle) {
             this.files.set('film.js', filmBundle)
+            this.filmHash = createHash('sha256').update(filmBundle).digest('hex')
             const directory = dirname(path)
             for (const name of await readdir(directory)) if (name.endsWith('.js')) this.files.set(`engine/${name}`, await readFile(join(directory, name)))
             const fonts = join(directory, '..', '..', 'assets', 'fonts')
@@ -145,9 +150,10 @@ export class GpuRasterizer {
         if (this.failure) throw this.failure
         this.browser = await GpuBrowser.launch(error => this.fail(new GpuUnavailableError(error.message)), this.signal)
         if (this.signal?.aborted) { await this.browser.close(); throw new DOMException('The export was aborted', 'AbortError') }
-        await this.browser.send('Target.setDiscoverTargets', { discover: true })
-        this.target = (await this.browser.send<{ targetId?: string }>('Target.createTarget', { url: `${this.origin}/${this.token}/` }))?.targetId
-        const { gpu } = await this.browser.send<{ gpu: { auxAttributes?: { glRenderer?: string }; featureStatus?: Record<string, string> } }>('SystemInfo.getInfo')
+        const patience = this.pictures ? START_MS : undefined
+        await this.browser.send('Target.setDiscoverTargets', { discover: true }, patience)
+        this.target = (await this.browser.send<{ targetId?: string }>('Target.createTarget', { url: `${this.origin}/${this.token}/` }, patience))?.targetId
+        const { gpu } = await this.browser.send<{ gpu: { auxAttributes?: { glRenderer?: string }; featureStatus?: Record<string, string> } }>('SystemInfo.getInfo', {}, patience)
         this.device = String(gpu.auxAttributes?.glRenderer ?? '')
         this.software = !this.device || /SwiftShader|llvmpipe|softpipe|software rasterizer|Microsoft Basic Render/i.test(this.device)
         if (!this.pictures && (this.software || !String(gpu.featureStatus?.['2d_canvas']).startsWith('enabled'))) {
@@ -157,7 +163,7 @@ export class GpuRasterizer {
         let timer: ReturnType<typeof setTimeout> | undefined
         this.waitForStep = (): void => {
             clearTimeout(timer)
-            const limit = this.step ? STEP_MS : ANSWER_MS
+            const limit = this.step ? STEP_MS : patience ?? ANSWER_MS
             timer = setTimeout(() => this.fail(new GpuUnavailableError(this.step
                 ? `The GPU renderer did not become ready: the browser took more than ${STEP_MS / 1000} seconds to ${this.step}`
                 : 'The GPU renderer did not become ready: the page did not answer')), limit)

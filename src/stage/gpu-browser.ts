@@ -6,6 +6,9 @@ import { delimiter, join } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import type { Readable, Writable } from 'node:stream'
 
+/** How long a browser may take to start. A machine with much to do is slow. */
+const START_MS = 45_000
+
 /** One browser for this process, with a page for each of its users. It closes with its last user. */
 let shared: Promise<Chrome> | null = null
 
@@ -36,9 +39,9 @@ export class GpuBrowser {
         }
     }
 
-    send<T = unknown>(method: string, params: object = {}): Promise<T> {
+    send<T = unknown>(method: string, params: object = {}, ms?: number): Promise<T> {
         if (this.closing) return Promise.reject(new Error('The GPU browser is closed'))
-        return this.chrome.send<T>(method, params)
+        return this.chrome.send<T>(method, params, ms)
     }
 
     close(): Promise<void> {
@@ -113,10 +116,12 @@ class Chrome {
                 '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
                 // A machine with no GPU draws with its processor, which can take long for one picture.
                 '--enable-unsafe-swiftshader', '--disable-gpu-watchdog',
+                // A GPU that stopped, also by the fault of another program, may draw again.
+                '--disable-domain-blocking-for-3d-apis', '--disable-gpu-process-crash-limit',
                 ...(process.env.VIZMATIC_BROWSER_ARGS ?? '').split(' ').filter(Boolean),
             ], { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'], windowsHide: true })
             browser = new Chrome(child, directory)
-            await browser.send('Browser.getVersion')
+            await browser.send('Browser.getVersion', {}, START_MS)
             return browser
         } catch (error) {
             if (browser) await browser.close()
@@ -125,12 +130,12 @@ class Chrome {
         }
     }
 
-    send<T = unknown>(method: string, params: object = {}): Promise<T> {
+    send<T = unknown>(method: string, params: object = {}, ms = 10_000): Promise<T> {
         if (this.failure) return Promise.reject(this.failure)
         if (this.closed) return Promise.reject(new Error('The GPU browser is closed'))
         const id = ++this.serial
         return new Promise<T>((resolve, reject) => {
-            const timer = setTimeout(() => { this.calls.delete(id); reject(new Error(`GPU browser command timed out: ${method}`)) }, 10_000)
+            const timer = setTimeout(() => { this.calls.delete(id); reject(new Error(`GPU browser command timed out: ${method}`)) }, ms)
             this.calls.set(id, { resolve: value => resolve(value as T), reject, timer })
             this.input.write(`${JSON.stringify({ id, method, params })}\0`, error => {
                 if (error) { clearTimeout(timer); this.calls.delete(id); reject(error) }

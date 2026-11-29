@@ -177,24 +177,35 @@ The color and the numbers of a material can be functions of the time: `{ color: 
 
 ### Who draws it
 
-The GPU of a browser draws solids: the preview draws them live, and an export starts one Chrome, Edge or Chromium that nobody sees. A film does not change for it. Where there is no browser, the picture is made in plain numbers on one core. It has the same light, the same colors and the same shadows, and it is the picture that the tests judge by.
+The GPU of a browser draws solids: the preview draws them live, and an export starts one Chrome, Edge or Chromium that nobody sees. A film does not change for it. The CPU can draw them too, on one core. Its picture has the same light, the same colors and the same shadows, and it is the picture that the tests judge by.
+
+One of the two draws all the solids of a render, and one line of the output says which one and why:
+
+| What is there | Who draws |
+|---|---|
+| A browser with a GPU | The GPU. |
+| A browser with no GPU | The CPU. A film with `aperture`, `air`, `field3d` or two lamps with a shadow is drawn in the browser, which is right and slow. |
+| No browser | The CPU, and the line says what is left out. A film with `field3d` or two lamps with a shadow stops, and so does its check. |
+| A browser that does not start | Nobody. The browser has a second try, and then the command stops. |
+
+`--solids cpu` or `--solids gpu` chooses for `vizmatic film` and `vizmatic check`, with no other way: a browser that is not there then stops the command. In the folder of a narrated film, `render.solids` in `film.json` chooses for each step.
 
 The GPU has more time for a picture, so it shows more:
 
 | | On the GPU | With no GPU |
 |---|---|---|
-| Edges | 16 samples for each pixel, and as many as 48 where something is fast or out of focus. | `smooth` by `smooth` samples. |
+| Edges | 16 samples for each pixel, as many as 24 where something is far out of focus, and as many as 48 where something is fast. | `smooth` by `smooth` samples. |
 | Shadows | Each lamp with `shadow: true` throws one, and a large lamp is many points of light. A shadow of the sun is sharp where it starts. | One lamp throws one. A scene with more stops with a message. |
 | Metal and other smooth things | They show the things around them, where the picture has them. | They show the sky. |
 | `glass` | A closed mesh, such as a ball, bends the light that comes through it. | What is behind it shows where it is. |
-| `focus`, `air` and `field3d` | Yes. | `focus` and `air` are left out. A field stops with a message. |
+| `aperture`, `air` and `field3d` | Yes. | `aperture` and `air` are left out. A field stops with a message. |
 | A blur of `shutter` | Lamps and their shadows move too. | The shadow of a lamp is the one at the time of the frame. |
 
-On an Apple M5 Max with a load average of 25, a scene of 211,000 triangles with three lamps that throw shadows takes 0.07 seconds for each frame at 1920 by 1080, and 0.3 to 0.5 seconds at 3840 by 2160. A machine of 160,000 triangles in the sun takes 0.01 to 0.02 seconds. The first frame takes a second more, for the shaders. A `texture` is a function of the film, and not of the GPU, so its values are made on the CPU, one time for what is seen of it. A texture that uses its `time` is made again for each frame, so use that for small things.
+On an Apple M5 Max with a load average of 45, a scene of 211,000 triangles with three lamps that throw shadows takes 0.09 to 0.13 seconds for each frame at 1920 by 1080, and more than four times as long at 3840 by 2160. Another program that uses the GPU makes it slower. A machine of 160,000 triangles in the sun takes 0.01 to 0.02 seconds. The first frame takes a second more, for the shaders. A `texture` is a function of the film, and not of the GPU, so its values are made on the CPU, one time for what is seen of it. A few of them are made again for each frame. A texture with other values than before, such as one that uses its `time`, is made again, so use that for small things.
 
 ### Focus and air
 
-`focus` is the point that is sharp. What is nearer or farther is soft, as in a photograph, and a small light that is out of focus is a disc. `air` is haze that light shows in: the beam of a lamp, the light of a window, a lamp with a glow around it.
+With an `aperture`, what is nearer or farther than the target is soft, as in a photograph, and a small light that is out of focus is a disc. `air` is haze that light shows in: the beam of a lamp, the light of a window, a lamp with a glow around it.
 
 ```film paired label="A lamp shines through haze, and the far pillars are soft"
 import { film, mesh3d, part3d, pose3d, solid3d, type Vec3 } from 'vizmatic/stage'
@@ -206,7 +217,7 @@ export default film({ fps: 30, bloom: 0.2, background: '#020408' }, (s) => {
         eye: (t) => [0.4 + t * 0.06, -5, 1.4], target: [0, 2, 1.3], lens: 1400, detail: 1, tone: 'film', sun: null,
         sky: { top: '#1c2434', horizon: '#141a26', ground: '#0a0a0a', strength: 0.4 },
         lights: [{ at: [0, 1.4, 3.4], reach: 8, color: '#ffd8a0', strength: 2, size: 0.12, shadow: true, aim: [0, 1.4, 0], cone: 0.9 }, { at: [0, 8, 1.6], reach: 12, color: '#7fb0ff', size: 0.3, shadow: true }],
-        air: { sight: 30 }, focus: [0, 1.4, 0.4], aperture: 0.08,
+        air: { sight: 30 }, focus: [0, 1.4, 0.4], aperture: 0.04,
     })
     hall.add(part3d(sheet((u, v): Vec3 => [u * 14 - 7, v * 20 - 7, 0], 2, 2), { color: '#4a4640', rough: 0.4 }), part3d(ball(0.4), { color: '#c8ced8', metal: 1, rough: 0.2 }, pose3d({ at: [0, 1.4, 0.4] })))
     for (let i = 0; i < 10; i++) hall.add(part3d(pillar, stone, pose3d({ at: [i % 2 ? 1.8 : -1.8, Math.floor(i / 2) * 2.2 - 1, 0] })))
@@ -215,10 +226,10 @@ export default film({ fps: 30, bloom: 0.2, background: '#020408' }, (s) => {
 })
 ```
 
-- `focus` is a point of the scene, or a distance from the eye. `aperture` is how wide the lens is, in units of the scene. A fiftieth of the distance of the focus is the default, and more is softer.
+- `aperture` is how wide the lens is open, as a radius in units of the scene. With none, all things are sharp. `focus` is what is sharp: a point of the scene, or a distance from the eye. It defaults to the target. The two mean the same as in the camera of a `shader`.
 - `air: true` is a light haze. `sight` is how far one sees in it, `color` is its color, and `strength` is how much light shows in it. `height` keeps it near the ground at z = 0, `uneven` is slow clouds in it, and `ahead` is how bright it is when the eye looks to the lamp.
 - A lamp with `aim` and `cone` has a beam in the air. With `shadow: true`, things cut the beam.
-- The blur of the lens and the shutter have from 16 to 48 samples for each pixel. `samples` sets them.
+- The blur of the lens and the shutter have from 16 to 48 samples for each pixel. `samples` sets them: a number, or `{ film: 64, draft: 8 }`.
 
 ### Fields
 
@@ -247,7 +258,7 @@ export default film({ fps: 30, bloom: 0.2, background: '#030406' }, (s) => {
 - `distance` is an expression, such as `'sdTorus(p, 1.0, 0.3)'`, or functions with one that is `float map(vec3 p)`. `p` is a place of the body, and z is up. The GLSL library of `shader` is there.
 - `bound` is how far the body goes from its middle, or two corners of a box. What is outside of it is cut off, and a tight one is faster.
 - `paint` is the color at a place: `'mix(vec3(1.0), vec3(0.4, 0.2, 0.1), step(0.0, noise(p * 8.0)))'`. The color of the material is multiplied by it.
-- `uniforms` are numbers, lists of two to four numbers, and colors. Each of them can be a function of the time.
+- `uniforms` are numbers, lists of two to four numbers, and colors. Each of them can be a function of the time. The GLSL has `time` too.
 - `steps` is the most steps of a ray, and `step` is the part of the distance that it goes in one. Use `step: 0.7` where a distance is too long, as after a twist, or where holes show.
 - A field has no `texture`, `clear`, `glass` or `mirror`. It can be in a rig, and it blurs with the `shutter`.
 

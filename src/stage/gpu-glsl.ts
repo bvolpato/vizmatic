@@ -39,23 +39,37 @@ const CALLS: Record<GlslCall, { ahead: string; returns: readonly string[]; say: 
 
 const comments = (text: string) => text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (found) => found.replace(/[^\n]/g, ' '))
 
-const DECLARED = /^[ \t]*uniform\s+(?:(?:highp|mediump|lowp)\s+)?\w+\s+(\w+)\s*(?:\[[^\]]*\])?\s*;/gm
+const DECLARED = /^[ \t]*uniform\s+(?:(?:highp|mediump|lowp)\s+)?\w+\s+([\w\s,[\]]+);/gm
+/** The names of a declaration, such as `a, b[3]`. */
+const namesOf = (list: string): string[] => list.split(',').map((one) => one.replace(/\[[^\]]*\]/g, '').trim())
 /** Uniforms that the library gives, for a text that declares them. */
 const GIVEN = ['time', 'size', 'iTime', 'iResolution']
 
 /** The uniforms that a text declares and the library does not give. */
-export const uniformsOf = (text: string): string[] => [...comments(text).matchAll(DECLARED)].map(([, name]) => name!).filter((name) => !GIVEN.includes(name))
+export const uniformsOf = (text: string): string[] => [...comments(text).matchAll(DECLARED)].flatMap(([, list]) => namesOf(list!)).filter((name) => !GIVEN.includes(name))
 
 /** The text of an author without what the library says before it. Each line stays on its line. */
 function cleaned(text: string, own: readonly string[]): string {
     const known = new Set([...own, ...GIVEN])
     return text.replace(/^[ \t]*#version[^\n]*/gm, '').replace(/^[ \t]*precision\s+\w+\s+\w+\s*;/gm, '').replace(/^[ \t]*(?:layout\s*\([^)]*\)\s*)?out\s+vec4\s+\w+\s*;/gm, '')
-        .replace(DECLARED, (found, name: string) => (known.has(name) ? '' : found))
+        .replace(DECLARED, (found, list: string) => (namesOf(list).every((name) => known.has(name)) ? found.replace(/[^\n]/g, '') : found))
 }
 
 const BY_INSIDE = new Map(GLSL_LIBRARY.map((one) => [inside(one), one]))
 // A struct of the library comes with each function that uses it.
 for (const name of ['Ray', 'Hit', 'Surface']) BY_INSIDE.set(`vz_${name}`, GLSL_LIBRARY.find((one) => one.name === name)!)
+
+/** Functions of GLSL ES 3.00. */
+export const GLSL_FUNCTIONS: ReadonlySet<string> = new Set(`radians degrees sin cos tan asin acos atan sinh cosh tanh asinh acosh atanh pow exp log exp2 log2 sqrt inversesqrt abs sign floor trunc round roundEven ceil fract mod modf min max
+    clamp mix step smoothstep isnan isinf floatBitsToInt floatBitsToUint intBitsToFloat uintBitsToFloat packSnorm2x16 unpackSnorm2x16 packUnorm2x16 unpackUnorm2x16 packHalf2x16 unpackHalf2x16 length distance dot cross normalize
+    faceforward reflect refract matrixCompMult outerProduct transpose determinant inverse lessThan lessThanEqual greaterThan greaterThanEqual equal notEqual any all not textureSize texture textureProj textureLod textureOffset texelFetch
+    texelFetchOffset textureProjOffset textureLodOffset textureProjLod textureProjLodOffset textureGrad textureGradOffset textureProjGrad textureProjGradOffset dFdx dFdy fwidth`.split(/\s+/))
+
+/** A part of the library that reads the time of the film, also where the author does not. */
+const TIMED = GLSL_LIBRARY.filter(({ code }) => /\bvz_time\b/.test(code)).map(({ name }) => name)
+const TIME = new RegExp(`\\b(time|iTime|${TIMED.join('|')})\\b`)
+/** The picture of a text is another one at each time. */
+export const readsTime = (text: string): boolean => TIME.test(text)
 
 const FUNCTION = /(?:^|[;}\n])\s*(?:(?:highp|mediump|lowp)\s+)?([A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*\(([^()]*)\)\s*\{/g
 
@@ -66,11 +80,27 @@ export function functionsOf(text: string): Map<string, string> {
     return out
 }
 
+/** What a function of a text takes, such as `['Ray ray']`. */
+export function argumentsOf(text: string, name: string): readonly string[] {
+    for (const [, , found, list] of comments(text).matchAll(FUNCTION)) if (found === name) return list!.split(',').map((one) => one.trim()).filter((one) => one !== '' && one !== 'void')
+    return []
+}
+
+/** What a vertex shader would give to a text, which a picture does not have. */
+export const inputsOf = (text: string): string[] => [...comments(text).matchAll(/^[ \t]*(?:(?:flat|smooth|centroid)\s+)?(?:varying|in)\s+(?:(?:highp|mediump|lowp)\s+)?\w+\s+(\w+)\s*;/gm)].map(([, name]) => name!)
+
+/** The parts of the library that are no functions. */
+const THINGS = new Set(['time', 'size', 'eye', 'pixel', 'UP', 'Ray', 'Hit', 'Surface'])
+
 /** The parts of the library that a text uses, and the text itself. `before` goes before the text and `after` behind it. */
 export function glslFor(text: string, options: { who: string; up: 'y' | 'z'; own?: readonly string[] }): { before: string; names: string; author: string; after: string } {
     const author = cleaned(text, options.own ?? []), plain = comments(author), used = new Set(plain.match(/[A-Za-z_]\w*/g) ?? [])
-    const defined = functionsOf(author), structs = new Set([...plain.matchAll(/struct\s+(\w+)/g)].map(([, name]) => name!)), own = new Set(options.own ?? [])
-    const wanted = GLSL_LIBRARY.filter(({ name, hidden }) => !hidden && used.has(name) && !defined.has(name) && !structs.has(name) && !own.has(name))
+    const defined = functionsOf(author), own = new Set([...options.own ?? [], ...defined.keys()])
+    for (const [, name] of plain.matchAll(/(?:\bstruct\s+|^[ \t]*#[ \t]*define[ \t]+)(\w+)/gm)) own.add(name!)
+    // A variable, a parameter or a field can have the name of a function. A macro can call one.
+    const macros = [...plain.matchAll(/^[ \t]*#[ \t]*define[ \t]+\w+(.*)$/gm)].map(([, body]) => body).join('\n')
+    const called = (name: string) => THINGS.has(name) || new RegExp(`\\b${name}\\s*\\(`).test(plain) || new RegExp(`\\b${name}\\b`).test(macros)
+    const wanted = GLSL_LIBRARY.filter(({ name, hidden }) => !hidden && used.has(name) && !own.has(name) && called(name))
     const needed = new Set<GlslPart>()
     const take = (one: GlslPart): void => {
         if (needed.has(one)) return
@@ -117,29 +147,86 @@ function near(a: string, b: string): boolean {
 
 const WHOLE = 'GLSL does not turn a whole number into a float: write 2.0 and not 2'
 
-function hintFor(message: string, token: string, line: string, names: readonly string[]): string {
-    const library = GLSL_LIBRARY.filter(({ name }) => name === token)
-    if (/cannot convert from '(const )?(highp |mediump |lowp )?int' to '(highp |mediump |lowp )?float'|wrong operand types.*'(const )?(highp )?int'|wrong operand types/.test(message) && /int/.test(message)) return WHOLE
-    if (/no matching overloaded function/.test(message)) {
-        // A whole number in the call of a function that takes a float.
-        const whole = new RegExp(`\\b${token}\\s*\\([^;]*(?<![\\w.])\\d+(?![\\w.])`).test(line) ? `. ${WHOLE}` : ''
-        if (library.length > 0) return `The library has: ${library.map(({ usage }) => usage).join('; ')}${whole}`
-        if (whole && names.includes(token)) return whole.slice(2)
+/** What other GLSL, HLSL and Shadertoy call things, and what they are here. */
+const ELSEWHERE: Readonly<Record<string, string>> = {
+    gl_FragColor: 'Return the color: vec4 paint(vec2 at) { return vec4(1.0); }', fragColor: 'Return the color: vec4 paint(vec2 at) { return vec4(1.0); }',
+    iResolution: 'The size of the picture is size, in stage units', u_resolution: 'The size of the picture is size, in stage units', resolution: 'The size of the picture is size, in stage units',
+    iTime: 'The time is time, in seconds', u_time: 'The time is time, in seconds', iGlobalTime: 'The time is time, in seconds', iMouse: 'A film has no mouse. Give a uniform that moves', iFrame: 'Use time, in seconds', iChannel0: 'Give a texture, and call it as a function: textures: { page: ... } is vec4 page(vec2 at)',
+    vUv: 'From 0 to 1, the place is at / size + 0.5', fragCoord: 'The place is at, in stage units from the middle of the picture',
+    texture2D: 'A texture of the picture is a function with its name: page(at)', tex2D: 'A texture of the picture is a function with its name: page(at)', sampler2D: 'Give the texture in textures, and call it as a function with its name: page(at)',
+    saturate: 'Write clamp(x, 0.0, 1.0)', lerp: 'It is mix', frac: 'It is fract', fmod: 'It is mod', atan2: 'It is atan(y, x)', mul: 'Write a * b', ddx: 'It is dFdx', ddy: 'It is dFdy', rsqrt: 'It is inversesqrt',
+    float2: 'It is vec2', float3: 'It is vec3', float4: 'It is vec4', half: 'It is float', varying: 'A picture has no vertex shader. From 0 to 1, the place is at / size + 0.5', attribute: 'A picture has no vertex shader',
+}
+
+/** The arguments of the first call of a function in a line. */
+function callOf(line: string, name: string): string[] | null {
+    const start = new RegExp(`(?<![\\w.])${name}\\s*\\(`).exec(line)
+    if (!start) return null
+    const out: string[] = []
+    let depth = 0, from = start.index + start[0].length
+    for (let i = from; i < line.length; i++) {
+        const c = line[i]!
+        if (c === '(' || c === '[') depth++
+        else if ((c === ')' || c === ']') && depth > 0) depth--
+        else if (c === ')' || (c === ',' && depth === 0)) {
+            out.push(line.slice(from, i).trim())
+            from = i + 1
+            if (c === ')') return out
+        }
     }
-    if (/undeclared identifier|no matching overloaded function/.test(message)) {
+    return [...out, line.slice(from).trim()]
+}
+
+/** The types of the arguments of each form of a function. */
+function formsOf(code: string, name: string): string[][] {
+    return [...code.matchAll(new RegExp(`\\b${name}\\s*\\(([^()]*)\\)\\s*\\{`, 'g'))].map(([, list]) => list!.split(',').map((one) => one.trim().replace(/^(?:const\s+)?(?:in|out|inout)\s+/, '').split(/\s+/)[0]!).filter((one) => one !== '' && one !== 'void'))
+}
+
+/** A number that is whole where a float is needed, or the other way around. */
+function wrongNumber(token: string, line: string, author: string): string {
+    const given = callOf(line, token), library = GLSL_LIBRARY.find(({ name }) => name === token)
+    if (!given) return ''
+    const whole = (text: string) => /^[-+]?\d+$/.test(text), float = (text: string) => /^[-+]?(\d+\.\d*|\.\d+)f?$/.test(text)
+    const forms = (library ? formsOf(GLSL_LIBRARY.map(({ code }) => code).join(''), inside(library)) : GLSL_FUNCTIONS.has(token) ? [given.map(() => 'float')] : formsOf(author, token)).filter((form) => form.length === given.length)
+    for (const form of forms) for (const [i, text] of given.entries()) if (form[i] === 'int' && float(text)) return `It takes a whole number: write ${parseInt(text, 10)} and not ${text}`
+    return forms.some((form) => given.some((text, i) => form[i] !== 'int' && whole(text))) ? WHOLE : ''
+}
+
+interface Names { readonly uniforms?: readonly { name: string; type?: string; list?: number }[]; readonly textures?: readonly { name: string }[]; readonly points?: readonly { name: string }[] }
+
+function hintFor(message: string, token: string, line: string, names: readonly string[], author: string, own: Names): string {
+    if (/cannot convert from '(const )?(highp |mediump |lowp )?int' to '(highp |mediump |lowp )?float'|wrong operand types/.test(message) && /int'/.test(message)) return WHOLE
+    const known = /no matching overloaded function/.test(message), wrong = known ? wrongNumber(token, line, author) : ''
+    if (wrong) return wrong
+    const other = Object.hasOwn(ELSEWHERE, token) && !functionsOf(author).has(token) ? ELSEWHERE[token]! : ''
+    if (other && /undeclared identifier|no matching overloaded function|reserved word|syntax error/.test(message)) return other
+    if (known && own.points?.some(({ name }) => name === token)) return `${token} is the picture of your points here: vec3 ${token}(vec2 at). Give the points another name to call the function of the library`
+    if (known && own.textures?.some(({ name }) => name === token)) return `${token} is your texture here`
+    const library = GLSL_LIBRARY.filter(({ name, hidden }) => name === token && !hidden)
+    if (known && library.length > 0 && !functionsOf(author).has(token)) return `The library has: ${library.map(({ usage }) => usage).join('; ')}`
+    if (known && GLSL_FUNCTIONS.has(token)) return `No form of ${token} takes these types`
+    const vector = /undeclared identifier/.test(message) && token.endsWith('Count') ? own.uniforms?.find(({ name }) => `${name}Count` === token) : undefined
+    if (vector) return vector.type?.startsWith('vec') && vector.list === 0 ? `${vector.name} is a ${vector.type}, because a list of 2, 3 or 4 numbers is a vector. Give new Float32Array([...]) for a list of floats` : `${vector.name} is no list`
+    if (known || /undeclared identifier/.test(message)) {
         const close = names.filter((name) => near(token, name))
         if (close.length > 0) return `Is it ${close.slice(0, 3).join(' or ')}?`
-        return /no matching/.test(message) ? `No function ${token} takes these arguments. A function must come before the place that calls it` : `Give it as a uniform: uniforms: { ${token}: 1 }, or write it before this line`
+        return known ? `No function ${token} takes these arguments. A function must come before the place that calls it` : `Give it as a uniform: uniforms: { ${token}: 1 }, or write it before this line`
     }
-    if (/no such field in structure|illegal vector field/.test(message)) return 'A Ray has origin and direction. A Hit has found, t, p, n and id. A Surface has color, rough, metal and glow'
-    if (/redefinition|already has a body|redeclared/i.test(message)) return 'The name is in use. Give it another one'
+    if (/no such field in structure|illegal vector field/.test(message)) return `A Ray has origin and direction. A Hit has found, t, p, n and id. A Surface has color, rough, metal and glow`
+    if (/redefinition|already has a body|redeclared|redefined/i.test(message)) return 'The name is in use. Give it another one'
+    if (/syntax error/.test(message)) {
+        if (/[^\x00-\x7f]/.test(line.replace(/\/\/.*/, ''))) return 'A name in GLSL has the letters a to z, digits and _ only'
+        if (/\]\s*=\s*\{/.test(line)) return 'GLSL has no { } for a list: write float[3](0.1, 0.2, 0.3)'
+        return 'Is there a ; at the end of the line before it?'
+    }
+    if (/constructor/.test(message) && /0x[0-9a-f]{6}/i.test(line)) return `A color of the screen is fromScreen(vec3(1.0, 0.5, 0.0)), or a uniform: uniforms: { tint: '#ff8000' }`
     return ''
 }
 
 /** The error for GLSL of an author that does not compile: each line of the log with the line of the author. */
-export function authorError(who: string, log: string, author: string, names: { readonly uniforms?: readonly { name: string }[]; readonly textures?: readonly { name: string }[] } = {}): GpuPictureError {
+export function authorError(who: string, log: string, author: string, names: Names = {}): GpuPictureError {
     const lines = author.split('\n'), shown: string[] = [], told = new Set<number>()
-    const own = [...(names.uniforms ?? []), ...(names.textures ?? [])].map(({ name }) => name)
+    const own = [...names.uniforms ?? [], ...names.textures ?? [], ...names.points ?? []].map(({ name }) => name)
     const known = [...own, ...functionsOf(author).keys(), ...GLSL_LIBRARY.filter(({ hidden }) => !hidden).map(({ name }) => name)]
     for (const found of log.split('\n')) {
         const match = /^ERROR:\s*(\d+):(\d+):\s*(?:'([^']*)'\s*:\s*)?(.*)$/.exec(found.replace(/\0/g, ''))
@@ -154,8 +241,10 @@ export function authorError(who: string, log: string, author: string, names: { r
         if (told.has(line)) continue
         told.add(line)
         const around = [line - 1, line, line + 1].filter((n) => n >= 1 && n <= lines.length).map((n) => `  ${n === line ? '>' : ' '} ${String(n).padStart(4)} | ${lines[n - 1]}`)
-        const hint = hintFor(message, token, lines[line - 1] ?? '', known)
+        const hint = hintFor(message, token, lines[line - 1] ?? '', known, author, names)
         shown.push(`  line ${line}: ${token ? `${token}: ` : ''}${message}${hint ? `. ${hint}` : ''}\n${around.join('\n')}`)
     }
+    const many = (what: string) => comments(author).split(what).length - 1
+    if (told.size === 0 && many('{') !== many('}')) shown.unshift(`  It has ${many('{')} { and ${many('}')} }`)
     return new GpuPictureError(`${who}: the GLSL does not compile.\n${shown.join('\n') || log}`)
 }

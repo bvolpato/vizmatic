@@ -7,6 +7,7 @@
 import { Value, delay, fade, fadeIn, fadeOut, type Anim } from './anim'
 import { Block, describe } from './layout'
 import { Node } from './node'
+import { listed, notAPlace, type MarkOptions } from './sound-marks'
 import type { Stage } from './stage'
 import { TextNode } from './text'
 
@@ -217,6 +218,9 @@ const SWAP_WAIT = 0.2
 const LEAVE_LEAD = 0.24
 const CUE_OPTIONS = ['beat', 'lead', 'fade', 'stagger', 'skipShown', 'after']
 const WORDS_OPTIONS = ['beat', 'lead', 'fade', 'rise']
+const MARK_OPTIONS = ['at', 'seconds', 'offset']
+/** A mark is a name that film.json types. */
+const MARK_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
 /** A node with less opacity than this is not on the screen for a viewer. */
 const SEEN_LEAST = 0.01
 /** Two times that are nearer than this are one time. */
@@ -576,6 +580,31 @@ export class SceneClock {
     /** Build at a time counted from the start of the scene. */
     at(seconds: number, build: () => void): this {
         this.stage.at(Math.max(0, this.start + seconds), build)
+        return this
+    }
+
+    /**
+     * Name this moment of the picture for a sound: `c.mark('lands')`. The moment is the time of the stage where the
+     * call is, so a mark after a play is at the end of the play. film.json gives it a sound, with
+     * `{ "sound": "die", "mark": "lands" }`. One name can mark many moments, and each of them gets the sound.
+     * With `{ at: die }`, the sound comes from the side of the picture where the node is. With `{ at: car, seconds: 2 }`,
+     * the sound is as long as the move, and it follows the node. In a 3D scene, give the point of the thing:
+     * `{ at: () => view.stagePoint([2, 0, 1]) }`.
+     */
+    mark(name: string, options: MarkOptions = {}): this {
+        const where = `narration: scene "${this.id}": mark`
+        if (typeof name !== 'string' || !MARK_NAME.test(name)) throw new Error(`${where}: the name is ${JSON.stringify(name)}. Give a name with letters, digits, hyphens and underscores, which film.json uses, such as c.mark('lands')`)
+        if (typeof options !== 'object' || options === null || Array.isArray(options)) throw new Error(`${where}: the options are ${Array.isArray(options) ? listed(options) : JSON.stringify(options)}. Give an object such as { at: node }`)
+        const unknown = Object.keys(options).filter((key) => !MARK_OPTIONS.includes(key))
+        if (unknown.length > 0) throw new Error(`${where} has no option "${unknown[0]}". Its options are: ${MARK_OPTIONS.join(', ')}. The sound of a mark is in film.json, under mix.effects`)
+        const { at, seconds, offset = 0 } = options
+        const wrong = at === undefined ? null : notAPlace(at)
+        if (wrong !== null) throw new Error(`${where}: at is ${wrong}. Give ${/3D|stagePoint/.test(wrong) ? 'a function that gives its point: { at: () => view.stagePoint([0, 0, 1]) }' : 'a node, a block of the layout, a point such as [-600, 0], or a function that gives one of them'}`)
+        if (seconds !== undefined && !(Number.isFinite(seconds) && seconds > 0)) throw new Error(`${where}: seconds is ${JSON.stringify(seconds)}, and it is how long the thing moves, more than 0`)
+        if (!Number.isFinite(offset)) throw new Error(`${where}: offset is ${JSON.stringify(offset)}, and it is seconds after the time of the call, such as -0.1`)
+        const time = this.stage.time + offset
+        if (time < -1e-9) throw new Error(`${where}: an offset of ${offset} is before the start of the film: the call is at ${Number(this.stage.time.toFixed(3))} s. Give an offset of ${Number((-this.stage.time).toFixed(3)) + 0} or more`)
+        this.stage.markCalls.push({ name, scene: this.id, time: Math.max(0, time), ...(seconds === undefined ? {} : { seconds }), ...(at === undefined ? {} : { at }) })
         return this
     }
 

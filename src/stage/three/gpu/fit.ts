@@ -40,8 +40,8 @@ function clip(list: P3[], { n, d }: { n: Vec3; d: number }): P3[] {
     return out
 }
 
-/** A map of the sun that covers what throws a shadow and what can be seen. Null when there is no such place. */
-export function sunFit(boxes: readonly Boxed[], to: Vec3, views: readonly View[], region: { x0: number; y0: number; w: number; h: number; detail: number }, soft: number): SunFit | null {
+/** A map of the sun that covers what throws a shadow and what can be seen. In air, the shadows are seen as far as `air` too. Null when there is no such place. */
+export function sunFit(boxes: readonly Boxed[], to: Vec3, views: readonly View[], region: { x0: number; y0: number; w: number; h: number; detail: number }, soft: number, air = 0): SunFit | null {
     const right = unit(Math.abs(to[2]) > 0.95 ? cross([1, 0, 0], to) : cross([0, 0, 1], to)), up = cross(to, right)
     const on = (p: P3, v: Vec3) => p[0] * v[0] + p[1] * v[1] + p[2] * v[2]
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, low = Infinity, high = -Infinity, sx0 = Infinity, sx1 = -Infinity, sy0 = Infinity, sy1 = -Infinity
@@ -63,6 +63,10 @@ export function sunFit(boxes: readonly Boxed[], to: Vec3, views: readonly View[]
                 if (planes.length > 0 && inside(corners, view.eye)) { sx0 = Math.min(sx0, a); sx1 = Math.max(sx1, a); sy0 = Math.min(sy0, b); sy1 = Math.max(sy1, b) }
             }
         }
+    }
+    if (air > 0) for (const { eye, forward: f, right: r, up: u, lens, cx, cy } of views) for (const x of [region.x0, region.x0 + region.w / region.detail]) for (const y of [region.y0, region.y0 + region.h / region.detail]) for (const far of [0, air]) {
+        const p = [0, 1, 2].map((j) => eye[j]! + (f[j]! + r[j]! * (x - cx) / lens - u[j]! * (y - cy) / lens) * far) as P3, a = on(p, right), b = on(p, up)
+        sx0 = Math.min(sx0, a); sx1 = Math.max(sx1, a); sy0 = Math.min(sy0, b); sy1 = Math.max(sy1, b)
     }
     const pad = soft * 2
     x0 = Math.max(x0, sx0 - pad); x1 = Math.min(x1, sx1 + pad); y0 = Math.max(y0, sy0 - pad); y1 = Math.min(y1, sy1 + pad)

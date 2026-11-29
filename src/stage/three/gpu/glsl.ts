@@ -39,6 +39,9 @@ layout(location = 12) in vec4 aTo1;
 layout(location = 13) in vec4 aTo2;
 #endif
 uniform int onePart;
+// The middle of the mesh, and how far it goes from there.
+uniform vec4 ball;
+uniform float pixels;
 #else
 layout(location = 4) in uint aPart;
 #endif
@@ -102,14 +105,21 @@ void main() {
     vec3 x = vec3(a.x, b.x, c.x), y = vec3(a.y, b.y, c.y), z = vec3(a.z, b.z, c.z), turned = cross(y, z);
     vec3 n = turned * aNormal.x + cross(z, x) * aNormal.y + cross(x, y) * aNormal.z;
     vNormal = dot(x, turned) < 0.0 ? -n : n;
-    vPoint = p;
     vUV = aUV;
     vPart = part;
 #ifdef MANY
     vColor = vec4(aTint.rgb * aColor.rgb, aTint.a);
+    if (aTint.a > 0.0) {
+        // A light that is smaller than a pixel would be in some samples and not in others. It is as large as a pixel, with its light.
+        vec4 center = vec4(ball.xyz, 1.0);
+        vec3 c0 = vec3(dot(a, center), dot(b, center), dot(c, center));
+        float wide = sqrt(max(dot(x, x), max(dot(y, y), dot(z, z)))) * ball.w * pixels / max(1e-6, dot(c0 - eyes[0], forwards[0]));
+        if (wide > 0.0 && wide < 0.8) { p = c0 + (p - c0) * (0.8 / wide); vColor.rgb *= wide * wide / 0.64; }
+    }
 #else
     vColor = vec4(aColor.rgb, material(part, 0).a);
 #endif
+    vPoint = p;
     vec3 s = seen(p, 0);
     gl_Position = vec4(dot(clipX, s), dot(clipY, s), clipZ.x * s.z + clipZ.y, s.z);
 #ifdef MOVING
@@ -213,6 +223,17 @@ vec3 rayAt(vec2 frag) {
     vec3 q = vec3(frag.x * grid.x, tall - frag.y * grid.y, 1.0);
     vec2 s = (vec2(dot(pictureX, q), dot(pictureY, q)) - lenses[0].yz) / lenses[0].x;
     return forwards[0] + rights[0] * s.x - ups[0] * s.y;
+}
+`
+
+/** Where a place of the scene is on the picture, and how far it is. */
+const SEEN = `
+uniform vec3 clipX, clipY;
+vec3 pixelOf(vec3 p) {
+    vec3 q = p - eyes[0];
+    float d = dot(q, forwards[0]);
+    vec3 s = vec3(lenses[0].y * d + dot(q, rights[0]) * lenses[0].x, lenses[0].z * d - dot(q, ups[0]) * lenses[0].x, d);
+    return vec3(vec2(dot(clipX, s), dot(clipY, s)) / max(d, 1e-5) * 0.5 + 0.5, d);
 }
 `
 
@@ -364,11 +385,11 @@ float inBox(int i, float edge, vec3 p) {
     return off <= 0.0 ? 1.0 : max(0.0, 1.0 - off / edge);
 }
 
-struct Place { vec3 p, n, plane, v; float far; vec3 color; float glow, rough, metal, through, mirror, open, facing; };
+struct Place { vec3 p, n, plane, v; float far; vec3 color; float glow, rough, metal, through, mirror, open, facing, contact; };
 
 /** What a place shows: all of its light, and the light that it mirrors, for glass. shown has what a mirror shows, and how much of it. */
 void lightOf(Place s, float shine, float cut, float wide, vec4 shown, float turn, float turn2, out vec3 all, out vec3 mirrored, out float gloss) {
-    float lambert = dot(s.n, sunTo), reach = lambert > 0.0 || s.through > 0.0 ? sunLit(s.p, s.n, s.plane, turn, turn2) : 0.0, dull = 1.0 - s.metal;
+    float lambert = dot(s.n, sunTo), reach = lambert > 0.0 || s.through > 0.0 ? sunLit(s.p, s.n, s.plane, turn, turn2) * s.contact : 0.0, dull = 1.0 - s.metal;
     float front = lambert > 0.0 ? lambert * reach : 0.0, behind = s.through > 0.0 && lambert < 0.0 ? s.through * -lambert * reach : 0.0;
     vec3 body = (sunColor * (front + behind) + mix(skyHorizon, s.n.z >= 0.0 ? skyTop : skyGround, abs(s.n.z)) * s.open) * dull;
     float spec = 0.0;
@@ -431,11 +452,28 @@ void lightOf(Place s, float shine, float cut, float wide, vec4 shown, float turn
 `
 
 /** The light of each pixel that has a surface. */
-export const LIGHT_FRAGMENT = `${HEAD}${TABLES}${OCT}${CAMERA}${NOISE}${LIGHT}
+export const LIGHT_FRAGMENT = `${HEAD}${TABLES}${OCT}${CAMERA}${SEEN}${NOISE}${LIGHT}
 uniform sampler2D gColor, gNormal, gSurface, gWhere, openness, mirrorPicture;
 uniform vec3 mirrorTo;
 uniform bool hasOpen;
+uniform float pixels;
 out vec4 color;
+/** A thing that is smaller than a texel of the map of the sun is not in the map. Near its foot, the picture itself says what hides the sun. */
+float contact(vec3 p, vec3 n, float d, float jump) {
+    float texel = 1.0 / sunAt.z, pixel = d / pixels;
+    if (sunDepth.w <= 0.0 || texel < pixel) return 1.0;
+    float far = min(texel * 4.0, pixel * 120.0);
+    p += n * pixel * 1.5;
+    const int STEPS = 12;
+    for (int i = 0; i < STEPS; i++) {
+        float t = (float(i) + jump) / float(STEPS) * far + pixel;
+        vec3 at = pixelOf(p + sunTo * t);
+        if (at.z <= 0.0 || at.x <= 0.0 || at.y <= 0.0 || at.x >= 1.0 || at.y >= 1.0) return 1.0;
+        float there = texelFetch(gWhere, ivec2(at.xy * vec2(textureSize(gWhere, 0))), 0).x;
+        if (there > 0.0 && at.z - there > pixel && at.z - there < far * 1.5) return smoothstep(0.75, 1.0, t / far);
+    }
+    return 1.0;
+}
 void main() {
     ivec2 q = ivec2(gl_FragCoord.xy);
     vec4 where = texelFetch(gWhere, q, 0);
@@ -455,8 +493,9 @@ void main() {
     s.color = c.rgb; s.glow = c.a; s.rough = n.a; s.metal = f.z; s.through = f.w; s.mirror = m1.w;
     s.open = hasOpen ? texelFetch(openness, q, 0).r : 1.0;
     float turn = noise(0), turn2 = noise(1);
+    s.contact = contact(s.p, s.n, where.x, noise(2));
     if (m2.y >= 0.0) {
-        float reach = sunLit(s.p, s.n, s.plane, turn, turn2), a = min(1.0, ((1.0 - reach) + (1.0 - s.open) * 0.6) * m2.y);
+        float reach = sunLit(s.p, s.n, s.plane, turn, turn2) * s.contact, a = min(1.0, ((1.0 - reach) + (1.0 - s.open) * 0.6) * m2.y);
         color = vec4(s.color * a, 1.0 - a);
         return;
     }
@@ -544,14 +583,7 @@ void main() {
 /** The picture of what is behind, and the place on it of a point of the scene. */
 const BEHIND = `
 uniform sampler2D behindPicture, gWhere;
-uniform vec3 clipX, clipY;
-vec3 pixelOf(vec3 p) {
-    vec3 q = p - eyes[0];
-    float d = dot(q, forwards[0]);
-    vec3 s = vec3(lenses[0].y * d + dot(q, rights[0]) * lenses[0].x, lenses[0].z * d - dot(q, ups[0]) * lenses[0].x, d);
-    return vec3(vec2(dot(clipX, s), dot(clipY, s)) / max(d, 1e-5) * 0.5 + 0.5, d);
-}
-`
+${SEEN}`
 
 /**
  * A thing that mirrors shows the things around it where the picture has them, in place of the sky. A rough one looks in
@@ -562,6 +594,7 @@ uniform sampler2D gColor, gNormal, gSurface, openness;
 uniform vec3 skyTop, skyHorizon, skyGround;
 uniform bool hasOpen;
 uniform float pixels;
+uniform int rays;
 out vec4 color;
 void main() {
     ivec2 q = ivec2(gl_FragCoord.xy);
@@ -575,52 +608,83 @@ void main() {
     vec3 ray = rayAt(gl_FragCoord.xy), p = eyes[0] + ray * where.x, v = -normalize(ray), n = normalize(n4.xyz);
     float facing = clamp(dot(n, v), 0.0, 1.0), open = hasOpen ? texelFetch(openness, q, 0).r : 1.0, flatness = 1.0 - facing, square = flatness * flatness;
     vec3 f0 = mix(vec3(0.04), c.rgb, metal), k = f0 + (1.0 - f0) * square * square * flatness * (1.0 - rough) * (1.0 - rough);
-    float share = metal * 0.75 + (1.0 - rough) * (0.35 + 0.65 * open), most = max(k.r, max(k.g, k.b)) * share;
+    // The part of the sky that is in the light of this place, which the things around it take away. A mirror does not give more light than it gets.
+    float share = metal * 0.75 + (1.0 - rough) * (0.35 + 0.65 * open), given = min(1.0, share), most = max(k.r, max(k.g, k.b)) * share;
     // What shows less than this is not worth the way.
     if (most < 0.02) return;
-    float a = rough * rough, r1 = noise(2) * mix(0.7, 0.45, smoothstep(0.1, 0.4, rough)), r2 = noise(3) * 6.2831853, cosT = sqrt((1.0 - r1) / (1.0 + (a * a - 1.0) * r1)), sinT = sqrt(max(0.0, 1.0 - cosT * cosT));
-    vec3 side = normalize(abs(n.z) > 0.9 ? cross(vec3(1, 0, 0), n) : cross(vec3(0, 0, 1), n)), other = cross(n, side), h = normalize(side * cos(r2) * sinT + other * sin(r2) * sinT + n * cosT);
-    vec3 way = reflect(-v, h);
-    float up = dot(way, n);
-    if (up <= 0.01) return;
-    float far = where.x * 2.5, start = where.x * 0.004, jump = noise(0), last = 0.0, found = -1.0, hidden = -1.0;
-    const int STEPS = 22;
-    for (int i = 0; i < STEPS; i++) {
-        float s = (float(i) + jump) / float(STEPS), t = start + s * s * far;
-        vec3 at = pixelOf(p + way * t);
-        if (at.z <= 0.0 || at.x <= 0.0 || at.y <= 0.0 || at.x >= 1.0 || at.y >= 1.0) break;
-        float there = texelFetch(gWhere, ivec2(at.xy * vec2(textureSize(gWhere, 0))), 0).x, over = at.z - there;
-        if (there > 0.0 && over > 0.0) {
-            // Behind a thing that is thinner than a step, the way goes on.
-            if (over > (t - last) * 1.5 + where.x * 0.01) { if (hidden < 0.0) hidden = last; last = t; continue; }
-            float low = last, high = t;
-            for (int j = 0; j < 5; j++) {
-                float m = (low + high) * 0.5;
-                vec3 b = pixelOf(p + way * m);
-                float z = texelFetch(gWhere, ivec2(b.xy * vec2(textureSize(gWhere, 0))), 0).x;
-                if (z > 0.0 && b.z > z) high = m; else low = m;
+    float a = rough * rough, rz = 2.0 * facing * n.z - v.z, height = min(1.0, abs(rz) * (1.2 - rough * 0.5)), far = where.x * 2.5, start = where.x * 0.004;
+    vec3 sky = mix(skyHorizon, rz >= 0.0 ? skyTop : skyGround, height), side = normalize(abs(n.z) > 0.9 ? cross(vec3(1, 0, 0), n) : cross(vec3(0, 0, 1), n)), other = cross(n, side), sum = vec3(0.0);
+    ivec2 size = textureSize(gWhere, 0);
+    // A sharp mirror has one way. A rough one has many, and few of them find a small light.
+    int many = rough < 0.06 ? 1 : rays;
+    for (int shot = 0; shot < many; shot++) {
+        float r1 = fract(noise(2) + float(shot) * 0.754878) * mix(0.7, 0.45, smoothstep(0.1, 0.4, rough)), r2 = fract(noise(3) + float(shot) * 0.569840) * 6.2831853, cosT = sqrt((1.0 - r1) / (1.0 + (a * a - 1.0) * r1)), sinT = sqrt(max(0.0, 1.0 - cosT * cosT));
+        vec3 h = normalize(side * cos(r2) * sinT + other * sin(r2) * sinT + n * cosT), way = reflect(-v, h);
+        float up = dot(way, n);
+        if (up <= 0.01) continue;
+        float jump = fract(noise(0) + float(shot) * 0.618034), last = 0.0, found = -1.0, hidden = -1.0;
+        const int STEPS = 22;
+        for (int i = 0; i < STEPS; i++) {
+            float s = (float(i) + jump) / float(STEPS), t = start + s * s * far;
+            vec3 at = pixelOf(p + way * t);
+            if (at.z <= 0.0 || at.x <= 0.0 || at.y <= 0.0 || at.x >= 1.0 || at.y >= 1.0) break;
+            float there = texelFetch(gWhere, ivec2(at.xy * vec2(size)), 0).x, over = at.z - there;
+            if (there > 0.0 && over > 0.0) {
+                // A flat surface that leans has steps of a pixel, and the way over it is not behind them.
+                if (dot(n, eyes[0] + rayAt(floor(at.xy * vec2(size)) + 0.5) * there - p) < up * t * 0.3) { last = t; continue; }
+                // Behind a thing that is thinner than a step, the way goes on.
+                if (over > (t - last) * 1.5 + where.x * 0.01) { if (hidden < 0.0) hidden = last; last = t; continue; }
+                float low = last, high = t, deep = over;
+                for (int j = 0; j < 5; j++) {
+                    float m = (low + high) * 0.5;
+                    vec3 b = pixelOf(p + way * m);
+                    float z = texelFetch(gWhere, ivec2(b.xy * vec2(size)), 0).x;
+                    if (z > 0.0 && b.z > z) { high = m; deep = b.z - z; } else low = m;
+                }
+                // At the side of a thing, the depth has a step. The way goes behind the thing there, and does not meet it.
+                if (deep > (high - low) * 2.0 + where.x * 0.004) { if (hidden < 0.0) hidden = last; last = t; continue; }
+                found = high;
+                break;
             }
-            found = high;
-            break;
+            last = t;
         }
-        last = t;
+        // A way that goes on behind a near thing ends at what is seen next to that thing.
+        float sure = found < 0.0 ? 0.75 : 1.0;
+        if (found < 0.0) found = hidden;
+        if (found <= 0.0) continue;
+        vec3 at = pixelOf(p + way * found);
+        vec2 edge = smoothstep(vec2(0.0), vec2(0.06), at.xy) * smoothstep(vec2(0.0), vec2(0.06), 1.0 - at.xy);
+        vec4 seen = textureLod(behindPicture, at.xy, clamp(log2(max(1.0, a * found / max(at.z, 1e-3) * pixels)), 0.0, 6.0));
+        float keep = edge.x * edge.y * (1.0 - seen.a) * smoothstep(1.0, 0.75, found / far) * smoothstep(0.62, 0.4, rough) * sure;
+        // The back of a thing does not look to this place. It is not on the picture.
+        vec3 n2 = texelFetch(gNormal, ivec2(at.xy * vec2(size)), 0).xyz;
+        if (sure == 1.0) keep *= smoothstep(0.2, -0.1, dot(way, n2));
+        // A small bright thing in a rough mirror is a wide and dim light. Few ways find it, so each of them has a limit.
+        seen.rgb *= min(1.0, mix(5.0, 1.6, smoothstep(0.12, 0.42, rough)) / max(max(seen.r, max(seen.g, seen.b)), 1e-4));
+        sum += k * (seen.rgb * given - sky * share) * keep;
     }
-    // A way that goes on behind a near thing ends at what is seen next to that thing.
-    float sure = found < 0.0 ? 0.75 : 1.0;
-    if (found < 0.0) found = hidden;
-    if (found <= 0.0) return;
-    vec3 at = pixelOf(p + way * found);
-    vec2 edge = smoothstep(vec2(0.0), vec2(0.06), at.xy) * smoothstep(vec2(0.0), vec2(0.06), 1.0 - at.xy);
-    vec4 seen = textureLod(behindPicture, at.xy, clamp(log2(max(1.0, a * found / max(at.z, 1e-3) * pixels)), 0.0, 6.0));
-    float keep = edge.x * edge.y * (1.0 - seen.a) * smoothstep(1.0, 0.75, found / far) * smoothstep(0.62, 0.4, rough) * sure;
-    // The back of a thing does not look to this place. It is not on the picture.
-    vec3 n2 = texelFetch(gNormal, ivec2(at.xy * vec2(textureSize(gWhere, 0))), 0).xyz;
-    if (sure == 1.0) keep *= smoothstep(0.2, -0.1, dot(way, n2));
-    float rz = 2.0 * facing * n.z - v.z, height = min(1.0, abs(rz) * (1.2 - rough * 0.5));
-    vec3 sky = mix(skyHorizon, rz >= 0.0 ? skyTop : skyGround, height);
-    // A small bright thing in a rough mirror is a wide and dim light. Few ways find it, so each of them has a limit.
-    seen.rgb *= min(1.0, mix(5.0, 1.6, smoothstep(0.12, 0.42, rough)) / max(max(seen.r, max(seen.g, seen.b)), 1e-4));
-    color = vec4(k * share * (seen.rgb - sky) * keep, 0.0);
+    color = vec4(sum / float(many), 0.0);
+}`
+
+/** What a place mirrors, with a mean of its neighbors on the same surface where it is rough. */
+export const CALM_FRAGMENT = `${HEAD}
+uniform sampler2D around, gNormal, gWhere;
+out vec4 color;
+void main() {
+    ivec2 q = ivec2(gl_FragCoord.xy), size = textureSize(gWhere, 0);
+    vec4 n = texelFetch(gNormal, q, 0), where = texelFetch(gWhere, q, 0);
+    vec3 sum = texelFetch(around, q, 0).rgb;
+    float all = 1.0, rough = smoothstep(0.06, 0.2, n.a);
+    if (where.x > 0.0 && rough > 0.0 && n.a < 0.62) for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) {
+        if (i == 0 && j == 0) continue;
+        ivec2 at = q + ivec2(i, j);
+        if (at.x < 0 || at.y < 0 || at.x >= size.x || at.y >= size.y) continue;
+        vec4 there = texelFetch(gWhere, at, 0);
+        if (floor(there.w) != floor(where.w) || abs(there.x - where.x) > where.x * 0.02) continue;
+        float w = rough * smoothstep(0.96, 0.995, dot(texelFetch(gNormal, at, 0).xyz, n.xyz)) * exp(-float(i * i + j * j) * 0.22);
+        sum += texelFetch(around, at, 0).rgb * w; all += w;
+    }
+    color = vec4(sum / all, 0.0);
 }`
 
 /** The back of glass: its normal, and how far it is. */
@@ -667,7 +731,7 @@ void main() {
     s.n = n; s.facing = facing; s.color = m0.rgb; s.glow = m0.a;
     if (m2.w > 0.5) { s.color *= vColor.rgb; s.glow = vColor.a; }
     s.color *= tile.rgb;
-    s.rough = m1.x; s.metal = m1.y; s.through = m1.z; s.mirror = 0.0; s.open = 1.0;
+    s.rough = m1.x; s.metal = m1.y; s.through = m1.z; s.mirror = 0.0; s.open = 1.0; s.contact = 1.0;
     vec3 all, mirrored;
     float gloss;
     lightOf(s, m3.x, m3.y, m3.z, vec4(0.0, 0.0, 0.0, -1.0), noise(0), noise(1), all, mirrored, gloss);
@@ -777,8 +841,17 @@ void main() {
         float middle = dot(to, way), off2 = max(1e-6, dot(to, to) - middle * middle), span2 = l0.w - off2;
         if (span2 <= 0.0) continue;
         float a = max(0.0, middle - sqrt(span2)), b = min(end, middle + sqrt(span2));
-        if (b <= a) continue;
         vec4 l1 = lampRow(i, 1), l2 = lampRow(i, 2), l3 = lampRow(i, 3), l4 = lampRow(i, 4), l7 = lampRow(i, 7);
+        if (l3.w > 0.05) {
+            // All looks are in the cone of a lamp with a shade.
+            float dw = dot(way, l3.xyz), ow = -dot(to, l3.xyz), c2 = l3.w * l3.w, qa = dw * dw - c2, qb = ow * dw + c2 * middle, qc = ow * ow - c2 * dot(to, to), under = qb * qb - qa * qc;
+            if (under > 0.0 && abs(qa) > 1e-6) {
+                float root = sqrt(under), t0 = (-qb - root) / qa, t1 = (-qb + root) / qa, low = min(t0, t1), high = max(t0, t1);
+                if (qa < 0.0) { if (ow + (low + high) * 0.5 * dw <= 0.0) continue; a = max(a, low); b = min(b, high); }
+                else if (dw > 0.0) a = max(a, high); else b = min(b, low);
+            } else if (qa < 0.0) continue;
+        }
+        if (b <= a) continue;
         float off = sqrt(off2 + l2.y), low = atan(a - middle, off), high = atan(b - middle, off);
         const int LOOKS = 3;
         for (int k = 0; k < LOOKS; k++) {
@@ -809,40 +882,31 @@ void main() {
 }`
 
 /** How open each place is to the light of the sky, from the depths around it. */
-export const OPEN_FRAGMENT = `${HEAD}${CAMERA}${NOISE}
-uniform sampler2D gNormal, gWhere;
+export const OPEN_FRAGMENT = `${HEAD}${NOISE}
+uniform sampler2D gWhere;
 uniform vec4 cornersAt;
-uniform vec2 sizeOf;
 uniform float pixels;
 out vec4 open;
-vec3 placeOf(ivec2 q) { float d = texelFetch(gWhere, q, 0).x; return d > 0.0 ? rayAt(vec2(q) + 0.5) * d : vec3(0.0); }
 void main() {
-    ivec2 q = ivec2(gl_FragCoord.xy);
+    ivec2 q = ivec2(gl_FragCoord.xy), size = textureSize(gWhere, 0);
     float d = texelFetch(gWhere, q, 0).x;
     if (d <= 0.0) { open = vec4(1.0); return; }
-    vec3 p = rayAt(gl_FragCoord.xy) * d, n = normalize(texelFetch(gNormal, q, 0).xyz);
-    float reach = cornersAt.y, wide = clamp(reach * pixels / d, 3.0, 240.0), turn = noise(2) * 3.14159265, jump = noise(3), shut = 0.0;
-    const int STEPS = 6;
-    vec2 way = vec2(cos(turn), sin(turn));
-    for (int side = 0; side < 2; side++) {
-        // How high the highest thing on this side is over the surface. A flat surface has none.
-        float high = 0.0;
-        for (int i = 0; i < STEPS; i++) {
-            float s = (float(i) + jump) / float(STEPS);
-            ivec2 at = q + ivec2(round(way * max(1.5, s * s * wide) * (side == 0 ? -1.0 : 1.0)));
-            if (at.x < 0 || at.y < 0 || at.x >= int(sizeOf.x) || at.y >= int(sizeOf.y)) break;
-            vec3 other = placeOf(at);
-            if (other == vec3(0.0)) continue;
-            vec3 to = other - p;
-            float far = length(to), k = far / reach;
-            high = max(high, smoothstep(0.08, 0.62, dot(n, to) / far) * clamp((1.2 - k) * 1.4, 0.0, 1.0));
-        }
-        shut += high * 0.5;
+    float reach = cornersAt.y, wide = clamp(reach * pixels / d, 2.0 * cornersAt.z, 120.0 * cornersAt.z), turn = noise(2) * 6.2831853, jump = noise(3), hidden = 0.0;
+    const int TAPS = 10;
+    for (int k = 0; k < TAPS; k++) {
+        float a = turn + float(k) * 2.399963, r = sqrt((float(k) + jump) / float(TAPS)) * wide;
+        ivec2 off = ivec2(round(vec2(cos(a), sin(a)) * r)), to = q + off, other = q - off;
+        if (min(min(to.x, to.y), min(other.x, other.y)) < 0 || max(to.x, other.x) >= size.x || max(to.y, other.y) >= size.y) continue;
+        float near = texelFetch(gWhere, to, 0).x, far = texelFetch(gWhere, other, 0).x;
+        if (near <= 0.0 || far <= 0.0) continue;
+        // A flat surface has its two neighbors as far over it as under it, so their mean is the surface.
+        float over = d - (near + far) * 0.5;
+        if (over > reach * 0.02 && over < reach * 2.0) hidden += min(1.0, over / (reach * 0.35));
     }
-    open = vec4(1.0 - cornersAt.x * clamp(shut * 1.85, 0.0, 1.0));
+    open = vec4(1.0 - cornersAt.x * min(1.0, hidden / float(TAPS) * 1.8));
 }`
 
-/** A mean of the openness of a few pixels on the same surface, for a picture with few samples. */
+/** A mean of the openness of a few pixels on the same surface. */
 export const SMOOTH_FRAGMENT = `${HEAD}
 uniform sampler2D openness, gWhere;
 uniform ivec2 stepTo;
@@ -851,7 +915,7 @@ void main() {
     ivec2 q = ivec2(gl_FragCoord.xy), size = textureSize(gWhere, 0);
     float d = texelFetch(gWhere, q, 0).x, sum = 0.0, all = 0.0;
     if (d <= 0.0) { open = vec4(1.0); return; }
-    for (int i = -3; i <= 3; i++) {
+    for (int i = -2; i <= 2; i++) {
         ivec2 at = clamp(q + stepTo * i, ivec2(0), size - 1);
         float other = texelFetch(gWhere, at, 0).x, w = exp(-abs(other - d) / d * 120.0) * (other > 0.0 ? 1.0 : 0.0);
         sum += texelFetch(openness, at, 0).r * w; all += w;
@@ -859,19 +923,112 @@ void main() {
     open = vec4(all > 0.0 ? sum / all : texelFetch(openness, q, 0).r);
 }`
 
+/** How wide the blur of the lens is at a distance, in pixels. Nothing is as far as can be. */
+const BLUR = `
+uniform vec3 blur;
+float wideAt(float d) { return d > 0.0 ? min(blur.z, abs(1.0 / d - blur.y) * blur.x) : min(blur.z, blur.y * blur.x); }
+`
+
+/**
+ * The light of a sample without what is spread in another way. A small bright light that is out of focus is a disc of the
+ * lens, and few samples would show it as many lights. Its light over the rest goes to the second picture, with one over
+ * its distance. What does not give light, and goes fast, has a limit: a bright edge that is thinner than a pixel comes and
+ * goes along it, and a smear shows that.
+ */
+export const PART_FRAGMENT = `${HEAD}${BLUR}
+uniform sampler2D lit, gWhere, gColor;
+uniform float exposure, whole;
+uniform bool lens;
+layout(location = 0) out vec4 rest;
+layout(location = 1) out vec4 extra;
+float peakOf(vec3 c) { return max(c.r, max(c.g, c.b)); }
+void main() {
+    ivec2 q = ivec2(gl_FragCoord.xy), size = textureSize(lit, 0);
+    vec4 c = texelFetch(lit, q, 0), where = texelFetch(gWhere, q, 0);
+    float peak = peakOf(c.rgb) * exposure;
+    extra = vec4(0.0);
+    if (where.x > 0.0 && peak > 1.5 && texelFetch(gColor, q, 0).a <= 0.0) {
+        float limit = 1.5 + (peak - 1.5) / (1.0 + (peak - 1.5) * 0.6), k = mix(1.0, limit / peak, smoothstep(2.0, 12.0, length(where.yz) * whole));
+        c.rgb *= k;
+        peak *= k;
+    }
+    rest = c;
+    if (!lens || where.x <= 0.0 || peak <= 0.3) return;
+    float wide = wideAt(where.x), part = (1.0 - 0.3 / peak) * smoothstep(2.0, 4.0, wide);
+    if (part <= 0.0) return;
+    // A light is small when what is as far from it as its blur is dark. The blur of a large one needs no help.
+    float around = 0.0;
+    for (int k = 0; k < 8; k++) {
+        float a = float(k) * 0.7853982, r = wide * ((k & 1) == 0 ? 1.0 : 0.7);
+        ivec2 at = q + ivec2(round(vec2(cos(a), sin(a)) * r));
+        if (at.x >= 0 && at.y >= 0 && at.x < size.x && at.y < size.y) around += min(1.0, peakOf(texelFetch(lit, at, 0).rgb) * exposure / peak);
+    }
+    part *= 1.0 - smoothstep(2.4, 5.0, around);
+    rest.rgb = c.rgb * (1.0 - part);
+    extra = vec4(c.rgb * part, 1.0 / where.x);
+}`
+
+/** A disc of the lens for each block of pixels that has light in the second picture. It is where its light is for the middle of the lens. */
+export const DISC_VERTEX = `${HEAD}${BLUR}
+uniform sampler2D extra;
+uniform ivec2 blocks;
+uniform vec2 shift;
+out vec2 vAway;
+flat out vec4 vLight;
+flat out float vWide;
+const int SIDE_OF = 2;
+void main() {
+    ivec2 block = ivec2(gl_InstanceID % blocks.x, gl_InstanceID / blocks.x) * SIDE_OF, size = textureSize(extra, 0);
+    vec3 sum = vec3(0.0), place = vec3(0.0);
+    float all = 0.0;
+    for (int j = 0; j < SIDE_OF; j++) for (int i = 0; i < SIDE_OF; i++) {
+        ivec2 q = block + ivec2(i, j);
+        if (q.x >= size.x || q.y >= size.y) continue;
+        vec4 one = texelFetch(extra, q, 0);
+        float w = max(one.r, max(one.g, one.b));
+        sum += one.rgb; place += vec3(vec2(q) + 0.5, one.a) * w; all += w;
+    }
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    vAway = vec2(0.0); vLight = vec4(0.0); vWide = 1.0;
+    if (all <= 0.0) return;
+    place /= all;
+    vWide = wideAt(1.0 / place.z);
+    vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
+    vAway = corner * (vWide + 1.0);
+    vLight = vec4(sum / (3.14159265 * vWide * vWide), place.z);
+    gl_Position = vec4((place.xy - shift * (blur.y - place.z) + vAway) / vec2(size) * 2.0 - 1.0, 0.0, 1.0);
+}`
+export const DISC_FRAGMENT = `${HEAD}${BLUR}
+uniform sampler2D gWhere;
+uniform float share;
+in vec2 vAway;
+flat in vec4 vLight;
+flat in float vWide;
+out vec4 color;
+void main() {
+    float part = clamp(vWide + 0.5 - length(vAway), 0.0, 1.0);
+    if (part <= 0.0) discard;
+    // What is in front of the light hides it. Other samples see by its side, as far as it is out of focus.
+    float there = texelFetch(gWhere, ivec2(gl_FragCoord.xy), 0).x;
+    if (there > 0.0 && there * vLight.a < 0.97) discard;
+    color = vec4(vLight.rgb * part * share, 0.0);
+}`
+
 /**
  * One sample goes to the sum. The lens and the shutter have few samples, so each of them is spread over the part that
  * it stands for: a disc of the blur of the lens, and a line along the way of the pixel. A very bright thing that is
  * sharp counts less at its edge. With its full light, the edge would be as bright as the thing, and have steps.
  */
-export const ADD_FRAGMENT = `${HEAD}${NOISE}
+export const ADD_FRAGMENT = `${HEAD}${NOISE}${BLUR}
 uniform sampler2D lit, gWhere;
-uniform float exposure;
-uniform vec3 blur;
+uniform float exposure, whole, lensPart;
 uniform bool spreads;
 layout(location = 0) out vec4 sum;
 layout(location = 1) out vec4 cover;
-float wideAt(float d) { return d > 0.0 ? min(blur.z, abs(1.0 / d - blur.y) * blur.x) : min(blur.z, blur.y * blur.x); }
+// How far a place is from the line that a pixel goes along.
+float off(vec2 at, vec2 way) { float l = dot(way, way); return l < 1e-4 ? length(at) : length(at - way * clamp(dot(at, way) / l, -0.5, 0.5)); }
+// The pixels that a pixel is spread over.
+float areaOf(float wide, vec2 way) { float w = max(wide, 0.564); return 3.14159265 * w * w + 2.0 * w * length(way); }
 void main() {
     ivec2 q = ivec2(gl_FragCoord.xy), size = textureSize(lit, 0);
     vec4 c = texelFetch(lit, q, 0), where = texelFetch(gWhere, q, 0);
@@ -892,23 +1049,28 @@ void main() {
                 if (dot(there.yz, there.yz) > dot(most, most)) most = there.yz;
             }
         }
-        vec4 all = vec4(c.rgb, a);
-        float sumW = 1.0;
+        // A look stands for some pixels, and each pixel gives to this one what comes to it from all that it is spread over.
+        float own = 1.0 / areaOf(wide, way), each = max(0.0, areaOf(reach, most) - 1.0) / float(LOOKS), sumW = own, frontW = 0.0;
+        vec4 all = vec4(c.rgb, a) * own, front = vec4(0.0);
         for (int i = 0; i < LOOKS; i++) {
             float r = sqrt((float(i) + 0.5) / float(LOOKS)), b = float(i) * 2.399963 + turn, along = (fract(turn2 + float(i) * 0.618034) - 0.5);
-            vec2 disc = vec2(cos(b), sin(b)) * r, off = disc * reach + most * along;
-            ivec2 at = q + ivec2(round(off));
-            if (at.x < 0 || at.y < 0 || at.x >= size.x || at.y >= size.y) continue;
+            vec2 from = vec2(cos(b), sin(b)) * r * reach + most * along;
+            ivec2 at = q + ivec2(round(from));
+            if (at == q || at.x < 0 || at.y < 0 || at.x >= size.x || at.y >= size.y) continue;
             vec4 there = texelFetch(gWhere, at, 0), light = texelFetch(lit, at, 0);
             // A pixel gives to this one as far as its own blur goes. One that is behind shows as far as the blur of this one goes.
-            bool behind = where.x > 0.0 && (there.x <= 0.0 || there.x > where.x * 1.02);
-            float w = clamp((behind ? max(wide, length(way) * 0.5) : max(wideAt(there.x), length(there.yz) * 0.5)) - length(off) + 1.0, 0.0, 1.0);
-            all += vec4(light.rgb, 1.0 - light.a) * w;
-            sumW += w;
+            bool behind = where.x > 0.0 && (there.x <= 0.0 || there.x > where.x * 1.02), before = there.x > 0.0 && (where.x <= 0.0 || there.x < where.x * 0.98);
+            float own2 = behind ? wide : wideAt(there.x);
+            vec2 way2 = behind ? way : there.yz;
+            float w = clamp(own2 + 1.0 - off(from, way2), 0.0, 1.0) * each / areaOf(own2, way2);
+            vec4 value = vec4(light.rgb, 1.0 - light.a) * w;
+            if (before) { front += value; frontW += w; } else { all += value; sumW += w; }
         }
         all /= sumW;
+        // What is in front of this pixel lies over it.
+        if (frontW > 0.0) all = mix(all, front / frontW, min(1.0, frontW));
         c.rgb = all.rgb; a = all.a;
-        calm = 1.0 - smoothstep(0.8, 2.5, max(reach * 2.0, length(most)));
+        calm = 1.0 - smoothstep(0.8, 3.0, max(reach * 2.0 / lensPart, length(most) * whole));
     }
     float peak = max(c.r, max(c.g, c.b)), bright = smoothstep(1.5, 5.0, peak / max(a, 1e-4) * exposure) * (1.0 - calm);
     // Light that lies over nothing, such as that of a lamp in glass, covers as much as it is bright.
@@ -924,9 +1086,9 @@ void main() {
  * them keeps its place, so a color keeps its hue. A very bright color goes to white.
  */
 export const MEAN_FRAGMENT = `${HEAD}
-uniform sampler2D sums, covers;
+uniform sampler2D sums, covers, discs;
 uniform float count, exposure;
-uniform bool film;
+uniform bool film, hasDiscs;
 out vec4 color;
 float curve(float x) { return clamp(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 vec3 filmOf(vec3 c) {
@@ -952,8 +1114,9 @@ void main() {
     vec4 s = texelFetch(sums, q, 0);
     vec2 cover = texelFetch(covers, q, 0).rg;
     float a = cover.r / count;
-    if (s.a <= 0.0) { color = vec4(0.0); return; }
-    vec3 light = s.rgb / s.a * exposure, shown = screenOf(light) * a;
+    vec3 discLight = hasDiscs ? texelFetch(discs, q, 0).rgb / count * exposure : vec3(0.0);
+    if (s.a <= 0.0 && discLight == vec3(0.0)) { color = vec4(0.0); return; }
+    vec3 light = s.a > 0.0 ? s.rgb / s.a * exposure : vec3(0.0), shown = screenOf(light) * a;
     // The blur of a bright thing over nothing is light, and not a part of a thing: it covers as much as it is bright.
     float soft = clamp(cover.g / max(max(s.r, max(s.g, s.b)), 1e-4), 0.0, 1.0);
     if (soft > 0.0 && a < 0.999) {
@@ -961,6 +1124,13 @@ void main() {
         float b = max(a, max(over.r, max(over.g, over.b)));
         shown = mix(shown, over, soft);
         a = mix(a, b, soft);
+    }
+    if (discLight != vec3(0.0)) {
+        // The light of the discs and what is behind them are one light. Where they are weak, they come over a thing that covers a part of the pixel.
+        float own = cover.r / count, disc = max(discLight.r, max(discLight.g, discLight.b)), base = max(light.r, max(light.g, light.b)) * own;
+        vec3 with = light * own, whole = screenOf(with + discLight), both = shown + max(vec3(0.0), whole - screenOf(with));
+        shown = mix(both, whole, own >= 0.999 ? 1.0 : clamp(disc / (disc + base * 0.3), 0.0, 1.0));
+        a = max(a, max(shown.r, max(shown.g, shown.b)));
     }
     color = vec4(fromScreen(shown / max(a, 1e-6)) * a, a) * count;
 }`

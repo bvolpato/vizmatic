@@ -1,6 +1,6 @@
 import { gpuLayer, paintFrame } from './display-canvas'
-import { readGpuPicture } from './gpu-paint'
-import { GpuPictureError } from './gpu-picture'
+import { gpuPainted, readGpuPicture, withRetries } from './gpu-paint'
+import { GpuPictureError, type GpuQuality } from './gpu-picture'
 import { paintCanvasBloom, type CanvasBloom } from './bloom-canvas'
 import { createWebGLBloomPresenter, supportsWebGLBloom, WebGLSubframeAccumulator, type WebGLBloomPresenter } from './bloom-webgl'
 import { parseColor } from './color'
@@ -112,29 +112,15 @@ function lookup(image: StageImage): CanvasImageSource | null {
     return images.get(image.asset?.src ?? image.src) ?? null
 }
 
-async function paint(job: GpuFrameJob): Promise<{ repeat?: boolean; pixels: Promise<Uint8Array<ArrayBuffer>>; rasterMs: number; bloomMs: number; readbackStarted: number }> {
-    const { width, height, frames, dither } = job
-    if (!frames.length) throw new Error('A GPU frame needs at least one sample')
-    if (sameJobFrames(job)) {
-        const now = performance.now()
-        return { repeat: true, pixels: Promise.resolve(new Uint8Array(0)), rasterMs: 0, bloomMs: 0, readbackStarted: now }
-    }
-    if (!supportsWebGLBloom(canvas)) throw new Error('The GPU rendering context was lost')
-    if (canvas.width !== width || canvas.height !== height) {
-        canvas.width = accumulated.width = width
-        canvas.height = accumulated.height = height
-        bloom = null
-    }
-    await prepareImages(frames.map(frame => frame.ops))
-    const quality = job.quality ?? 'film'
-    const started = performance.now()
+/** Paint the samples of a frame, and their mean. */
+function rasterize(frames: readonly Frame[], width: number, height: number, quality: GpuQuality, dither: boolean): { target: HTMLCanvasElement; targetCtx: CanvasRenderingContext2D | null } {
     let directSource: HTMLCanvasElement | null = null
     if (frames.length > 1) {
         if (!floatAccum && typeof WebGLSubframeAccumulator === 'function') floatAccum = new WebGLSubframeAccumulator(float)
         if (floatAccum?.begin(canvas)) {
             let ok = true
             for (let i = 0; i < frames.length; i++) {
-                paintFrame(context, frames[i], width / frames[i].width, lookup, quality)
+                paintFrame(context, frames[i], width / frames[i].width, lookup, quality, dither)
                 if (!floatAccum.add(canvas)) { ok = false; break }
             }
             if (ok) directSource = floatAccum.resolveCanvas()
@@ -143,7 +129,7 @@ async function paint(job: GpuFrameJob): Promise<{ repeat?: boolean; pixels: Prom
     let target: HTMLCanvasElement
     let targetCtx: CanvasRenderingContext2D | null = null
     if (frames.length === 1) {
-        paintFrame(context, frames[0], width / frames[0].width, lookup, quality)
+        paintFrame(context, frames[0], width / frames[0].width, lookup, quality, dither)
         target = canvas
         targetCtx = context
     } else if (directSource) {
@@ -154,7 +140,7 @@ async function paint(job: GpuFrameJob): Promise<{ repeat?: boolean; pixels: Prom
         average.globalCompositeOperation = 'source-over'
         average.clearRect(0, 0, width, height)
         for (let i = 0; i < frames.length; i++) {
-            paintFrame(context, frames[i], width / frames[i].width, lookup, quality)
+            paintFrame(context, frames[i], width / frames[i].width, lookup, quality, dither)
             if (i === 0) {
                 average.globalCompositeOperation = 'copy'
                 average.drawImage(canvas, 0, 0)
@@ -172,6 +158,31 @@ async function paint(job: GpuFrameJob): Promise<{ repeat?: boolean; pixels: Prom
         target = accumulated
         targetCtx = average
     }
+    return { target, targetCtx }
+}
+
+async function paint(job: GpuFrameJob): Promise<{ repeat?: boolean; pixels: Promise<Uint8Array<ArrayBuffer>>; rasterMs: number; bloomMs: number; readbackStarted: number }> {
+    const { width, height, frames, dither } = job
+    if (!frames.length) throw new Error('A GPU frame needs at least one sample')
+    if (sameJobFrames(job)) {
+        const now = performance.now()
+        return { repeat: true, pixels: Promise.resolve(new Uint8Array(0)), rasterMs: 0, bloomMs: 0, readbackStarted: now }
+    }
+    if (!supportsWebGLBloom(canvas)) throw new Error('The GPU rendering context was lost')
+    if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = accumulated.width = width
+        canvas.height = accumulated.height = height
+        bloom = null
+    }
+    await prepareImages(frames.map(frame => frame.ops))
+    const quality = job.quality ?? 'film'
+    const started = performance.now()
+    let { target, targetCtx } = frames.some(frame => frame.gpu) ? await withRetries(async () => {
+        const made = rasterize(frames, width, height, quality, !job.plain)
+        // Before anything uses the pixels, the GPU says that it did all of its work.
+        await gpuPainted()
+        return made
+    }) : rasterize(frames, width, height, quality, !job.plain)
     const rasterMs = performance.now() - started
     const bloomStart = performance.now()
     const last = frames[frames.length - 1]

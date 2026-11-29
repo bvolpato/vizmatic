@@ -226,7 +226,7 @@ float vz_sdCone(vec3 p, float r1, float r2, float h) {
 }
 `)
 part('sdCapsule', 'float sdCapsule(vec3 p, vec3 a, vec3 b, float r): from a to b', `
-float vz_sdCapsule(vec3 p, vec3 a, vec3 b, float r) { vec3 q = p - a, d = b - a; return length(q - d * clamp(dot(q, d) / dot(d, d), 0.0, 1.0)) - r; }
+float vz_sdCapsule(vec3 p, vec3 a, vec3 b, float r) { vec3 q = p - a, d = b - a; return length(q - d * clamp(dot(q, d) / max(dot(d, d), 1e-12), 0.0, 1.0)) - r; }
 `)
 part('sdTorus', 'float sdTorus(vec3 p, float R, float r): a ring that lies flat', `
 float vz_sdTorus(vec3 p, float R, float r) { return length(vec2(length(vz_plan(p)) - R, vz_height(p))) - r; }
@@ -238,8 +238,8 @@ part('sdCircle', 'float sdCircle(vec2 p, float r): a disc', 'float vz_sdCircle(v
 part('sdSegment', 'float sdSegment(vec2 p, vec2 a, vec2 b): the distance to a line from a to b', `
 float vz_sdSegment(vec2 p, vec2 a, vec2 b) { vec2 q = p - a, d = b - a; return length(q - d * clamp(dot(q, d) / max(dot(d, d), 1e-12), 0.0, 1.0)); }
 `)
-part('smin', 'float smin(float a, float b, float k): two shapes as one, with a round of size k where they meet', 'float vz_smin(float a, float b, float k) { float h = max(k - abs(a - b), 0.0) / k; return min(a, b) - h * h * k * 0.25; }\n')
-part('smax', 'float smax(float a, float b, float k): what two shapes share, or with -b a cut, with a round of size k', 'float vz_smax(float a, float b, float k) { float h = max(k - abs(a - b), 0.0) / k; return max(a, b) + h * h * k * 0.25; }\n')
+part('smin', 'float smin(float a, float b, float k): two shapes as one, with a round of size k where they meet', 'float vz_smin(float a, float b, float k) { k = max(k, 1e-6); float h = max(k - abs(a - b), 0.0) / k; return min(a, b) - h * h * k * 0.25; }\n')
+part('smax', 'float smax(float a, float b, float k): what two shapes share, or with -b a cut, with a round of size k', 'float vz_smax(float a, float b, float k) { k = max(k, 1e-6); float h = max(k - abs(a - b), 0.0) / k; return max(a, b) + h * h * k * 0.25; }\n')
 part('extrude', 'float extrude(float d, float z, float halfDepth): a flat shape, such as letters, with a thickness', `
 float vz_extrude(float d, float z, float h) { vec2 w = vec2(d, abs(z) - h); return min(max(w.x, w.y), 0.0) + length(max(w, 0.0)); }
 `)
@@ -334,15 +334,44 @@ part('shadow', 'float shadow(vec3 p, vec3 toLight), shadow(p, toLight, far, soft
 float vz_shadow(vec3 p, vec3 l, float far, float soft, int steps) {
     // It starts some pixels away from the surface, whatever the units of the scene are.
     float start = vz_footprint(distance(p, vz_eye)) * (2.0 + 2.0 * vz_random1(8)) + 1e-4, open = 1.0, t = start, least = start + 0.06 * far / float(steps);
+    float before = -1.0, gone = 1.0, entry = -1.0, steep = 0.0, exit = 0.0, up = 0.0, after = 0.0, sheet = -1.0;
+    bool middle = false;
     soft = max(soft, 0.001);
     for (int i = 0; i < steps && t < far; i++) {
         float d = vz_scene(p + l * t);
         // Half of the light is hidden where the middle of its ray touches a thing.
         open = min(open, d / (soft * t));
-        if (open < -1.0) break;
-        t += clamp(d, min(least, 0.5 * start + 0.045 * t), max(0.2 * far, least));
+        if (middle) {
+            // A thing that is as deep in its middle as the slopes of its two sides allow has no edge near, so it hides all of the light.
+            open = min(open, -smoothstep(0.6, 0.95, -d / max(min(steep * (t - entry), up * (exit - t)), 1e-6)));
+            middle = false;
+            entry = -1.0;
+            t = after;
+        } else {
+            float slope = i > 0 ? (d - before) / gone : 0.0, fine = 0.08 * start + 0.01 * soft * t;
+            // It is at the other side of a sheet that has no inside.
+            if (d >= 0.0 && d <= sheet && (slope > 0.3 || d < 1e-6)) return 0.0;
+            if (d < 0.0 && before >= 0.0) { entry = t - d / slope; steep = -slope; }
+            before = d;
+            gone = d < 0.0 ? max(fine, max(-2.0 * d, 0.5 * (t - entry))) : clamp(d, min(least, 0.5 * start + 0.045 * t), max(0.2 * far, least));
+            // A ray that will go in goes just in, and not past a thing that is thin.
+            sheet = -1.0;
+            if (d >= 0.0 && slope < 0.0 && fine - d / slope <= gone) {
+                gone = fine - d / slope;
+                if (slope < -0.6) sheet = 1.5 * fine;
+            }
+            if (d >= 0.0 && entry >= 0.0) {
+                // It came out.
+                exit = t - d / slope;
+                up = slope;
+                after = t;
+                t = 0.5 * (entry + exit);
+                middle = true;
+            }
+        }
+        if (open <= -1.0) return 0.0;
+        if (!middle) t += gone;
     }
-    open = max(open, -1.0);
     return 0.25 * (1.0 + open) * (1.0 + open) * (2.0 - open);
 }
 float vz_shadow(vec3 p, vec3 l, float far, float soft) { return vz_shadow(p, l, far, soft, 44); }
@@ -412,9 +441,9 @@ vec3 vz_shade(vz_Surface s, vec3 n, vec3 v, vec3 l, vec3 light) {
     vec3 f0 = mix(vec3(0.04), s.color, s.metal);
     float m = 1.0 - clamp(dot(v, h), 0.0, 1.0), m2 = m * m;
     vec3 f = f0 + (1.0 - f0) * m2 * m2 * m;
-    // The distribution is over pi, as the color is, so both are in the same light.
+    // The distribution has no pi, as the color has none, so a white mirror gives back what a white wall does.
     float shine = min(a2 / (q * q), 4096.0) * 0.5 / (nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2));
-    return (s.color * (1.0 - s.metal) * (1.0 - f) + f * shine * 0.5) * nl * light;
+    return (s.color * (1.0 - s.metal) * (1.0 - f) + f * shine) * nl * light;
 }
 vec3 vz_shade(vz_Surface s, vz_Hit hit, vz_Ray ray, vec3 l, vec3 light) { return vz_shade(s, hit.n, -ray.direction, l, light); }
 `)
@@ -516,17 +545,17 @@ vec3 vz_moon(vec3 d, vec3 to, float r) {
 // ── Air ─────────────────────────────────────────────────────────────────────
 group = 'Air, snow and sparks'
 
-part('fog', 'float fog(Ray ray, float t, float density, float falloff): how much of a ray is lost in fog that lies on the ground, from 0 to 1. falloff is how fast it gets thin with the height, and 0 is even fog', `
+part('fog', 'float fog(Ray ray, float t, float density, float falloff): how much of a ray is lost in fog that lies on the ground, from 0 to 1. density is at the height 0. falloff is how fast it gets thin with the height, and 0 is even fog', `
 float vz_fog(vz_Ray ray, float t, float density, float falloff) {
     float h = vz_height(ray.origin), k = vz_height(ray.direction) * falloff;
-    float thick = density * exp(-max(h, 0.0) * falloff) * (abs(k * t) < 1e-3 ? t : (1.0 - exp(-min(k * t, 60.0))) / k);
+    float thick = density * exp(min(-h * falloff, 20.0)) * (abs(k * t) < 1e-3 ? t : (1.0 - exp(clamp(-k * t, -60.0, 40.0))) / k);
     return 1.0 - exp(-max(thick, 0.0));
 }
 `)
 part('lampAir', 'float lampAir(Ray ray, float t, vec3 at, float radius): the light that even air gives back around a lamp, along a ray to the distance t', `
 float vz_lampAir(vz_Ray ray, float t, vec3 at, float r) {
     vec3 q = ray.origin - at;
-    float b = dot(ray.direction, q), s = sqrt(max(dot(q, q) - b * b, 0.0) + r * r);
+    float b = dot(ray.direction, q), s = sqrt(max(max(dot(q, q) - b * b, 0.0) + r * r, 1e-8));
     return (atan((t + b) / s) - atan(b / s)) / s;
 }
 `)

@@ -30,6 +30,8 @@ export interface GpuExportOptions {
     signal?: AbortSignal
     /** The work that a GPU picture may be. */
     quality?: GpuQuality
+    /** The colors of a GPU picture are rounded with no noise. */
+    plain?: boolean
 }
 
 export interface GpuSelection {
@@ -141,9 +143,15 @@ function hasBrokenMark(ops: readonly DrawOp[]): boolean {
         : op.kind === 'image' ? op.matrix.some(value => !Number.isFinite(value)) : broken(op.path) || broken(op.strokePath))
 }
 
+/** Open the renderer that a selection chose, in another process. The selection checked its pixels, so nothing is sampled again. */
+export async function openGpuRenderer(film: CompiledFilm, float: boolean, signal?: AbortSignal): Promise<{ gpu: GpuRasterizer; source: boolean }> {
+    const gpu = await GpuRasterizer.create(signal, gpuSourceOf(film), float)
+    return { gpu, source: gpu.usesFilmSource }
+}
+
 export async function selectGpuRenderer(film: CompiledFilm, options: GpuExportOptions): Promise<GpuSelection> {
     if (options.signal?.aborted) throw new DOMException('The export was aborted', 'AbortError')
-    const { width, height, dither, subframes, shutterSpan, workers, quality } = options
+    const { width, height, dither, subframes, shutterSpan, workers, quality, plain } = options
     let count = 3
     if (options.request === 'auto') {
         // Time one whole CPU worker batch (capped at 12 frames) to measure sustained throughput without bloated probes.
@@ -155,7 +163,7 @@ export async function selectGpuRenderer(film: CompiledFilm, options: GpuExportOp
     let gpu: GpuRasterizer | undefined
     let keep = false
     // The page of the GPU export draws the GPU pictures of the CPU frames too.
-    const pictures = new GpuPictures(ask => gpu!.picture(ask))
+    const pictures = new GpuPictures(ask => gpu!.picture(ask), !plain)
     const started = performance.now()
     try {
         // A dithered export that asked for the GPU paints in half floats. A choice by speed compares like with like.
@@ -189,7 +197,7 @@ export async function selectGpuRenderer(film: CompiledFilm, options: GpuExportOp
                 const warmJob = framesToJob(await pictures.frames(warm, width, quality), width, background, height, dither)
                 // Start every CPU worker before measuring; otherwise worker startup makes GPU look faster.
                 await withAbort(Promise.all(Array.from({ length: probeWorkers }, () => pool.run(warmJob))), options.signal)
-                await gpu.run(source ? { times: warmTimes, width, height, dither, quality, open: shutterSpan } : { frames: warm, width, height, dither, quality })
+                await gpu.run(source ? { times: warmTimes, width, height, dither, quality, plain, open: shutterSpan } : { frames: warm, width, height, dither, quality, plain })
             }
             // The check of half floats starts from pictures with no bloom.
             const plainCpu = float, bloomOf = createBloom()
@@ -224,8 +232,8 @@ export async function selectGpuRenderer(film: CompiledFilm, options: GpuExportOp
             const sample = async () => {
                 const gpuStart = performance.now()
                 const pictures = await Promise.all(moments.map((moment, index) => gpu!.run(source
-                    ? { times: timesAt(moment), width, height, dither, quality, open: shutterSpan }
-                    : { frames: frames[index], width, height, dither, quality })))
+                    ? { times: timesAt(moment), width, height, dither, quality, plain, open: shutterSpan }
+                    : { frames: frames[index], width, height, dither, quality, plain })))
                 gpuMs = performance.now() - gpuStart + (source ? 0 : buildMs)
                 return pictures
             }

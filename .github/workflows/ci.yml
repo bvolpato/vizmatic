@@ -144,11 +144,11 @@ jobs:
           pid_playground=$!
           (
             pnpm check:scene-browser
-            timeout --kill-after=10s 180s pnpm exec vitest run --maxWorkers 1 --reporter verbose \
+            timeout --kill-after=10s 300s pnpm exec vitest run --maxWorkers 1 --reporter verbose \
               tests/stage-image.test.ts tests/stage-bloom-browser.test.ts tests/stage-engine-upgrades.test.ts \
               tests/stage-tex-browser.test.ts tests/stage-scalar-field-browser.test.ts tests/stage-color-bar-raster.test.ts \
               tests/fourier-seek-browser.test.ts tests/site-film-preview-browser.test.ts tests/stage-layer.test.ts \
-              tests/stage-shader-browser.test.ts
+              tests/stage-shader-browser.test.ts tests/stage-solid-gpu-browser.test.ts
           ) &
           pid_parity=$!
           status=0

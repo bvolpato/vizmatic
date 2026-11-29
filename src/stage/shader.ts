@@ -5,7 +5,7 @@
 import { linear } from './color'
 import { drawingOps, marksBounds, type DrawOp, type Surroundings } from './display'
 import { apply, IDENTITY, matScale, pathBounds, rectPath, type Bounds, type Path } from './geometry'
-import { functionsOf, uniformsOf } from './gpu-glsl'
+import { argumentsOf, functionsOf, GLSL_FUNCTIONS, inputsOf, readsTime, uniformsOf } from './gpu-glsl'
 import { GLSL_LIBRARY } from './gpu-glsl-library'
 import { sameOps } from './gpu-same'
 import type { ShaderPoints } from './gpu-points'
@@ -89,7 +89,7 @@ export interface ShaderOptions {
     shutter?: number
     /** The samples of each pixel, for edges, focus and motion. Defaults to 16, and 4 in a draft. */
     samples?: number | { film: number; draft?: number }
-    /** What becomes of the light. 'film' has the contrast of a film and keeps the hue of a bright light. 'plain' shows the colors as they are. Defaults to 'film' for light, and to 'plain' for paint. */
+    /** What becomes of the light. 'film' has the contrast of a film and keeps the hue of a bright light. 'neutral' keeps the colors of what is not brighter than the screen. 'plain' shows the colors as they are. Defaults to 'film' for light, and to 'plain' for paint. */
     tone?: Develop['tone']
     /** How much light there is, as a factor. Defaults to 1. */
     exposure?: Moving<number>
@@ -109,7 +109,7 @@ const CAMERA_KEYS: readonly (keyof ShaderCamera)[] = ['eye', 'target', 'roll', '
 // ── Textures ────────────────────────────────────────────────────────────────
 
 /** The outline of letters or shapes, as a texture of distances. */
-export interface ShaderShape { readonly kind: 'shape'; readonly segments: Float32Array; readonly box: readonly [number, number, number, number]; readonly texels: readonly [number, number]; readonly fat: number }
+export interface ShaderShape { readonly kind: 'shape'; readonly segments: Float32Array; readonly edges: number; readonly box: readonly [number, number, number, number]; readonly texels: readonly [number, number]; readonly fat: number }
 /** Numbers as a texture. */
 export interface ShaderNumbers { readonly kind: 'numbers'; readonly array: Float32Array; readonly size: readonly number[]; readonly channels: number; readonly smooth: boolean; readonly repeat: boolean }
 /** A drawing of the stage as a texture. */
@@ -130,6 +130,7 @@ export interface LettersOptions extends Pick<TextOptions, 'font' | 'weight' | 'i
  */
 export function letters(content: string | Node | Path, options: LettersOptions = {}): ShaderShape {
     const { size = 1, fat = 0, detail = 2048 } = options
+    for (const [key, value] of [['fat', fat], ['detail', detail]] as const) if (typeof value !== 'number' || !Number.isFinite(value) || key === 'detail' && value <= 0) throw new Error(`letters: ${key} is ${String(value)}. Give ${key === 'fat' ? 'how much wider the strokes are, such as 0.02' : 'the texels of the longer side, such as 2048'}`)
     if (!(size > 0) || !Number.isFinite(size)) throw new Error(`letters: the size is ${String(size)}. Give how high the letters are, in the units of the GLSL, such as 1`)
     let path: Path, unit: number
     if (typeof content === 'string') {
@@ -146,10 +147,10 @@ export function letters(content: string | Node | Path, options: LettersOptions =
     const box = pathBounds(path)
     if (!box) throw new Error(`letters: ${JSON.stringify(content)} has no outline. Give letters that the font has`)
     const cx = box.x + box.width / 2, cy = box.y + box.height / 2
-    const segments = outlineSegments(path, (x, y) => [(x - cx) * unit, (cy - y) * unit])
+    const { segments, edges } = outlineSegments(path, (x, y) => [(x - cx) * unit, (cy - y) * unit])
     const w = box.width * unit, h = box.height * unit, room = Math.max(w, h) * 0.06 + Math.min(w, h) * 0.25
     const wide = w + room * 2, tall = h + room * 2, longest = Math.max(wide, tall), texel = (v: number) => Math.max(16, Math.ceil(v / longest * detail / 8) * 8)
-    return { kind: 'shape', segments, box: [-wide / 2, -tall / 2, wide, tall], texels: [texel(wide), texel(tall)], fat }
+    return { kind: 'shape', segments, edges, box: [-wide / 2, -tall / 2, wide, tall], texels: [texel(wide), texel(tall)], fat }
 }
 
 const pickText = ({ font, weight, italic, tracking, uppercase, leading, align }: LettersOptions): TextOptions => ({ ...(font !== undefined ? { font } : {}), ...(weight !== undefined ? { weight } : {}), ...(italic !== undefined ? { italic } : {}), ...(tracking !== undefined ? { tracking } : {}), ...(uppercase !== undefined ? { uppercase } : {}), ...(leading !== undefined ? { leading } : {}), ...(align !== undefined ? { align } : {}) })
@@ -165,11 +166,14 @@ function coverOf(node: Node): Path {
  * `numbers(heights, { size: [256, 256] })` gives `float name(vec2 uv)`, or a volume.
  */
 export function numbers(values: Float32Array | readonly number[] | readonly (readonly number[])[], options: { size?: readonly [number, number] | readonly [number, number, number]; channels?: number; smooth?: boolean; repeat?: boolean } = {}): ShaderNumbers {
-    const nested = Array.isArray(values[0]), array = nested ? Float32Array.from((values as readonly (readonly number[])[]).flat()) : values instanceof Float32Array ? values : Float32Array.from(values as readonly number[])
+    const nested = Array.isArray(values[0])
+    if (nested) for (const [i, item] of (values as readonly (readonly number[])[]).entries()) if (!Array.isArray(item) || item.length !== (values[0] as readonly number[]).length) throw new Error(`numbers: item ${i} has ${Array.isArray(item) ? `${item.length} numbers` : String(item)}, and item 0 has ${(values[0] as readonly number[]).length} numbers. Give items of one length`)
+    const array = nested ? Float32Array.from((values as readonly (readonly number[])[]).flat()) : values instanceof Float32Array ? values : Float32Array.from(values as readonly number[])
     const cells = options.size?.reduce((a, b) => a * b, 1)
     const channels = options.channels ?? (nested ? (values[0] as readonly number[]).length : cells ? array.length / cells : 1), size = options.size ?? [array.length / channels]
     if (array.length === 0) throw new Error('numbers: the list is empty. Give at least one number')
     if (![1, 2, 3, 4].includes(channels)) throw new Error(`numbers: each item has ${channels} numbers. Give items of 1 to 4 numbers`)
+    if (!size.every((n) => Number.isInteger(n) && n > 0)) throw new Error(`numbers: the size is [${size.join(', ')}]. Give whole numbers, such as [256, 256]`)
     if (size.reduce((a, b) => a * b, 1) * channels !== array.length) throw new Error(`numbers: there are ${array.length} numbers, and the size [${size.join(', ')}] with ${channels} numbers for each place needs ${size.reduce((a, b) => a * b, 1) * channels}`)
     return { kind: 'numbers', array, size, channels, smooth: options.smooth ?? true, repeat: options.repeat ?? false }
 }
@@ -181,6 +185,7 @@ export function numbers(values: Float32Array | readonly number[] | readonly (rea
 export function picture(node: Node | ImageAsset, options: { width?: number; texels?: number } = {}): ShaderPicture {
     const drawn = node instanceof Node ? node : image(node)
     if (drawn.mounted) throw new Error('picture: the node is on the stage. Give a drawing that is not on it, such as a clone')
+    for (const key of ['width', 'texels'] as const) if (options[key] !== undefined && !(options[key] > 0 && Number.isFinite(options[key]))) throw new Error(`picture: the ${key} is ${String(options[key])}. Give a number over 0`)
     return { kind: 'picture', node: drawn, width: options.width, texels: options.texels }
 }
 
@@ -204,14 +209,15 @@ function at<T>(time: number, run: () => T): T {
 }
 
 interface Kind { type: ShaderType; list: number; numbers: number[] }
+const say = ({ type, list, numbers }: Kind): string => (list > 0 ? `a list of ${list} ${type}` : type === 'float' && numbers.length > 1 ? `${numbers.length} numbers` : `a ${type}`)
 
 export class ShaderNode extends Node {
     readonly size: readonly [number, number]
     private readonly entry: ShaderData['entry']
     private readonly returns: ShaderData['returns']
     private readonly who: string
-    /** The longest list of each uniform that is a function, which is the length of its list in the GLSL. */
-    private readonly longest = new Map<string, number>()
+    /** What a uniform that is a function is at the start of the film, which is what it is in the GLSL. */
+    private readonly kinds = new Map<string, Kind | null>()
     private readonly lists = new Map<unknown, ShaderNumbers>()
     private readonly layersBefore: GpuLayer[] = []
     private last: { time: number; part: unknown; picture: GpuPicture } | null = null
@@ -226,9 +232,13 @@ export class ShaderNode extends Node {
         const entry = found.has('light') ? 'light' : found.has('paint') ? 'paint' : found.has('mainImage') ? 'mainImage' : null
         if (!entry) throw new Error(`${who}: the GLSL has no function that the picture starts with. Write vec3 light(Ray ray) { ... } for a scene in space, or vec4 paint(vec2 at) { ... } for a drawing on the stage`)
         const returns = found.get(entry)!
+        const takes = argumentsOf(options.glsl, entry), right = entry === 'light' ? 'Ray ray' : entry === 'paint' ? 'vec2 at' : 'out vec4 fragColor, in vec2 fragCoord'
+        if (takes.length !== right.split(',').length || entry !== 'mainImage' && !new RegExp(`\\b${right.split(' ')[0]}\\s+\\w+$`).test(takes[0]!)) throw new Error(`${who}: ${entry} takes (${takes.join(', ')}). Write ${entry === 'mainImage' ? 'void' : returns} ${entry}(${right})${entry === 'light' ? '. A Ray has origin and direction' : ''}`)
+        for (const name of inputsOf(options.glsl)) throw new Error(`${who}: the GLSL declares ${name} as an input, and a picture has no vertex shader. The place is in ${entry}(${right})${entry === 'paint' ? ', and at / size + 0.5 is from 0 to 1' : ''}`)
         if (entry !== 'mainImage' && returns !== 'vec3' && returns !== 'vec4') throw new Error(`${who}: ${entry} returns ${returns}. Return vec3, a color of light, or vec4, with an alpha`)
         for (const name of [...Object.keys(options.uniforms ?? {}), ...Object.keys(options.textures ?? {}), ...Object.keys(options.points ?? {})]) {
             if (!NAME.test(name) || WORDS.has(name) || /^(vz_|gl_)/.test(name) || name.includes('__')) throw new Error(`${who}: ${JSON.stringify(name)} cannot be a name in GLSL. Give another one, with letters and digits`)
+            if (GLSL_FUNCTIONS.has(name)) throw new Error(`${who}: ${name} is a function of GLSL. Give the value or the texture another name`)
             if (found.has(name)) throw new Error(`${who}: the GLSL has a function ${name}, and a value or a texture has the same name. Give one of them another name`)
         }
         for (const name of Object.keys(options.uniforms ?? {})) {
@@ -238,6 +248,12 @@ export class ShaderNode extends Node {
             if (![options.uniforms, options.textures, options.points].some((given) => given && Object.hasOwn(given, name))) throw new Error(`${who}: the GLSL declares the uniform ${name}, and it has no value. Give it one: uniforms: { ${name}: ... }. time and size are there without a declaration`)
         }
         if (entry !== 'light' && options.points) throw new Error(`${who}: points need a scene in space. Write vec3 light(Ray ray) and give a camera`)
+        if (entry !== 'light' && options.camera !== undefined) throw new Error(`${who}: ${entry} has no camera. Write vec3 light(Ray ray) for a scene in space, or leave the camera out`)
+        if (options.up !== undefined && options.up !== 'y' && options.up !== 'z') throw new Error(`${who}: up is ${JSON.stringify(options.up)}. Give 'z', as in solid3d, or 'y'`)
+        for (const key of ['glare', 'vignette', 'grain'] as const) {
+            const value: unknown = options[key]
+            if (value !== undefined && !(typeof value === 'number' && value >= 0 && value <= 1)) throw new Error(`${who}: ${key} is ${typeof value === 'string' ? JSON.stringify(value) : String(value)}. Give a number from 0 to 1`)
+        }
         if (entry === 'light' && options.camera === undefined) throw new Error(`${who}: light(Ray ray) needs a camera. Give camera: { eye: [0, -6, 2], target: [0, 0, 1] }`)
         const width = options.width ?? clock.canvas?.width ?? 1920, height = options.height ?? clock.canvas?.height ?? 1080
         for (const [name, value] of [['width', width], ['height', height]] as const) if (!(value > 0) || !Number.isFinite(value)) throw new Error(`${who}: the ${name} is ${String(value)}. Give stage pixels, such as 1920`)
@@ -279,19 +295,21 @@ export class ShaderNode extends Node {
     private build(time: number, around?: Surroundings): GpuPicture {
         const { options, entry, who } = this, [width, height] = this.size
         const develop: Develop = {
-            tone: this.tone(), exposure: this.number('exposure', read(options.exposure ?? 1, time), time), glare: options.glare ?? (entry === 'light' ? 0.04 : 0),
+            tone: this.tone(), exposure: this.least('exposure', read(options.exposure ?? 1, time), time), glare: options.glare ?? (entry === 'light' ? 0.04 : 0),
             vignette: options.vignette ?? 0, grain: options.grain ?? 0,
         }
         const samples = this.samples(), shutter = clock.part?.open ?? options.shutter ?? 1 / 96
         if (!(shutter >= 0) || !Number.isFinite(shutter)) throw new Error(`${who}: the shutter is ${String(shutter)}. Give the seconds that it is open, such as 1 / 96, or 0`)
-        const uses = /\b(time|iTime)\b/.test(options.glsl)
+        const uses = readsTime(options.glsl)
         const all = Math.max(1, Math.ceil(samples.film / (clock.part?.of ?? 1)))
         const moving = uses || moves(options.camera) || Object.values(options.camera ?? {}).some(moves) || Object.values(options.uniforms ?? {}).some(moves) || Object.values(options.points ?? {}).some((p) => Object.values(p).some(moves))
-        const times = !moving ? [time] : shutter === 0 || all === 1 ? [time] : Array.from({ length: all }, (_, i) => time + shutter * (i + 0.5) / all)
+        // The shutter is open around the time of the picture, so that what moves is where `spot` says. A film has no time before 0.
+        const times = !moving ? [time] : shutter === 0 || all === 1 ? [time] : Array.from({ length: all }, (_, i) => Math.max(0, time + shutter * ((i + 0.5) / all - 0.5)))
         const uniforms = Object.entries(options.uniforms ?? {}).map(([name, value]) => this.uniform(name, value, times))
-        let camera: Float32Array | null = null
+        let camera: Float32Array | null = null, still = true
         if (entry === 'light') {
             const moments = times.map((t) => at(t, () => this.cameraAt(t))), one = moments.every((m) => m.every((v, i) => v === moments[0]![i]))
+            still = one
             camera = new Float32Array(times.length * CAMERA_NUMBERS)
             moments.forEach((m, i) => camera!.set(one ? moments[0]! : m, i * CAMERA_NUMBERS))
         }
@@ -299,27 +317,39 @@ export class ShaderNode extends Node {
         const layers: GpuLayer[] = []
         const textures = Object.entries(options.textures ?? {}).map(([name, value]) => this.texture(name, at(time, () => read(value, time)), layers, around))
         const data: ShaderData = { glsl: options.glsl, entry, returns: this.returns, up: options.up ?? 'z', uniforms, textures, points, camera, times: uses ? times : times.map(() => 0) }
-        const key = [numberOf(`${options.glsl} ${entry} ${data.up}`), width, height, JSON.stringify(develop), samples.film, samples.draft, clock.part ? `${clock.part.index}/${clock.part.of}` : '', uses ? times.join() : '',
-            camera ? camera.join() : '', ...uniforms.map((u) => `${u.name} ${u.values.length > 4096 ? idOf(u.values) : u.values.join()}`), ...textures.map((t) => (t.kind === 'numbers' ? idOf(t.array) : t.kind === 'shape' ? idOf(t.segments) : idOf(layers[t.index]!.ops))),
-            ...points.flatMap((p) => [idOf(p.at), idOf(p.to), p.color.length > 3 ? idOf(p.color) : p.color.join(), p.size.length > 1 ? idOf(p.size) : p.size.join(), p.reach, p.strength, p.fade, p.shown])].join('|')
-        const seed = moving ? Math.round((time - (clock.part ? clock.part.index * clock.part.open : 0)) * 60) : 0
+        // What is at rest keeps its noise, so that it is drawn one time. With a shutter that is shut, nobody knows if it is at rest.
+        const rests = !moving || times.length > 1 && !uses && still && uniforms.every((u) => u.moments === 1) && points.every((p) => p.at === p.to)
+        const seed = rests ? 0 : Math.round((time - (clock.part ? clock.part.index * clock.part.open : 0)) * 60)
+        const key = JSON.stringify([
+            numberOf(`${options.glsl} ${entry} ${data.up}`), width, height, develop, samples.film, samples.draft, clock.part ? [clock.part.index, clock.part.of] : 0, seed, uses ? times : 0, camera ? [...camera] : 0,
+            uniforms.map(({ values, ...u }) => [u, values.length > 4096 ? idOf(values) : [...values]]),
+            textures.map((t) => (t.kind === 'numbers' ? { ...t, array: idOf(t.array) } : t.kind === 'shape' ? { ...t, segments: idOf(t.segments) } : { ...t, index: idOf(layers[t.index]!.ops), of: layers[t.index]!.box })),
+            points.map((p) => ({ ...p, at: idOf(p.at), to: idOf(p.to), color: p.color.length > 3 ? idOf(p.color) : [...p.color], size: p.size.length > 1 ? idOf(p.size) : [...p.size] })),
+        ])
         return { painter: 'shader', key, name: who, width, height, data, develop, samples, seed, ...(clock.part ? { part: clock.part } : {}), ...(layers.length > 0 ? { layers } : {}) }
     }
 
     private tone(): Develop['tone'] {
         const tone = this.options.tone ?? (this.entry === 'light' ? 'film' : 'plain')
-        if (!['film', 'neutral', 'plain'].includes(tone)) throw new Error(`${this.who}: the tone is ${JSON.stringify(tone)}. Give 'film' or 'plain'`)
+        if (!['film', 'neutral', 'plain'].includes(tone)) throw new Error(`${this.who}: the tone is ${JSON.stringify(tone)}. Give 'film', 'neutral' or 'plain'`)
         return tone
     }
 
     private samples(): { film: number; draft: number } {
-        const given = this.options.samples ?? 16, film = typeof given === 'object' ? given.film : given, draft = (typeof given === 'object' ? given.draft : undefined) ?? Math.max(1, Math.ceil(film / 4))
+        const given = this.options.samples ?? 16
+        if (typeof given === 'object') for (const key of Object.keys(given)) if (key !== 'film' && key !== 'draft') throw new Error(`${this.who}: the samples have no ${key}. They have film and draft`)
+        const film = typeof given === 'object' ? given.film : given, draft = (typeof given === 'object' ? given.draft : undefined) ?? Math.max(1, Math.ceil(film / 4))
         for (const n of [film, draft]) if (!Number.isInteger(n) || n < 1 || n > 4096) throw new Error(`${this.who}: the samples are ${String(n)}. Give a whole number, such as 16, or { film: 64, draft: 8 }`)
         return { film, draft }
     }
 
     private number(name: string, value: number, time: number): number {
         if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error(`${this.who}: ${name} is ${String(value)} at ${time.toFixed(2)} s. Give a number`)
+        return value
+    }
+
+    private least(name: string, value: number, time: number): number {
+        if (this.number(name, value, time) < 0) throw new Error(`${this.who}: ${name} is ${value} at ${time.toFixed(2)} s. Give 0 or more`)
         return value
     }
 
@@ -333,7 +363,7 @@ export class ShaderNode extends Node {
             return value as unknown as Vec3
         }
         const eye = point('eye'), target = point('target'), roll = this.number('the roll of the camera', read(camera.roll ?? 0, time), time), lens = this.number('the lens of the camera', read(camera.lens ?? 1680, time), time)
-        const aperture = this.number('the aperture of the camera', read(camera.aperture ?? 0, time), time), center = read(camera.center ?? ([0, 0] as const), time)
+        const aperture = this.least('the aperture of the camera', read(camera.aperture ?? 0, time), time), center = read(camera.center ?? ([0, 0] as const), time)
         if (!(lens > 0)) throw new Error(`${who}: the lens of the camera is ${lens}. Give its length in stage pixels, such as 1680`)
         const way = [0, 1, 2].map((i) => target[i]! - eye[i]!), far = Math.hypot(...way)
         if (far < 1e-9) throw new Error(`${who}: the eye and the target of the camera are at one place, [${eye.join(', ')}]. Move one of them`)
@@ -356,11 +386,11 @@ export class ShaderNode extends Node {
     }
 
     /** The type and the numbers of a value of a uniform. */
-    private kindOf(name: string, value: UniformValue, time: number): Kind {
+    private kindOf(name: string, value: UniformValue, time: number, checks = true): Kind {
         const wrong = (): never => {
             throw new Error(`${this.who}: the uniform ${name} is ${typeof value === 'number' ? String(value) : JSON.stringify(value) ?? String(value)} at ${time.toFixed(2)} s. Give a number, a color, a vector of 2 to 4 numbers, a matrix of 9 or 16, or a list of numbers, vectors or colors. All numbers are finite`)
         }
-        const finite = (numbers: number[]): number[] => (numbers.every((n) => typeof n === 'number' && Number.isFinite(n)) ? numbers : wrong())
+        const finite = (numbers: number[]): number[] => (numbers.every((n) => typeof n === 'number' && (Number.isFinite(n) || !checks)) ? numbers : wrong())
         if (typeof value === 'number') return { type: 'float', list: 0, numbers: finite([value]) }
         if (typeof value === 'boolean') return { type: 'bool', list: 0, numbers: [value ? 1 : 0] }
         if (typeof value === 'string') return { type: 'vec3', list: 0, numbers: linear(value) }
@@ -379,18 +409,30 @@ export class ShaderNode extends Node {
 
     private uniform(name: string, value: Moving<UniformValue> | Value, times: readonly number[]): ShaderUniform {
         const get = (t: number): UniformValue => at(t, () => read<UniformValue>(value, t))
-        const first = this.kindOf(name, get(times[0]!), times[0]!)
+        if (!moves(value)) {
+            const only = this.kindOf(name, get(times[0]!), times[0]!)
+            return { name, type: only.type, list: only.list, values: Float32Array.from(only.numbers), moments: 1 }
+        }
+        // A frame can be drawn before the ones before it, so the kind is that of the start of the film. A value of a later scene can have none there.
+        if (!this.kinds.has(name)) {
+            try { this.kinds.set(name, this.kindOf(name, get(0), 0, false)) } catch { this.kinds.set(name, null) }
+        }
+        const kindAt = (t: number): Kind => {
+            const found = get(t), now = this.kindOf(name, found, t), kind = this.kinds.get(name) ?? now
+            // A list of floats that has the length of a vector for a while stays a list.
+            if (kind.type === 'float' && kind.list > 0 && Array.isArray(found) && found.every((n) => typeof n === 'number')) return { type: 'float', list: found.length, numbers: now.numbers }
+            if (now.type !== kind.type || (now.list === 0) !== (kind.list === 0)) throw new Error(`${this.who}: the uniform ${name} is ${say(kind)} at 0.00 s and ${say(now)} at ${t.toFixed(2)} s. Give one kind of value. A list of 2, 3, 4, 9 or 16 numbers is a vector or a matrix: give a Float32Array for a list of floats`)
+            return now
+        }
+        const first = kindAt(times[0]!)
         let moments = [first]
-        if (moves(value) && times.length > 1 && first.numbers.length <= MANY) {
-            moments = times.map((t, i) => (i === 0 ? first : this.kindOf(name, get(t), t)))
-            const other = moments.find((m) => m.type !== first.type || (m.list === 0) !== (first.list === 0))
-            if (other) throw new Error(`${this.who}: the uniform ${name} is ${first.type} at one time and ${other.type} at another. Give one kind of value`)
+        if (times.length > 1 && first.numbers.length <= MANY) {
+            moments = times.map((t, i) => (i === 0 ? first : kindAt(t)))
             if (moments.every((m) => m.list === first.list && m.numbers.every((n, i) => n === first.numbers[i]))) moments = [first]
         }
-        if (first.list === 0 || !moves(value)) return { name, type: first.type, list: first.list, values: Float32Array.from(moments.flatMap((m) => m.numbers)), moments: moments.length }
-        // A list that changes its length has room for the longest one so far, in steps, so that a new length seldom makes a new program.
-        const per = first.numbers.length / first.list, most = Math.max(this.longest.get(name) ?? 0, ...moments.map((m) => m.list)), room = most <= (this.longest.get(name) ?? 0) ? most : Math.max(most, 1)
-        this.longest.set(name, room)
+        if (first.list === 0) return { name, type: first.type, list: 0, values: Float32Array.from(moments.flatMap((m) => m.numbers)), moments: moments.length }
+        // A list that changes its length has room for more, in steps, so that a new length seldom makes a new program.
+        const per = first.numbers.length / first.list, most = Math.max(...moments.map((m) => m.list)), step = 2 ** Math.max(2, Math.floor(Math.log2(most)) - 1), room = Math.ceil(most / step) * step
         const values = new Float32Array(moments.length * room * per)
         moments.forEach((m, i) => values.set(m.numbers, i * room * per))
         return { name, type: first.type, list: room, values, moments: moments.length, counts: moments.map((m) => m.list) }
@@ -405,7 +447,8 @@ export class ShaderNode extends Node {
             if (!Array.isArray(value) || value.length === 0 || !value.every((p) => Array.isArray(p) && p.length === 3)) return what('at', value, 'points [x, y, z], or a Float32Array with three numbers for each')
             return this.kept(value, () => Float32Array.from((value as readonly Vec3[]).flat()))
         }
-        const from = placesAt(time), to = typeof options.at === 'function' && shutter > 0 ? placesAt(time + shutter) : from, count = from.length / 3
+        const open = typeof options.at === 'function' && shutter > 0
+        const from = placesAt(open ? Math.max(0, time - shutter / 2) : time), to = open ? placesAt(time + shutter / 2) : from, count = from.length / 3
         if (to.length !== from.length) throw new Error(`${who}: the points ${name} are ${count} and then ${to.length / 3} while the shutter is open. Keep their number, and give a light of 0 to those that are not there`)
         const strength = this.number(`the strength of the points ${name}`, at(time, () => read(options.strength ?? 1, time)), time)
         const given = at(time, () => read(options.color ?? '#ffd9a8', time))
@@ -416,6 +459,8 @@ export class ShaderNode extends Node {
         if (size.length !== 1 && size.length !== count) what('size', size.length, `one radius, or one for each of the ${count} points`)
         const finite = (list: Float32Array) => list.every(Number.isFinite)
         if (!this.known(from, finite) || !this.known(to, finite) || !this.known(color, finite) || !this.known(size, finite)) throw new Error(`${who}: the points ${name} have a number that is not finite at ${time.toFixed(2)} s`)
+        for (const key of ['reach', 'fade'] as const) this.least(`${key} of the points ${name}`, options[key] ?? 0, time)
+        if (strength < 0) this.least(`the strength of the points ${name}`, strength, time)
         return { name, count, at: from, to, color, size, strength: color.length === 3 ? 1 : strength, reach: options.reach ?? 0, fade: options.fade ?? 0, shown: options.shown ?? true, read: new RegExp(`\\b${name}\\s*\\(`).test(this.options.glsl) }
     }
 

@@ -1,17 +1,19 @@
 /** The painter of solids: it draws a frame of them with WebGL, one sample at a time. */
-import { GpuMissingError, type Gpu, type GpuPainter, type GpuProgram, type GpuTarget, type GpuView } from '../../gpu-picture'
+import { type Gpu, type GpuPainter, type GpuProgram, type GpuSurface, type GpuTarget, type GpuView } from '../../gpu-picture'
 import { mul as mulMat, type Mat } from '../../geometry'
 import { authorError } from '../../gpu-glsl'
 import type { Air } from './air'
 import type { FieldBody } from './field'
 import { fieldFragment, FIELD_VERTEX } from './field-glsl'
-import { ADD_FRAGMENT, AIR_FRAGMENT, AROUND_FRAGMENT, BACK_FRAGMENT, BACK_OF_GLASS, CLEAR_FRAGMENT, HALF_FRAGMENT, LIGHT_FRAGMENT, MEAN_FRAGMENT, OPEN_FRAGMENT, SHADOW_FRAGMENT, SMOOTH_FRAGMENT, SPREAD_FRAGMENT, STAY_FRAGMENT, SURFACE_FRAGMENT, VERTEX } from './glsl'
+import { ADD_FRAGMENT, AIR_FRAGMENT, AROUND_FRAGMENT, BACK_FRAGMENT, BACK_OF_GLASS, CALM_FRAGMENT, CLEAR_FRAGMENT, DISC_FRAGMENT, DISC_VERTEX, HALF_FRAGMENT, LIGHT_FRAGMENT, MEAN_FRAGMENT, OPEN_FRAGMENT, PART_FRAGMENT, SHADOW_FRAGMENT, SMOOTH_FRAGMENT, SPREAD_FRAGMENT, STAY_FRAGMENT, SURFACE_FRAGMENT, VERTEX } from './glsl'
 import { ACROSS, PAGE, SLOT, type SkinData, type SkinTile } from './skin'
 
 export interface MeshData { closed: boolean; p: Float32Array; n: Float32Array; uv: Float32Array; c: Float32Array | null; i: Uint32Array }
+/** What is clear, from far to near. A draw with a part of -1 is some of the triangles. */
+export interface OrderData { part: Int32Array; at: Int32Array; draws: { part: number; mesh: number; from: number; count: number }[] }
 export interface RunData { mesh: number; from: number; count: number }
 export interface PartData {
-    key: string; mesh: number; live: { p: Float32Array; n: Float32Array }[] | null
+    mesh: number; live: Shape[] | null
     clear: boolean; glass: boolean; casts: boolean; lampCasts: boolean; mirror: boolean; catcher: boolean; moves: boolean; flipped: boolean
     many: { places: Float32Array[]; color: Float32Array; levels: RunData[]; casts: RunData[] } | null
 }
@@ -31,7 +33,7 @@ export interface SolidData {
     meshes: MeshData[]
     parts: PartData[]
     /** Bodies that are distances. Their materials come after those of the parts. */
-    fields: FieldBody[]
+    fields: Omit<FieldBody, 'key'>[]
     /** Twelve numbers for each part at each moment. */
     places: Float32Array
     materials: Float32Array
@@ -47,9 +49,9 @@ export interface SolidData {
     corners: readonly [strength: number, reach: number]
     exposure: number
     film: boolean
-    order: { part: Int32Array; at: Int32Array }
+    order: OrderData
     /** The plane of the mirrors, and how rough the roughest is. The clear triangles have another order there. */
-    mirror: { n: readonly number[]; d: number; rough: number; order: { part: Int32Array; at: Int32Array } } | null
+    mirror: { n: readonly number[]; d: number; rough: number; order: OrderData } | null
     /** Something that throws a shadow moves. */
     shadowMoves: boolean
 }
@@ -137,7 +139,10 @@ function shadowMap(gpu: Gpu, name: string, side: number, layers: number): Map2D 
 const POINT = 40
 /** Triangles of the merged list that are drawn together. */
 interface Run { glass: boolean; from: number; count: number; cull: 0 | 1 | -1; casts: boolean; lampCasts: boolean; mirrors: boolean; catcher: boolean; parts: { part: number; from: number; count: number }[] }
-interface Merged { vao: WebGLVertexArrayObject; points: WebGLBuffer; index: WebGLBuffer; ways: WebGLBuffer | null; runs: Run[]; first: Map<number, { at: number; mesh: MeshData }>; signature: string; parts: number; clear: [Clear | null, Clear | null] }
+/** Where the points of a part are. `live`: they are those of a moment, and `goes`: they have a way. */
+interface Entry { at: number; mesh: MeshData; live: boolean; goes: boolean }
+interface Merged { vao: WebGLVertexArrayObject; points: WebGLBuffer; index: WebGLBuffer; ways: WebGLBuffer | null; runs: Run[]; first: Map<number, Entry>; signature: string; parts: number; clear: [Clear | null, Clear | null] }
+interface Shape { p: Float32Array; n: Float32Array }
 interface Clear { vao: WebGLVertexArrayObject; index: WebGLBuffer; count: number }
 
 class Geometry {
@@ -171,29 +176,30 @@ class Geometry {
     update(data: SolidData): Merged {
         const { gl } = this, parts = data.parts
         let signature = ''
-        parts.forEach((part) => { signature += part.many ? 'm ' : `${part.key} ${part.flipped ? 1 : 0}${part.casts ? 1 : 0}${part.lampCasts ? 1 : 0}${part.mirror ? 1 : 0}${part.catcher ? 1 : 0}${part.clear ? 1 : 0} ` })
+        parts.forEach((part) => { signature += part.many ? 'm ' : `${data.meshes[part.mesh]!.p.length} ${part.flipped ? 1 : 0}${part.casts ? 1 : 0}${part.lampCasts ? 1 : 0}${part.mirror ? 1 : 0}${part.catcher ? 1 : 0}${part.clear ? 1 : 0} ` })
         const old = this.merged
-        if (old && old.signature === signature) {
+        if (old && old.signature === signature && [...old.first].every(([index, { mesh }]) => data.meshes[parts[index]!.mesh]!.i === mesh.i)) {
             for (const [index, entry] of old.first) {
                 const mesh = data.meshes[parts[index]!.mesh]!
-                if (mesh.p === entry.mesh.p && mesh.n === entry.mesh.n && mesh.uv === entry.mesh.uv && mesh.c === entry.mesh.c) continue
+                if (!entry.live && mesh.p === entry.mesh.p && mesh.n === entry.mesh.n && mesh.uv === entry.mesh.uv && mesh.c === entry.mesh.c) continue
                 gl.bindBuffer(gl.ARRAY_BUFFER, old.points)
                 gl.bufferSubData(gl.ARRAY_BUFFER, entry.at * POINT, this.bytes(mesh, index))
                 entry.mesh = mesh
+                entry.live = false
             }
             this.orders(old, data)
             return old
         }
         this.free()
         const list = parts.map((part, index) => ({ part, index, mesh: data.meshes[part.mesh]! })).filter(({ part }) => !part.many), total = list.reduce((sum, { mesh }) => sum + mesh.p.length / 3, 0)
-        const points = gl.createBuffer()!, first = new Map<number, { at: number; mesh: MeshData }>()
+        const points = gl.createBuffer()!, first = new Map<number, Entry>()
         gl.bindVertexArray(null)
         gl.bindBuffer(gl.ARRAY_BUFFER, points)
         gl.bufferData(gl.ARRAY_BUFFER, Math.max(1, total) * POINT, gl.DYNAMIC_DRAW)
         let at = 0
         for (const { index, mesh } of list) {
             gl.bufferSubData(gl.ARRAY_BUFFER, at * POINT, this.bytes(mesh, index))
-            first.set(index, { at, mesh })
+            first.set(index, { at, mesh, live: false, goes: false })
             at += mesh.p.length / 3
         }
         const kindOf = ({ part, mesh }: (typeof list)[number]): string => `${mesh.closed ? (part.flipped ? -1 : 1) : 0} ${part.casts ? 1 : 0} ${part.lampCasts ? 1 : 0} ${part.mirror ? 1 : 0} ${part.catcher ? 1 : 0} ${part.clear ? 1 : 0}`
@@ -256,10 +262,19 @@ class Geometry {
         const { gl } = this
         data.parts.forEach((part, index) => {
             const entry = merged.first.get(index)
-            if (!part.live || !entry) return
-            const [a, b] = part.live as [{ p: Float32Array; n: Float32Array }, { p: Float32Array; n: Float32Array }], mesh = entry.mesh, size = mesh.p.length
+            if (!entry) return
+            if (!part.live) {
+                if (!entry.goes) return
+                // It went in another frame.
+                gl.bindBuffer(gl.ARRAY_BUFFER, merged.ways!)
+                gl.bufferSubData(gl.ARRAY_BUFFER, entry.at * 12, new Float32Array(entry.mesh.p.length))
+                entry.goes = false
+                return
+            }
+            entry.live = entry.goes = true
+            const [a, middle, b] = part.live as [Shape, Shape, Shape], mesh = entry.mesh, size = mesh.p.length
             /** The numbers of a list at a share of the time. */
-            const at = (name: 'p' | 'n', share: number) => { const from = share < 0.5 ? a[name] : mesh[name], to = share < 0.5 ? mesh[name] : b[name], k = share < 0.5 ? share * 2 : share * 2 - 1, out = new Float32Array(size); for (let j = 0; j < size; j++) out[j] = from[j]! + (to[j]! - from[j]!) * k; return out }
+            const at = (name: 'p' | 'n', share: number) => { const from = (share < 0.5 ? a : middle)[name], to = (share < 0.5 ? middle : b)[name], k = share < 0.5 ? share * 2 : share * 2 - 1, out = new Float32Array(size); for (let j = 0; j < size; j++) out[j] = from[j]! + (to[j]! - from[j]!) * k; return out }
             const n = at('n', shares[0]!)
             for (let j = 0; j < size; j += 3) { const l = Math.hypot(n[j]!, n[j + 1]!, n[j + 2]!) || 1; n[j]! /= l; n[j + 1]! /= l; n[j + 2]! /= l }
             gl.bindBuffer(gl.ARRAY_BUFFER, merged.points)
@@ -410,8 +425,6 @@ function table(gpu: Gpu, name: string, data: Float32Array, width: number): WebGL
 
 export const solidsPainter: GpuPainter<SolidData> = {
     draw(gpu: Gpu, target: GpuTarget, view: GpuView, data: SolidData): void {
-        // With no GPU, the picture of the CPU means the same and is much faster. What it does not have is drawn slowly.
-        if (gpu.software && data.fields.length === 0 && !data.air && data.open === 0 && data.shadows.length < 2) throw new GpuMissingError('This machine has no GPU, so the CPU draws its solids.')
         const sample = new Sample(gpu, target, view, data)
         try { sample.draw() } finally { sample.close() }
     },
@@ -436,7 +449,7 @@ class Sample {
 
     /** The camera at three moments: this one, and the ones before it and after it. */
     private values(): Values {
-        const { data, view, moment } = this, at = [moment, Math.max(0, moment - 1), Math.min(data.moments - 1, moment + 1)], lens = lensAt(data.part[0] + view.index * data.part[1], view.count * data.part[1]).map((v) => v * data.open / 2)
+        const { data, view, moment } = this, at = [moment, Math.max(0, moment - 1), Math.min(data.moments - 1, moment + 1)], lens = lensAt(data.part[0] + view.index * data.part[1], view.count * data.part[1]).map((v) => v * data.open)
         const eyes: number[] = [], rights: number[] = [], ups: number[] = [], forwards: number[] = [], lenses: number[] = []
         for (const k of at) {
             const c = data.cameras.subarray(k * CAM, k * CAM + CAM), far = c[16]!
@@ -479,8 +492,8 @@ class Sample {
         if (view.index === view.count - 1) {
             const { sums } = this.eye.targets
             this.target.begin()
-            gpu.program(MEAN_FRAGMENT).use().set({ count: view.count, exposure: data.exposure, film: data.film }).textures({ sums: sums.textures[0]!, covers: sums.textures[1]! })
-            gpu.fill(view.width, view.height)
+            gpu.program(MEAN_FRAGMENT).use().set({ count: view.count, exposure: data.exposure, film: data.film, hasDiscs: data.open > 0 }).textures({ sums: sums.textures[0]!, covers: sums.textures[1]!, discs: data.open > 0 ? this.discs().textures[0]! : sums.textures[1]! })
+            gpu.fill(view.width, view.height, true)
             shared.delete(data)
         }
     }
@@ -524,6 +537,10 @@ class Sample {
         this.into(this.eye.targets.sums)
         gl.clearColor(0, 0, 0, 0)
         gl.clear(gl.COLOR_BUFFER_BIT)
+        if (data.open > 0) {
+            gpu.into(this.discs())
+            gl.clear(gl.COLOR_BUFFER_BIT)
+        }
         return made
     }
 
@@ -573,6 +590,7 @@ class Sample {
             for (const run of options.casts ? part.many.casts : part.many.levels) {
                 const mesh = data.meshes[run.mesh]!
                 bindMany(gpu, share.vao, mesh, part.many, run.from)
+                many.set({ ball: ballOf(mesh) })
                 cull(0)
                 gl.drawElementsInstanced(gl.TRIANGLES, mesh.i.length, gl.UNSIGNED_INT, 0, run.count)
             }
@@ -596,9 +614,9 @@ class Sample {
                 vf_toPixel: v.toPixel!, vf_share: v.wayShare as unknown as number, vf_before: columns(placeAt(near)), vf_after: columns(placeAt(after)),
                 vf_cameras: [1, 2].flatMap((c) => [...v.eyes!.slice(c * 3, c * 3 + 3), v.lenses![c * 4]!, ...v.rights!.slice(c * 3, c * 3 + 3), v.lenses![c * 4 + 1]!, ...v.ups!.slice(c * 3, c * 3 + 3), v.lenses![c * 4 + 2]!, ...v.forwards!.slice(c * 3, c * 3 + 3), 0]),
             })
-            program.set({ vf_low: body.low, vf_high: body.high, vf_place: columns(m), vf_back: columns(inverse(m)), vf_steps: body.steps, vf_step: body.step, vf_part: data.parts.length + k, vf_paint: body.material.slice(0, 4), vf_look: body.material.slice(4, 8) })
+            program.set({ vf_low: body.low, vf_high: body.high, vf_place: columns(m), vf_back: columns(inverse(m)), vf_steps: body.steps, vf_step: body.step, vf_part: data.parts.length + k, vf_paint: body.material.slice(0, 4), vf_look: body.material.slice(4, 8), vf_side: eye.mirrored && !map ? [...data.mirror!.n, data.mirror!.d] : [0, 0, 0, 0] })
             // What the library asks for.
-            program.set({ vz_tall: this.view.height, vz_scale: this.view.scale, vz_lens: 1, vz_many: 0, vz_random: this.view.random, vz_start: this.view.noise }).textures({ vz_grain: gpu.noise })
+            program.set({ vz_time: body.times[Math.min(moment, body.times.length - 1)]!, vz_tall: this.view.height, vz_scale: this.view.scale, vz_lens: 1, vz_many: 0, vz_random: this.view.random, vz_start: this.view.noise }).textures({ vz_grain: gpu.noise })
             const size = body.names.reduce((sum, one) => sum + one.size, 0)
             let at = body.values.length > size ? moment * size : 0
             for (const { name, size: count } of body.names) { program.set({ [name]: count === 1 ? body.values[at]! : body.values.subarray(at, at + count) }); at += count }
@@ -695,15 +713,14 @@ class Sample {
         const { gl, gpu, data, view } = this, { targets, values } = this.eye, [strength, reach] = data.corners
         if (!(strength > 0)) return
         this.into(targets.open)
-        gpu.program(OPEN_FRAGMENT).use().set(values).set({ cornersAt: [strength, reach, 0, 0], sizeOf: [targets.width, targets.height] })
-            .textures({ gNormal: targets.surface.textures[1]!, gWhere: targets.surface.textures[3]!, grainTile: gpu.noise })
-        gpu.fill(targets.width, targets.height)
-        if (view.count > 6) return
+        gpu.program(OPEN_FRAGMENT).use().set(values).set({ cornersAt: [strength, reach, view.scale, 0] })
+            .textures({ gWhere: targets.surface.textures[3]!, grainTile: gpu.noise })
+        gpu.fill(targets.width, targets.height, true)
         const smooth = gpu.program(SMOOTH_FRAGMENT).use()
         for (const [into, from, step] of [[targets.soft, targets.open, [1, 0]], [targets.open, targets.soft, [0, 1]]] as const) {
             gl.bindFramebuffer(gl.FRAMEBUFFER, into.framebuffer)
             smooth.set({ stepTo: step }).textures({ openness: from.textures[0]!, gWhere: targets.surface.textures[3]! })
-            gpu.fill(targets.width, targets.height)
+            gpu.fill(targets.width, targets.height, true)
         }
     }
 
@@ -753,13 +770,18 @@ class Sample {
     private around(): void {
         const { gl, gpu, data } = this, { targets, values } = this.eye, { light } = data
         if (!this.shines) return
-        this.into(targets.lit)
+        const around = gpu.surface('solids around', targets.width, targets.height, ['rgba16f']), gNormal = targets.surface.textures[1]!, gWhere = targets.surface.textures[3]!
+        gpu.into(around)
         gl.disable(gl.DEPTH_TEST)
+        gl.disable(gl.BLEND)
+        this.tables(gpu.program(AROUND_FRAGMENT), this.eye).set(values).set({ skyTop: light.top, skyHorizon: light.horizon, skyGround: light.ground, hasOpen: data.corners[0] > 0, rays: this.view.count >= 12 ? 2 : 4 })
+            .textures({ gColor: targets.surface.textures[0]!, gNormal, gSurface: targets.surface.textures[2]!, gWhere, openness: targets.open.textures[0]!, behindPicture: this.behindPicture().textures[0]! })
+        gpu.fill(targets.width, targets.height, true)
+        this.into(targets.lit)
         gl.enable(gl.BLEND)
         gl.blendFunc(gl.ONE, gl.ONE)
-        this.tables(gpu.program(AROUND_FRAGMENT), this.eye).set(values).set({ skyTop: light.top, skyHorizon: light.horizon, skyGround: light.ground, hasOpen: data.corners[0] > 0 })
-            .textures({ gColor: targets.surface.textures[0]!, gNormal: targets.surface.textures[1]!, gSurface: targets.surface.textures[2]!, gWhere: targets.surface.textures[3]!, openness: targets.open.textures[0]!, behindPicture: this.behindPicture().textures[0]! })
-        gpu.fill(targets.width, targets.height)
+        gpu.program(CALM_FRAGMENT).use().textures({ around: around.textures[0]!, gNormal, gWhere })
+        gpu.fill(targets.width, targets.height, true)
         gl.disable(gl.BLEND)
     }
 
@@ -779,8 +801,8 @@ class Sample {
     }
 
     private clear(eye: Eye): void {
-        const { gl, gpu, data, share } = this, { targets, mirrored } = eye, clear = share.merged.clear[mirrored ? 1 : 0], clearMany = data.parts.some((part) => part.many && part.clear)
-        if (!(clear && clear.count > 0) && !clearMany) return
+        const { gl, gpu, data, share } = this, { targets, mirrored } = eye, clear = share.merged.clear[mirrored ? 1 : 0], order = mirrored ? data.mirror!.order : data.order
+        if (order.draws.length === 0) return
         this.into(targets.lit)
         gl.enable(gl.DEPTH_TEST)
         gl.depthMask(false)
@@ -790,19 +812,30 @@ class Sample {
         const bends = !mirrored && this.lenses, glass: Record<string, WebGLTexture> = bends ? { behindPicture: this.behindPicture().textures[0]!, backOfGlass: gpu.surface('solids glass', targets.width, targets.height, ['rgba32f'], { depth: true }).textures[0]! } : { behindPicture: share.pages, backOfGlass: share.pages }
         glass.gWhere = targets.surface.textures[3]!
         const defines = mirrored ? '#define SIDE\n' : '', set: Values = mirrored ? { side: [...data.mirror!.n, data.mirror!.d] } : {}
-        if (clear && clear.count > 0) {
-            this.lit(gpu.program(CLEAR_FRAGMENT(defines), VERTEX(defines)), eye).set(set).set({ bends }).textures(glass)
-            gl.bindVertexArray(clear.vao)
-            gl.drawElements(gl.TRIANGLES, clear.count, gl.UNSIGNED_INT, 0)
+        const manyDefines = `#define MANY\n${this.manyMoves ? '#define MOVING\n' : ''}${defines}`
+        let used: boolean | null = null
+        const use = (many: boolean): GpuProgram => {
+            const program = gpu.program(CLEAR_FRAGMENT(defines), VERTEX(many ? manyDefines : defines))
+            if (used === many) return program
+            used = many
+            return this.lit(program, eye).set(set).set({ bends: many ? false : bends }).textures(glass)
         }
-        if (clearMany) {
-            const program = this.lit(gpu.program(CLEAR_FRAGMENT(defines), VERTEX(`#define MANY\n${this.manyMoves ? '#define MOVING\n' : ''}${defines}`)), eye).set(set).set({ bends: false }).textures(glass)
-            data.parts.forEach((part, index) => {
-                if (!part.many || !part.clear) return
-                program.set({ onePart: index })
-                for (const run of part.many.levels) { const mesh = data.meshes[run.mesh]!; bindMany(gpu, share.vao, mesh, part.many, run.from); gl.drawElementsInstanced(gl.TRIANGLES, mesh.i.length, gl.UNSIGNED_INT, 0, run.count) }
-            })
+        for (const draw of order.draws) {
+            if (draw.part < 0) {
+                use(false)
+                gl.disable(gl.CULL_FACE)
+                gl.bindVertexArray(clear!.vao)
+                gl.drawElements(gl.TRIANGLES, draw.count * 3, gl.UNSIGNED_INT, draw.from * 12)
+                continue
+            }
+            const mesh = data.meshes[draw.mesh]!
+            use(true).set({ onePart: draw.part })
+            bindMany(gpu, share.vao, mesh, data.parts[draw.part]!.many!, draw.from)
+            // The back of a closed thing is hidden by its front.
+            if (mesh.closed) { gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.frontFace(mirrored ? gl.CW : gl.CCW) } else gl.disable(gl.CULL_FACE)
+            gl.drawElementsInstanced(gl.TRIANGLES, mesh.i.length, gl.UNSIGNED_INT, 0, draw.count)
         }
+        gl.disable(gl.CULL_FACE)
         gl.bindVertexArray(null)
         gl.disable(gl.BLEND)
     }
@@ -838,14 +871,14 @@ class Sample {
         const high = d - (n[0]! * eyes[0]! + n[1]! * eyes[1]! + n[2]! * eyes[2]!), plane = [...n, d], first = this.level(w, h, 0), alpha = rough * rough
         this.into(first)
         gpu.program(SPREAD_FRAGMENT).use().set(eye.values).set({ mirrorPlane: plane, mirrorHigh: high, rough, pixels: (values.pixels as number) / grid[0]! }).textures({ lit: eye.targets.lit.textures[0]!, gWhere: eye.targets.surface.textures[3]! })
-        gpu.fill(w, h)
+        gpu.fill(w, h, true)
         if (alpha < 0.004) return first.textures[0]!
         const levels = [first]
         while (levels.length < 8 && Math.min(levels[levels.length - 1]!.width, levels[levels.length - 1]!.height) > 8) {
             const from = levels[levels.length - 1]!, next = this.level(Math.ceil(from.width / 2), Math.ceil(from.height / 2), levels.length)
             this.into(next)
             gpu.program(HALF_FRAGMENT).use().set({ level: levels.length - 1 }).textures({ colors: from.textures[0]!, spreads: from.textures[1]! })
-            gpu.fill(next.width, next.height)
+            gpu.fill(next.width, next.height, true)
             levels.push(next)
         }
         const right = rights.slice(0, 3), up = ups.slice(0, 3), on = (v: number[]) => n[0]! * v[0]! + n[1]! * v[1]! + n[2]! * v[2]!, long = Math.hypot(on(right), on(up)) || 1
@@ -855,12 +888,12 @@ class Sample {
             if (!last) {
                 gpu.into(stay)
                 gpu.program(STAY_FRAGMENT).use().set({ level: k }).textures({ colors: one.textures[0]!, spreads: one.textures[1]! })
-                gpu.fill(one.width, one.height)
+                gpu.fill(one.width, one.height, true)
             }
             gpu.into(back)
             gpu.program(BACK_FRAGMENT).use().set(eye.values).set({ mirrorPlane: plane, along: [on(right) / long, on(up) / long], finer: [w / one.width, h / one.height], longer: k > 0, has: below !== null })
                 .textures({ stay: last ? one.textures[0]! : stay.textures[0]!, below: below ? below.textures[0]! : stay.textures[0]! })
-            gpu.fill(one.width, one.height)
+            gpu.fill(one.width, one.height, true)
             below = back
         }
         return below!.textures[0]!
@@ -871,25 +904,61 @@ class Sample {
     }
 
     private add(): void {
-        const { gl, gpu, data, view } = this, { targets, values } = this.eye, c = data.cameras, far = c[this.moment * CAM + 16]!, spreads = this.moving || data.open > 0
+        const { gl, gpu, data, view } = this, { targets, values } = this.eye, c = data.cameras, o = this.moment * CAM, far = c[o + 16]!, spreads = this.moving || data.open > 0
         // A sample of the lens stands for a part of it, and its blur is as wide as that part.
-        const part = 1.5 / Math.sqrt(view.count * data.part[1]), wide = data.open > 0 ? data.open / 2 * c[this.moment * CAM + 12]! * view.scale * part : 0
+        const count = view.count * data.part[1], part = count > 1 ? 1.5 / Math.sqrt(count) : 1, full = data.open * c[o + 12]! * view.scale
+        let lit = targets.lit.textures[0]!
+        if (spreads) {
+            const parted = this.parted(), discs = data.open > 0, most = Math.max(2, 160 * view.scale)
+            gpu.into(parted)
+            gl.disable(gl.BLEND)
+            gpu.program(PART_FRAGMENT).use().set({ exposure: data.exposure, whole: view.count, lens: discs, blur: [full, 1 / far, most] }).textures({ lit, gWhere: targets.surface.textures[3]!, gColor: targets.surface.textures[0]! })
+            gpu.fill(targets.width, targets.height, true)
+            lit = parted.textures[0]!
+            // The discs of some samples are enough.
+            const every = Math.max(1, Math.floor(view.count / 8))
+            if (discs && view.index % every === 0) {
+                const place = lensAt(data.part[0] + view.index * data.part[1], count), [a, b, d, e] = values.toPixel as number[], x = place[0] * data.open * c[o + 12]!, y = -place[1] * data.open * c[o + 12]!, blocks = [Math.ceil(targets.width / 2), Math.ceil(targets.height / 2)]
+                gpu.into(this.discs())
+                gl.enable(gl.BLEND)
+                gl.blendEquation(gl.FUNC_ADD)
+                gl.blendFunc(gl.ONE, gl.ONE)
+                gpu.program(DISC_FRAGMENT, DISC_VERTEX).use().set({ blur: [full, 1 / far, most], blocks, shift: [a! * x + d! * y, b! * x + e! * y], share: view.count / Math.ceil(view.count / every) }).textures({ extra: parted.textures[1]!, gWhere: targets.surface.textures[3]! })
+                gpu.empty(() => gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, blocks[0]! * blocks[1]!))
+            }
+        }
         this.into(targets.sums)
         gl.enable(gl.BLEND)
         gl.blendEquation(gl.FUNC_ADD)
         gl.blendFunc(gl.ONE, gl.ONE)
-        gpu.program(ADD_FRAGMENT).use().set(values).set({ exposure: data.exposure, blur: [wide, 1 / far, Math.max(2, 64 * view.scale * part * 4)], spreads }).textures({ lit: targets.lit.textures[0]!, gWhere: targets.surface.textures[3]!, grainTile: gpu.noise })
-        gpu.fill(targets.width, targets.height)
+        gpu.program(ADD_FRAGMENT).use().set(values).set({ exposure: data.exposure, blur: [full * part, 1 / far, Math.max(2, 256 * view.scale * part)], spreads, whole: view.count, lensPart: part }).textures({ lit, gWhere: targets.surface.textures[3]!, grainTile: gpu.noise })
+        gpu.fill(targets.width, targets.height, true)
         gl.disable(gl.BLEND)
     }
+
+    private parted(): Surface & GpuSurface { const { width, height } = this.eye.targets; return this.gpu.surface('solids parted', width, height, ['rgba16f', 'rgba16f']) }
+    /** The sum of the discs of small lights that are out of focus. */
+    private discs(): Surface & GpuSurface { const { width, height } = this.eye.targets; return this.gpu.surface('solids discs', width, height, ['rgba16f']) }
 }
 
 /** The place of a sample on the lens. Some of them are on the edge, so that the blur of a light is round. The others fill it. */
-function lensAt(n: number, count: number): [number, number] {
+export function lensAt(n: number, count: number): [number, number] {
     if (count < 2) return [0, 0]
-    const edge = Math.round(2 * Math.sqrt(count)), k = n + 1, r = k > count - edge ? 1 : Math.sqrt(k - 0.5) / Math.sqrt(count - (edge + 1) / 2), turn = n * 2.399963229728653, room = 1 - 0.75 / Math.sqrt(count)
-    return [Math.cos(turn) * r * room, Math.sin(turn) * r * room]
+    const edge = Math.round(2 * Math.sqrt(count)), before = Math.floor(n * edge / count), room = 1 - 0.75 / Math.sqrt(count)
+    let r = room, turn: number
+    if (Math.floor((n + 1) * edge / count) > before) {
+        // The places on the edge are as far from each other as they can be, and one after the other is on another side.
+        let step = Math.max(1, Math.round(edge * 0.382))
+        while (common(step, edge) > 1) step++
+        turn = (before * step + 0.5) / edge * Math.PI * 2
+    } else {
+        const k = n - before
+        r *= Math.sqrt((k + 0.5) / (count - edge)) * (1 - 0.6 / Math.sqrt(count))
+        turn = k * 2.399963229728653
+    }
+    return [Math.cos(turn) * r, Math.sin(turn) * r]
 }
+const common = (a: number, b: number): number => (b === 0 ? a : common(b, a % b))
 
 const ZERO = new Float32Array(4)
 

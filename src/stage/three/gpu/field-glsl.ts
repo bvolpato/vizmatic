@@ -35,7 +35,7 @@ uniform vec3 vf_low, vf_high, vf_eye, vf_way, vf_forward;
 uniform mat4 vf_place, vf_back, vf_clip;
 uniform int vf_steps;
 uniform float vf_step, vf_pixel, vf_part, vf_near;
-uniform vec4 vf_paint, vf_look;
+uniform vec4 vf_paint, vf_look, vf_side;
 uniform bool vf_far, vf_zero;
 ${moving ? 'uniform mat4 vf_before, vf_after;\nuniform mat2 vf_toPixel;\nuniform float vf_share;\nuniform vec4 vf_cameras[8];\n' : ''}
 vec3 vf_gradient(vec3 p, float e) {
@@ -52,6 +52,11 @@ void main() {
     vec3 inv = 1.0 / mix(d, vec3(1e-9), lessThan(abs(d), vec3(1e-9))), a = (vf_low - o) * inv, b = (vf_high - o) * inv, low = min(a, b), high = max(a, b);
     float t = max(low.x, max(low.y, low.z)), end = min(high.x, min(high.y, high.z)), unit = length(d);
     if (!vf_far) t = max(t, vf_near);
+    // A mirror shows what is on its side of the plane.
+    if (vf_side.xyz != vec3(0.0)) {
+        float under = vf_side.w - dot(vf_side.xyz, vf_eye), up = dot(vf_side.xyz, way);
+        if (under > 0.0) { if (up <= 0.0) discard; t = max(t, under / up); }
+    }
     if (t >= end) discard;
     bool found = false;
     float last = 0.0;

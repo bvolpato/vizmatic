@@ -24,7 +24,7 @@ const ROOM = ACROSS * ACROSS
 const KEEP = 192 * 1024 * 1024
 
 /** A part of a surface with its values: half floats of red, green, blue and how clear it is, for the texels from x and y on. */
-export interface SkinTile { key: string; x: number; y: number; w: number; h: number; data: Uint16Array }
+export interface SkinTile { x: number; y: number; w: number; h: number; data: Uint16Array }
 /** Where the tiles of one part are: the corner of its list on the page, its size, and from uv to its cells. */
 export interface SkinPage { x: number; y: number; across: number; down: number; u: number; v: number; ku: number; kv: number }
 export interface SkinData {
@@ -36,7 +36,7 @@ export interface SkinData {
 export interface SkinUse { index: number }
 
 type Region = { x0: number; y0: number; w: number; h: number; detail: number }
-interface Request { texture: Texture | undefined; clear: Clear | undefined; mesh: GpuMesh; places: Float32Array; count: number; views: readonly View[]; region: Region }
+interface Request { stamp: string; texture: Texture | undefined; clear: Clear | undefined; mesh: GpuMesh; places: Float32Array; count: number; views: readonly View[]; region: Region }
 
 /** A few triangles of a mesh that are next to each other. */
 interface Bunch { x: number; y: number; z: number; r: number; u0: number; u1: number; v0: number; v1: number; from: number; to: number }
@@ -100,6 +100,8 @@ const idOf = (f: object | undefined): number => { if (!f) return 0; let id = fns
 /** A tile that is needed, and the part of it: its texels from x0 and y0 to x1 and y1, in steps of `STEP`. */
 interface Mark { lu: number; lv: number; tx: number; ty: number; x0: number; y0: number; x1: number; y1: number }
 const STEP = 16
+/** The values of a function that are made for each frame, to know if it changed. */
+const PROBES = 128
 
 /** The textures of a frame. */
 export class Skins {
@@ -108,13 +110,30 @@ export class Skins {
     constructor(private readonly time: number) {}
 
     use(texture: Texture | undefined, clear: Clear | undefined, mesh: GpuMesh, places: Float32Array, count: number, views: readonly View[], region: Region): SkinUse {
-        this.list.push({ texture, clear, mesh, places, count, views, region })
+        this.list.push({ stamp: this.stamp(texture, clear, mesh), texture, clear, mesh, places, count, views, region })
         return { index: this.list.length - 1 }
     }
 
-    /** The names of the functions, and the time when one of them changes with it. */
+    /** The names of the functions with their values. */
     names(): string[] {
-        return this.list.map(({ texture, clear }) => `${idOf(texture)} ${idOf(clear)} ${(texture?.length ?? 0) > 2 || (clear?.length ?? 0) > 2 ? this.time : ''}`)
+        return this.list.map(({ stamp }) => stamp)
+    }
+
+    /**
+     * What says that the functions give the same colors as before: a few of their values, for each frame. A function can
+     * change with the time, also when it does not name it, or with something else of the film.
+     */
+    private stamp(texture: Texture | undefined, clear: Clear | undefined, mesh: GpuMesh): string {
+        const [u0, u1, v0, v1] = reachOf(mesh), { time } = this, one = new Float32Array(1), word = new Uint32Array(one.buffer)
+        let a = 2166136261, b = 5381
+        const put = (value: number) => { one[0] = value; a = Math.imul(a ^ word[0]!, 16777619); b = Math.imul(b, 33) ^ word[0]! }
+        for (let k = 1; k <= PROBES; k++) {
+            const u = u0 + (u1 - u0) * (k * 0.7548776662 % 1), v = v0 + (v1 - v0) * (k * 0.5698402910 % 1), color = texture?.(u, v, time)
+            if (typeof color === 'number') put(color)
+            else if (color) for (let c = 0; c < 3; c++) put(color[c]!)
+            if (clear) put(clear(u, v, time))
+        }
+        return `${idOf(texture)} ${idOf(clear)} ${(a >>> 0).toString(36)} ${(b >>> 0).toString(36)} ${(texture?.length ?? 0) > 2 || (clear?.length ?? 0) > 2 ? time : ''}`
     }
 
     /** The tiles of all parts. They are made when someone asks for them. */
@@ -128,7 +147,7 @@ export class Skins {
     }
 
     private build(marks: Map<number, Mark>[]): SkinData {
-        const tiles: SkinTile[] = [], at = new Map<string, number>(), pages: SkinPage[] = [], WIDTH = PAGE
+        const tiles: SkinTile[] = [], at = new Map<SkinTile, number>(), pages: SkinPage[] = [], WIDTH = PAGE
         const parts = marks.map((set, index) => {
             const list = joined([...set.values()], reachOf(this.list[index]!.mesh))
             if (list.length === 0) return null
@@ -171,8 +190,8 @@ export class Skins {
                 if (x1 < 0) return
                 const block = (texel: number, up: boolean) => (up ? Math.ceil(texel / STEP) : Math.floor(texel / STEP)) * STEP
                 const tile = this.tile(request, { ...mark, x0: block((x1 - cx) / wide * TILE, false), x1: block((x2 + 1 - cx) / wide * TILE, true), y0: block((y1 - cy) / high * TILE, false), y1: block((y2 + 1 - cy) / high * TILE, true) })
-                let at0 = at.get(tile.key)
-                if (at0 === undefined) { at.set(tile.key, at0 = tiles.length); tiles.push(tile) }
+                let at0 = at.get(tile)
+                if (at0 === undefined) { at.set(tile, at0 = tiles.length); tiles.push(tile) }
                 for (let j = y1; j <= y2; j++) for (let i = x1; i <= x2; i++) {
                     if (owner[j * across + i] !== n) continue
                     const o = ((py + j) * WIDTH + px + i) * 4
@@ -183,12 +202,12 @@ export class Skins {
         return { tiles, pages, page, width: WIDTH, height }
     }
 
-    private tile({ texture, clear, mesh }: Request, { lu, lv, tx, ty, x0: left, y0: low, x1: right, y1: top }: Mark): SkinTile {
-        const [u0, u1, v0, v1] = reachOf(mesh), moves = (texture?.length ?? 0) > 2 || (clear?.length ?? 0) > 2
+    private tile({ stamp, texture, clear, mesh }: Request, { lu, lv, tx, ty, x0: left, y0: low, x1: right, y1: top }: Mark): SkinTile {
+        const [u0, u1, v0, v1] = reachOf(mesh)
         const step = 2 ** -lu / TILE, high = 2 ** -lv / TILE
         // Only the texels that the surface has, and those next to it.
         const x0 = Math.max(left - EDGE, Math.floor((u0 - tx * 2 ** -lu) / step) - EDGE), x1 = Math.min(right + EDGE, Math.ceil((u1 - tx * 2 ** -lu) / step) + EDGE), y0 = Math.max(low - EDGE, Math.floor((v0 - ty * 2 ** -lv) / high) - EDGE), y1 = Math.min(top + EDGE, Math.ceil((v1 - ty * 2 ** -lv) / high) + EDGE)
-        const w = Math.max(1, x1 - x0), h = Math.max(1, y1 - y0), key = `${idOf(texture)} ${idOf(clear)} ${lu} ${lv} ${tx} ${ty} ${x0} ${y0} ${w} ${h} ${moves ? this.time : ''}`
+        const w = Math.max(1, x1 - x0), h = Math.max(1, y1 - y0), key = `${stamp} ${lu} ${lv} ${tx} ${ty} ${x0} ${y0} ${w} ${h}`
         const known = kept.get(key)
         if (known) { kept.delete(key); kept.set(key, known); return known }
         const data = new Uint16Array(w * h * 4), { time } = this
@@ -203,7 +222,7 @@ export class Skins {
                 data[o + 3] = clear ? toHalf(Math.max(0, Math.min(1, clear(u, v, time)))) : ONE
             }
         }
-        const made = { key, x: x0 + EDGE, y: y0 + EDGE, w, h, data }
+        const made = { x: x0 + EDGE, y: y0 + EDGE, w, h, data }
         kept.set(key, made)
         bytes += data.byteLength
         for (const [old, tile] of kept) {

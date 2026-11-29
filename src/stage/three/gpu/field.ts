@@ -40,6 +40,8 @@ export interface FieldBody {
     /** The names and the sizes of the numbers, and the numbers of each moment, one moment after the other. */
     names: { name: string; size: number }[]
     values: Float32Array
+    /** The time of each moment, for GLSL that reads it. With one, it is the time of all of them. */
+    times: readonly number[]
 }
 
 const NAME = /^[A-Za-z]\w*$/
@@ -49,9 +51,12 @@ const KEYS = ['distance', 'material', 'bound', 'paint', 'uniforms', 'steps', 'st
 export class Field3D extends Part3D {
     readonly low: Vec3
     readonly high: Vec3
+    /** Its GLSL reads the time. */
+    readonly timed: boolean
     constructor(readonly field: Field3DOptions, pose: Moving<Pose3D> = STILL) {
         super(null, field.material, pose)
         const { bound } = field
+        this.timed = /\b(time|iTime)\b/.test(`${field.distance} ${field.paint ?? ''}`)
         this.low = typeof bound === 'number' ? [-bound, -bound, -bound] : ([0, 1, 2].map((k) => Math.min(bound[0][k]!, bound[1][k]!)) as unknown as Vec3)
         this.high = typeof bound === 'number' ? [bound, bound, bound] : ([0, 1, 2].map((k) => Math.max(bound[0][k]!, bound[1][k]!)) as unknown as Vec3)
     }
@@ -100,7 +105,7 @@ export function fieldOf(field: Field3D, key: string, places: Float32Array, time:
         })
     } finally { clock.now = now }
     return {
-        key, glsl: distance, paint, low: field.low, high: field.high, places, casts: material.shadow !== false, steps, step, names, values: Float32Array.from(rows.flat()),
+        key, glsl: distance, paint, low: field.low, high: field.high, places, casts: material.shadow !== false, steps, step, names, values: Float32Array.from(rows.flat()), times: field.timed ? [...times] : [0],
         material: [s.r, s.g, s.b, s.glow, s.rough, s.metal, s.through, 0, 1, -1, 0, 0, s.shine, s.cut, s.wide, 0],
     }
 }

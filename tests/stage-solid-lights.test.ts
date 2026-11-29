@@ -294,6 +294,16 @@ describe('the blur of a shutter', () => {
         expect(Math.max(...middle) - Math.min(...middle)).toBeLessThan(0.06)
     })
 
+    it('keeps the color of a bright thing that starts to move, and holds a thin bright line still', () => {
+        const orb = (speed: number) => draw([rig3d([part3d(ball(0.6), { color: '#ff8030', glow: 5 })], (t) => pose3d({ at: [(t - 1) * speed, 0, 0] }), { shutter: 1 / 50 })], { ...DARK, tone: 'film' }, 1)(0, 0)
+        // One pixel of way, and a half.
+        for (const speed of [0.5, 0.75]) orb(speed).slice(0, 3).forEach((value, c) => expect(Math.abs(value - orb(0)[c]!)).toBeLessThan(12))
+        // A fast line that is thinner than a pixel: what changes in a ten-thousandth of a second. Without the limit it is 2,574 pixels.
+        const line = (time: number) => pixels([rig3d([part3d(mesh3d.tube([[-6, 0, 0], [6, 0, 0.9]], 0.006, { sides: 8 }), { color: '#ffffff', glow: 3 })], (t) => pose3d({ at: [0, 0, (t - 0.7) * 30] }), { shutter: 1 / 50 }), part3d(sheet((u, v): Vec3 => [u * 400 - 200, 60, v * 400 - 200], 1, 1), chalk('#08090c', { shadow: false }))], { eye: [0, -6, 0], target: [0, 0, 0], lens: 900, corners: 0, detail: 1, tone: 'film' }, time)
+        const [a, b] = [line(0.7), line(0.7001)]
+        expect(Array.from({ length: a.length / 4 }, (_, k) => k * 4).filter((k) => Math.abs(a[k]! - b[k]!) > 12).length).toBeLessThan(1400)
+    })
+
     it('leaves the light of a thing that turns where the light is', () => {
         // A drum that turns fast under a lamp from the left. It is the same at each angle, so the blur changes nothing.
         const drum = (shutter: number) => draw([rig3d([part3d(lathe([[0, -1], [0.8, -1], [0.8, 1], [0, 1]], { sides: 96 }), { color: '#c0c0c0', rough: 0.4 })], (t) => pose3d({ turn: [0, 0, t * 200] }), { shutter })], { ...DARK, eye: [0, -10, 3], lights: [{ at: [-4, -4, 3], reach: 14, color: '#ffffff' }] }, 1), [turning, still] = [drum(1 / 60), drum(0)]
@@ -338,33 +348,31 @@ describe('the blur of a shutter', () => {
         expect(apart(pixels(scene(), { ...fixed, shutter: 1 / 50, eye: (t) => [(t - 1) * 0.3, -10, 0] }, 1), pixels(scene(), { ...fixed, eye: (t) => [(t - 1) * 0.3, -10, 0] }, 1))).toBe(0)
     })
 
-    it('is the mean of the pictures of the time that the shutter is open, also where things cross', () => {
-        // Two things that move at other speeds, one behind the other, and a post that stands between them. The camera can move too.
-        // The colors are not so dark or so bright that the tone bends them.
-        const times = 64, shutter = 1 / 60
-        const scene = (open: number) => [
-            part3d(sheet((u, v): Vec3 => [u * 12 - 6, 3, v * 9 - 4.5], 8, 8), chalk('#707070', { glow: 1 })),
-            part3d(box(0.2, 0.1, 3), chalk('#60a060', { glow: 1 }), pose3d({ at: [0.3, 0, 0] })),
-            rig3d([part3d(box(0.5, 0.1, 0.6), chalk('#c07060', { glow: 1 }))], (t) => pose3d({ at: [(t - 1) * 9, -1, 0.1] }), { shutter: open }),
-            rig3d([part3d(box(0.6, 0.1, 1.2), chalk('#6070c8', { glow: 1 }))], (t) => pose3d({ at: [(t - 1) * 60, 1, 0] }), { shutter: open }),
-        ]
-        const rows = () => [
-            part3d(sheet((u, v): Vec3 => [u * 80 - 40, 30, v * 60 - 30], 8, 8), chalk('#6070c8', { glow: 1 })), part3d(sheet((u, v): Vec3 => [u * 8 - 4, v * 8 - 4, -0.8], 4, 4), chalk('#909090', { glow: 1 })),
-            ...Array.from({ length: 9 }, (_, k) => part3d(box(0.4, 0.4, 0.8), chalk(k % 2 ? '#c07060' : '#60a060', { glow: 1 }), pose3d({ at: [(k % 3) * 1.4 - 1.4, Math.floor(k / 3) * 1.4 - 1.4, -0.4] }))),
-        ]
-        const low: Solid3DOptions = { ...DARK, eye: [0, -6, 1], lens: 500 }
-        for (const [name, make, options, most] of [
-            ['a camera that stands', scene, DARK, 100],
-            ['a camera that turns', scene, { ...DARK, eye: (t) => [(t - 1) * 25, -10, 0], target: (t) => [(t - 1) * 15, 0, 0] }, 100],
-            ['a camera that goes past', rows, { ...low, eye: (t) => [(t - 1) * 20, -6, 1], target: (t) => [(t - 1) * 20, 0, 0] }, 120],
-            ['a camera that goes in', rows, { ...low, eye: (t) => [0, -6 + (t - 1) * 30, 1] }, 260],
-        ] as [string, (open: number) => Part3D[], Solid3DOptions, number][]) {
-            const blurred = pixels(make(shutter), { ...options, shutter: options === DARK ? 0 : shutter }, 1), sum = new Float64Array(blurred.length)
-            for (let k = 0; k < times; k++) pixels(make(0), options, 1 + shutter * ((k + 0.5) / times - 0.5)).forEach((value, o) => { sum[o]! += Math.pow(value / 255, 2.2) / times })
-            let off = 0
-            for (let o = 0; o < sum.length; o += 4) if (Math.max(...[0, 1, 2].map((c) => Math.abs(Math.pow(sum[o + c]!, 1 / 2.2) * 255 - blurred[o + c]!))) > 16) off++
-            expect(off, name).toBeLessThan(most)
-        }
+    // Two things that move at other speeds, one behind the other, and a post that stands between them. The camera can move too.
+    // The colors are not so dark or so bright that the tone bends them.
+    const times = 64, shutter = 1 / 60
+    const scene = (open: number) => [
+        part3d(sheet((u, v): Vec3 => [u * 12 - 6, 3, v * 9 - 4.5], 8, 8), chalk('#707070', { glow: 1 })),
+        part3d(box(0.2, 0.1, 3), chalk('#60a060', { glow: 1 }), pose3d({ at: [0.3, 0, 0] })),
+        rig3d([part3d(box(0.5, 0.1, 0.6), chalk('#c07060', { glow: 1 }))], (t) => pose3d({ at: [(t - 1) * 9, -1, 0.1] }), { shutter: open }),
+        rig3d([part3d(box(0.6, 0.1, 1.2), chalk('#6070c8', { glow: 1 }))], (t) => pose3d({ at: [(t - 1) * 60, 1, 0] }), { shutter: open }),
+    ]
+    const rows = () => [
+        part3d(sheet((u, v): Vec3 => [u * 80 - 40, 30, v * 60 - 30], 8, 8), chalk('#6070c8', { glow: 1 })), part3d(sheet((u, v): Vec3 => [u * 8 - 4, v * 8 - 4, -0.8], 4, 4), chalk('#909090', { glow: 1 })),
+        ...Array.from({ length: 9 }, (_, k) => part3d(box(0.4, 0.4, 0.8), chalk(k % 2 ? '#c07060' : '#60a060', { glow: 1 }), pose3d({ at: [(k % 3) * 1.4 - 1.4, Math.floor(k / 3) * 1.4 - 1.4, -0.4] }))),
+    ]
+    const low: Solid3DOptions = { ...DARK, eye: [0, -6, 1], lens: 500 }
+    it.each([
+        ['a camera that stands', scene, DARK, 100],
+        ['a camera that turns', scene, { ...DARK, eye: (t) => [(t - 1) * 25, -10, 0], target: (t) => [(t - 1) * 15, 0, 0] }, 100],
+        ['a camera that goes past', rows, { ...low, eye: (t) => [(t - 1) * 20, -6, 1], target: (t) => [(t - 1) * 20, 0, 0] }, 120],
+        ['a camera that goes in', rows, { ...low, eye: (t) => [0, -6 + (t - 1) * 30, 1] }, 260],
+    ] as [string, (open: number) => Part3D[], Solid3DOptions, number][])('is the mean of the pictures of the time that the shutter is open, also where things cross: %s', (name, make, options, most) => {
+        const blurred = pixels(make(shutter), { ...options, shutter: options === DARK ? 0 : shutter }, 1), sum = new Float64Array(blurred.length)
+        for (let k = 0; k < times; k++) pixels(make(0), options, 1 + shutter * ((k + 0.5) / times - 0.5)).forEach((value, o) => { sum[o]! += Math.pow(value / 255, 2.2) / times })
+        let off = 0
+        for (let o = 0; o < sum.length; o += 4) if (Math.max(...[0, 1, 2].map((c) => Math.abs(Math.pow(sum[o + c]!, 1 / 2.2) * 255 - blurred[o + c]!))) > 16) off++
+        expect(off, name).toBeLessThan(most)
     })
 
     it('has clear things too, with what is in front of them at each time', () => {

@@ -99,6 +99,8 @@ export interface GpuShot {
     /** Each color keeps this part, and the rest is the backdrop, as the light of a film dims a picture. */
     readonly dim?: number
     readonly backdrop?: Rgba
+    /** Set to false to round the colors with no noise. */
+    readonly dither?: boolean
 }
 
 /** What a painter needs to know about one sample. */
@@ -442,6 +444,7 @@ export type GpuFormat = 'rgba8' | 'r16f' | 'rg16f' | 'rgba16f' | 'r32f' | 'rg32f
 export interface GpuSurface {
     readonly width: number
     readonly height: number
+    readonly formats: readonly GpuFormat[]
     readonly framebuffer: WebGLFramebuffer
     readonly textures: readonly WebGLTexture[]
     readonly depth: WebGLTexture | null
@@ -471,6 +474,85 @@ const ROOM = 1024 * 1024 * 1024
 /** After this many pictures, a thing that none of them used goes. A picture that grows or shrinks has targets of a new size for each frame. */
 const LONG = 600, SHORT = 12
 
+/** The time that one draw may take, in ms. A GPU stops a draw that takes seconds, and with it what other programs draw. */
+const DRAW_MS = 30
+/** A picture has no more than this many parts, or it would take too long in all. */
+const PARTS = 48
+/** A program is measured again after this many pictures. */
+const AGAIN = 30
+
+/**
+ * What shows that the GPU did its work. A GPU that hangs, also by the fault of another program, drops work without an
+ * error, and the pixels stay as they were. So one pixel of each draw is read two times, into two places of a buffer that
+ * do not have the same bytes. They have the same bytes only when both reads were done, after the draw.
+ */
+class Proofs {
+    private static readonly MANY = 256
+    private static readonly START = (() => {
+        const start = new Uint8Array(Proofs.MANY * 32)
+        for (let i = 0; i < Proofs.MANY; i++) start.fill(0xa5, i * 32, i * 32 + 16)
+        return start
+    })()
+    private readonly buffers: WebGLBuffer[] = []
+    private count = 0
+    /** How long the GPU had for it, to know if a draw takes too long. */
+    readonly started = performance.now()
+    fence: WebGLSync | null = null
+
+    constructor(private readonly gl: WebGL2RenderingContext, readonly name: string) {}
+
+    get draws(): number {
+        return this.count
+    }
+
+    /** Read a pixel of what is bound. */
+    take({ format, type }: ReadAs): void {
+        const { gl } = this, at = this.count++ % Proofs.MANY
+        if (at === 0) {
+            const buffer = gl.createBuffer()!
+            this.buffers.push(buffer)
+            gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer)
+            gl.bufferData(gl.PIXEL_PACK_BUFFER, Proofs.START, gl.STREAM_READ)
+        } else gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.buffers[this.buffers.length - 1]!)
+        for (const place of [0, 16]) gl.readPixels(0, 0, 1, 1, format, type, at * 32 + place)
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
+    }
+
+    /** Wait in place for the last draw, and say if it was done. */
+    last(): boolean {
+        return this.same(this.buffers.length - 1, (this.count - 1) % Proofs.MANY, 1)
+    }
+
+    /** Every draw was done. Ask when the GPU is done, or it waits in place. */
+    good(): boolean {
+        return this.buffers.every((_, i) => this.same(i, 0, Math.min(Proofs.MANY, this.count - i * Proofs.MANY)))
+    }
+
+    private same(buffer: number, from: number, count: number): boolean {
+        const { gl } = this, bytes = Uint8Array.from(Proofs.START.subarray(0, count * 32))
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.buffers[buffer]!)
+        gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, from * 32, bytes)
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
+        // How many bytes a read writes depends on the format. It writes one or more.
+        for (let i = 0; i < count; i++) if (bytes[i * 32] !== bytes[i * 32 + 16]) return false
+        return true
+    }
+
+    free(): void {
+        for (const buffer of this.buffers) this.gl.deleteBuffer(buffer)
+        if (this.fence) this.gl.deleteSync(this.fence)
+    }
+}
+
+interface ReadAs { readonly format: number; readonly type: number }
+
+/** Wait for the next task. The page knows only then what the GPU said. */
+const nextTask = () => new Promise<void>((resolve) => {
+    const { port1, port2 } = new MessageChannel()
+    port1.onmessage = () => { port1.close(); resolve() }
+    port2.postMessage(null)
+})
+
 /** The context, with all that it keeps. One for each page. */
 export class Gpu {
     readonly device: string
@@ -483,8 +565,19 @@ export class Gpu {
     private readonly none: WebGLVertexArrayObject
     private serial = 0
     private held = 0
+    /** How long a program takes for a pixel, in ms, and the picture after which that is measured again. */
+    private pace = new WeakMap<WebGLProgram, { ms: number; until: number }>()
+    /** What was bound by `into`. */
+    private bound: GpuSurface | null = null
+    /** The proofs of the picture that is drawn now, and of the pictures on the canvas that nobody asked about yet. */
+    private proofs: Proofs | null = null
+    private painted: Proofs[] = []
+    /** Work was dropped, so what is kept can be wrong too. The page opens a new context. */
+    broken = false
+    /** The canvas has half floats. */
+    private wide = false
 
-    private constructor(readonly canvas: HTMLCanvasElement | OffscreenCanvas, readonly gl: WebGL2RenderingContext) {
+    private constructor(readonly canvas: HTMLCanvasElement | OffscreenCanvas, readonly gl: WebGL2RenderingContext, private readonly care: number) {
         const debug = gl.getExtension('WEBGL_debug_renderer_info')
         this.device = String(gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER))
         this.software = /SwiftShader|llvmpipe|softpipe|software|Microsoft Basic Render/i.test(this.device)
@@ -499,11 +592,12 @@ export class Gpu {
         this.none = gl.createVertexArray()!
     }
 
-    static open(): Gpu {
+    /** With more care, each draw is smaller. */
+    static open(care = 1): Gpu {
         const canvas = typeof OffscreenCanvas === 'undefined' ? document.createElement('canvas') : new OffscreenCanvas(1, 1)
         const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' }) as WebGL2RenderingContext | null
         if (!gl) throw new GpuMissingError('This browser has no WebGL 2.')
-        return new Gpu(canvas, gl)
+        return new Gpu(canvas, gl, care)
     }
 
     get lost(): boolean {
@@ -552,6 +646,7 @@ export class Gpu {
     /** Free everything, with the context. */
     close(): void {
         this.items.clear()
+        this.painted = []
         this.gl.getExtension('WEBGL_lose_context')?.loseContext()
     }
 
@@ -667,7 +762,8 @@ export class Gpu {
             }
             gl.drawBuffers(textures.length > 0 ? textures.map((_, i) => gl.COLOR_ATTACHMENT0 + i) : [gl.NONE])
             if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE && !gl.isContextLost()) throw new Error(`This browser cannot draw into ${formats.join(', ')} of ${width} by ${height} pixels.`)
-            return { width, height, framebuffer, textures, depth }
+            this.bound = null
+            return { width, height, formats, framebuffer, textures, depth }
         }, width * height * (formats.reduce((sum, format) => sum + size[format], 0) + (wantsDepth ? 4 : 0)), (made) => {
             gl.deleteFramebuffer(made.framebuffer)
             for (const texture of made.textures) gl.deleteTexture(texture)
@@ -680,6 +776,7 @@ export class Gpu {
         const { gl } = this
         gl.bindFramebuffer(gl.FRAMEBUFFER, surface.framebuffer)
         gl.viewport(0, 0, surface.width, surface.height)
+        this.bound = surface
     }
 
     /** Draw with no arrays: a program that makes its points from their numbers. */
@@ -688,21 +785,116 @@ export class Gpu {
         draw()
     }
 
-    /** Run the program in use for each pixel of what is bound, which is `height` pixels high. A slow machine does it in rows, so that no draw takes too long. */
-    fill(width: number, height: number, rows = this.software ? 48 : height > 1200 ? 720 : height): void {
+    /**
+     * Run the program in use for each pixel of what is bound, which is `height` pixels high. A program that takes long
+     * does it in parts, so that no draw takes too long. `whole`: in one draw, for a program that is never slow.
+     */
+    fill(width: number, height: number, whole = false): void {
         const { gl } = this
         gl.bindVertexArray(this.none)
-        if (rows >= height) {
+        const program = whole || this.bound?.formats.length === 0 ? null : gl.getParameter(gl.CURRENT_PROGRAM) as WebGLProgram | null
+        const known = program && this.pace.get(program), most = known ? Math.max(width * height / PARTS / this.care, DRAW_MS / this.care / Math.max(known.ms, 1e-9)) : 0
+        if (!program || known && known.until > this.serial && most >= width * height) {
             gl.drawArrays(gl.TRIANGLES, 0, 3)
             return
         }
         gl.enable(gl.SCISSOR_TEST)
-        for (let y = 0; y < height; y += rows) {
-            gl.scissor(0, y, width, Math.min(rows, height - y))
-            gl.drawArrays(gl.TRIANGLES, 0, 3)
-            gl.flush()
-        }
+        if (known && known.until > this.serial) this.parts(width, height, () => most)
+        else this.measure(program, width, height)
         gl.disable(gl.SCISSOR_TEST)
+    }
+
+    /** Run the program in use in parts. `each` comes after a part of so many pixels. */
+    private parts(width: number, height: number, most: () => number, each?: (pixels: number) => void): void {
+        const { gl } = this
+        for (let y = 0; y < height;) {
+            const rows = Math.min(height - y, Math.max(8, Math.floor(most() / width)))
+            for (let x = 0; x < width;) {
+                const columns = Math.min(width - x, Math.max(8, Math.floor(most() / rows)))
+                gl.scissor(x, y, columns, rows)
+                gl.drawArrays(gl.TRIANGLES, 0, 3)
+                this.prove()
+                gl.flush()
+                each?.(columns * rows)
+                x += columns
+            }
+            y += rows
+        }
+    }
+
+    /** Run the program in use, first for a few pixels and then for more, and see how long it takes. */
+    private measure(program: WebGLProgram, width: number, height: number): void {
+        const own = this.proofs === null, proofs = this.proofs ??= new Proofs(this.gl, ''), limit = DRAW_MS / this.care, fewest = width * height / PARTS / this.care
+        const wait = () => {
+            if (!proofs.last() || this.lost) {
+                this.broken = true
+                throw new GpuLostError(proofs.name)
+            }
+            return performance.now()
+        }
+        // What came before it must be done, or its time counts too.
+        this.prove()
+        // The first part also has the time to compile the program.
+        let most = (this.software ? 1024 : 4096) / this.care, before = wait(), ms = 0, first = !this.pace.has(program)
+        const parts: { pixels: number; took: number }[] = []
+        this.parts(width, height, () => most, (pixels) => {
+            const now = wait(), took = now - before
+            before = now
+            if (!first) parts.push({ pixels, took })
+            first = false
+            // A part takes this time with any number of pixels: to ask the GPU, and the loops of one pixel.
+            const least = Math.min(...parts.map((part) => part.took))
+            // The time of a small part says more about what else the GPU does than about its pixels.
+            ms = Math.max(0, ...parts.map((part) => part.pixels < fewest ? 0 : (part.took - least) / part.pixels))
+            // A part at the end of a row is small.
+            const grown = pixels * 2 < most ? most : pixels * Math.max(1.25, Math.min(8, 2 * limit / took))
+            most = Math.min(grown, Math.max(fewest, limit / Math.max(ms, 1e-9)))
+        })
+        if (own) {
+            proofs.free()
+            this.proofs = null
+        }
+        this.pace.set(program, { ms, until: parts.length > 0 ? this.serial + AGAIN : this.serial })
+    }
+
+    /** Take a proof that what was drawn into what is bound is done. */
+    private prove(): void {
+        this.proofs?.take(this.readAs())
+    }
+
+    /** How to read what is bound. */
+    private readAs(): ReadAs {
+        const { gl, bound } = this, now = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING) as WebGLFramebuffer | null
+        if (!now) return { format: gl.RGBA, type: this.wide ? gl.FLOAT : gl.UNSIGNED_BYTE }
+        if (!bound || now !== bound.framebuffer || bound.formats.length === 0) return { format: gl.getParameter(gl.IMPLEMENTATION_COLOR_READ_FORMAT) as number, type: gl.getParameter(gl.IMPLEMENTATION_COLOR_READ_TYPE) as number }
+        const [format] = bound.formats
+        return format === 'rgba8' ? { format: gl.RGBA, type: gl.UNSIGNED_BYTE } : format!.endsWith('ui') ? { format: gl.RGBA_INTEGER, type: gl.UNSIGNED_INT } : { format: gl.RGBA, type: gl.FLOAT }
+    }
+
+    /** Wait until the GPU is done, and see that it did all. */
+    private async sure(proofs: Proofs, done: () => void = () => {}): Promise<void> {
+        const { gl } = this
+        try {
+            for (;;) {
+                if (!proofs.fence || this.lost) throw new GpuLostError(proofs.name)
+                const state = gl.clientWaitSync(proofs.fence, 0, 0)
+                if (state === gl.ALREADY_SIGNALED || state === gl.CONDITION_SATISFIED) break
+                if (state === gl.WAIT_FAILED) throw new GpuLostError(proofs.name)
+                await new Promise((resolve) => setTimeout(resolve, 1))
+            }
+            // A draw that took too long is measured again.
+            if ((performance.now() - proofs.started) / proofs.draws > DRAW_MS * 3) this.pace = new WeakMap()
+            done()
+            const good = proofs.good(), error = gl.getError()
+            await nextTask()
+            if (!good || this.lost || error === gl.OUT_OF_MEMORY || error === gl.CONTEXT_LOST_WEBGL) throw new GpuLostError(proofs.name)
+            if (error !== gl.NO_ERROR) throw new GpuPictureError(`${proofs.name}: the GPU refused to draw (WebGL error ${error})`)
+        } catch (error) {
+            if (error instanceof GpuLostError) this.broken = true
+            throw error
+        } finally {
+            proofs.free()
+        }
     }
 
     /** The tile of noise for `vz_tile`. */
@@ -732,10 +924,11 @@ export class Gpu {
     }
 
     /** Add up the samples of a picture. */
-    private expose(picture: GpuPicture, painter: GpuPainter, shot: GpuShot, sources: GpuSources): { sum: GpuSurface; count: number } {
+    private expose(picture: GpuPicture, painter: GpuPainter, shot: GpuShot, sources: GpuSources, proofs: Proofs): { sum: GpuSurface; count: number } {
         const { gl } = this, { width, height } = shot, count = sampleCount(picture, shot.quality, width * height)
         // A drawing can have a GPU picture in it, so it is drawn before this picture starts.
         for (const layer of picture.layers ?? []) this.layerTexture(layer, sources)
+        this.proofs = proofs
         const sum = this.surface('sum', width, height, [this.adds ? 'rgba32f' : 'rgba16f'])
         this.plain()
         this.into(sum)
@@ -763,9 +956,12 @@ export class Gpu {
                 index, count, lens, shutter, random, noise, quality: shot.quality, name: picture.name,
                 layer: (n) => this.layerTexture(picture.layers![n]!, sources),
             }, picture.data)
+            this.into(sum)
+            this.prove()
             // The machine starts with this sample while the next one is prepared.
             gl.flush()
         }
+        this.proofs = null
         this.plain()
         return { sum, count: this.adds ? count : 1 }
     }
@@ -778,7 +974,7 @@ export class Gpu {
         const start = this.surface('spread 0', sum.width, sum.height, ['rgba16f'], { filter: 'smooth' })
         this.into(start)
         this.program(START).use().set({ part }).textures({ source: sum.textures[0]! })
-        this.fill(start.width, start.height, start.height)
+        this.fill(start.width, start.height, true)
         levels.push(start)
         smaller.use()
         for (let w = sum.width, h = sum.height; levels.length < 9 && Math.min(w, h) > 8;) {
@@ -787,7 +983,7 @@ export class Gpu {
             const from = levels[levels.length - 1]!, level = this.surface(`spread ${levels.length}`, w, h, ['rgba16f'], { filter: 'smooth' })
             this.into(level)
             smaller.set({ size: [from.width, from.height], part: 1, first: levels.length === 1 }).textures({ source: from.textures[0]! })
-            this.fill(w, h, h)
+            this.fill(w, h, true)
             levels.push(level)
         }
         // From the smallest up. Each size has its own light and that of the sizes under it.
@@ -797,7 +993,7 @@ export class Gpu {
             const own = levels[i]!, level = this.surface(`spread up ${i}`, own.width, own.height, ['rgba16f'], { filter: 'smooth' })
             this.into(level)
             larger.set({ size: [below.width, below.height], part: 0.62 }).textures({ source: below.textures[0]!, under: own.textures[0]! })
-            this.fill(own.width, own.height, own.height)
+            this.fill(own.width, own.height, true)
             below = level
         }
         gl.useProgram(null)
@@ -816,7 +1012,7 @@ export class Gpu {
             size: [shot.width, shot.height], part, exposure, gamma, glare, vignette, grain: grainy, dim: shot.dim ?? 1, scale: scaleOf(shot.matrix), tone: tone === 'film' ? 2 : tone === 'neutral' ? 1 : 0,
             backdrop: [backdrop[0] / 255, backdrop[1] / 255, backdrop[2] / 255], toX: [m[0], m[2], m[4]], toY: [m[1], m[3], m[5]], half_: [picture.width / 2, picture.height / 2],
             noise: [Math.floor(64 * fract(picture.seed * 0.7548776662466927)), Math.floor(64 * fract(picture.seed * 0.5698402909980532))],
-            flip: write.flip, straight: write.straight, rounded: write.rounded,
+            flip: write.flip, straight: write.straight, rounded: write.rounded && shot.dither !== false,
         }).textures({ source: sum.textures[0]!, spread, vz_grain: this.noise })
         gl.bindVertexArray(this.none)
         gl.drawArrays(gl.TRIANGLES, 0, 3)
@@ -827,25 +1023,40 @@ export class Gpu {
      * the page is done with its task. `float`: in half floats, with no dither.
      */
     paint(picture: GpuPicture, painter: GpuPainter, shot: GpuShot, sources: GpuSources, float: boolean): void {
-        const { gl, canvas } = this
+        const { gl, canvas } = this, proofs = new Proofs(gl, picture.name)
         if (canvas.width < shot.width || canvas.height < shot.height) {
             canvas.width = Math.max(canvas.width, shot.width)
             canvas.height = Math.max(canvas.height, shot.height)
         }
         const storage = gl as WebGL2RenderingContext & { drawingBufferStorage?: (format: number, width: number, height: number) => void; drawingBufferFormat?: number }
-        const wide = float && this.halves && storage.drawingBufferStorage !== undefined, format = wide ? gl.RGBA16F : gl.RGBA8
+        const wide = this.wide = float && this.halves && storage.drawingBufferStorage !== undefined, format = wide ? gl.RGBA16F : gl.RGBA8
         if (storage.drawingBufferStorage && storage.drawingBufferFormat !== format) storage.drawingBufferStorage(format, canvas.width, canvas.height)
         if (gl.drawingBufferWidth < shot.width || gl.drawingBufferHeight < shot.height) throw new GpuMissingError(`This browser has no canvas of ${shot.width} by ${shot.height} pixels.`)
-        const { sum, count } = this.expose(picture, painter, shot, sources)
+        const { sum, count } = this.expose(picture, painter, shot, sources, proofs)
         this.develop(picture, shot, sum, 1 / count, { flip: false, straight: false, rounded: !wide, bind: () => gl.bindFramebuffer(gl.FRAMEBUFFER, null) })
+        proofs.take(this.readAs())
+        proofs.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+        this.painted.push(proofs)
+        // A page that never asks keeps a few of them.
+        if (this.painted.length > 64) this.painted.shift()!.free()
         gl.useProgram(null)
         this.sweep()
     }
 
+    /** There are pictures on the canvas that nobody asked about. */
+    get asks(): boolean {
+        return this.painted.length > 0
+    }
+
+    /** Wait until the GPU is done with each picture that `paint` drew since the last time, and see that it did all. It throws a `GpuLostError`. */
+    async painting(): Promise<void> {
+        await Promise.all(this.painted.splice(0).map((proofs) => this.sure(proofs)))
+    }
+
     /** The bytes of a picture: red, green, blue, alpha, row by row from the top. The alpha is not multiplied in. */
     async read(picture: GpuPicture, painter: GpuPainter, shot: GpuShot, sources: GpuSources): Promise<Uint8Array<ArrayBuffer>> {
-        const { gl } = this, { width, height } = shot
-        const { sum, count } = this.expose(picture, painter, shot, sources)
+        const { gl } = this, { width, height } = shot, proofs = new Proofs(gl, picture.name), before = this.painted.length
+        const { sum, count } = this.expose(picture, painter, shot, sources, proofs)
         const bytes = this.surface('bytes', width, height, ['rgba8'])
         this.develop(picture, shot, sum, 1 / count, { flip: true, straight: true, rounded: true, bind: () => this.into(bytes) })
         const pack = gl.createBuffer()!
@@ -853,24 +1064,20 @@ export class Gpu {
         gl.bufferData(gl.PIXEL_PACK_BUFFER, width * height * 4, gl.STREAM_READ)
         gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, 0)
         gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
-        const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)!
+        proofs.take(this.readAs())
+        proofs.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
         gl.flush()
         this.sweep()
+        // The pictures in its drawings.
+        const inside = this.painted.splice(before).map((each) => this.sure(each)), out = new Uint8Array(width * height * 4)
         try {
-            for (;;) {
-                const state = gl.clientWaitSync(fence, 0, 0)
-                if (state === gl.ALREADY_SIGNALED || state === gl.CONDITION_SATISFIED) break
-                if (state === gl.WAIT_FAILED || this.lost) throw new GpuLostError()
-                await new Promise((resolve) => setTimeout(resolve, 1))
-            }
-            const out = new Uint8Array(width * height * 4)
-            gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pack)
-            gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, out)
-            gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
-            if (this.lost) throw new GpuLostError()
+            await Promise.all([...inside, this.sure(proofs, () => {
+                gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pack)
+                gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, out)
+                gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
+            })])
             return out
         } finally {
-            gl.deleteSync(fence)
             gl.deleteBuffer(pack)
         }
     }
@@ -897,7 +1104,7 @@ export class Gpu {
         gl.viewport(0, 0, width, height)
         gl.disable(gl.BLEND)
         this.program(COPY).use().textures({ source: from })
-        this.fill(width, height, height)
+        this.fill(width, height, true)
         gl.bindTexture(gl.TEXTURE_2D, texture)
         gl.generateMipmap(gl.TEXTURE_2D)
         gl.bindFramebuffer(gl.FRAMEBUFFER, bound)
@@ -918,10 +1125,10 @@ export interface GpuSources {
     layer(layer: GpuLayer): TexImageSource
 }
 
-/** The context went away while it drew. The picture is drawn one more time, in a new one. */
+/** The GPU stopped while it drew. The picture is drawn one more time, in a new context. */
 export class GpuLostError extends Error {
-    constructor() {
-        super('The GPU lost its context')
+    constructor(readonly picture: string) {
+        super('The GPU stopped while it drew a picture')
         this.name = 'GpuLostError'
     }
 }

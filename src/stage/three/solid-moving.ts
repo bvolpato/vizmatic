@@ -386,9 +386,9 @@ function lightAll(frame: Frame, { n, j, near, samples, before, middle, after, tu
                 shader.turn = ((x + j) & 3) * 4 + (y & 3)
                 shader.moment = moves ? at : -1
                 shader.at(t, x, y, false, out)
-                // A very bright edge that is thinner than a pixel comes and goes along it, and a smear shows that. So its light has a limit.
+                // A very bright edge that is thinner than a pixel comes and goes along it, and a smear shows that. So its light has a limit, which comes with the speed.
                 const peak = Math.max(out[0]!, out[1]!, out[2]!) * exposure
-                if (peak > 1.5 && moves) { const c = (1.5 + (peak - 1.5) / (1 + (peak - 1.5) * 0.6)) / peak; out[0]! *= c; out[1]! *= c; out[2]! *= c }
+                if (peak > 1.5 && moves) { const limit = (1.5 + (peak - 1.5) / (1 + (peak - 1.5) * 0.6)) / peak, c = 1 + (limit - 1) * (1 - fade); out[0]! *= c; out[1]! *= c; out[2]! *= c }
                 if (share) { tag[q] = t; for (let c = 0; c < 4; c++) known[q * 4 + c] = out[c]! }
             }
             // As for a thing at rest, a very bright part of a pixel counts less.

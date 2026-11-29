@@ -39,11 +39,20 @@ describe('a frame of solids for the GPU', () => {
         const ground = part3d(sheet((u, v): Vec3 => [u, v, 0], 1, 1), gray), key = (options: Partial<Solid3DOptions> = {}, parts: readonly Part3D[] = [ground], time = 0) => made(parts, options, time).picture.key
         expect(key()).toBe(key())
         expect(key({}, [ground], 5)).toBe(key())
-        const others = [key({ eye: [0, -10, 1] }), key({ exposure: 1.1 }), key({ sun: { from: [1, 0, 1] } }), key({ lights: [{ at: [0, 0, 1], reach: 3 }] }), key({ corners: 0.1 }), key({ focus: 8 }), key({ air: true }), key({ tone: 'film' }), key({}, [ground, ground]), key({}, [part3d(ground.mesh!, { color: '#909090' })])]
-        // A texture that uses the time is another one at each time.
-        const still = part3d(ground.mesh!, { ...gray, texture: (u: number) => u }), moves = part3d(ground.mesh!, { ...gray, texture: (u: number, _v: number, t: number) => u + t })
-        expect(key({}, [still], 5)).toBe(key({}, [still]))
-        expect(key({}, [moves], 5)).not.toBe(key({}, [moves]))
+        const others = [key({ eye: [0, -10, 1] }), key({ exposure: 1.1 }), key({ sun: { from: [1, 0, 1] } }), key({ lights: [{ at: [0, 0, 1], reach: 3 }] }), key({ corners: 0.1 }), key({ focus: 8, aperture: 0.1 }), key({ air: true }), key({ tone: 'film' }), key({}, [ground, ground]), key({}, [part3d(ground.mesh!, { color: '#909090' })])]
+        // A texture that gives other values is another one, also when it does not name the time.
+        let level = 0
+        const part = (texture: (...args: [number, number, number]) => number) => [part3d(ground.mesh!, { ...gray, texture })], still = part((u) => u), moves = part((u, _v, t) => u + t), rest = part((...args) => args[0] + args[2]), state = part((u) => u + level)
+        expect(key({}, still, 5)).toBe(key({}, still))
+        expect(key({}, moves, 5)).not.toBe(key({}, moves))
+        expect(key({}, rest, 5)).not.toBe(key({}, rest))
+        const before = key({}, state)
+        level = 0.5
+        expect(key({}, state)).not.toBe(before)
+        // So is a field whose GLSL reads the time.
+        const body = (distance: string) => [field3d({ distance, material: gray, bound: 1 })], steady = body('sdSphere(p, 1.0)'), timed = body('sdSphere(p, sin(time))')
+        expect(key({}, steady, 5)).toBe(key({}, steady))
+        expect(key({}, timed, 5)).not.toBe(key({}, timed))
         expect(new Set([key(), ...others]).size).toBe(11)
     })
 
@@ -51,7 +60,9 @@ describe('a frame of solids for the GPU', () => {
         let calls = 0, most = 0
         const wall = (width: number) => part3d(sheet((u, v): Vec3 => [(u - 0.5) * width, 0, (v - 0.5) * width * 0.75], 8, 8), { ...gray, texture: (u, v) => { calls++; most = Math.max(most, u); return u + v } })
         const small = made([wall(0.4)])
-        expect(calls).toBe(0)
+        // A few values say if the function changed.
+        expect(calls).toBeLessThan(200)
+        calls = 0
         void small.picture.data
         // 40 by 30 pixels.
         expect(calls).toBeGreaterThan(40 * 30)
@@ -82,6 +93,26 @@ describe('a frame of solids for the GPU', () => {
         expect(made(fan(60), { samples: 9 }, 1).picture.samples.film).toBe(9)
     })
 
+    it('takes only the moments on the side of a cut that the frame is on', () => {
+        const jump = (shutter: number) => rig3d([part3d(ball(0.5), gray)], (t) => pose3d({ at: [t < 1 ? -2 : 2, 0, 0] }), { shutter }), xs = (time: number) => { const { places, moments, parts } = dataOf([jump(1 / 24)], {}, time); return [...new Set(Array.from({ length: moments }, (_, s) => places[s * parts.length * 12 + 3]!))] }
+        expect(xs(0.995)).toEqual([-2])
+        expect(xs(1)).toEqual([2])
+        const camera = dataOf([part3d(ball(1), gray)], { eye: (t) => (t < 1 ? [0, -10, 0] : [10, 0, 0]), shutter: 1 / 24 }, 1), eyes = Array.from({ length: camera.moments }, (_, s) => camera.cameras[s * 18]!)
+        expect(new Set(eyes)).toEqual(new Set([10]))
+        // What goes on a line before the cut goes on it.
+        const moving = dataOf([rig3d([part3d(ball(0.5), gray)], (t) => pose3d({ at: [t < 1 ? t : 5, 0, 0] }), { shutter: 0.1 })], {}, 0.97), ends = [0, moving.moments - 1].map((s) => moving.places[s * 12 + 3]!)
+        expect(ends[0]).toBeCloseTo(0.92, 2)
+        expect(ends[1]).toBeLessThan(1)
+        const many = dataOf([rig3d([instances3d(ball(0.3), gray, 2, (i, t) => ({ at: [t < 1 ? -2 : 2, 0, i] }))], pose3d(), { shutter: 1 / 24 })], {}, 1).parts[0]!.many!
+        expect(many.places.every((list) => list[3] === 2)).toBe(true)
+    })
+
+    it('turns the triangles of a mesh that starts as nothing, when it is there', () => {
+        const rest = box(1.6, 1.6, 1.6, 0.25), grown = () => { const live: Mesh3D = { ...rest, p: rest.p.slice() }; return [part3d(live, gray, (t) => { for (let j = 0; j < live.p.length; j++) live.p[j] = rest.p[j]! * Math.min(1, t); return pose3d() })] }, parts = grown()
+        dataOf(parts, {}, 0)
+        expect([...dataOf(parts, {}, 1).meshes[0]!.i]).toEqual([...dataOf(grown(), {}, 1).meshes[0]!.i])
+    })
+
     it('lets each lamp throw a shadow, and each has its own maps', () => {
         const data = dataOf([part3d(ball(1), gray)], { lights: [{ at: [0, 0, 3], reach: 5, shadow: true }, { at: [1, 0, 3], reach: 5, strength: 0, shadow: true }, { at: [2, 0, 3], reach: 5 }, { at: [3, 0, 3], reach: 5, aim: [0, 0, 0], shadow: true }] })
         expect(data.shadows.map(({ lamp, faces, first }) => [lamp, faces, first])).toEqual([[0, 6, 0], [2, 1, 6]])
@@ -92,6 +123,10 @@ describe('a frame of solids for the GPU', () => {
         const pane = (y: number) => part3d(sheet((u, v): Vec3 => [u, y, v + 1], 1, 1), { color: '#fff', clear: () => 0.5 }), data = dataOf([floor3d(), pane(0), pane(4), pane(-4)], { eye: [0, -10, 2] })
         expect([...data.order.part]).toEqual([2, 2, 1, 1, 3, 3])
         expect([...data.mirror!.order.part]).toEqual([2, 2, 1, 1, 3, 3])
+        // Many clear things are in that order too, between the triangles.
+        const many = dataOf([pane(0), instances3d(ball(0.2), { color: '#fff', clear: () => 0.5 }, 5, (i) => ({ at: [0, [1, -3, 3, -1, 2][i]!, 1] }))], { eye: [0, -10, 2] })
+        expect(many.order.draws.flatMap(({ part, count }) => Array.from({ length: count }, () => part))).toEqual([1, 1, 1, -1, -1, 1, 1])
+        expect(Array.from({ length: 5 }, (_, k) => many.parts[1]!.many!.places[0]![k * 12 + 7])).toEqual([3, 2, 1, -1, -3])
         const one = ball(1), glass = dataOf([part3d(one, { color: '#fff', glass: true })])
         expect(glass.order.part.length).toBeLessThan(one.i.length / 3 * 0.65)
         expect(glass.order.part.length).toBeGreaterThan(one.i.length / 3 * 0.4)
@@ -101,13 +136,17 @@ describe('a frame of solids for the GPU', () => {
         const region = { x0: -200, y0: -150, w: 400, h: 300, detail: 1 }, view = viewOf(VIEW, 0), at = (x: number) => [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0], cube = { low: [-1, -1, -1] as Vec3, high: [1, 1, 1] as Vec3, casts: true, many: false }
         const near = sunFit([{ ...cube, places: at(0) }], [0, 0, 1], [view], region, 0.1)!, beside = sunFit([{ ...cube, places: at(0) }, { ...cube, places: at(50) }], [0, 0, 1], [view], region, 0.1)!
         expect(near.size).toBeGreaterThan(2)
+        // Its corner is on a texel, so that a shadow does not crawl when the camera moves.
+        for (const x of [0.013, 0.027, 0.041]) { const fit = sunFit([{ ...cube, places: at(x).map((v, k) => (k === 7 ? x * 1.7 : v)) }], [0, 0, 1], [view], region, 0.1)!, texels = [fit.x, fit.y].map((v) => v / (fit.size / fit.side)); for (const n of texels) expect(Math.abs(n - Math.round(n))).toBeLessThan(1e-6) }
+        // In air, a shadow that starts off the picture is seen.
+        expect(sunFit([{ ...cube, places: at(0) }, { ...cube, places: at(50) }], [0, 0, 1], [view], region, 0.1, 200)!.size).toBeGreaterThan(40)
         expect(near.size).toBeLessThan(3)
         // What is far off the picture does not take texels from what is on it.
         expect(beside.size).toBeLessThan(6)
         expect(sunFit([{ ...cube, places: at(0), casts: false }], [0, 0, 1], [view], region, 0.1)).toBeNull()
     })
 
-    it('has the pixels of the CPU for a machine with no GPU, in the look and at the time of its frame', async () => {
+    it('has the pixels of the CPU where nobody chose who draws, in the look and at the time of its frame', async () => {
         const options: Solid3DOptions = { ...VIEW, width: 400, height: 300, eye: (t) => [t, -10, 0] }, build = (parts: readonly Part3D[]) => film({ width: 400, height: 300, fps: 10, bloom: 0 }, (s) => { s.add(solid3d(options).add(...parts)); s.wait(2) })
         const parts = [part3d(ball(1), { color: 'blue' }, (t) => pose3d({ at: [0, 0, t] }))], compiled = await compileFilm(build(parts)), op = compiled.frame(1).ops[0] as ImageOp, picture = op.image.gpu as GpuPicture
         expect(picture.painter).toBe('solids')
@@ -121,8 +160,17 @@ describe('a frame of solids for the GPU', () => {
 
     it('stops at a focus, an air and a field that are wrong', () => {
         const parts = [part3d(ball(1), gray)]
-        expect(() => made(parts, { aperture: 0.1 })).toThrow('aperture is given, but there is no focus')
+        // An aperture alone is sharp at the target, and a focus alone does nothing.
+        expect(dataOf(parts, { aperture: 0.1 }).cameras[16]).toBeCloseTo(10, 6)
+        expect(dataOf(parts, { aperture: 0.1 }).open).toBe(0.1)
+        expect(dataOf(parts, { focus: 4, aperture: 0.1 }).cameras[16]).toBeCloseTo(4, 6)
+        expect(dataOf(parts, { focus: 4 }).open).toBe(0)
         expect(() => made(parts, { focus: -1 })).toThrow('the focus is -1. Give the point that is sharp')
+        expect(() => made(parts, { focus: Number.NaN, aperture: 0.1 })).toThrow('the focus is NaN')
+        expect(() => made(parts, { aperture: -0.1 })).toThrow('the aperture is -0.1')
+        for (const samples of [0, -5, 2.5, Number.NaN, 5000, '8', { film: 16, draft: 0 }, null]) expect(() => made(parts, { samples: samples as never })).toThrow('Give a whole number from 1 to 4096')
+        expect(made(parts, { samples: { film: 64, draft: 8 } }).picture.samples).toEqual({ film: 64, draft: 8 })
+        expect(made(parts, { samples: 9 }).picture.samples.film).toBe(9)
         expect(() => made(parts, { air: { sight: 0 } })).toThrow('air.sight is 0')
         expect(() => made(parts, { air: { thick: 1 } as never })).toThrow("there is no option 'thick'")
         const field = { distance: 'sdSphere(p, 1.0)', material: gray, bound: 1 }

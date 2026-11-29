@@ -12,7 +12,9 @@ import { sub } from './solid-geometry'
 import { checkKeys, shown } from './solid-light'
 import { isPart, type Moving, type Part3D } from './solid-part'
 import { drawSolids, viewOf, type Picture3D } from './solid-picture'
+import type { SolidsBy } from '../solids'
 import { solidImage } from './gpu/data'
+import { Field3D } from './gpu/field'
 import { idOf, type Gpu3DOptions } from './gpu/frame'
 import type { Vec3 } from './index'
 
@@ -39,7 +41,7 @@ export interface Light3D {
     cone?: number
     /** How much of its light comes back from the things around it, and is also where the lamp does not look. It has no shadow, so it goes through walls too: `within` keeps it. From 0 to 1. Defaults to 0.1. */
     bounce?: number
-    /** It throws a soft shadow. One lamp of a scene can. */
+    /** It throws a soft shadow. Each lamp of a scene can on a GPU, and one of them on the CPU. */
     shadow?: boolean
 }
 
@@ -96,18 +98,27 @@ export function studio3d({ size = 4 }: { size?: number } = {}): Pick<Solid3DOpti
 
 const KEYS: readonly (keyof Solid3DOptions)[] = ['eye', 'target', 'roll', 'lens', 'center', 'width', 'height', 'detail', 'sun', 'lights', 'rim', 'sky', 'fog', 'exposure', 'tone', 'corners', 'soft', 'shutter', 'smooth', 'focus', 'aperture', 'air', 'samples']
 
+/** Put a scene in the list of its film. Its number there is the same in each process. */
+function numberOf(scene: Solid3D): number {
+    const scenes = clock.canvas?.solids?.scenes
+    return scenes ? scenes.push(scene) - 1 : idOf(scene)
+}
+
 /** A scene of solids on the stage. */
 export class Solid3D extends Node {
     readonly parts: Part3D[] = []
     readonly size: readonly [number, number]
     private last: { time: number; picture: Picture3D | null } | null = null
-    private shown: { time: number; part: typeof clock.part; made: ReturnType<typeof solidImage> } | null = null
+    private shown: { time: number; part: typeof clock.part; by: SolidsBy; made: ReturnType<typeof solidImage> } | null = null
+    private shadows = 0
+    private number: number
 
     constructor(readonly options: Solid3DOptions) {
         checkKeys('solid3d', options, KEYS)
         const width = options.width ?? clock.canvas?.width ?? 1920, height = options.height ?? clock.canvas?.height ?? 1080
         super(rectPath(-width / 2, -height / 2, width, height))
         this.size = [width, height]
+        this.number = numberOf(this)
         objectName(this, 'solids')
         this.rawOps = function (this: Solid3D, matrix, alpha, ops, blend) {
             const picture = this.imageAt(clock.now)
@@ -139,13 +150,28 @@ export class Solid3D extends Node {
         const copy = super.clone()
         ;(copy as { parts: Part3D[] }).parts = this.parts.map((part) => part.clone())
         copy.last = copy.shown = null
+        copy.number = numberOf(copy)
         return copy
     }
 
-    /** The picture at a time for the stage: one that a GPU draws, with the pixels of the CPU for a machine that has none. */
+    /** The picture at a time for the stage: one that a GPU draws, with the pixels of the CPU where nobody chose one of the two. */
     private imageAt(time: number): ReturnType<typeof solidImage> {
-        if (this.shown?.time !== time || this.shown.part !== clock.part) this.shown = { time, part: clock.part, made: solidImage(idOf(this), this.parts, this.options, this.size[0], this.size[1], time) }
+        const by = clock.canvas?.solids?.by ?? 'auto'
+        if (this.shown?.time !== time || this.shown.part !== clock.part || this.shown.by !== by) {
+            const { must, may } = this.gpuOnly
+            this.shown = { time, part: clock.part, by, made: solidImage(this.number, this.parts, this.options, this.size[0], this.size[1], time, by, must.length + may.length === 0) }
+            this.shadows = Math.max(this.shadows, this.shown.made?.shadows ?? 0)
+        }
         return this.shown.made
+    }
+
+    /** What only the GPU draws: what the CPU stops at, and what it leaves out. */
+    get gpuOnly(): { must: readonly string[]; may: readonly string[] } {
+        const fields = (parts: readonly Part3D[]): boolean => parts.some((part) => part instanceof Field3D || fields(part.parts))
+        return {
+            must: [...(fields(this.parts) ? ['field3d'] : []), ...(this.shadows > 1 ? ['two lamps with a shadow'] : [])],
+            may: [...(this.options.aperture === undefined ? [] : ['aperture']), ...(this.options.air ? ['air'] : [])],
+        }
     }
 
     /** The picture of the CPU at a time. A time that is asked for again gives the same one. */
