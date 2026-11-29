@@ -1,7 +1,7 @@
 /** Props that work: gears, levers, dials, gauges, locks, a vault, a balance, a funnel and a belt. Sizes are in meters. */
 import { clamp, lerp } from '../../numbers'
 import type { ColorInput } from '../../color'
-import { Prop3D, TAU, amount, ball, box, brass, brushed, checked, disc, inMeters, lathe, lit, merge, moved, once, oneOf, painted, part3d, plastic, plate, pose3d, read, rig3d, ringOf, rounded, sheet, shown, slab, spun, steel, tile, tube, way, whole, wood, type Material3D, type Mesh3D, type Moving, type Pose3D, type PropOptions, type Vec3 } from './kit'
+import { Prop3D, TAU, amount, ball, box, brass, brushed, checked, disc, inMeters, lathe, lit, merge, moved, once, oneOf, painted, part3d, plastic, plate, pose3d, rig3d, ringOf, rounded, sheet, shown, slab, spun, steel, tile, tube, way, whole, wood, type Material3D, type Mesh3D, type Moving, type Pose3D, type PropOptions, type Vec3 } from './kit'
 
 type Piece = readonly [Mesh3D, Pose3D]
 /** A mesh that was made around z, so that it looks to the front, which is -y. */
@@ -17,17 +17,20 @@ export interface GearOptions extends PropOptions {
     teeth?: number
     /** The size of a tooth: the diameter of the gear over its count of teeth. Gears of one module fit each other. Defaults to 0.02. */
     module?: number
-    /** How far it has turned, in turns. A neighbor turns back by its share: `turns: (t) => -t * 18 / 12`. */
-    turns?: Moving<number>
+    /** How far it has turned, in turns. A neighbor turns back by its share: `spin: (t) => -t * 18 / 12`. */
+    spin?: Moving<number>
     thickness?: number
     /** Spokes, from 0 for a full plate to 8. Without it, a large gear has five. */
     spokes?: number
     material?: 'steel' | 'brass' | 'iron' | 'plastic'
     color?: ColorInput
 }
-/** A gear that stands and looks to the front, with its middle at the origin. Two gears fit when their middles are `(teeth + teeth) * module / 2` apart. */
+/**
+ * A gear that stands on the ground and looks to the front. Two gears fit when their middles are `(teeth + teeth) * module / 2`
+ * apart, at one height: `at: [(18 + 12) * 0.02 / 2, 0, (18 - 12) * 0.02 / 2]` for a gear with 12 teeth beside one with 18.
+ */
 export function gear(options?: GearOptions): Prop3D {
-    const o = checked('gear', options, ['teeth', 'module', 'turns', 'thickness', 'spokes', 'material', 'color']), n = whole('gear', 'teeth', o.teeth, 18, 6, 80), size = meters('gear', 'module', o.module, 0.02, 0.0005, 1), turns = amount('gear', 'turns', o.turns, 0, -1e7, 1e7, 'a count of turns'), T = meters('gear', 'thickness', o.thickness, size * 2.6, 0.0002, 10), kind = oneOf('gear', 'material', o.material, 'steel', ['steel', 'brass', 'iron', 'plastic'])
+    const o = checked('gear', options, ['teeth', 'module', 'spin', 'thickness', 'spokes', 'material', 'color']), n = whole('gear', 'teeth', o.teeth, 18, 6, 80), size = meters('gear', 'module', o.module, 0.02, 0.0005, 1), spin = amount('gear', 'spin', o.spin, 0, -1e7, 1e7, 'a count of turns'), T = meters('gear', 'thickness', o.thickness, size * 2.6, 0.0002, 10), kind = oneOf('gear', 'material', o.material, 'steel', ['steel', 'brass', 'iron', 'plastic'])
     const R = n * size / 2, outer = R + size, root = R - 1.2 * size, spokes = whole('gear', 'spokes', o.spokes, n >= 14 ? 5 : 0, 0, 8)
     const mesh = once(`gear ${n} ${size} ${T} ${spokes}`, () => {
         // The side of a tooth is an involute, as of a real gear.
@@ -40,7 +43,8 @@ export function gear(options?: GearOptions): Prop3D {
             outline.push([Math.cos(a + low + 0.1 / n) * root, Math.sin(a + low + 0.1 / n) * root])
         }
         const rimIn = root - 1.6 * size, hub = Math.max(size * 1.6, R * 0.2), e = size * 0.12
-        if (spokes === 0) return merge([plate(outline, T, e), pose3d({ at: [0, 0, -T / 2] })], ...[1, -1].map((s) => [spun([[hub * 1.5, T / 2 - 0.0001], [hub * 1.5, T / 2 + size * 0.25], [hub * 0.6, T / 2 + size * 0.25], [hub * 0.6, T / 2 + size * 0.05], [0, T / 2 + size * 0.05]], size * 0.1, 40), pose3d({ turn: [s < 0 ? Math.PI : 0, 0, 0] })] as const))
+        const boss = Math.min(hub * 1.5, root * 0.78), dish = Math.min(hub * 0.6, boss * 0.5)
+        if (spokes === 0) return merge([plate(outline, T, e), pose3d({ at: [0, 0, -T / 2] })], ...[1, -1].map((s) => [spun([[boss, T / 2 - 0.0001], [boss, T / 2 + size * 0.25], [dish, T / 2 + size * 0.25], [dish, T / 2 + size * 0.05], [0, T / 2 + size * 0.05]], size * 0.1, 40), pose3d({ turn: [s < 0 ? Math.PI : 0, 0, 0] })] as const))
         // A rim with teeth, a hub, and arms between them.
         const web = T * 0.34, rim = flip(lathe(rounded([[rimIn + size * 0.4, -T / 2 - 0.0002], [rimIn, -T / 2], [rimIn - size * 0.3, -T / 2 + size * 0.4], [rimIn - size * 0.3, T / 2 - size * 0.4], [rimIn, T / 2], [rimIn + size * 0.4, T / 2 + 0.0002]], size * 0.1), { sides: 96 }))
         const center = spun([[hub * 0.55, -T * 0.62], [hub, -T * 0.62], [hub, T * 0.62], [hub * 0.55, T * 0.62]], size * 0.15, 48), bore = flip(lathe([[hub * 0.55, -T * 0.62], [hub * 0.55, T * 0.62]], { sides: 40 })), long = rimIn - hub * 0.9, mid = (rimIn + hub) / 2 - hub * 0.05
@@ -48,7 +52,7 @@ export function gear(options?: GearOptions): Prop3D {
         return merge([plate(outline, T, e, rimIn), pose3d({ at: [0, 0, -T / 2] })], rim, center, bore, ...arms)
     })
     const look: Material3D = kind === 'steel' ? { ...brushed(o.color ?? '#a9b0b8', 0.36, 20) } : kind === 'brass' ? { ...brass(0.32), ...(o.color ? { color: o.color } : {}) } : kind === 'iron' ? painted(o.color ?? '#5c6168', 0.5) : plastic(o.color ?? '#d9763d', 0.4)
-    return new Prop3D('gear', [outer * 2, T, outer * 2], [rig3d([part3d(mesh, look)], (t) => pose3d({ turn: [Math.PI / 2, 0, 0] }, { turn: [0, 0, turns(t) * TAU] }))], o, { middle: [0, 0, 0] })
+    return new Prop3D('gear', [outer * 2, spokes === 0 ? T + size * 0.5 : T * 1.24, outer * 2], [rig3d([part3d(mesh, look)], (t) => pose3d({ at: [0, 0, outer], turn: [Math.PI / 2, 0, 0] }, { turn: [0, 0, spin(t) * TAU] }))], o, { middle: [0, 0, outer] })
 }
 /** A mesh that looks to its other side. */
 const flip = (mesh: Mesh3D): Mesh3D => ({ ...mesh, n: mesh.n.map((v) => -v) })
@@ -94,9 +98,9 @@ export function dial(options?: DialOptions): Prop3D {
         const screws = merge(...[-1, 1].flatMap((sx) => [-1, 1].map((sy) => merge(moved(spun([[0.0042, 0], [0.004, 0.0012], [0.002, 0.0018], [0, 0.0019]], 0.0004, 20), [sx * (S / 2 - 0.009), sy * (S / 2 - 0.009), 0])))))
         return { face: slab(S, S, 0.006, 0.008, 0.0016, 5), knob, top, line, ticks, lamps, screws }
     })
-    const front = (z: number, at: (t: number) => number = () => 0) => (t: number): Pose3D => pose3d({ at: [0, -z, S / 2], turn: [Math.PI / 2, 0, 0] }, { turn: [0, 0, at(t)] }), still = (z: number) => front(z)(0), turn = front(0.006, (t) => from - Math.PI / 2 - sweep * value(t)), light = o.light === undefined ? '#ffb347' : o.light
+    const front = (z: number, at: (t: number) => number = () => 0) => (t: number): Pose3D => pose3d({ at: [0, 0.003 - z, S / 2], turn: [Math.PI / 2, 0, 0] }, { turn: [0, 0, at(t)] }), still = (z: number) => front(z)(0), turn = front(0.006, (t) => from - Math.PI / 2 - sweep * value(t)), light = o.light === undefined ? '#ffb347' : o.light
     const lamps = light === null ? [] : m.lamps.map((mesh, k) => part3d(mesh, { color: light, rough: 1, metal: 1, glow: 2.4, shadow: false, texture: (_u, _v, t) => 0.06 + clamp((value(t) * (marks - 1) - k) * 4 + 1) }, still(0.006)))
-    return new Prop3D('dial', [S, 0.04, S], [part3d(m.face, brushed(o.color ?? '#8d96a4', 0.42, 50), still(0)), part3d(m.screws, steel(0.3), still(0.006)), part3d(m.ticks, plastic('#ece9e2', 0.5), still(0.006)), ...lamps, rig3d([part3d(m.knob, plastic('#2f343b', 0.42)), part3d(m.top, brushed('#b9bec4', 0.32, 24)), part3d(m.line, lit('#ff6a3d', 0.7))], turn)], o, { knob: [0, -0.03, S / 2] })
+    return new Prop3D('dial', [S, 0.033, S], [part3d(m.face, brushed(o.color ?? '#8d96a4', 0.42, 50), still(0)), part3d(m.screws, steel(0.3), still(0.006)), part3d(m.ticks, plastic('#ece9e2', 0.5), still(0.006)), ...lamps, rig3d([part3d(m.knob, plastic('#2f343b', 0.42)), part3d(m.top, brushed('#b9bec4', 0.32, 24)), part3d(m.line, lit('#ff6a3d', 0.7))], turn)], o, { knob: [0, -0.03, S / 2] })
 }
 export interface GaugeOptions extends PropOptions {
     /** Where the needle is, from 0 to 1. */
@@ -115,13 +119,15 @@ export function gauge(options?: GaugeOptions): Prop3D {
     })
     const at = (z: number): Pose3D => pose3d({ at: [0, -z, Z], turn: [Math.PI / 2, 0, 0] }), white: readonly [number, number, number] = [1, 1, 1], band: readonly [number, number, number] = [0.72, 0.07, 0.04]
     const face: Material3D = { color: '#f1ece0', rough: 0.6, texture: (u, v) => { const r = 1 - v, a = u, pos = ((from / TAU - a) % 1 + 1) % 1 * TAU / sweep; return r > 0.9 && r < 0.965 && pos >= red && pos <= 1 ? band : white } }
-    return new Prop3D('gauge', [R * 2.17, 0.06, Z + R * 1.085], [part3d(m.body, { color: o.color ?? '#dcae5e', metal: 1, rough: 0.34 }, at(0)), part3d(m.ring, { color: o.color ?? '#eabd69', metal: 1, rough: 0.24 }, at(0)), part3d(m.face, face, at(0.0022)), part3d(m.ticks, plastic('#26231f', 0.6), at(0.0026)), rig3d([part3d(m.needle, { color: '#b3261c', rough: 0.4 }), part3d(m.cap, brass(), pose3d({ at: [0, 0, 0.001] }))], (t) => pose3d({ at: [0, -0.0045, Z], turn: [Math.PI / 2, 0, 0] }, { turn: [0, 0, from - Math.PI / 2 - sweep * value(t)] })), part3d(m.pipe, brass(0.36)), part3d(m.glass, { color: '#f6fbff', rough: 0.04, shadow: false, clear: (_u, v) => 0.05 + 0.16 * (1 - v) ** 3 }, at(0.0085))], o, { middle: [0, 0, Z] })
+    return new Prop3D('gauge', [R * 2.17, 0.049, Z + R * 1.085], [part3d(m.body, { color: o.color ?? '#dcae5e', metal: 1, rough: 0.34 }, at(0)), part3d(m.ring, { color: o.color ?? '#eabd69', metal: 1, rough: 0.24 }, at(0)), part3d(m.face, face, at(0.0022)), part3d(m.ticks, plastic('#26231f', 0.6), at(0.0026)), rig3d([part3d(m.needle, { color: '#b3261c', rough: 0.4 }), part3d(m.cap, brass(), pose3d({ at: [0, 0, 0.001] }))], (t) => pose3d({ at: [0, -0.0045, Z], turn: [Math.PI / 2, 0, 0] }, { turn: [0, 0, from - Math.PI / 2 - sweep * value(t)] })), part3d(m.pipe, brass(0.36)), part3d(m.glass, { color: '#f6fbff', rough: 0.04, shadow: false, clear: (_u, v) => 0.05 + 0.16 * (1 - v) ** 3 }, at(0.0085))], o, { middle: [0, 0, Z] })
 }
 
 // ── Locks ───────────────────────────────────────────────────────────────────
 
 export interface KeyOptions extends PropOptions { material?: 'brass' | 'steel' | 'gold'; color?: ColorInput }
-/** An old key. It lies on its side along x, with its bow at the left and its bit at the right. The end of the bit is at the origin. */
+/** Where the end of the bit of a key is, from the middle of the key. */
+const KEY_MIDDLE = 0.0622
+/** An old key. It lies on its side along x, with its bow at the left and its bit at the right. */
 export function key(options?: KeyOptions): Prop3D {
     const o = checked('key', options, ['material', 'color']), kind = oneOf('key', 'material', o.material, 'brass', ['brass', 'steel', 'gold']), L = 0.085
     const m = once('key', () => {
@@ -130,9 +136,9 @@ export function key(options?: KeyOptions): Prop3D {
         return merge(up(spun([[0, -0.005], [0.0038, -0.005], [0.0044, 0], [0.0044, 0.028], [0.0062, 0.03], [0.0062, 0.034], [0.0044, 0.036], [0.0044, L - 0.016], [0.0068, L - 0.014], [0.0082, L - 0.01], [0.0068, L - 0.006], [0.005, L - 0.003], [0.005, L + 0.003], [0, L + 0.003]], 0.0012, 28), 0), petal(Math.PI / 2), petal(Math.PI * 7 / 6), petal(-Math.PI / 6), [ringOf(0.0062, 0.0022, 24, 8), pose3d({ at: [-L - 0.0205, 0, 0] })], [bit, pose3d({ at: [-0.0045, -0.002, -0.0021] })])
     })
     const look: Material3D = kind === 'brass' ? { color: o.color ?? '#e0b062', metal: 1, rough: 0.34 } : kind === 'gold' ? { color: o.color ?? '#f2c35c', metal: 1, rough: 0.24 } : steel(0.32, o.color ?? '#a9afb6')
-    return new Prop3D('key', [L + 0.04, 0.05, 0.01], [part3d(m, look, pose3d({ at: [0, 0, 0.0065] }))], o, { bow: [-L - 0.02, 0, 0.0065], bit: [0, 0, 0.0065] })
+    return new Prop3D('key', [0.135, 0.049, 0.0164], [part3d(m, look, pose3d({ at: [KEY_MIDDLE, -0.002, 0.0082] }))], o, { bow: [KEY_MIDDLE - L - 0.02, -0.002, 0.0082], bit: [KEY_MIDDLE, -0.002, 0.0082] })
 }
-export interface PadlockOptions extends PropOptions {
+export interface LockOptions extends PropOptions {
     /** How far it is open, from 0 to 1: its bow comes up and turns. */
     open?: Moving<number>
     /** How far the key in it has turned, in turns, or null for no key. */
@@ -140,16 +146,16 @@ export interface PadlockOptions extends PropOptions {
     color?: ColorInput
 }
 /** A padlock that opens. It stands and looks to the front. */
-export function padlock(options?: PadlockOptions): Prop3D {
-    const o = checked('padlock', options, ['open', 'key', 'color']), open = amount('padlock', 'open', o.open, 0, 0, 1, 'a number from 0, shut, to 1, open'), W = 0.056, H = 0.05, D = 0.026, r = 0.0165
-    const m = once('padlock', () => {
-        const bow = tube([[-r, 0, -0.016], ...Array.from({ length: 17 }, (_, k): Vec3 => { const a = Math.PI - k / 16 * Math.PI; return [Math.cos(a) * r, 0, 0.022 + Math.sin(a) * r] }), [r, 0, 0.004]], 0.0048, { sides: 18 }), hole = plate([...Array.from({ length: 15 }, (_, k): [number, number] => { const a = lerp(-0.33, Math.PI + 0.33, k / 14); return [Math.cos(a) * 0.0034, Math.sin(a) * 0.0034] }), [-0.0018, -0.0095], [0.0018, -0.0095]], 0.0006)
+export function lock(options?: LockOptions): Prop3D {
+    const o = checked('lock', options, ['open', 'key', 'color']), open = amount('lock', 'open', o.open, 0, 0, 1, 'a number from 0, shut, to 1, open'), W = 0.056, H = 0.05, D = 0.026, r = 0.0165
+    const m = once('lock', () => {
+        const bow = tube([[-r, 0, -0.016], ...Array.from({ length: 17 }, (_, k): Vec3 => { const a = Math.PI - k / 16 * Math.PI; return [Math.cos(a) * r, 0, 0.027 + Math.sin(a) * r] }), [r, 0, 0.004]], 0.0048, { sides: 18 }), hole = plate([...Array.from({ length: 15 }, (_, k): [number, number] => { const a = lerp(-0.33, Math.PI + 0.33, k / 14); return [Math.cos(a) * 0.0034, Math.sin(a) * 0.0034] }), [-0.0018, -0.0095], [0.0018, -0.0095]], 0.0006)
         const rivets = merge(...[-1, 1].flatMap((sx) => [-1, 1].map((sz) => merge(toFront(spun([[0.0028, 0], [0.0024, 0.001], [0, 0.0014]], 0.0004, 18), [sx * (W / 2 - 0.0065), -D / 2 + 0.0002, H / 2 + sz * (H / 2 - 0.0065)])))))
         return { body: merge(toFront(slab(W, H, D, 0.011, 0.0045, 6), [0, D / 2, H / 2])), band: merge(toFront(slab(W - 0.0135, H - 0.0135, 0.0008, 0.005, 0.0003, 5), [0, -D / 2 + 0.0002, H / 2])), bow, plate: merge(toFront(spun([[0.0115, 0], [0.0112, 0.0012], [0.0085, 0.0016], [0, 0.0016]], 0.0005, 40), [0, -D / 2 - 0.0004, H * 0.46])), hole: merge(toFront(hole, [0, -D / 2 - 0.0016, H * 0.47])), rivets }
     })
     const body: Material3D = { color: o.color ?? '#dfae5c', metal: 1, rough: 0.36, texture: (u, v) => 0.92 + 0.12 * tile(u * 0.8, v * 1.4) }
-    const turned = o.key === undefined || o.key === null ? [] : [key({ material: 'steel', pose: (t) => pose3d({ at: [0, -D / 2 - 0.024, H * 0.47], turn: [0, 0, Math.PI / 2] }, { turn: [(read(o.key as Moving<number>, t)) * TAU - Math.PI / 2, 0, 0] }, { at: [0.026, 0, -0.0065 * 0.5], scale: 0.5 }) })]
-    return new Prop3D('padlock', [W, D, H + 0.045], [part3d(m.body, body), part3d(m.band, { color: o.color ?? '#d09f4c', metal: 1, rough: 0.48 }), part3d(m.rivets, brass(0.3)), part3d(m.plate, steel(0.3, '#b7bcc2')), part3d(m.hole, { color: '#14120f', rough: 0.9 }), part3d(m.bow, steel(0.2, '#d2d6da'), (t) => { const q = open(t); return pose3d({ at: [-r, 0, H + 0.003 + 0.0145 * clamp(q * 2)], turn: [0, 0, -clamp(q * 2 - 1) * 0.9] }, { at: [r, 0, 0] }) }), ...turned], o, { keyhole: [0, -D / 2, H * 0.47], bow: (t) => [0, 0, H + 0.02 + 0.0145 * open(t)] })
+    const keyTurn = amount('lock', 'key', o.key ?? 0, 0, -1e6, 1e6, 'how far the key in it has turned, in turns, or null for no key'), turned = o.key === undefined || o.key === null ? [] : [key({ material: 'steel', place: (t) => pose3d({ at: [0, -D / 2 - 0.024, H * 0.47], turn: [0, 0, Math.PI / 2] }, { turn: [keyTurn(t) * TAU - Math.PI / 2, 0, 0] }, { at: [0.036 - KEY_MIDDLE * 0.5, 0.001, -0.0041], scale: 0.5 }) })]
+    return new Prop3D('lock', [W, D, H + 0.0393], [part3d(m.body, body), part3d(m.band, { color: o.color ?? '#d09f4c', metal: 1, rough: 0.48 }), part3d(m.rivets, brass(0.3)), part3d(m.plate, steel(0.3, '#b7bcc2')), part3d(m.hole, { color: '#14120f', rough: 0.9 }), part3d(m.bow, steel(0.2, '#d2d6da'), (t) => { const q = open(t); return pose3d({ at: [-r, 0, H - 0.009 + 0.0155 * clamp(q * 2)], turn: [0, 0, -clamp(q * 2 - 1) * 0.9] }, { at: [r, 0, 0] }) }), ...turned], o, { keyhole: [0, -D / 2, H * 0.47], bow: (t) => [0, 0, H + 0.0345 + 0.0155 * clamp(open(t) * 2)] })
 }
 export interface VaultOptions extends PropOptions {
     /** How far its door is open, from 0 to 1. */
@@ -163,7 +169,7 @@ export interface VaultOptions extends PropOptions {
 }
 /** A door of a vault: a round door with bolts in a thick frame. */
 export function vault(options?: VaultOptions): Prop3D {
-    const o = checked('vault', options, ['open', 'wheel', 'bolts', 'light']), open = amount('vault', 'open', o.open, 0, 0, 1, 'a number from 0, closed, to 1, open'), wheel = amount('vault', 'wheel', o.wheel, 0, -1e6, 1e6, 'a count of turns'), R = 0.8, Z = 1.03, hinge: Vec3 = [R + 0.12, -0.1, Z]
+    const o = checked('vault', options, ['open', 'wheel', 'bolts', 'light']), open = amount('vault', 'open', o.open, 0, 0, 1, 'a number from 0, closed, to 1, open'), wheel = amount('vault', 'wheel', o.wheel, 0, -1e6, 1e6, 'a count of turns'), R = 0.8, Z = 1.02, hinge: Vec3 = [R + 0.12, -0.1, Z]
     const bolts = o.bolts === undefined ? (t: number) => 1 - clamp(open(t) * 8) : amount('vault', 'bolts', o.bolts, 1, 0, 1, 'a number from 0, in, to 1, out')
     const m = once('vault', () => {
         const at = (r: number, a: number): Vec3 => [Math.cos(a) * r, 0, Math.sin(a) * r], bolt = (r: number, n: number, size: number, y: number, off = 0) => merge(...Array.from({ length: n }, (_, k) => { const p = at(r, (k + off) / n * TAU); return toFront(spun([[0, 0], [size, 0], [size, size * 0.5], [size * 0.75, size * 0.75], [0, size * 0.75]], size * 0.12, 12, 1), [p[0], y, p[2]]) }))
@@ -178,7 +184,7 @@ export function vault(options?: VaultOptions): Prop3D {
     const rods = Array.from({ length: 12 }, (_, k) => part3d(m.rod, steel(0.2, '#d4d8dc'), (t) => { const a = (k + 0.5) / 12 * TAU; return pose3d({ turn: [0, -a, 0] }, { at: [R - 0.22 + 0.2 * bolts(t), 0.11, 0], turn: [0, Math.PI / 2, 0] }) }))
     const glow = part3d(m.glow, { color: o.light ?? '#ffcf7a', rough: 1, metal: 1, glow: 1.5, shadow: false }, pose3d({ at: [0, 0, Z] }))
     glow.visible = (t) => o.light !== null && open(t) > 0.002
-    return new Prop3D('vault', [2.3, 0.6, 2.15], [part3d(m.wall, wallLook, pose3d({ at: [0, 0, Z] })), part3d(m.frame, metal, pose3d({ at: [0, 0, Z] })), part3d(m.inner, brushed('#8f959c', 0.42), pose3d({ at: [0, 0, Z] })), part3d(m.rivets, steel(0.3), pose3d({ at: [0, 0, Z] })), part3d(m.lugs, metal, pose3d({ at: hinge })), glow, rig3d([part3d(m.plug, metal), part3d(m.groove, brass(0.3)), part3d(m.rivets2, steel(0.3)), part3d(m.hub, brushed('#9aa0a8', 0.32, 30)), part3d(m.arms, metal), ...rods, part3d(m.spokes, steel(0.18, '#d7dadd'), (t) => pose3d({ turn: [0, wheel(t) * TAU, 0] }))], leaf), part3d(m.posts, steel(0.3), pose3d({ at: hinge }))], o, { wheel: (t) => { const p = leaf(t); return [p[1] * -0.2 + p[3], p[5] * -0.2 + p[7], Z] }, middle: [0, 0, Z] })
+    return new Prop3D('vault', [2.3, 0.546, 2.17], [part3d(m.wall, wallLook, pose3d({ at: [0, 0, Z] })), part3d(m.frame, metal, pose3d({ at: [0, 0, Z] })), part3d(m.inner, brushed('#8f959c', 0.42), pose3d({ at: [0, 0, Z] })), part3d(m.rivets, steel(0.3), pose3d({ at: [0, 0, Z] })), part3d(m.lugs, metal, pose3d({ at: hinge })), glow, rig3d([part3d(m.plug, metal), part3d(m.groove, brass(0.3)), part3d(m.rivets2, steel(0.3)), part3d(m.hub, brushed('#9aa0a8', 0.32, 30)), part3d(m.arms, metal), ...rods, part3d(m.spokes, steel(0.18, '#d7dadd'), (t) => pose3d({ turn: [0, wheel(t) * TAU, 0] }))], leaf), part3d(m.posts, steel(0.3), pose3d({ at: hinge }))], o, { wheel: (t) => { const p = leaf(t); return [p[1] * -0.2 + p[3], p[5] * -0.2 + p[7], Z] }, middle: [0, 0, Z] })
 }
 
 // ── Machines ────────────────────────────────────────────────────────────────
@@ -207,11 +213,11 @@ export interface FunnelOptions extends PropOptions { color?: ColorInput; /** How
 export function funnel(options?: FunnelOptions): Prop3D {
     const o = checked('funnel', options, ['color', 'fill', 'fillColor']), fill = amount('funnel', 'fill', o.fill, 0, 0, 1, 'a number from 0 to 1'), Z = 0.2
     const m = once('funnel', () => ({
-        cone: spun([[0.011, -0.15], [0.0125, -0.15], [0.0155, -0.06], [0.0165, -0.02], [0.14, 0.135], [0.146, 0.138], [0.146, 0.147], [0.14, 0.148], [0.0145, -0.016], [0.0115, -0.06], [0.011, -0.15]], 0.004, 72, 4), stand: merge([ringOf(0.075, 0.0055, 56, 10), pose3d({ at: [0, 0, Z + 0.055] })], ...[0, 1, 2].map((k) => { const a = k / 3 * TAU + 0.5; return tube([[Math.cos(a) * 0.075, Math.sin(a) * 0.075, Z + 0.055], [Math.cos(a) * 0.105, Math.sin(a) * 0.105, 0.1], [Math.cos(a) * 0.125, Math.sin(a) * 0.125, 0.004]], 0.0048, { sides: 12 }) }), ...[0, 1, 2].map((k) => { const a = k / 3 * TAU + 0.5; return moved(ball(0.0085, { sides: 16, rings: 10 }), [Math.cos(a) * 0.126, Math.sin(a) * 0.126, 0.007]) })), level: disc(1, 56),
+        cone: spun([[0.011, -0.15], [0.0125, -0.15], [0.0155, -0.06], [0.0165, -0.02], [0.14, 0.135], [0.146, 0.138], [0.146, 0.147], [0.14, 0.148], [0.0145, -0.016], [0.0115, -0.06], [0.011, -0.15]], 0.004, 72, 4), stand: merge([ringOf(0.075, 0.0055, 56, 10), pose3d({ at: [0, 0, Z + 0.055] })], ...[0, 1, 2].map((k) => { const a = k / 3 * TAU + 0.5; return tube([[Math.cos(a) * 0.075, Math.sin(a) * 0.075, Z + 0.055], [Math.cos(a) * 0.105, Math.sin(a) * 0.105, 0.1], [Math.cos(a) * 0.125, Math.sin(a) * 0.125, 0.004]], 0.0048, { sides: 12 }) }), ...[0, 1, 2].map((k) => { const a = k / 3 * TAU + 0.5; return moved(ball(0.0085, { sides: 16, rings: 10 }), [Math.cos(a) * 0.126, Math.sin(a) * 0.126, 0.0085]) })), level: disc(1, 56),
     }))
     const level = part3d(m.level, { color: o.fillColor ?? '#e8b04a', rough: 0.5 }, (t) => { const u = fill(t), r = lerp(0.016, 0.128, u); return pose3d({ at: [0, 0, Z + lerp(-0.015, 0.128, u)], scale: [r, r, 1] }) })
     level.visible = (t) => fill(t) > 0.005
-    return new Prop3D('funnel', [0.3, 0.3, Z + 0.148], [part3d(m.cone, o.color ? { color: o.color, metal: 0.9, rough: 0.3 } : { color: '#e29a72', metal: 1, rough: 0.28 }, pose3d({ at: [0, 0, Z] })), part3d(m.stand, steel(0.4, '#767d86')), level], o, { mouth: [0, 0, Z + 0.15], spout: [0, 0, Z - 0.15] })
+    return new Prop3D('funnel', [0.292, 0.292, Z + 0.148], [part3d(m.cone, o.color ? { color: o.color, metal: 0.9, rough: 0.3 } : { color: '#e29a72', metal: 1, rough: 0.28 }, pose3d({ at: [0, 0, Z] })), part3d(m.stand, steel(0.4, '#767d86')), level], o, { mouth: [0, 0, Z + 0.15], spout: [0, 0, Z - 0.15] })
 }
 export interface ConveyorOptions extends PropOptions {
     /** How far the belt has moved, in meters: `(t) => t * 0.4`. */
@@ -224,13 +230,22 @@ export interface ConveyorOptions extends PropOptions {
 export function conveyor(options?: ConveyorOptions): Prop3D {
     const o = checked('conveyor', options, ['move', 'length', 'width', 'color']), move = amount('conveyor', 'move', o.move, 0, -1e6, 1e6, 'a length in meters'), L = meters('conveyor', 'length', o.length, 2.4, 0.6, 20), W = meters('conveyor', 'width', o.width, 0.5, 0.2, 2), H = 0.78, r = 0.06
     const m = once(`conveyor ${L} ${W}`, () => {
-        const half = L / 2 - r - 0.02, around = 2 * (2 * half) + TAU * r, belt = sheet((u, v): Vec3 => { const s = u * around; let x: number, z: number; if (s < 2 * half) { x = -half + s; z = H } else if (s < 2 * half + Math.PI * r) { const a = (s - 2 * half) / r; x = half + Math.sin(a) * r; z = H - r + Math.cos(a) * r } else if (s < 4 * half + Math.PI * r) { x = half - (s - 2 * half - Math.PI * r); z = H - 2 * r } else { const a = (s - 4 * half - Math.PI * r) / r; x = -half - Math.sin(a) * r; z = H - r - Math.cos(a) * r } return [x, (v - 0.5) * (W - 0.05), z] }, Math.ceil(L * 40), 1)
+        const half = L / 2 - r - 0.02, around = 2 * (2 * half) + TAU * r, ARC = 20
+        // Where the belt is at a way along it. It has many points where it goes around a drum.
+        const onBelt = (s: number): readonly [number, number] => { if (s < 2 * half) return [-half + s, H]; if (s < 2 * half + Math.PI * r) { const a = (s - 2 * half) / r; return [half + Math.sin(a) * r, H - r + Math.cos(a) * r] } if (s < 4 * half + Math.PI * r) return [half - (s - 2 * half - Math.PI * r), H - 2 * r]; const a = (s - 4 * half - Math.PI * r) / r; return [-half - Math.sin(a) * r, H - r - Math.cos(a) * r] }
+        const straight = Math.ceil(L * 4), stops = [0, 2 * half + Math.PI * r].flatMap((from) => [...Array.from({ length: straight }, (_, k) => from + k / straight * 2 * half), ...Array.from({ length: ARC }, (_, k) => from + 2 * half + k / ARC * Math.PI * r)]).concat(around - 1e-9), last = stops.length - 1
+        const belt = sheet((u, v): Vec3 => { const [x, z] = onBelt(stops[Math.round(clamp(u) * last)]!); return [x, (v - 0.5) * (W - 0.05), z] }, last, 1), at = (k: number) => k % (last + 1)
+        for (let k = 0; k <= last; k++) for (const row of [0, 1]) {
+            const o = row * (last + 1) + at(k), s = stops[k]!, [x, z] = onBelt(s), over = x > half ? half : x < -half ? -half : x, l = Math.hypot(x - over, z - (H - r)) || 1
+            belt.uv[o * 2] = s / around
+            belt.n[o * 3] = (x - over) / l; belt.n[o * 3 + 1] = 0; belt.n[o * 3 + 2] = (z - (H - r)) / l
+        }
         const rails = merge(...[-1, 1].flatMap((s) => [moved(box(L, 0.022, 0.13, 0.006), [0, s * (W / 2), H - 0.065]), moved(box(L, 0.05, 0.012, 0.003), [0, s * (W / 2 + 0.012), H + 0.002])])), drum = merge([spun([[0, -W / 2 + 0.03], [r - 0.003, -W / 2 + 0.03], [r - 0.003, W / 2 - 0.03], [0, W / 2 - 0.03]], 0.003, 32), pose3d({ turn: [Math.PI / 2, 0, 0] })]), caps = merge(...[-1, 1].map((s) => [spun([[0, 0], [0.032, 0], [0.032, 0.012], [0.012, 0.016], [0, 0.016]], 0.003, 24), pose3d({ at: [0, s * (W / 2 + 0.011), 0], turn: [s < 0 ? Math.PI / 2 : -Math.PI / 2, 0, 0] })] as const))
         const n = Math.max(2, Math.round(L / 1.2)), legs = merge(...Array.from({ length: n + 1 }, (_, k) => { const x = lerp(-L / 2 + 0.2, L / 2 - 0.2, k / n); return merge(...[-1, 1].map((s) => merge(moved(box(0.05, 0.035, H - 0.1, 0.006), [x, s * (W / 2 - 0.004), (H - 0.1) / 2]), moved(spun([[0, 0], [0.034, 0], [0.034, 0.008], [0.014, 0.014], [0, 0.014]], 0.002, 20), [x, s * (W / 2 - 0.004), 0]))), moved(box(0.04, W - 0.03, 0.04, 0.006), [x, 0, 0.22])) })), bolts = merge(...Array.from({ length: Math.round(L / 0.16) }, (_, k) => [-1, 1].map((s) => [spun([[0, 0], [0.009, 0], [0.009, 0.005], [0.006, 0.007], [0, 0.007]], 0.001, 6), pose3d({ at: [-L / 2 + 0.08 + k * 0.16, s * (W / 2 + 0.011), H - 0.085], turn: [s < 0 ? Math.PI / 2 : -Math.PI / 2, 0, 0] })] as const)).flat())
         return { belt, rails, drum, caps, legs, bolts, half, around }
     })
     const cloth: Material3D = { color: '#4c5057', rough: 0.85, texture: (u, v, t) => { const s = u * m.around - move(t), k = s / 0.1; return (k - Math.floor(k) < 0.06 ? 0.55 : 1) * (0.92 + 0.14 * tile(s * 3, v * 4)) * (v < 0.03 || v > 0.97 ? 0.7 : 1) } }
-    return new Prop3D('conveyor', [L, W + 0.07, H], [part3d(m.belt, cloth), part3d(m.rails, painted(o.color ?? '#d8a63c', 0.42)), part3d(m.legs, painted('#69707a', 0.45)), part3d(m.bolts, steel(0.35)), ...[-1, 1].map((s) => rig3d([part3d(m.drum, steel(0.4)), part3d(m.caps, steel(0.32))], (t) => pose3d({ at: [s * m.half, 0, H - r], turn: [0, move(t) / r, 0] })))], o, { belt: (t) => [((move(t) % (2 * m.half)) + 2 * m.half) % (2 * m.half) - m.half, 0, H], start: [-m.half, 0, H], end: [m.half, 0, H] })
+    return new Prop3D('conveyor', [L, W + 0.074, H + 0.008], [part3d(m.belt, cloth), part3d(m.rails, painted(o.color ?? '#d8a63c', 0.42)), part3d(m.legs, painted('#69707a', 0.45)), part3d(m.bolts, steel(0.35)), ...[-1, 1].map((s) => rig3d([part3d(m.drum, steel(0.4)), part3d(m.caps, steel(0.32))], (t) => pose3d({ at: [s * m.half, 0, H - r], turn: [0, move(t) / r, 0] })))], o, { belt: (t) => [((move(t) % (2 * m.half)) + 2 * m.half) % (2 * m.half) - m.half, 0, H], start: [-m.half, 0, H], end: [m.half, 0, H] })
 }
 export interface CrateOptions extends PropOptions {
     width?: number

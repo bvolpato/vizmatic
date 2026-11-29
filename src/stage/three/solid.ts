@@ -38,11 +38,16 @@ const read = <T>(value: Moving<T>, time: number): T => (typeof value === 'functi
 /** A mesh with its material, or parts that move together. */
 export class Part3D {
     readonly parts: Part3D[] = []
+    /** The rigs that it is in. */
+    readonly rigs: Part3D[] = []
     constructor(readonly mesh: Mesh3D | null, readonly material: Material3D | null, public pose: Moving<Pose3D> = STILL, public visible: Moving<boolean> = true) {
         if (typeof pose !== 'function' && !isPose(pose)) throw new Error(`part3d: the place is ${shown(pose)}. Give pose3d({ at: [x, y, z], turn: [a, b, c] }), or a function of the time that gives one`)
     }
     add(...parts: Part3D[]): this {
-        this.parts.push(...parts.map((part) => isPart('rig3d', part)))
+        for (const part of parts) {
+            this.parts.push(isPart('rig3d', part))
+            if (!part.rigs.includes(this)) part.rigs.push(this)
+        }
         return this
     }
     /** A copy with parts of its own. Meshes and materials are shared. */
@@ -154,6 +159,7 @@ const pool = new Pool()
 /** The most texels of a side of the shadow map, and the side of a tile of it. */
 const SHADOW = 2048
 const TILE = 16
+/** What is nearer to the camera than this is cut. For a small thing that is near the camera it is less: a tenth of the way to the target. */
 const NEAR = 0.05
 
 interface Part { mesh: Mesh3D; surface: Surface; casts: boolean; m: Pose3D }
@@ -163,7 +169,7 @@ const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0
 const unit = (v: Vec3): Vec3 => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l] }
 
 /** The camera at a time: where a point of the scene is on the picture. */
-interface View { eye: Vec3; right: Vec3; up: Vec3; forward: Vec3; lens: number; cx: number; cy: number }
+interface View { eye: Vec3; right: Vec3; up: Vec3; forward: Vec3; lens: number; cx: number; cy: number; near: number }
 
 function viewOf(options: Solid3DOptions, time: number): View {
     const eye = read(options.eye, time), target = read(options.target, time), roll = read(options.roll ?? 0, time)
@@ -181,7 +187,7 @@ function viewOf(options: Solid3DOptions, time: number): View {
     }
     const [cx, cy] = read(options.center ?? [0, 0], time), lens = read(options.lens ?? 1680, time)
     if (!(lens > 0) || !Number.isFinite(lens)) throw new Error(`solid3d: the lens is ${shown(lens)}. Give its length in stage pixels, such as 1680`)
-    return { eye, right, up, forward, lens, cx, cy }
+    return { eye, right, up, forward, lens, cx, cy, near: Math.min(NEAR, Math.hypot(...sub(target, eye)) * 0.1) }
 }
 
 /** The parts of a tree with their place in the scene. */
@@ -232,7 +238,7 @@ class Geometry {
         const x = this.x[o]! - eye[0], y = this.x[o + 1]! - eye[1], z = this.x[o + 2]! - eye[2]
         const d = Math.max(least, x * forward[0] + y * forward[1] + z * forward[2]), q = k * 4
         this.s[q + 3] = d
-        if (d <= NEAR) return
+        if (d <= view.near) return
         const w = view.lens / d
         this.s[q] = view.cx + (x * right[0] + y * right[1] + z * right[2]) * w
         this.s[q + 1] = view.cy - (x * up[0] + y * up[1] + z * up[2]) * w
@@ -256,13 +262,13 @@ class Geometry {
             this.place(base + k, view)
         }
         this.points += count
-        const { eye } = view
+        const { eye, near } = view
         for (let t = 0; t < mesh.i.length; t += 3) {
             const a = base + mesh.i[t]!, b = base + mesh.i[t + 1]!, c = base + mesh.i[t + 2]!
             if (mesh.closed && this.away(a, eye) && this.away(b, eye) && this.away(c, eye)) continue
             const da = this.s[a * 4 + 3]!, db = this.s[b * 4 + 3]!, dc = this.s[c * 4 + 3]!
-            if (da > NEAR && db > NEAR && dc > NEAR) this.push(a, b, c, index)
-            else if (da > NEAR || db > NEAR || dc > NEAR) this.cut([a, b, c], index, view)
+            if (da > near && db > near && dc > near) this.push(a, b, c, index)
+            else if (da > near || db > near || dc > near) this.cut([a, b, c], index, view)
         }
     }
     private away(k: number, eye: Vec3): boolean {
@@ -277,20 +283,20 @@ class Geometry {
     }
     /** Cut a triangle at the plane just in front of the camera. */
     private cut(list: readonly number[], part: number, view: View): void {
-        const out: number[] = []
+        const out: number[] = [], { near } = view
         list.forEach((k, at) => {
             const next = list[(at + 1) % 3]!, dk = this.s[k * 4 + 3]!, dn = this.s[next * 4 + 3]!
-            if (dk > NEAR) out.push(k)
-            if (dk > NEAR !== dn > NEAR) {
+            if (dk > near) out.push(k)
+            if (dk > near !== dn > near) {
                 this.room(this.points + 2, this.triangles + 4)
-                const t = (NEAR * 1.001 - dk) / (dn - dk), made = this.points++
+                const t = (near * 1.001 - dk) / (dn - dk), made = this.points++
                 for (let j = 0; j < 3; j++) {
                     this.x[made * 3 + j] = this.x[k * 3 + j]! + (this.x[next * 3 + j]! - this.x[k * 3 + j]!) * t
                     this.n[made * 3 + j] = this.n[k * 3 + j]! + (this.n[next * 3 + j]! - this.n[k * 3 + j]!) * t
                 }
                 for (let j = 0; j < 2; j++) this.uv[made * 2 + j] = this.uv[k * 2 + j]! + (this.uv[next * 2 + j]! - this.uv[k * 2 + j]!) * t
                 // A point of the cut is in front of the camera, also when the numbers round it behind.
-                this.place(made, view, NEAR * 1.001)
+                this.place(made, view, near * 1.001)
                 out.push(made)
             }
         })
@@ -368,13 +374,20 @@ function shadowTriangle(map: Float32Array, depth: Float32Array, side: number, a:
     // A thin wire is thinner than a texel. A texel that is half a texel from a triangle counts, so its shadow has no gaps.
     const edge = (x0: number, y0: number, x1: number, y1: number) => -0.5 * (Math.abs(x1 - x0) + Math.abs(y1 - y0)) * Math.abs(inv)
     const lu = Math.max(-1, edge(bx, by, dx, dy)), lv = Math.max(-1, edge(dx, dy, ax, ay)), lw = Math.max(-1, edge(ax, ay, bx, by))
+    const long = Math.max((bx - ax) ** 2 + (by - ay) ** 2, (dx - bx) ** 2 + (dy - by) ** 2, (ax - dx) ** 2 + (ay - dy) ** 2), thin = long > Math.abs(area) * 4, low = Math.min(az, bz, dz), high = Math.max(az, bz, dz)
     for (let y = top; y <= bottom; y++) for (let x = left; x <= right; x++) {
         const px = x + 0.5, py = y + 0.5
         let u = ((dx - bx) * (py - by) - (dy - by) * (px - bx)) * inv, v = ((ax - dx) * (py - dy) - (ay - dy) * (px - dx)) * inv
         const w = 1 - u - v
         if (u < lu || v < lv || w < lw) continue
-        u = Math.max(0, Math.min(1, u)); v = Math.max(0, Math.min(1 - u, v))
-        const z = az * u + bz * v + dz * (1 - u - v), o = y * side + x
+        // In a long and thin triangle, a place that is held to its edge is far along it. There the plane of the triangle counts.
+        let z: number
+        if (thin) z = Math.max(low, Math.min(high, az * u + bz * v + dz * w))
+        else {
+            u = Math.max(0, Math.min(1, u)); v = Math.max(0, Math.min(1 - u, v))
+            z = az * u + bz * v + dz * (1 - u - v)
+        }
+        const o = y * side + x
         if (z > depth[o]!) depth[o] = z
     }
 }
@@ -813,7 +826,7 @@ export class Solid3D extends Node {
     stagePoint(point: Vec3, time: number = clock.now): [x: number, y: number, scale: number] | null {
         const view = viewOf(this.options, time), q = sub(point, view.eye)
         const d = q[0] * view.forward[0] + q[1] * view.forward[1] + q[2] * view.forward[2]
-        if (d <= NEAR) return null
+        if (d <= view.near) return null
         const k = view.lens / d, m = this.worldMatrix()
         const [x, y] = apply(m, view.cx + (q[0] * view.right[0] + q[1] * view.right[1] + q[2] * view.right[2]) * k, view.cy - (q[0] * view.up[0] + q[1] * view.up[1] + q[2] * view.up[2]) * k)
         return [x, y, k * matScale(m)]

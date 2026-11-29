@@ -24,12 +24,12 @@ export const ramp = (x: number, a: number, b: number): number => { const u = cla
 export const hill = (x: number, wide: number): number => { const u = Math.abs(x) / wide; return u >= 1 ? 0 : (1 - u * u) * (1 - u * u) }
 
 /** Random numbers at the corners of a lattice that repeats after 32 cells. A mesh asks for them hundreds of thousands of times. */
-const CORNERS = Float32Array.from({ length: 32 * 32 * 32 }, (_, k) => scatter(7, k & 1023, k >> 10))
+let corners: Float32Array | null = null
 /** Smooth noise in space, from 0 to 1. */
 export function noise3(x: number, y: number, z: number, seed = 0): number {
     x += seed * 7.31; y += seed * 3.77; z += seed * 5.93
     const xf = Math.floor(x), yf = Math.floor(y), zf = Math.floor(z), a = x - xf, b = y - yf, c = z - zf, u = a * a * (3 - 2 * a), v = b * b * (3 - 2 * b), w = c * c * (3 - 2 * c)
-    const x0 = xf & 31, x1 = (xf + 1) & 31, y0 = (yf & 31) << 5, y1 = ((yf + 1) & 31) << 5, z0 = (zf & 31) << 10, z1 = ((zf + 1) & 31) << 10, t = CORNERS
+    const x0 = xf & 31, x1 = (xf + 1) & 31, y0 = (yf & 31) << 5, y1 = ((yf + 1) & 31) << 5, z0 = (zf & 31) << 10, z1 = ((zf + 1) & 31) << 10, t = corners ??= Float32Array.from({ length: 32 * 32 * 32 }, (_, k) => scatter(7, k & 1023, k >> 10))
     const p = t[z0 + y0 + x0]!, q = t[z0 + y1 + x0]!, r = t[z1 + y0 + x0]!, s = t[z1 + y1 + x0]!
     const low = p + (t[z0 + y0 + x1]! - p) * u, high = q + (t[z0 + y1 + x1]! - q) * u, low2 = r + (t[z1 + y0 + x1]! - r) * u, high2 = s + (t[z1 + y1 + x1]! - s) * u, front = low + (high - low) * v
     return front + (low2 + (high2 - low2) * v - front) * w
@@ -100,6 +100,8 @@ export interface FieldMeshOptions {
     cell: number
     /** The count of triangles that stay. A calm place loses its triangles first. */
     triangles?: number
+    /** How even the triangles are: 1 is normal, and more is for a skin that has no long triangle. */
+    even?: number
     /** Where triangles are worth more: 1 is normal, and 4 keeps about twice as many in each direction. */
     worth?: (x: number, y: number, z: number) => number
     /** The texture place of a point, with its normal. */
@@ -114,10 +116,10 @@ export function slope(f: Field, x: number, y: number, z: number, e: number): Vec
 }
 
 /** The mesh of the surface of a field. */
-export function fieldMesh(f: Field, { low, high, cell: h, triangles, worth, uv, hidden }: FieldMeshOptions): Mesh3D {
+export function fieldMesh(f: Field, { low, high, cell: h, triangles, even = 1, worth, uv, hidden }: FieldMeshOptions): Mesh3D {
     let { p, tri } = net(f, low, high, h)
     if (hidden) tri = keepSeen(p, tri, hidden)
-    if (triangles !== undefined && tri.length / 3 > triangles) ({ p, tri } = simplify(p, tri, triangles, worth))
+    if (triangles !== undefined && tri.length / 3 > triangles) ({ p, tri } = simplify(p, tri, triangles, even, worth))
     const count = p.length / 3, P = new Float32Array(count * 3), N = new Float32Array(count * 3), UV = new Float32Array(count * 2), e = h * 0.5
     for (let k = 0; k < count; k++) {
         let x = p[k * 3]!, y = p[k * 3 + 1]!, z = p[k * 3 + 2]!
@@ -132,7 +134,34 @@ export function fieldMesh(f: Field, { low, high, cell: h, triangles, worth, uv, 
         const place = uv ? uv([x, y, z], n) : [x, z] as const
         UV[k * 2] = place[0]; UV[k * 2 + 1] = place[1]
     }
+    settle(P, N, tri)
     return { p: P, n: N, uv: UV, i: Uint32Array.from(tri), closed: !hidden }
+}
+
+/**
+ * At a sharp edge, the normals of a field and the triangles of its mesh do not agree. A normal goes as far to the side
+ * of its triangles as it must, so that a triangle that looks at the eye has a corner that does.
+ */
+function settle(p: Float32Array, n: Float32Array, tri: readonly number[]): void {
+    const faces = new Float64Array(tri.length)
+    for (let t = 0; t < tri.length; t += 3) {
+        const [a, b, c] = [tri[t]! * 3, tri[t + 1]! * 3, tri[t + 2]! * 3], g = cross3([p[b]! - p[a]!, p[b + 1]! - p[a + 1]!, p[b + 2]! - p[a + 2]!], [p[c]! - p[a]!, p[c + 1]! - p[a + 1]!, p[c + 2]! - p[a + 2]!])
+        // The way around a triangle can be the other one. Its three normals say which side is out.
+        const out = g[0] * (n[a]! + n[b]! + n[c]!) + g[1] * (n[a + 1]! + n[b + 1]! + n[c + 1]!) + g[2] * (n[a + 2]! + n[b + 2]! + n[c + 2]!) < 0 ? -1 : 1
+        faces.set([g[0] * out, g[1] * out, g[2] * out], t)
+    }
+    for (let round = 0; round < 3; round++) {
+        const add = new Float64Array(n.length)
+        for (let t = 0; t < tri.length; t += 3) {
+            const g: Vec3 = [faces[t]!, faces[t + 1]!, faces[t + 2]!], l = len3(g)
+            if (l < 1e-12) continue
+            for (let k = 0; k < 3; k++) { const o = tri[t + k]! * 3, d = (g[0] * n[o]! + g[1] * n[o + 1]! + g[2] * n[o + 2]!) / l; if (d < 0.72) { const q = (0.72 - d) / l; add[o]! += g[0] * q; add[o + 1]! += g[1] * q; add[o + 2]! += g[2] * q } }
+        }
+        for (let o = 0; o < n.length; o += 3) {
+            const x = n[o]! + add[o]!, y = n[o + 1]! + add[o + 1]!, z = n[o + 2]! + add[o + 2]!, l = Math.sqrt(x * x + y * y + z * z) || 1
+            n[o] = x / l; n[o + 1] = y / l; n[o + 2] = z / l
+        }
+    }
 }
 
 /** One point for each cell that the surface goes through, and two triangles for each edge that it crosses (surface nets). */
@@ -192,7 +221,7 @@ function keepSeen(p: number[], tri: number[], hidden: Field): number[] {
 /**
  * Fewer triangles: the edge whose loss changes the shape least goes first (Garland and Heckbert, 1997). An edge of a hole stays.
  */
-function simplify(p: number[], tri: number[], wanted: number, worth?: (x: number, y: number, z: number) => number): { p: number[]; tri: number[] } {
+function simplify(p: number[], tri: number[], wanted: number, even: number, worth?: (x: number, y: number, z: number) => number): { p: number[]; tri: number[] } {
     const points = p.length / 3, count = tri.length / 3, Q = new Float64Array(points * 10), P = Float64Array.from(p), T = Int32Array.from(tri)
     const around: number[][] = Array.from({ length: points }, () => []), gone = new Uint8Array(count), stamp = new Int32Array(points), lost = new Uint8Array(points)
     const cost1 = Float64Array.from({ length: points }, (_, k) => (worth ? worth(P[k * 3]!, P[k * 3 + 1]!, P[k * 3 + 2]!) : 1))
@@ -230,7 +259,7 @@ function simplify(p: number[], tri: number[], wanted: number, worth?: (x: number
         }
         const error = Math.max(0, q[0]! * x * x + 2 * q[1]! * x * y + 2 * q[2]! * x * z + 2 * q[3]! * x + q[4]! * y * y + 2 * q[5]! * y * z + 2 * q[6]! * y + q[7]! * z * z + 2 * q[8]! * z + q[9]!)
         // On a flat place the short edges go first, so that triangles stay as wide as they are long.
-        const cost = (error + 1e-5 * l2 * l2) * Math.max(cost1[a]!, cost1[b]!) ** 2
+        const cost = (error + 1e-5 * even * l2 * l2) * Math.max(cost1[a]!, cost1[b]!) ** 2
         heap.push({ cost, a, b, sa: stamp[a]!, sb: stamp[b]!, x, y, z })
         up(heap.length - 1)
     }

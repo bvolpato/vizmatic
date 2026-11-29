@@ -1,12 +1,9 @@
 /** Screens: a color, a picture that is made of functions, or any drawing of the stage. */
-import { isGradient, parseColor, sampleStops, toPaint, type ColorInput, type Paint, type Rgba } from '../../color'
-import { drawingOps, type DrawOp } from '../../display'
+import { parseColor, toPaint, type ColorInput, type Rgba } from '../../color'
 import { hash } from '../../noise'
-import { coverage, type Grid } from '../../materials/mask'
 import { Node } from '../../node'
-import { clock } from '../../track'
-import { penShape } from '../sight'
 import { merge, part3d, pose3d, sheet, shown, type Material3D, type Part3D, type Pose3D, type Vec3 } from './kit'
+import { Drawn } from './picture'
 
 type Tint = readonly [number, number, number]
 /** What a screen shows: a color, 'code', 'terminal', 'chart', 'chat' or 'off', a drawing of the stage, or a function of the place, from the left and from the top, that gives red, green and blue from 0 to 1. */
@@ -65,59 +62,8 @@ function chat(): (x: number, y: number, time: number, wide: number) => Tint {
     }
 }
 
-/** A drawing as pixels of plain light, made with no browser. */
-class Drawn {
-    private readonly made = new Map<number, Float32Array>()
-    readonly width: number
-    readonly height: number
-    private readonly box: { x: number; y: number; width: number; height: number }
-    constructor(private readonly node: Node, aspect: number, what: string) {
-        const b = node.bounds()
-        if (!(b.width > 0 && b.height > 0)) throw new Error(`${what}: the drawing for the screen has no size. Give one with a width and a height, such as a group with a rect behind its texts`)
-        // The whole drawing shows, in the shape of the screen.
-        const w = Math.max(b.width, b.height * aspect), h = w / aspect
-        this.box = { x: b.x + b.width / 2 - w / 2, y: b.y + b.height / 2 - h / 2, width: w, height: h }
-        this.width = Math.max(64, Math.min(1400, Math.round(w)))
-        this.height = Math.max(64, Math.round(this.width / aspect))
-    }
-    at(time: number): Float32Array {
-        let data = this.made.get(time)
-        if (!data) {
-            // Frames are painted after they are prepared, so the last few pictures stay.
-            if (this.made.size > 5) this.made.delete(this.made.keys().next().value!)
-            const saved = clock.now
-            clock.now = time
-            try { this.made.set(time, data = this.paint()) } finally { clock.now = saved }
-        }
-        return data
-    }
-    private paint(): Float32Array {
-        const { width: W, height: H, box } = this, out = new Float32Array(W * H * 3), step = box.width / W, grid: Grid = { width: W, height: H, x: box.x + step / 2, y: box.y + step / 2, step }
-        const lay = (cover: Float32Array, paint: Paint, alpha: number) => {
-            for (let k = 0; k < W * H; k++) {
-                const c = cover[k]!
-                if (c <= 0.002) continue
-                const color = isGradient(paint) ? gradientAt(paint, box.x + (k % W + 0.5) * step, box.y + (Math.floor(k / W) + 0.5) * step) : paint, a = Math.min(1, c) * alpha * color[3]
-                for (let j = 0; j < 3; j++) out[k * 3 + j]! += (line(color[j as 0 | 1 | 2] / 255) - out[k * 3 + j]!) * a
-            }
-        }
-        const draw = (ops: readonly DrawOp[], alpha: number): void => {
-            for (const op of ops) {
-                if (op.kind === 'layer') { draw(op.ops.slice(op.under ?? 0), alpha * op.alpha); continue }
-                if (op.kind === 'image') throw new Error('prop3d: the drawing for a screen has an image, and a screen shows shapes and texts. For a picture, give screen a function of the place that gives its colors')
-                if (op.fill) lay(coverage(op.path, grid), op.fill, op.fillAlpha * alpha)
-                if (op.stroke && op.strokeWidth > 0 && op.strokePath.length > 0) lay(coverage(penShape(op.strokePath, { width: op.strokeWidth, cap: op.cap, join: op.join }, 1 / step), grid), op.stroke, op.strokeAlpha * alpha)
-            }
-        }
-        draw(drawingOps(this.node, { backdrop: [0, 0, 0, 1], marks: null, dim: 1, mostBlur: Infinity }, () => undefined), 1)
-        return out
-    }
-}
-function gradientAt(g: Exclude<Paint, Rgba>, x: number, y: number): Rgba {
-    if (g.type === 'linear') { const dx = g.to[0] - g.from[0], dy = g.to[1] - g.from[1]; return sampleStops(g.stops, Math.max(0, Math.min(1, ((x - g.from[0]) * dx + (y - g.from[1]) * dy) / (dx * dx + dy * dy || 1)))) }
-    if (g.type === 'radial') return sampleStops(g.stops, Math.max(0, Math.min(1, Math.hypot(x - g.center[0], y - g.center[1]) / (g.radius || 1))))
-    return sampleStops(g.stops, 0)
-}
+/** Plain light for each byte of a color. */
+const LIGHT = Float32Array.from({ length: 256 }, (_, k) => line(k / 255))
 
 /** The colors of a screen: for a place from the left and from the top. */
 export function screenMaterial(name: string, content: ScreenContent | undefined, start: ScreenContent, wide: number, high: number): Material3D {
@@ -127,16 +73,17 @@ export function screenMaterial(name: string, content: ScreenContent | undefined,
         const drawn = new Drawn(c, aspect, `prop3d.${name}`)
         return { ...base, texture: (u, v, time) => {
             const data = drawn.at(time), { width: W, height: H } = drawn, x = Math.max(0, Math.min(W - 1.001, u * W - 0.5)), y = Math.max(0, Math.min(H - 1.001, (1 - v) * H - 0.5)), i = x | 0, j = y | 0, s = x - i, t = y - j, o = (j * W + i) * 3, i1 = i + 1 < W ? 3 : 0, j1 = j + 1 < H ? W * 3 : 0
-            return [0, 1, 2].map((k) => (data[o + k]! * (1 - s) + data[o + i1 + k]! * s) * (1 - t) + (data[o + j1 + k]! * (1 - s) + data[o + j1 + i1 + k]! * s) * t) as unknown as Tint
+            return [0, 1, 2].map((k) => (LIGHT[data[o + k]!]! * (1 - s) + LIGHT[data[o + i1 + k]!]! * s) * (1 - t) + (LIGHT[data[o + j1 + k]!]! * (1 - s) + LIGHT[data[o + j1 + i1 + k]!]! * s) * t) as unknown as Tint
         } }
     }
-    if (typeof c === 'function') return { ...base, texture: (u, v, time) => { const q = c(u, 1 - v, time); return [line(q[0]), line(q[1]), line(q[2])] } }
+    if (typeof c === 'function') {
+        const check = (q: unknown): Tint => { if (!Array.isArray(q) || q.length < 3 || !q.every((n) => Number.isFinite(n))) throw new Error(`prop3d.${name}: the function of screen gives ${shown(q)}. Give [red, green, blue] from 0 to 1`); return q as unknown as Tint }
+        return { ...base, texture: (u, v, time) => { const q = check(c(u, 1 - v, time)); return [line(q[0]), line(q[1]), line(q[2])] } }
+    }
     const made = c === 'code' ? rows(['#c792ea', '#82aaff', '#c3e88d', '#f0f2f7', '#f0f2f7', '#f78c6c', '#89ddff'], '#161b26', { rows: high > wide ? 30 : 22, gutter: 0.09, words: 6, indent: true, seed: 3 })
         : c === 'terminal' ? rows(['#7fe0a0', '#7fe0a0', '#d7dde8', '#d7dde8'], '#0c1015', { rows: high > wide ? 30 : 20, gutter: 0, words: 7, indent: false, seed: 41 }) : c === 'chart' ? chart() : c === 'chat' ? chat() : null
     if (made) return { ...base, texture: (u, v, time) => made(u, 1 - v, time, aspect) }
-    if (typeof c === 'string' || Array.isArray(c)) {
-        try { toPaint(c as ColorInput) } catch { throw new Error(`prop3d.${name}: screen is ${shown(c)}. Give a color, 'code', 'terminal', 'chart', 'chat' or 'off', a drawing, or a function of x and y that gives [red, green, blue] from 0 to 1`) }
-    }
+    try { if (!Array.isArray(toPaint(c as ColorInput))) throw new Error('not one color') } catch { throw new Error(`prop3d.${name}: screen is ${shown(c)}. Give a color, 'code', 'terminal', 'chart', 'chat' or 'off', a drawing, or a function of x and y that gives [red, green, blue] from 0 to 1`) }
     return { ...base, color: c as ColorInput, texture: (u, v) => 1 - 0.16 * Math.hypot(u - 0.5, v - 0.5) }
 }
 /** A screen that stands and looks to -y, with its middle at the origin. */

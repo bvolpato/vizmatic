@@ -4,91 +4,125 @@ import { add3, egg, fieldMesh, hill, join, limb, meet, noise3, ramp, union, type
 import { lathe, loft, merge, pose3d, sheet, tube, type Mesh3D } from '../mesh'
 import type { Vec3 } from '../index'
 
-export interface Face { /** How round the jaw is: 0 is the jaw of a man, and 1 of a woman or a child. */ soft: number; /** How large the eyes are. */ child: number }
+/** How a face is made: 'soft' is sculpted and has no drawn eyes, brows and lips, and 'drawn' has them. */
+export type FaceName = 'soft' | 'drawn'
+export const FACES: readonly FaceName[] = ['soft', 'drawn']
+export interface Face { readonly drawn: boolean; /** How round the jaw is: 0 is the jaw of a man, and 1 of a woman or a child. */ readonly round: number; /** 1 for the face of a child. */ readonly child: number }
 
-/** How far the corners of the mouth are up. */
-const SMILE = 4.5
+/** How far the corners of a drawn mouth are up. */
+const SMILE = 5
 const both = (f: Field): Field => (x, y, z) => f(Math.abs(x), y, z)
 export const EYE: Vec3 = [0.0318, -0.0742, 1.6405]
 
 /** The head with its neck. */
-export function headField({ soft, child }: Face): Field {
-    const skull = egg([0, 0.016, 1.67], [0.0765, 0.094, 0.0815]), front = egg([0, -0.022, 1.66], [0.0665, 0.074, 0.083])
-    const jaw = both(limb([0.046 - 0.004 * soft, 0.002, 1.588], [0.014, -0.07, 1.547 + 0.003 * soft], 0.031 - 0.003 * soft, 0.0225 - 0.002 * soft)), mid = egg([0, -0.032, 1.602], [0.058 - 0.001 * soft, 0.051, 0.068])
-    const chin = egg([0, -0.0815, 1.5455 + 0.004 * soft], [0.02 - 0.004 * soft, 0.015, 0.0155]), cheek = both(egg([0.041 - 0.001 * soft, -0.061, 1.617 - 0.006 * child], [0.0235, 0.0235, 0.022 + 0.004 * soft]))
-    const brow = both(limb([0.014, -0.0895 + 0.004 * soft, 1.6585 + 0.002 * soft], [0.05, -0.069 + 0.002 * soft, 1.661 + 0.002 * soft], 0.0115 - 0.004 * soft, 0.009)), nose = limb([0, -0.0905 + 0.002 * soft, 1.649], [0, -0.1135 + 0.004 * soft + 0.007 * child, 1.611 + 0.001 * soft], 0.0075 - 0.0014 * soft, 0.0115 - 0.0026 * soft)
-    const wing = both(egg([0.0098, -0.0985 + 0.004 * child, 1.6055], [0.0082 - 0.001 * soft, 0.01, 0.0078])), socket = both(egg([EYE[0] + 0.001, EYE[1] - 0.021, EYE[2] + 0.0015], [0.0185, 0.0125, 0.0115]))
-    const muzzle = egg([0, -0.0605 + 0.003 * soft, 1.583], [0.033, 0.028, 0.032]), lips = egg([0, -0.0828 + 0.001 * soft, 1.578], [0.0245, 0.0098, 0.0078 + 0.0014 * soft]), under = egg([0, -0.0935, 1.5625], [0.015, 0.006, 0.0045])
+export function headField({ drawn, round: w, child }: Face): Field {
+    const skull = egg([0, 0.016, 1.67], [0.0765, 0.094, 0.0815]), front = egg([0, -0.022, 1.66], [0.0665 - 0.001 * w, 0.074, 0.083])
+    // The jaw of a woman is narrower and higher at its corner, and its chin is small.
+    const jaw = both(limb([0.0455 - 0.0065 * w, 0.003 - 0.004 * w, 1.588 + 0.006 * w], [0.013 - 0.003 * w, -0.069 + 0.001 * w, 1.548 + 0.004 * w], 0.03 - 0.0035 * w, 0.0215 - 0.0018 * w)), mid = egg([0, -0.031, 1.603], [0.0575 - 0.0005 * w, 0.051, 0.066]), chin = egg([0, -0.0795 + 0.001 * w, 1.546 + 0.005 * w], [0.0195 - 0.0055 * w, 0.0145 - 0.001 * w, 0.0155 - 0.001 * w])
+    const cheek = both(egg([0.0395, -0.0595, 1.6145 + 0.002 * w - 0.008 * child], [0.0265 + 0.001 * w, 0.025, 0.0265 + 0.002 * w]))
     const ear = both((x, y, z) => {
-        const b = y - 0.014 - (z - 1.64) * 0.22, rim = Math.hypot(b / 0.0185, (z - 1.637) / 0.032), flat = x - 0.0745 - b * 0.35
+        const b = y - 0.014 - (z - 1.64) * 0.22, rim = Math.sqrt((b / 0.0185) ** 2 + ((z - 1.637) / 0.032) ** 2), flat = x - 0.0745 - b * 0.35
         return meet((rim - 1) * 0.017, Math.abs(flat) - 0.0062 - 0.002 * hill(rim - 0.86, 0.35) + 0.0045 * hill(rim - 0.35, 0.4) * ramp(flat, -0.002, 0.004), 0.006)
     })
-    const neck = limb([0, 0.026, 1.43], [0, 0.012, 1.6], 0.058 - 0.008 * soft, 0.053 - 0.007 * soft)
+    const neck = limb([0, 0.026, 1.43], [0, 0.012, 1.6], 0.057 - 0.008 * w, 0.052 - 0.007 * w), features = drawn ? drawnFeatures(w, child) : softFeatures(w, child)
     return (x, y, z) => {
         let d = join(skull(x, y, z), front(x, y, z), 0.05)
-        if (z < 1.7) {
+        if (z < 1.72) {
             d = join(d, join(mid(x, y, z), jaw(x, y, z), 0.03), 0.034)
             d = join(d, neck(x, y, z), 0.022)
-            if (y < -0.02 && z > 1.52) {
-                d = join(d, cheek(x, y, z), 0.03)
-                d = join(d, chin(x, y, z), 0.02)
-                d = join(d, brow(x, y, z), 0.02)
-                d = meet(d, -socket(x, y, z), 0.014)
-                d = join(d, nose(x, y, z), 0.014)
-                d = join(d, wing(x, y, z), 0.007)
-                d = join(d, muzzle(x, y, z), 0.022)
-                d = join(d, lips(x, y, z - SMILE * x * x), 0.008)
-                d = meet(d, -under(x, y, z), 0.014)
+            if (y < 0.02 && z > 1.5) {
+                d = join(d, cheek(x, y, z), 0.032)
+                d = join(d, chin(x, y, z), 0.022)
+                if (y < -0.03) d = features(d, x, y, z)
             }
             if (Math.abs(x) > 0.05 && z > 1.58) d = join(d, ear(x, y, z), 0.008)
         }
         return d
     }
 }
+type Features = (d: number, x: number, y: number, z: number) => number
+/** The planes of a sculpted face: the brow, shallow hollows for the eyes, the nose, and a calm mouth that is only a form. */
+function softFeatures(w: number, child: number): Features {
+    const brow = both(egg([0.024, -0.0815 + 0.0025 * w, 1.6625 + 0.001 * w], [0.03, 0.0125 - 0.0015 * w, 0.0105])), hollow = both(egg([0.0315, -0.1015, 1.6395], [0.0235, 0.0225, 0.0155 + 0.001 * w])), lid = both(egg([0.0318, -0.0728, 1.6385], [0.0165, 0.0105, 0.0105]))
+    const bridge = limb([0, -0.087 + 0.002 * w, 1.655], [0, -0.1125 + 0.004 * w + 0.007 * child, 1.613 + 0.001 * w], 0.0074 - 0.0014 * w, 0.0102 - 0.002 * w), base = egg([0, -0.0985 + 0.003 * w + 0.005 * child, 1.6065 + 0.001 * w], [0.0165 - 0.0025 * w, 0.0135, 0.0078])
+    const muzzle = egg([0, -0.0595 + 0.002 * w, 1.582], [0.033, 0.0285, 0.027]), upper = egg([0, -0.0838 + 0.001 * w, 1.5825], [0.0185, 0.0056, 0.0056]), lower = egg([0, -0.0828 + 0.001 * w, 1.5725], [0.0165, 0.0062, 0.0062]), under = egg([0, -0.098, 1.5605 + 0.002 * w], [0.02, 0.012, 0.0062])
+    return (d, x, y, z) => {
+        d = join(d, brow(x, y, z), 0.022)
+        d = meet(d, -hollow(x, y, z), 0.02)
+        d = join(d, lid(x, y, z), 0.012)
+        d = join(d, join(bridge(x, y, z), base(x, y, z), 0.009), 0.0145)
+        d = join(d, muzzle(x, y, z), 0.026)
+        d = join(d, join(upper(x, y, z), lower(x, y, z), 0.004), 0.013)
+        return meet(d, -under(x, y, z), 0.02)
+    }
+}
+/** A face with room for eyes, brows and lips. */
+function drawnFeatures(w: number, child: number): Features {
+    const brow = both(limb([0.014, -0.0885 + 0.0045 * w, 1.66 + 0.002 * w], [0.05, -0.069 + 0.002 * w, 1.662 + 0.002 * w], 0.011 - 0.004 * w, 0.0085)), nose = limb([0, -0.0905 + 0.0025 * w, 1.649], [0, -0.1125 + 0.005 * w + 0.007 * child, 1.6115 + 0.001 * w], 0.0073 - 0.0014 * w, 0.0108 - 0.0024 * w)
+    const wing = both(egg([0.0092, -0.0975 + 0.003 * w + 0.004 * child, 1.606], [0.008 - 0.0012 * w, 0.0105, 0.0075])), socket = both(egg([EYE[0] + 0.001, EYE[1] - 0.0208, EYE[2] + 0.0012], [0.0188, 0.0125, 0.0118 + 0.0006 * w]))
+    const muzzle = egg([0, -0.0595 + 0.003 * w, 1.583], [0.034, 0.0275, 0.032]), upper = egg([0, -0.0838 + 0.001 * w, 1.5822], [0.0205, 0.0068, 0.0052 + 0.0006 * w]), lower = egg([0, -0.0826 + 0.001 * w, 1.5735], [0.0185, 0.0076, 0.0058 + 0.001 * w]), under = egg([0, -0.0955, 1.5612 + 0.002 * w], [0.017, 0.009, 0.0048])
+    return (d, x, y, z) => {
+        d = join(d, brow(x, y, z), 0.022)
+        d = meet(d, -socket(x, y, z), 0.014)
+        d = join(d, nose(x, y, z), 0.015)
+        d = join(d, wing(x, y, z), 0.008)
+        d = join(d, muzzle(x, y, z), 0.026)
+        const up = z - SMILE * x * x
+        d = join(d, join(upper(x, y, up), lower(x, y, up), 0.0025), 0.009)
+        return meet(d, -under(x, y, z), 0.016)
+    }
+}
 /** The head as a mesh. The skin that is under the hair is left out. */
-export function headMesh(face: Face, hidden?: Field): Mesh3D {
-    const f = headField(face), { soft } = face
+export function headMesh(face: Face, detail: number, hidden?: Field): Mesh3D {
+    const f = headField(face), { drawn, round: w } = face
     // A place of the color: how red the skin is there, and how dark a fold is.
     const uv = (p: Vec3): readonly [number, number] => {
-        const [x, y, z] = [Math.abs(p[0]), p[1], p[2]]
-        const lip = y < -0.075 ? (0.7 + 0.3 * soft) * hill(x, 0.0255) * hill(z - 1.5775 - SMILE * x * x, 0.0115) : 0, cheek = y < -0.02 ? hill(Math.hypot((x - 0.043) / 0.03, (z - 1.612) / 0.026), 1) : 0, nose = y < -0.1 ? hill(Math.hypot(x, z - 1.609), 0.018) : 0, ear = x > 0.07 ? 0.5 : 0
-        const dark = (y < -0.06 ? 0.28 * hill(Math.hypot((x - EYE[0]) / 0.022, (z - EYE[2] - 0.004) / 0.013), 1) : 0) + (y < -0.085 ? 0.75 * hill(x, 0.024) * hill(z - 1.5776 - SMILE * x * x, 0.0045) + 0.5 * hill(Math.hypot((x - 0.008) / 0.006, (z - 1.6005) / 0.005), 1) : 0) + (z < 1.555 && y > -0.07 ? 0.06 * ramp(z, 1.555, 1.5) * ramp(y, -0.07, -0.03) * ramp(y, 0.04, 0) : 0)
-        return [lip + 0.45 * cheek + 0.4 * nose + ear, clamp(dark)]
+        const [x, y, z] = [Math.abs(p[0]), p[1], p[2]], up = z - SMILE * x * x
+        const lip = y < -0.075 ? (0.62 + 0.38 * w) * hill(x, 0.0235) * Math.max(hill(up - 1.5826, 0.0068), hill(up - 1.5732, 0.0078)) : 0, cheek = y < -0.02 ? hill(Math.hypot((x - 0.043) / 0.03, (z - 1.612) / 0.026), 1) : 0, nose = y < -0.1 ? hill(Math.hypot(x, z - 1.609), 0.018) : 0, ear = x > 0.07 ? 0.5 : 0
+        const eye = y < -0.06 ? hill(Math.hypot((x - EYE[0]) / 0.024, (z - EYE[2] - 0.004) / 0.015), 1) : 0, nostril = y < -0.085 ? hill(Math.hypot((x - 0.008) / 0.006, (z - 1.6005) / 0.005), 1) : 0
+        return drawn ? [lip + 0.4 * cheek + 0.35 * nose + ear, clamp(0.22 * eye + 0.35 * nostril)] : [0.22 * cheek + 0.2 * nose + 0.35 * ear, 0.1 * eye]
     }
     return fieldMesh(f, {
-        low: [-0.11, -0.14, 1.43], high: [0.11, 0.135, 1.77], cell: 0.0068, triangles: 1720, uv, ...(hidden ? { hidden } : {}),
+        low: [-0.11, -0.14, 1.43], high: [0.11, 0.135, 1.77], cell: detail > 1.2 ? 0.005 : 0.0066, triangles: Math.round((drawn ? 1720 : 2050) * Math.max(0.35, detail)), even: 9, uv, ...(hidden ? { hidden } : {}),
         worth: (x, y, z) => (y < -0.05 && z > 1.54 && z < 1.67 ? (Math.abs(x) < 0.03 && z > 1.57 ? 5 : 3) : Math.abs(x) > 0.068 ? 2 : 1),
     })
 }
-/** The white of the eyes, with the iris. The texture place is how far a point is from the middle of the look. */
+const EYE_BALL = 0.0122
+/** The white of the eyes, with the iris. The texture place is the way around the look, and how far it is from its edge to its middle. */
 export function eyesMesh(): Mesh3D {
     const one = lathe(Array.from({ length: 7 }, (_, k) => { const t = k / 6 * Math.PI / 2; return [Math.cos(t), Math.sin(t)] as const }), { sides: 14 })
-    return merge(...[1, -1].map((s) => [one, pose3d({ at: [EYE[0] * s, EYE[1], EYE[2]] }, { turn: [0, 0, s * 0.06] }, { turn: [Math.PI / 2 + 0.04, 0, 0], scale: EYE_BALL })] as const))
+    return merge(...[1, -1].map((s) => [one, pose3d({ at: [EYE[0] * s, EYE[1], EYE[2]] }, { turn: [0, 0, s * 0.05] }, { turn: [Math.PI / 2 + 0.03, 0, 0], scale: EYE_BALL })] as const))
 }
-const EYE_BALL = 0.0122
-/** The color of an eye, for a place from its edge to its middle. */
-export const eyeColor = (_u: number, v: number): readonly [number, number, number] => (v > 0.8 ? [0.02, 0.02, 0.02] : v > 0.6 ? [0.17, 0.1, 0.065] : v > 0.565 ? [0.07, 0.045, 0.035] : [0.72, 0.68, 0.65])
-/** The lids over the eyes. `open` is 1 for a look that is awake. */
-export function lidsMesh({ soft, child }: Face, open = 0.72): Mesh3D {
-    const R = EYE_BALL + 0.0011, half = 1.0
-    const lid = (s: number, up: boolean) => sheet((u, v): Vec3 => {
-        // The edge of a lid goes from one corner of the eye to the other.
-        const a = lerp(-half, half, u), arc = Math.pow(Math.max(0, Math.cos(a / half * Math.PI / 2)), 0.75), edge = up ? lerp(-0.06, 0.42 + 0.2 * soft + 0.1 * child, open) * arc + 0.06 * a * s : -0.3 * arc - 0.02, e = lerp(up ? 1.25 : -1.1, edge, v), r = R + (v > 0.85 ? 0.0004 : 0)
-        return [EYE[0] * s + Math.sin(a) * Math.cos(e) * r * 1.04, EYE[1] - Math.cos(a) * Math.cos(e) * r, EYE[2] + Math.sin(e) * r]
-    }, 8, 3)
-    const lash = (s: number) => tube(Array.from({ length: 9 }, (_, k) => {
-        const a = lerp(-half, half, k / 8), arc = Math.pow(Math.max(0, Math.cos(a / half * Math.PI / 2)), 0.75), e = lerp(-0.06, 0.42 + 0.2 * soft + 0.1 * child, open) * arc + 0.06 * a * s, r = R + 0.0005
-        return [EYE[0] * s + Math.sin(a) * Math.cos(e) * r * 1.04, EYE[1] - Math.cos(a) * Math.cos(e) * r, EYE[2] + Math.sin(e) * r] as Vec3
-    }), (u) => 0.0005 + (0.0004 + 0.0004 * soft) * Math.sin(u * Math.PI), { sides: 4 })
+/** The color of an eye. A small light of a lamp is in it. */
+export function eyeColor(u: number, v: number): readonly [number, number, number] {
+    const r = 1 - v, a = u * Math.PI * 2, x = Math.cos(a) * r + 0.13, y = Math.sin(a) * r - 0.15
+    if (x * x + y * y < 0.0042) return [2.6, 2.6, 2.6]
+    // Soft edges: the pupil, the iris with its dark ring, and the white, which is dark under the lid.
+    const iris = ramp(r, 0.42, 0.36), pupil = ramp(r, 0.2, 0.15), ring = ramp(r, 0.28, 0.4), shade = 0.62 + 0.3 * ramp(y, 0.5, -0.1)
+    return [0, 1, 2].map((k) => lerp(lerp([0.72, 0.69, 0.67][k]! * shade, [0.22, 0.13, 0.08][k]! * (1 - 0.6 * ring), iris), 0.012, pupil)) as unknown as readonly [number, number, number]
+}
+/** The lids over the eyes. */
+export function lidsMesh({ round: w, child }: Face): Mesh3D {
+    const R = EYE_BALL + 0.0012, half = 1.02, high = 0.36 + 0.1 * w + 0.12 * child
+    /** The edge of a lid goes from one corner of the eye to the other. */
+    const edge = (a: number, s: number, up: boolean) => { const arc = Math.pow(Math.max(0, Math.cos(a / half * Math.PI / 2)), 0.7); return up ? high * arc + 0.05 * a * s - 0.02 : -0.27 * arc - 0.02 }
+    const on = (s: number, a: number, e: number, r: number): Vec3 => [EYE[0] * s + Math.sin(a) * Math.cos(e) * r * 1.05, EYE[1] - Math.cos(a) * Math.cos(e) * r, EYE[2] + Math.sin(e) * r]
+    const lid = (s: number, up: boolean) => sheet((u, v): Vec3 => { const a = lerp(-half, half, u); return on(s, a, lerp(up ? 1.3 : -1.15, edge(a, s, up), v), R + (v > 0.8 ? 0.0005 : 0)) }, 10, 4)
+    const lash = (s: number) => tube(Array.from({ length: 9 }, (_, k) => { const a = lerp(-half * 0.97, half * 0.97, k / 8); return on(s, a, edge(a, s, true), R + 0.0005) }), (u) => 0.0003 + (0.00035 + 0.00035 * w) * Math.sin(u * Math.PI), { sides: 4 })
     const skin = merge(...[1, -1].flatMap((s) => [lid(s, true), lid(s, false)])), dark = merge(...[1, -1].map(lash))
-    skin.uv.fill(0); dark.uv.fill(0)
-    // The edge of the lid is dark: it has the darkest place of the color of the skin.
-    for (let k = 1; k < skin.uv.length; k += 2) skin.uv[k] = 0.12
-    for (let k = 1; k < dark.uv.length; k += 2) dark.uv[k] = 1.9
+    for (let k = 0; k < skin.uv.length; k += 2) { skin.uv[k] = 0.1; skin.uv[k + 1] = 0.1 }
+    for (let k = 0; k < dark.uv.length; k += 2) { dark.uv[k] = 0; dark.uv[k + 1] = 1.6 }
     return merge(skin, dark)
 }
-export function browsMesh({ soft }: Face): Mesh3D {
-    return merge(...[1, -1].map((s) => tube(Array.from({ length: 7 }, (_, k) => { const u = k / 6; return [s * lerp(0.0135, 0.0515, u), lerp(-0.1035, -0.0755, u ** 1.5), 1.6655 + 0.002 * soft + 0.0032 * Math.sin(u * 2.5) - 0.0035 * u] as Vec3 }), (u) => (0.0052 - 0.0014 * soft) * (0.75 + 0.5 * Math.sin(Math.min(1, u * 1.3) * 2.2)) * (1 - 0.75 * u * u), { sides: 6, flat: 0.6 })))
+/** The brows: single hairs along an arc, so that their edges are thin. */
+export function browsMesh(face: Face): Mesh3D {
+    const { round: w } = face, f = headField(face), hairs: Mesh3D[] = []
+    for (const s of [1, -1]) for (let k = 0; k < 15; k++) {
+        const u = k / 14, x0 = lerp(0.0125, 0.0485, u), z0 = 1.6635 + 0.0025 * w + 0.0035 * Math.sin(u * 2.4) - 0.0032 * u + (k % 3 - 1) * 0.0011 * (1 - u * 0.7), long = lerp(0.0075, 0.0052, u), rise = lerp(0.75, -0.18, Math.min(1, u * 1.7))
+        const at = (q: number): Vec3 => { const x = x0 + long * q * Math.cos(rise), z = z0 + long * q * Math.sin(rise); let y = -0.115; for (let step = 0; step < 40 && f(x, y, z) > 0.0006; step++) y += 0.0011; return [s * x, y, z] }
+        hairs.push(tube([at(0), at(0.5), at(1)], (q) => (0.00085 - 0.0002 * w) * (1 - 0.85 * q) + 0.0001, { sides: 3, caps: false }))
+    }
+    return merge(...hairs)
 }
 
 // ── Hair ────────────────────────────────────────────────────────────────────
@@ -166,12 +200,12 @@ function cutOf(name: HairName): HairCut | null {
     }
 }
 /** The hair as a mesh, and the field that hides the skin under it. Under a hat, the hair ends at the band. */
-export function hairMesh(name: HairName, band?: number): { mesh: Mesh3D; hidden: Field } | null {
+export function hairMesh(name: HairName, detail: number, band?: number): { mesh: Mesh3D; hidden: Field } | null {
     const cut = cutOf(name)
     if (!cut) return null
     const tilt = (y: number) => (band ?? 9) - 0.004 - (y - 0.01) * 0.09, field: Field = band === undefined ? cut.field : (x, y, z) => Math.max(cut.field(x, y, z), z - tilt(y))
     const mesh = fieldMesh(field, {
-        low: cut.low, high: cut.high, cell: 0.0078, triangles: cut.triangles,
+        low: cut.low, high: cut.high, cell: detail > 1.2 ? 0.006 : 0.0078, triangles: Math.round(cut.triangles * Math.max(0.35, detail)), even: 3,
         // The texture goes along the strands: around the head, and how deep the place is.
         uv: ([x, y, z]) => (name === 'curly' ? [noise3(x * 70, y * 70, z * 70) * 3, 0] : name === 'side' ? [(y + 0.1) * 60, x * 8] : name === 'bob' || name === 'long' ? [z > 1.68 ? Math.atan2(x - 0.02, z - 1.6) * 12 : Math.atan2(x, y - 0.02) * 13, z * 4] : [Math.atan2(x, z - 1.62) * 11 + y * 14, y * 6]),
     })

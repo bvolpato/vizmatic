@@ -18,6 +18,7 @@ export const mulTurn = (a: Turn, b: Turn): Turn => {
     return o as unknown as Turn
 }
 export const turned = (m: Turn, v: Vec3): Vec3 => [m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2], m[6] * v[0] + m[7] * v[1] + m[8] * v[2]]
+const mulWay = (v: Vec3, k: number): Vec3 => [v[0] * k, v[1] * k, v[2] * k]
 export const backTurn = (m: Turn): Turn => [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]]
 const columns = (a: Vec3, b: Vec3, c: Vec3): Turn => [a[0], b[0], c[0], a[1], b[1], c[1], a[2], b[2], c[2]]
 /** Lean forward, then to the left side, then turn to the left. */
@@ -39,6 +40,15 @@ function frame(dir: Vec3, pole: Vec3): Turn {
     if (len3(side) < 1e-5) side = cross3(dir, Math.abs(dir[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0])
     side = unit3(side)
     return columns(side, dir, unit3(cross3(side, dir)))
+}
+/** The turn that is a part of the way from one turn to another, the short way around and at one speed. */
+export function mixTurn(a: Turn, b: Turn, u: number): Turn {
+    const d = mulTurn(b, backTurn(a)), angle = Math.acos(clamp((d[0] + d[4] + d[8] - 1) / 2, -1, 1))
+    if (angle < 1e-6) return a
+    let axis: Vec3 = [d[7] - d[5], d[2] - d[6], d[3] - d[1]]
+    // Half of a turn has no short way. Its axis is the direction that the turn does not move.
+    if (len3(axis) < 1e-4) axis = d[0] >= d[4] && d[0] >= d[8] ? [d[0] + 1, d[3], d[6]] : d[4] >= d[8] ? [d[1], d[4] + 1, d[7]] : [d[2], d[5], d[8] + 1]
+    return mulTurn(around(unit3(axis), angle * u), a)
 }
 export const poseOfTurn = (m: Turn, at: Vec3, scale = 1): Pose3D => [m[0] * scale, m[1] * scale, m[2] * scale, at[0], m[3] * scale, m[4] * scale, m[5] * scale, at[1], m[6] * scale, m[7] * scale, m[8] * scale, at[2]]
 export const placed = (m: Pose3D, p: Vec3): Vec3 => [m[0] * p[0] + m[1] * p[1] + m[2] * p[2] + m[3], m[4] * p[0] + m[5] * p[1] + m[6] * p[2] + m[7], m[8] * p[0] + m[9] * p[1] + m[10] * p[2] + m[11]]
@@ -69,7 +79,7 @@ export const PALM: Vec3 = unit3([-0.69, 0, -0.72]), THUMB: Vec3 = [0, -1, 0]
 export const UPPER_LONG = 0.285, FORE_LONG = 0.255, THIGH_LONG = 0.432, SHIN_LONG = 0.41, GRIP = 0.088
 export const J = {
     pelvis: [0, 0, 0.97] as Vec3, spine: [0, 0.015, 1.07] as Vec3, chest: [0, 0.02, 1.2] as Vec3, neck: [0, 0.022, 1.475] as Vec3, head: [0, 0.008, 1.56] as Vec3,
-    clavicle: [0.028, 0.0, 1.43] as Vec3, shoulder: [0.168, 0.012, 1.396] as Vec3, hip: [0.092, 0, 0.926] as Vec3, knee: [0.1, -0.006, 0.494] as Vec3, ankle: [0.102, 0.012, 0.084] as Vec3, toe: [0.108, -0.125, 0.03] as Vec3,
+    clavicle: [0.026, 0.0, 1.43] as Vec3, shoulder: [0.15, 0.012, 1.398] as Vec3, hip: [0.092, 0, 0.926] as Vec3, knee: [0.1, -0.006, 0.494] as Vec3, ankle: [0.102, 0.012, 0.084] as Vec3, toe: [0.108, -0.125, 0.03] as Vec3,
 } as const
 export const ELBOW: Vec3 = add3(J.shoulder, ARM, UPPER_LONG), WRIST: Vec3 = add3(ELBOW, ARM, FORE_LONG)
 
@@ -157,6 +167,9 @@ export function frameOf(shape: (bone: number) => BoneShape, height: number): Fra
     return { joints, scales, scale: height / top, upper: long(UPPER, FORE), fore: long(FORE, HAND), thigh: long(THIGH, SHIN), shin: long(SHIN, FOOT), grip: GRIP * (shape(LEFT + HAND).long ?? 1), ankle: joints[LEFT + FOOT]![2], hips: joints[PELVIS]![2] }
 }
 
+/** The frame of a person of 1.75 m. */
+export const FIRST: Frame3D = frameOf(() => ({}), 1.75)
+
 // ── A pose ──────────────────────────────────────────────────────────────────
 
 /** How much each joint of a hand is bent: for the thumb how far it is over the palm and its two joints, and for a finger how far it is spread and its three joints. */
@@ -170,6 +183,8 @@ export interface HandPose {
     fingers?: Vec3
     palm?: Vec3
     shape: HandShape
+    /** The hand as the bones of its arm had it, in place of `fingers` and `palm`: its turn to the forearm, the hinge of the elbow there, and the place that the shoulder goes to. */
+    arm?: { readonly wrist: Turn; readonly hinge: Vec3; readonly goal: Vec3 }
 }
 export interface FootPose {
     /** The place of the sole under the ankle. */
@@ -211,6 +226,9 @@ function twoBones(a: Vec3, b: Vec3, l1: number, l2: number, pole: Vec3): { mid: 
 }
 const bendOf = (a: Vec3, b: Vec3, c: Vec3): number => Math.acos(clamp(dot3(unit3(sub3(b, a)), unit3(sub3(c, b))), -1, 1))
 
+/** Which way a knee goes that has no direction of its own: where the foot and the hips look. */
+export const kneeOf = (foot: FootPose, pelvis: Vec3, side: 0 | 1): Vec3 => add3(add3([Math.sin(foot.turn), -Math.cos(foot.turn), 0], [side === 0 ? 0.12 : -0.12, 0, 0.12]), turned(leanTurn(...(pelvis as [number, number, number])), [0, -1, 0]), 0.4)
+
 /** The bones of a person in a pose. */
 export function bend(body: BodyPose, f: Frame3D): Bent {
     const bones: Bone[] = [], joint = f.joints
@@ -227,25 +245,38 @@ export function bend(body: BodyPose, f: Frame3D): Bent {
         const at = side === 0 ? LEFT : RIGHT, s = side === 0 ? 1 : -1, arm = mirror(ARM, side), palm = mirror(PALM, side), hand = body.hands[side]
         // The shoulder goes up and forward with the arm.
         const clavicle = add3(bones[CHEST]!.to, turned(chest, sub3(joint[at + CLAVICLE]!, joint[CHEST]!))), still = add3(clavicle, turned(chest, sub3(joint[at + UPPER]!, joint[at + CLAVICLE]!)))
-        const want = turned(backTurn(chest), unit3(sub3(hand.at, still))), far = clamp(len3(sub3(hand.at, still)) / (f.upper + f.fore + f.grip))
+        const goal = hand.arm?.goal ?? hand.at, want = turned(backTurn(chest), unit3(sub3(goal, still))), far = clamp(len3(sub3(goal, still)) / (f.upper + f.fore + f.grip))
         const lift = 0.5 * ramp(want[2], -0.35, 1) * (0.4 + 0.6 * far) - 0.13 * ramp(want[2], -0.5, -1), forward = 0.3 * ramp(-want[1], 0.2, 1) * far * ramp(Math.abs(want[2]), 1, 0.3), across = 0.16 * ramp(-want[0] * s, 0, 1)
         const girdle = mulTurn(chest, mulTurn(around([0, 0, 1], -s * (forward + across)), around([0, 1, 0], -s * lift)))
         bones[at + CLAVICLE] = { m: girdle, to: clavicle }
         const shoulder = reach(bones[at + CLAVICLE]!, at + CLAVICLE, at + UPPER)
         // Where the wrist must be, so that the palm is at its place.
-        const pole = hand.elbow ?? turned(chest, [0.55 * s, 1, -0.6])
-        const free = !hand.fingers, target = free ? hand.at : add3(hand.at, unit3(hand.fingers!), -f.grip)
-        const bent = twoBones(shoulder, target, f.upper, free ? f.fore + f.grip : f.fore, pole)
-        const d1 = unit3(sub3(bent.mid, shoulder)), d2 = unit3(sub3(bent.end, bent.mid)), wrist = add3(bent.mid, d2, f.fore)
-        const out = unit3(sub3(bent.mid, mix3(shoulder, bent.end, 0.5))), hinge = len3(sub3(bent.mid, mix3(shoulder, bent.end, 0.5))) < 1e-4 ? pole : out
-        const upper = aimTurn(arm, [0, 1, 0], d1, hinge), fore = aimTurn(arm, [0, 1, 0], d2, hinge)
-        const own = turned(fore, palm), way = hand.fingers ? unit3(hand.fingers) : d2
-        const handTurn = aimTurn(arm, palm, way, hand.palm ?? own)
+        const pole = hand.elbow ?? turned(chest, [0.55 * s, 1, -0.6]), held = hand.arm
+        let mid: Vec3, d2: Vec3, fore: Turn, wrist: Vec3, handTurn: Turn
+        if (held) {
+            // The forearm and the hand are one piece, with a bend in it.
+            const piece = add3(mulWay(arm, f.fore), turned(held.wrist, arm), f.grip), way = unit3(sub3(hand.at, shoulder))
+            // Between two poses, the elbow can be told to go where the arm goes. Then it goes out, back and down.
+            const aside = add3(add3(pole, way, -dot3(pole, way)), turned(chest, [0.5 * s, 0.75, -0.45]), ramp(Math.abs(dot3(pole, way)), 0.75, 1)), bent = twoBones(shoulder, hand.at, f.upper, len3(piece), aside), rest = sub3(bent.end, bent.mid)
+            mid = bent.mid
+            fore = aimTurn(unit3(piece), held.hinge, unit3(rest), unit3(cross3(sub3(mid, shoulder), rest)))
+            d2 = turned(fore, arm)
+            wrist = add3(mid, d2, f.fore)
+            handTurn = mulTurn(fore, held.wrist)
+        } else {
+            const free = !hand.fingers, bent = twoBones(shoulder, free ? hand.at : add3(hand.at, unit3(hand.fingers!), -f.grip), f.upper, free ? f.fore + f.grip : f.fore, pole), out = sub3(bent.mid, mix3(shoulder, bent.end, 0.5))
+            mid = bent.mid
+            d2 = unit3(sub3(bent.end, mid))
+            fore = aimTurn(arm, [0, 1, 0], d2, len3(out) < 1e-4 ? pole : unit3(out))
+            wrist = add3(mid, d2, f.fore)
+            handTurn = aimTurn(arm, palm, hand.fingers ? unit3(hand.fingers) : d2, hand.palm ?? turned(fore, palm))
+        }
+        const d1 = unit3(sub3(mid, shoulder)), out = sub3(mid, mix3(shoulder, wrist, 0.5)), upper = aimTurn(arm, [0, 1, 0], d1, len3(out) < 1e-4 ? pole : unit3(out)), own = turned(fore, palm)
         // The roll of the hand around the arm. The sleeve has half of it.
         const flat = (v: Vec3) => unit3(add3(v, d2, -dot3(v, d2))), seen = flat(turned(handTurn, palm)), base = flat(own), roll = Math.atan2(dot3(cross3(base, seen), d2), dot3(base, seen))
         bones[at + UPPER] = { m: upper, to: shoulder }
-        bones[at + FORE] = { m: fore, to: bent.mid }
-        bones[at + TWIST] = { m: mulTurn(around(d2, roll * 0.7), fore), to: bent.mid }
+        bones[at + FORE] = { m: fore, to: mid }
+        bones[at + TWIST] = { m: mulTurn(around(d2, roll * 0.7), fore), to: mid }
         bones[at + HAND] = { m: handTurn, to: wrist }
         FINGER.forEach((q, k) => {
             const bend3 = hand.shape[k]!, h = mirror(q.hinge, side), hingeAxis: Vec3 = [h[0] * s, h[1] * s, h[2] * s]
@@ -263,7 +294,7 @@ export function bend(body: BodyPose, f: Frame3D): Bent {
         // A leg. The knee goes where the foot points.
         const hip = add3(body.hips, turned(pelvis, sub3(joint[at + THIGH]!, joint[PELVIS]!))), foot = body.feet[side], footTurn = leanTurn(foot.pitch, foot.roll, foot.turn)
         const ankle = add3(foot.at, turned(footTurn, [0, 0, f.ankle])), front: Vec3 = [Math.sin(foot.turn), -Math.cos(foot.turn), 0]
-        const leg = twoBones(hip, ankle, f.thigh, f.shin, foot.knee ?? add3(add3(front, [0.12 * s, 0, 0.12]), turned(pelvis, [0, -1, 0]), 0.4))
+        const leg = twoBones(hip, ankle, f.thigh, f.shin, foot.knee ?? kneeOf(foot, body.pelvis, side))
         const bow = unit3(add3(sub3(leg.mid, mix3(hip, leg.end, 0.5)), front, 0.015))
         // At rest the shin is not on one line with the thigh.
         const r1 = unit3(sub3(joint[at + SHIN]!, joint[at + THIGH]!)), r2 = unit3(sub3(joint[at + FOOT]!, joint[at + SHIN]!))
@@ -271,9 +302,35 @@ export function bend(body: BodyPose, f: Frame3D): Bent {
         bones[at + SHIN] = { m: aimTurn(r2, [0, -1, 0], unit3(sub3(leg.end, leg.mid)), bow), to: leg.mid }
         bones[at + FOOT] = { m: footTurn, to: leg.end }
         bones[at + TOE] = { m: mulTurn(footTurn, leanTurn(-foot.toes)), to: reach({ m: footTurn, to: leg.end }, at + FOOT, at + TOE) }
-        elbows.push(bent.mid); wrists.push(wrist); palms.push(add3(wrist, turned(handTurn, arm), f.grip)); knees.push(leg.mid); ankles.push(leg.end); shoulders.push(shoulder)
+        elbows.push(mid); wrists.push(wrist); palms.push(add3(wrist, turned(handTurn, arm), f.grip)); knees.push(leg.mid); ankles.push(leg.end); shoulders.push(shoulder)
         const thighWay = turned(backTurn(pelvis), unit3(sub3(leg.mid, hip)))
-        bends.push(ramp(bendOf(shoulder, bent.mid, bent.end), 0.15, 1.9), ramp(bendOf(hip, leg.mid, leg.end), 0.15, 1.8), ramp(Math.atan2(-thighWay[1], -thighWay[2]), 0.1, 1.5), ramp(want[2], -0.75, 0.7))
+        bends.push(ramp(bendOf(shoulder, mid, wrist), 0.15, 1.9), ramp(bendOf(hip, leg.mid, leg.end), 0.15, 1.8), ramp(Math.atan2(-thighWay[1], -thighWay[2]), 0.1, 1.5), ramp(want[2], -0.75, 0.7))
     }
     return { bones, bends, joints: { elbows, wrists, palms, knees, ankles, shoulders } }
+}
+
+/**
+ * The hands of a pose as its bones have them. A hand that goes on from its arm and one with directions of its own are
+ * then the same kind of thing, so one can go to the other with no jump at its start and at its end.
+ */
+export function handsOf(body: BodyPose, f: Frame3D): readonly [HandPose, HandPose] {
+    if (body.hands.every((h) => h.arm)) return body.hands
+    const { bones, joints } = bend(body, f)
+    return ([0, 1] as const).map((side): HandPose => {
+        const fore = backTurn(bones[sideBone(side, FORE)]!.m), elbow = joints.elbows[side]!, upper = sub3(elbow, joints.shoulders[side]!), hand = body.hands[side]
+        const way = unit3(sub3(joints.palms[side]!, joints.shoulders[side]!))
+        return hand.arm ? hand : { at: joints.palms[side]!, elbow: unit3(add3(upper, way, -dot3(upper, way))), shape: hand.shape, arm: { wrist: mulTurn(fore, bones[sideBone(side, HAND)]!.m), hinge: turned(fore, unit3(cross3(upper, sub3(joints.palms[side]!, elbow)))), goal: hand.at } }
+    }) as unknown as readonly [HandPose, HandPose]
+}
+/** The hand that is a part of the way from one to another, where both are as the bones have them. */
+export const mixHands = (a: HandPose, b: HandPose, u: number): HandPose => ({
+    at: mix3(a.at, b.at, u), elbow: mixWay(a.elbow!, b.elbow!, u), shape: a.shape.map((f, i) => f.map((v, j) => v + (b.shape[i]![j]! - v) * u)) as unknown as HandShape,
+    arm: { wrist: mixTurn(a.arm!.wrist, b.arm!.wrist, u), hinge: mixWay(a.arm!.hinge, b.arm!.hinge, u), goal: mix3(a.arm!.goal, b.arm!.goal, u) },
+})
+/** A direction between two directions. */
+export function mixWay(a: Vec3, b: Vec3, u: number): Vec3 {
+    const p = unit3(a), q = unit3(b), angle = Math.acos(clamp(dot3(p, q), -1, 1))
+    let axis = cross3(p, q)
+    if (len3(axis) < 1e-4) axis = cross3(p, Math.abs(p[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0])
+    return turned(around(unit3(axis), angle * u), p)
 }

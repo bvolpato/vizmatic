@@ -3,6 +3,7 @@ import { circlePath, rectPath, reverseRing } from '../../geometry'
 import { clamp, lerp } from '../../numbers'
 import { hash } from '../../noise'
 import type { ColorInput } from '../../color'
+import { unit3 } from '../field'
 import { Prop3D, TAU, amount, ball, box, brushed, checked, copper, disc, extrude, gold, lathe, lit, loft, merge, moved, oneOf, once, part3d, painted, plastic, pose3d, read, rig3d, ringOf, rubber, sheet, shown, slab, spun, steel, tile, tube, way, whole, type Material3D, type Mesh3D, type Moving, type Pose3D, type PropOptions, type Vec3 } from './kit'
 import { screenPart, type ScreenContent } from './screen'
 
@@ -17,7 +18,7 @@ export interface ChipOptions extends PropOptions {
     /** How much it works, from 0 to 1: lights run over its die. */
     work?: Moving<number>
     /** The color of the lights. */
-    color?: ColorInput
+    light?: ColorInput
 }
 const SILICON: Material3D = { color: '#8f93b4', metal: 1, rough: 0.2, texture: (u, v) => {
     // Blocks of circuits, in a mirror that is a little blue here and a little red there.
@@ -26,9 +27,9 @@ const SILICON: Material3D = { color: '#8f93b4', metal: 1, rough: 0.2, texture: (
 } }
 /** A chip package: a die and stacks of memory on a board, in a frame of metal. It lies flat. */
 export function chip(options?: ChipOptions): Prop3D {
-    const o = checked('chip', options, ['stacks', 'work', 'color']), stacks = whole('chip', 'stacks', o.stacks, 6, 0, 8), work = amount('chip', 'work', o.work, 0, 0, 1, 'a number from 0 to 1, or a function of the time that gives one')
+    const o = checked('chip', options, ['stacks', 'work', 'light']), stacks = whole('chip', 'stacks', o.stacks, 6, 0, 8), work = amount('chip', 'work', o.work, 0, 0, 1, 'a number from 0 to 1, or a function of the time that gives one')
     if (stacks % 2) throw new Error(`prop3d.chip: stacks is ${stacks}. Give an even number, because each side of the die has the same count`)
-    const W = 0.06, D = 0.055, H = 0.0016, per = stacks / 2, dieW = 0.0235, dieD = 0.0325, memW = 0.0082, memD = per > 0 ? Math.min(0.0102, 0.036 / per - 0.0012) : 0
+    const W = 0.06, D = 0.055, H = 0.0016, FOOT = 0.0011, per = stacks / 2, dieW = 0.0235, dieD = 0.0325, memW = 0.0082, memD = per > 0 ? Math.min(0.0102, 0.036 / per - 0.0012) : 0
     const meshes = once(`chip ${stacks}`, () => {
         const board = slab(W, D, H, 0.0012, 0.0003), frame = extrude([...rectPath(-W / 2 + 0.0012, -D / 2 + 0.0012, W - 0.0024, D - 0.0024, 0.002), reverseRing(rectPath(-0.0232, -0.0205, 0.0464, 0.041, 0.0012)[0]!)], 0.0011)
         const caps = merge(...grid(22, 2, (i, j) => moved(box(0.0011, 0.0006, 0.0006, 0.0001), [(i - 10.5) * 0.0019, (j - 0.5) * 0.0386, H + 0.0003])), ...grid(2, 16, (i, j) => moved(box(0.0006, 0.0011, 0.0006, 0.0001), [(i - 0.5) * 0.0446, (j - 7.5) * 0.0022, H + 0.0003])))
@@ -38,14 +39,15 @@ export function chip(options?: ChipOptions): Prop3D {
         const memFace = per ? merge(...[-1, 1].flatMap((s) => Array.from({ length: per }, (_, k) => moved(sheet((u, v): Vec3 => [(u - 0.5) * (memW - 0.0006), (v - 0.5) * (memD - 0.0006), 0], 2, 2), [s * (dieW / 2 + 0.0012 + memW / 2), (k - (per - 1) / 2) * (memD + 0.0012), H + 0.00132])))) : null
         return { board, frame, caps, inter, die, mems, face, balls, memFace }
     })
-    const color = o.color ?? '#ffb45a', cell = (u: number, v: number, t: number) => { const i = Math.floor(u * 16), j = Math.floor(v * 24), a = u * 16 - i, b = v * 24 - j; return a < 0.16 || b < 0.16 ? 0 : hash(i * 13 + j * 57 + Math.floor(t * 5 + hash(i + j * 19) * 5) * 101) }
+    const color = o.light ?? '#ffb45a', cell = (u: number, v: number, t: number) => { const i = Math.floor(u * 16), j = Math.floor(v * 24), a = u * 16 - i, b = v * 24 - j; return a < 0.16 || b < 0.16 ? 0 : hash(i * 13 + j * 57 + Math.floor(t * 5 + hash(i + j * 19) * 5) * 101) }
     const lights = part3d(meshes.face, { color, rough: 1, metal: 1, glow: 2.4, shadow: false, clear: (u, v, t) => { const w = work(t); return w <= 0 ? 0 : clamp((cell(u, v, t) - 1 + w * 0.75) * 4) * 0.9 * Math.min(1, w * 3) } }, pose3d({ at: [0, 0, 0.00005] }))
     lights.visible = (t) => work(t) > 0.005
-    return new Prop3D('chip', [W, D, H + 0.0013], [
+    // It stands on its balls.
+    return new Prop3D('chip', [W, D, H + FOOT + 0.0013], [rig3d([
         part3d(meshes.board, { color: '#1d4a3a', rough: 0.45, texture: (u, v) => 0.92 + 0.14 * tile(u * 3, v * 3) }), part3d(meshes.frame, brushed('#b9bcc2', 0.36, 30), pose3d({ at: [0, 0, H] })), part3d(meshes.caps, { color: '#c8a27a', metal: 0.5, rough: 0.5 }),
         part3d(meshes.inter, { color: '#4b5060', rough: 0.35 }, pose3d({ at: [0, 0, H] })), part3d(meshes.die, { color: '#5b5f78', metal: 1, rough: 0.25 }, pose3d({ at: [0, 0, H + 0.0004] })), part3d(meshes.face, SILICON), lights, part3d(meshes.balls, steel(0.35, '#c9ccd0')),
         ...(meshes.mems ? [part3d(meshes.mems, { color: '#4a4f5c', rough: 0.4, metal: 0.3 }), part3d(meshes.memFace!, { color: '#858b9b', metal: 0.7, rough: 0.32, texture: (u, v) => 0.75 + 0.35 * tile(u * 0.7, v * 0.9) })] : []),
-    ], o, { die: [0, 0, H + 0.0014] })
+    ], pose3d({ at: [0, 0, FOOT] }))], o, { die: [0, 0, H + FOOT + 0.0014] })
 }
 
 // ── A graphics card ─────────────────────────────────────────────────────────
@@ -55,10 +57,10 @@ export interface GpuOptions extends PropOptions {
     fans?: number
     /** How far its fans have turned, in turns: `(t) => t * 8`. */
     spin?: Moving<number>
-    /** The light along its top, from 0 to 1. */
-    light?: Moving<number>
+    /** How bright the light along its top is, from 0 to 1. */
+    glow?: Moving<number>
     /** The color of the light. */
-    color?: ColorInput
+    light?: ColorInput
 }
 function fanMesh(radius: number): Mesh3D {
     const blades = 11
@@ -75,7 +77,7 @@ function fanMesh(radius: number): Mesh3D {
 }
 /** A graphics card. It stands on its connector, and its fans look to the front. */
 export function gpu(options?: GpuOptions): Prop3D {
-    const o = checked('gpu', options, ['fans', 'spin', 'light', 'color']), fans = whole('gpu', 'fans', o.fans, 2, 2, 3), light = amount('gpu', 'light', o.light, 0.85, 0, 1, 'a number from 0 to 1')
+    const o = checked('gpu', options, ['fans', 'spin', 'glow', 'light']), fans = whole('gpu', 'fans', o.fans, 2, 2, 3), glow = amount('gpu', 'glow', o.glow, 0.85, 0, 1, 'a number from 0, off, to 1'), turned = amount('gpu', 'spin', o.spin, 0, -1e6, 1e6, 'a count of turns')
     const L = fans === 3 ? 0.31 : 0.245, H = 0.112, T = 0.04, R = fans === 3 ? 0.0445 : 0.0465, z0 = 0.011, xs = Array.from({ length: fans }, (_, k) => (k - (fans - 1) / 2) * (L - 0.014) / fans), y = -T
     const m = once(`gpu ${fans}`, () => {
         const holes = xs.map((x) => reverseRing(circlePath(x, 0, R + 0.0022)[0]!))
@@ -90,12 +92,13 @@ export function gpu(options?: GpuOptions): Prop3D {
         const line = merge(...xs.slice(1).map((x, k) => { const c = (x + xs[k]!) / 2; return moved(box(0.004, 0.0012, 0.03, 0.0004), [c, y - 0.0002, z0 + H - 0.02], [0, 0.4, 0]) }))
         return { front, shell, fins, back, pipes, pins, slot, bracket, ports, line, fan: fanMesh(R), hub: disc(0.0115, 28), top: slab(L * 0.62, 0.0045, 0.001, 0.0018, 0.0004) }
     })
-    const dark: Material3D = { color: '#4b5059', rough: 0.4, texture: (u, v) => 0.95 + 0.1 * tile(u * 9, v * 9) }, color = o.color ?? '#7fd6ff', spin = (t: number) => read(o.spin ?? 0, t) * TAU
+    const dark: Material3D = { color: '#4b5059', rough: 0.4, texture: (u, v) => 0.95 + 0.1 * tile(u * 9, v * 9) }, color = o.light ?? '#7fd6ff', spin = (t: number) => turned(t) * TAU
     const turning = xs.map((x, k) => rig3d([part3d(m.fan, plastic('#5b616b', 0.5)), part3d(m.hub, brushed('#b7bcc4', 0.3, 12), pose3d({ at: [0, 0, 0.0058] }))], (t) => pose3d({ at: [x, y + 0.0062, z0 + H / 2], turn: [Math.PI / 2, 0, 0] }, { turn: [0, 0, (k % 2 ? -1 : 1) * spin(t) + k] })))
-    const strip = part3d(m.top, { color, rough: 1, metal: 1, glow: 2.2, shadow: false, clear: (_u, _v, t) => 0.15 + 0.85 * light(t) }, pose3d({ at: [0.02, y + 0.018, z0 + H] }))
-    return new Prop3D('gpu', [L, T, z0 + H], [
+    const strip = part3d(m.top, { color, rough: 1, metal: 1, glow: 2.2, shadow: false, clear: (_u, _v, t) => 0.15 + 0.85 * glow(t) }, pose3d({ at: [0.02, y + 0.018, z0 + H] }))
+    // It was made with its back at y = 0. Its connector is under the middle of it.
+    return new Prop3D('gpu', [L + 0.013, T + 0.003, z0 + H + 0.003], [rig3d([
         part3d(m.front, dark), part3d(m.shell, dark), part3d(m.fins, steel(0.42, '#9aa0a8')), part3d(m.pipes, copper(0.3)), part3d(m.back, brushed('#6b717b', 0.42, 40)), part3d(m.slot, { color: '#1f4b3b', rough: 0.5 }), part3d(m.pins, gold(0.3)), part3d(m.bracket, steel(0.32, '#b4b9bf')), part3d(m.ports, plastic('#101215')), part3d(m.line, { color: '#9fb4c8', metal: 1, rough: 0.3 }), ...turning, strip,
-    ], o, { connector: [0.0125, 0, 0], top: [0, y / 2, z0 + H] })
+    ], pose3d({ at: [0, T / 2, 0] }))], o, { front: [0, -T / 2, z0 + H / 2], connector: [0.0125, T / 2, 0], top: [0, 0, z0 + H] })
 }
 
 // ── Racks ───────────────────────────────────────────────────────────────────
@@ -105,14 +108,15 @@ export interface ServerRackOptions extends PropOptions {
     servers?: number
     /** How much they work, from 0 to 1: how many of the lights are on, and how often they blink. */
     load?: Moving<number>
-    /** A light on one machine: its number from the top, or null. For a machine that is bad, for example. */
+    /** A red light on one machine that is bad: its number from the top, which is 1, or null for none. */
     alarm?: Moving<number | null>
-    color?: ColorInput
+    /** The color of its lights. */
+    light?: ColorInput
     seed?: number
 }
 /** A rack of servers with lights that blink. */
 export function serverRack(options?: ServerRackOptions): Prop3D {
-    const o = checked('serverRack', options, ['servers', 'load', 'alarm', 'color', 'seed']), count = whole('serverRack', 'servers', o.servers, 16, 4, 20), load = amount('serverRack', 'load', o.load, 0.6, 0, 1, 'a number from 0 to 1'), seed = o.seed ?? 1
+    const o = checked('serverRack', options, ['servers', 'load', 'alarm', 'light', 'seed']), count = whole('serverRack', 'servers', o.servers, 16, 4, 20), load = amount('serverRack', 'load', o.load, 0.6, 0, 1, 'a number from 0 to 1'), seed = o.seed ?? 1
     const W = 0.6, D = 1.0, H = 2.0, inner = 0.45, foot = 0.06, room = H - 0.08 - foot - 0.06, unit = Math.min(0.0889, room / count), top = H - 0.08
     const zOf = (k: number) => top - (k + 0.5) * unit
     const m = once(`rack ${count}`, () => {
@@ -144,10 +148,12 @@ export function serverRack(options?: ServerRackOptions): Prop3D {
         }
         return { posts, body, rails, feet, cases: merge(...cases), trays: merge(...trays), bays: merge(...bays), ears: merge(...ears), vents: merge(...vents), dots: merge(...dots) }
     })
-    const alarm = (t: number) => (o.alarm === undefined ? null : read(o.alarm, t)), on: readonly [number, number, number] = [1, 1, 1], off: readonly [number, number, number] = [0.03, 0.03, 0.03], red: readonly [number, number, number] = [9, 0.18, 0.12], amber: readonly [number, number, number] = [5, 0.9, 0.15]
-    const lights = part3d(m.dots, { color: o.color ?? '#3dff9a', rough: 1, metal: 1, glow: 2.6, shadow: false, texture: (u, v, t) => {
+    const alarmNow = (v: number | null): number | null => { if (v !== null && !(Number.isInteger(v) && v >= 1 && v <= count)) throw new Error(`prop3d.serverRack: alarm is ${shown(v)}. Give the number of a machine from 1, at the top, to ${count}, or null`); return v }
+    if (o.alarm !== undefined && typeof o.alarm !== 'function') alarmNow(o.alarm)
+    const alarm = (t: number) => (o.alarm === undefined ? null : alarmNow(read(o.alarm, t))), on: readonly [number, number, number] = [1, 1, 1], off: readonly [number, number, number] = [0.03, 0.03, 0.03], red: readonly [number, number, number] = [9, 0.18, 0.12], amber: readonly [number, number, number] = [5, 0.9, 0.15]
+    const lights = part3d(m.dots, { color: o.light ?? '#3dff9a', rough: 1, metal: 1, glow: 2.6, shadow: false, texture: (u, v, t) => {
         const k = Math.round(u), i = Math.round(v), bad = alarm(t)
-        if (bad !== null && Math.round(bad) === k) return (t * 2.4) % 1 < 0.6 ? red : off
+        if (bad !== null && bad === k + 1) return (t * 2.4) % 1 < 0.6 ? red : off
         if (i === 0) return on
         const speed = 2 + 6 * hash(k * 7 + i * 3 + seed), busy = hash(k * 17 + i * 5 + Math.floor(t * speed + hash(k + i * 9) * 8) * 31 + seed * 3) < load(t)
         return busy ? (i === 4 ? amber : on) : off
@@ -191,11 +197,11 @@ export function laptop(options?: LaptopOptions): Prop3D {
     const aluminum: Material3D = { color: o.color ?? '#b5b9bf', metal: 0.85, rough: 0.42, texture: (u, v) => 0.97 + 0.05 * tile(u * 5, v * 5) }, sw = W - 0.016, sh = D - 0.034
     // The lid lies on the base when it is closed. Its inner side is then under it.
     const lid = rig3d([
-        part3d(m.lid, aluminum), part3d(m.bezel, { color: '#0c0d10', rough: 0.25 }, pose3d({ at: [0, 0, -L / 2 - 0.0002] })), screenPart('laptop', o.screen, 'code', sw, sh, pose3d({ at: [0, -0.001, -L / 2 - 0.0008], turn: [Math.PI / 2, 0, 0] }, { scale: [1, 1, -1] })),
+        part3d(m.lid, aluminum), part3d(m.bezel, { color: '#0c0d10', rough: 0.25 }, pose3d({ at: [0, 0, -L / 2 - 0.0002] })), screenPart('laptop', o.screen, 'code', sw, sh, pose3d({ at: [0, -0.001, -L / 2 - 0.0008], turn: [Math.PI / 2, 0, 0] })),
         part3d(m.eye, { color: '#2b3038', rough: 0.1 }, pose3d({ at: [0, -D / 2 + 0.009, -L / 2 - 0.0008], turn: [Math.PI, 0, 0] })), part3d(m.mark, { color: '#e9ebee', metal: 1, rough: 0.2 }, pose3d({ at: [0, 0, L / 2 + 0.0001] })),
     ], (t) => pose3d({ at: hinge, turn: [-open(t) * 110 / 180 * Math.PI, 0, 0] }, { at: [0, -(D - 0.008) / 2, 0] }))
     return new Prop3D('laptop', [W, 0.29, 0.211], [part3d(m.base, aluminum), part3d(m.well, { color: '#16181c', rough: 0.6 }), part3d(m.keys, plastic('#3a3e46', 0.6)), part3d(m.pad, { color: '#a4a8ae', metal: 0.7, rough: 0.35 }), part3d(m.feet, rubber), part3d(m.bar, plastic('#1c1e22', 0.4), pose3d({ at: hinge })), lid], o, {
-        keys: [0, 0.026, B + 0.003], 'left hand': [0.075, 0.015, B + 0.055], 'right hand': [-0.075, 0.015, B + 0.055], screen: (t) => { const a = open(t) * 110 / 180 * Math.PI; return [0, hinge[1] - Math.cos(a) * D / 2, hinge[2] + Math.sin(a) * D / 2] },
+        keys: [0, 0.026, B + 0.003], 'left hand': [-0.075, 0.015, B + 0.055], 'right hand': [0.075, 0.015, B + 0.055], screen: (t) => { const a = open(t) * 110 / 180 * Math.PI; return [0, hinge[1] - Math.cos(a) * D / 2, hinge[2] + Math.sin(a) * D / 2] },
     })
 }
 export interface MonitorOptions extends PropOptions {
@@ -215,7 +221,7 @@ export function monitor(options?: MonitorOptions): Prop3D {
             neck: merge(loft([[0.0, 0.05, 0.012], [0.1, 0.034, 0.012], [0.27, 0.03, 0.012]].map(([z, w, d]) => Array.from({ length: 20 }, (_, k) => { const a = k / 20 * TAU, c = Math.cos(a), s = Math.sin(a), q = Math.pow(Math.pow(Math.abs(c), 4) + Math.pow(Math.abs(s), 4), -0.25); return [c * q * w!, s * q * d! + 0.06 - z! * 0.12, z! + 0.01] as Vec3 })))), foot: merge(moved(slab(0.24, 0.17, 0.009, 0.03, 0.003, 8), [0, 0.045, 0])), led: merge(moved(slab(0.012, 0.0016, 0.001, 0.0008, 0.0003), [W / 2 - 0.04, -0.008, z0 + 0.004], [Math.PI / 2, 0, 0])),
         }
     })
-    return new Prop3D('monitor', [W, 0.22, z0 + H], [part3d(m.panel, plastic('#2e3238', 0.4)), part3d(m.bulge, plastic('#3a3e46', 0.5)), part3d(m.chin, steel(0.4, '#6f757d')), screenPart('monitor', o.screen, 'code', W - 0.014, H - 0.02, pose3d({ at: [0, -0.0075, mid + 0.002] })), part3d(m.neck, brushed('#a0a5ac', 0.38, 30)), part3d(m.foot, brushed('#a0a5ac', 0.4, 60)), part3d(m.led, lit('#7fffd0', 1.5))], o, { screen: [0, -0.01, mid] })
+    return new Prop3D('monitor', [W, 0.17, z0 + H], [part3d(m.panel, plastic('#2e3238', 0.4)), part3d(m.bulge, plastic('#3a3e46', 0.5)), part3d(m.chin, steel(0.4, '#6f757d')), screenPart('monitor', o.screen, 'code', W - 0.014, H - 0.02, pose3d({ at: [0, -0.0075, mid + 0.002] })), part3d(m.neck, brushed('#a0a5ac', 0.38, 30)), part3d(m.foot, brushed('#a0a5ac', 0.4, 60)), part3d(m.led, lit('#7fffd0', 1.5))], o, { screen: [0, -0.01, mid] })
 }
 export interface KeyboardOptions extends PropOptions {
     /** How far a key is down, from 0 to 1, for the number of the key and the time. The keys count from the top left, from 0 to 60. */
@@ -237,10 +243,12 @@ export function keyboard(options?: KeyboardOptions): Prop3D {
         return loft([ring(0, 0), ring(0.06, 0.0014), ring(0.86, high - 0.0012), ring(1, high), inner])
     })
     const z = 0.0135, at = (k: (typeof KEYS)[number], down: number): Pose3D => pose3d({ at: [k.x * pitch, (2 - k.row) * pitch, z + (2 - Math.abs(k.row - 2)) * -0.0003 - down * 0.0036] }), edge = (k: (typeof KEYS)[number]) => k.wide > 1.1 && k.wide < 6, body = o.color ?? '#e6e3dc', accent = o.accent ?? '#5e6b7d'
-    const { press } = o, capOf = (k: (typeof KEYS)[number]) => plastic(edge(k) ? accent : body, 0.55)
-    const keys = press ? KEYS.map((k) => part3d(cap(k.wide, k.row), capOf(k), (t) => at(k, clamp(press(k.index, t))))) : [true, false].map((side) => part3d(once(`keys ${side}`, () => merge(...KEYS.filter((k) => edge(k) === side).map((k) => [cap(k.wide, k.row), at(k, 0)] as const))), plastic(side ? accent : body, 0.55)))
+    const { press } = o, down = (key: number, t: number): number => { const v = press!(key, t); if (!Number.isFinite(v)) throw new Error(`prop3d.keyboard: press gives ${shown(v)} for the key ${key}. Give how far it is down, from 0 to 1`); return clamp(v) }
+    if (press !== undefined && typeof press !== 'function') throw new Error(`prop3d.keyboard: press is ${shown(press)}. Give a function of the key and the time that says how far it is down, such as (key, t) => (key === 30 ? 1 : 0)`)
+    const capOf = (k: (typeof KEYS)[number]) => plastic(edge(k) ? accent : body, 0.55)
+    const keys = press ? KEYS.map((k) => part3d(cap(k.wide, k.row), capOf(k), (t) => at(k, down(k.index, t)))) : [true, false].map((side) => part3d(once(`keys ${side}`, () => merge(...KEYS.filter((k) => edge(k) === side).map((k) => [cap(k.wide, k.row), at(k, 0)] as const))), plastic(side ? accent : body, 0.55)))
     const m = once('keyboard', () => ({ base: merge(moved(slab(W, D, 0.0155, 0.008, 0.0028, 6), [0, 0, 0.003])), plate: merge(moved(slab(W - 0.01, D - 0.01, 0.0005, 0.004, 0.0001), [0, 0, 0.0184])), feet: merge(...[-1, 1].flatMap((sx) => [-1, 1].map((sy) => moved(slab(0.018, 0.01, 0.0035, 0.003, 0.0006), [sx * (W / 2 - 0.025), sy * (D / 2 - 0.014), 0])))), cable: tube(way([[0.06, D / 2 - 0.002, 0.011], [0.06, D / 2 + 0.03, 0.006], [0.075, D / 2 + 0.08, 0.0026], [0.06, D / 2 + 0.14, 0.0026], [0.09, D / 2 + 0.22, 0.0026]], 8), 0.0024, { sides: 8 }) }))
-    return new Prop3D('keyboard', [W, D, 0.027], [part3d(m.base, plastic('#4a4f58', 0.5)), part3d(m.plate, plastic('#17191d', 0.6)), part3d(m.feet, rubber), ...(o.cable ? [part3d(m.cable, rubber)] : []), ...keys], o, { keys: [0, 0, 0.026], 'left hand': [0.08, -0.02, 0.07], 'right hand': [-0.08, -0.02, 0.07] })
+    return new Prop3D('keyboard', [W, o.cable ? D + 0.22 : D, 0.0245], [part3d(m.base, plastic('#4a4f58', 0.5)), part3d(m.plate, plastic('#17191d', 0.6)), part3d(m.feet, rubber), ...(o.cable ? [part3d(m.cable, rubber)] : []), ...keys], o, { keys: [0, 0, 0.026], 'left hand': [-0.08, -0.02, 0.07], 'right hand': [0.08, -0.02, 0.07] })
 }
 export interface PhoneOptions extends PropOptions {
     /** What it shows. Defaults to 'chat'. */
@@ -253,7 +261,7 @@ export function phone(options?: PhoneOptions): Prop3D {
     const m = once('phone', () => ({
         body: merge(up(slab(W, H, T, 0.0125, 0.0024, 8), [0, T / 2, H / 2])), front: merge(up(slab(W - 0.0026, H - 0.0026, 0.0003, 0.0112, 0.0001, 8), [0, -T / 2 + 0.0002, H / 2])), bump: merge(up(slab(0.034, 0.036, 0.0022, 0.009, 0.0008, 6), [-0.0145, T / 2 + 0.0018, H - 0.027])), lens: merge(...[[-0.0215, H - 0.0195], [-0.0215, H - 0.0345], [-0.0075, H - 0.027]].map(([x, z]) => [spun([[0.0062, 0], [0.0062, 0.0012], [0.0052, 0.0017], [0.0048, 0.0011], [0, 0.0011]], 0.0003, 24), pose3d({ at: [x!, T / 2 + 0.0017, z!], turn: [-Math.PI / 2, 0, 0] })] as const)), side: merge(moved(box(0.0012, 0.0026, 0.016, 0.0004), [W / 2 + 0.0002, 0, 0.1]), moved(box(0.0012, 0.0026, 0.01, 0.0004), [-W / 2 - 0.0002, 0, 0.108]), moved(box(0.0012, 0.0026, 0.01, 0.0004), [-W / 2 - 0.0002, 0, 0.095])), eye: merge(up(slab(0.0155, 0.0046, 0.0003, 0.0022, 0.0001, 6), [0, -T / 2 - 0.0005, H - 0.0105])),
     }))
-    return new Prop3D('phone', [W, T, H], [part3d(m.body, { color: o.color ?? '#5d6675', metal: 0.6, rough: 0.35 }), part3d(m.side, steel(0.35, '#8b929c')), part3d(m.front, { color: '#08090b', rough: 0.12 }), part3d(m.bump, { color: o.color ?? '#5d6675', metal: 0.5, rough: 0.25 }), part3d(m.lens, { color: '#14161b', rough: 0.12, metal: 0.3 }), screenPart('phone', o.screen, 'chat', W - 0.0062, H - 0.0062, pose3d({ at: [0, -T / 2 - 0.0003, H / 2] }), 0.0092), part3d(m.eye, { color: '#050506', rough: 0.2 })], o, { screen: [0, -T / 2, H / 2], middle: [0, 0, H * 0.4] })
+    return new Prop3D('phone', [0.0735, 0.0117, H], [part3d(m.body, { color: o.color ?? '#5d6675', metal: 0.6, rough: 0.35 }), part3d(m.side, steel(0.35, '#8b929c')), part3d(m.front, { color: '#08090b', rough: 0.12 }), part3d(m.bump, { color: o.color ?? '#5d6675', metal: 0.5, rough: 0.25 }), part3d(m.lens, { color: '#14161b', rough: 0.12, metal: 0.3 }), screenPart('phone', o.screen, 'chat', W - 0.0062, H - 0.0062, pose3d({ at: [0, -T / 2 - 0.0003, H / 2] }), 0.0092), part3d(m.eye, { color: '#050506', rough: 0.2 })], o, { screen: [0, -T / 2, H / 2], middle: [0, 0, H * 0.4] })
 }
 
 // ── Robots ──────────────────────────────────────────────────────────────────
@@ -301,11 +309,12 @@ export function robotArm(options?: RobotArmOptions): Prop3D {
     const upper = rig3d([part3d(m.shoulder, dark), part3d(m.caps1, metal), part3d(m.upper, paint), part3d(m.hose, rubber), fore], (t) => pose3d({ at: [0, 0, S], turn: [solve(t)[1], 0, 0] }))
     const tip = (t: number): Vec3 => { const [b, s, e, w] = solve(t), a1 = s, a2 = s + e, a3 = a2 + w, r = A * Math.sin(a1) + F * Math.sin(a2) + HANDLONG * Math.sin(a3), z = S + A * Math.cos(a1) + F * Math.cos(a2) + HANDLONG * Math.cos(a3); return [Math.sin(b) * r, -Math.cos(b) * r, z] }
     prop = new Prop3D('robotArm', [0.48, 0.66, 0.85], [part3d(m.foot, painted('#666d78', 0.5)), part3d(m.bolts, metal), rig3d([part3d(m.turret, paint), part3d(m.ring, metal, pose3d({ at: [0, 0, 0.124] })), upper], (t) => pose3d({ turn: [0, 0, solve(t)[0]] }))], o, { hand: tip })
+    prop.remake = () => robotArm(options)
     return prop
 }
 export interface RobotOptions extends PropOptions {
     /** How far its head is turned to its left, in radians. */
-    look?: Moving<number>
+    head?: Moving<number>
     /** How high each arm is, from 0, down, to 1, up. One number, or the left and the right one. */
     arms?: Moving<number | readonly [number, number]>
     /** The color of its eyes. */
@@ -318,16 +327,26 @@ export interface RobotOptions extends PropOptions {
 }
 /** A small robot with a face of light. It is 0.52 m high. */
 export function robot(options?: RobotOptions): Prop3D {
-    const o = checked('robot', options, ['look', 'arms', 'eyes', 'roll', 'mood', 'color']), look = (t: number) => read(o.look ?? 0, t), roll = (t: number) => read(o.roll ?? 0, t) / 0.075
+    const o = checked('robot', options, ['head', 'arms', 'eyes', 'roll', 'mood', 'color']), headTurn = amount('robot', 'head', o.head, 0, -1e6, 1e6, 'a turn in radians'), rolled = amount('robot', 'roll', o.roll, 0, -1e7, 1e7, 'a length in meters'), roll = (t: number) => rolled(t) / 0.075
     const arms = (t: number, side: 0 | 1) => { const v = read(o.arms ?? 0.12, t), n = Array.isArray(v) ? v[side] : v; if (!Number.isFinite(n)) throw new Error(`prop3d.robot: arms is ${shown(v)}. Give a number from 0 to 1, or two of them for the left and the right arm`); return n as number }
     const soft = (w: number, d: number, p = 2.6) => Array.from({ length: 32 }, (_, k): [number, number] => { const a = k / 32 * TAU, c = Math.cos(a), s = Math.sin(a), q = Math.pow(Math.pow(Math.abs(c), p) + Math.pow(Math.abs(s), p), -1 / p); return [c * q * w, s * q * d] })
     const m = once('robot', () => {
         const egg = (rows: readonly (readonly [z: number, w: number, d: number])[], p?: number) => loft(rows.map(([z, w, d]) => soft(w, d, p).map(([x, y]): Vec3 => [x, y, z])))
         const dome = (low: number, high: number, w: number, d: number, n: number) => Array.from({ length: n + 1 }, (_, k) => { const u = k / n, a = -Math.PI / 2 + u * Math.PI, c = Math.pow(Math.max(0, Math.cos(a)), 0.62); return [lerp(low, high, 0.5 + 0.5 * Math.sign(Math.sin(a)) * Math.pow(Math.abs(Math.sin(a)), 0.8)), Math.max(0.0005, w * c), Math.max(0.0005, d * c)] as const })
         const wheel = spun([[0.02, -0.02], [0.062, -0.02], [0.073, -0.012], [0.075, 0], [0.073, 0.012], [0.062, 0.02], [0.02, 0.02]], 0.004, 40), treads = merge(...Array.from({ length: 22 }, (_, k) => { const a = k / 22 * TAU; return moved(box(0.006, 0.006, 0.034, 0.001), [Math.cos(a) * 0.0748, Math.sin(a) * 0.0748, 0], [0, 0, a]) }))
-        const arm = merge(tube(way([[0, 0, 0], [0.014, -0.004, -0.04], [0.02, -0.014, -0.085]], 6), (u) => 0.0155 - 0.002 * u, { sides: 14 }), moved(ball(0.0165, { sides: 18, rings: 10 }), [0, 0, 0])), glove = merge(...[-1, 0, 1].map((k) => moved(tube([[0, 0, 0], [0.004 * k, -0.006, -0.018], [0.003 * k, -0.018, -0.03]], (u) => 0.0075 - 0.002 * u, { sides: 10 }), [0.02 + 0.011 * k, -0.014, -0.094])), moved(ball(0.02, { sides: 18, rings: 10 }), [0.02, -0.014, -0.09]))
-        // The visor lies on the front of the head.
-        const visor = sheet((u, v): Vec3 => { const x = (u - 0.5) * 2, z = (v - 0.5) * 2, r = Math.pow(Math.pow(Math.abs(x), 3) + Math.pow(Math.abs(z), 3), 1 / 3), k = r > 1 ? 1 / r : 1, X = x * k * 0.096, Z = z * k * 0.054; return [X, -0.0925 * Math.pow(Math.max(0.05, 1 - Math.pow(Math.abs(X) / 0.131, 2.6)), 1 / 2.6) - 0.004, Z] }, 24, 14)
+        const arm = merge(tube(way([[0, 0, 0], [0.014, -0.004, -0.04], [0.02, -0.014, -0.085]], 6), (u) => 0.0155 - 0.002 * u, { sides: 14 }), moved(ball(0.0165, { sides: 18, rings: 10 }), [0, 0, 0])), glove = merge(...[-1, 0, 1].map((k) => moved(tube([[0, 0, 0], [0.004 * k, -0.006, -0.018], [0.003 * k, -0.018, -0.03]], (u) => 0.0075 - 0.0015 * u, { sides: 12 }), [0.02 + 0.011 * k, -0.014, -0.094])), ...[-1, 0, 1].map((k) => moved(ball(0.006, { sides: 12, rings: 8 }), [0.02 + 0.014 * k, -0.032, -0.124])), moved(ball(0.02, { sides: 18, rings: 10 }), [0.02, -0.014, -0.09]))
+        // The visor lies on the front of the head: from its middle to its rim, a little before the head.
+        const visor = sheet((u, v): Vec3 => {
+            const a = u * TAU, side = (q: number) => Math.sign(q) * Math.pow(Math.abs(q), 2 / 3), X = side(Math.cos(a)) * v * 0.096, Z = side(Math.sin(a)) * v * 0.054
+            const up = Math.pow(Math.min(1, Math.abs(Z) / 0.085), 1 / 0.8), c = Math.pow(Math.max(0, 1 - up * up), 0.31), out = 0.095 * c * Math.pow(Math.max(0.02, 1 - Math.pow(Math.abs(X) / (0.13 * c), 2.6)), 1 / 2.6)
+            return [X, -out - lerp(0.0045, 0.002, Math.pow(v, 6)), Z]
+        }, 72, 14)
+        for (let k = 0; k < visor.p.length / 3; k++) {
+            visor.uv[k * 2] = visor.p[k * 3]! / 0.192 + 0.5; visor.uv[k * 2 + 1] = visor.p[k * 3 + 2]! / 0.108 + 0.5
+            // Its inner points and its rim have no direction of their own in a sheet: they look to the front.
+            const n = unit3([visor.p[k * 3]! * 5, -1, visor.p[k * 3 + 2]! * 6])
+            visor.n[k * 3] = n[0]; visor.n[k * 3 + 1] = n[1]; visor.n[k * 3 + 2] = n[2]
+        }
         return { body: egg(dome(0.085, 0.29, 0.105, 0.088, 14), 2.4), head: egg(dome(-0.085, 0.085, 0.13, 0.095, 16), 2.6), visor, neck: spun([[0.034, -0.02], [0.034, 0.02], [0.028, 0.03]], 0.003, 24), wheel, treads, hub: spun([[0.03, 0], [0.028, 0.005], [0.01, 0.008], [0, 0.008]], 0.002, 28), arm, glove, ears: merge(...[1, -1].map((s) => [spun([[0.027, 0], [0.027, 0.012], [0.02, 0.018], [0, 0.018]], 0.003, 28), pose3d({ at: [s * 0.126, 0, 0], turn: [0, s * Math.PI / 2, 0] })] as const)), mast: merge(tube([[0, 0.01, 0.082], [0, 0.01, 0.125]], 0.0035, { sides: 10 })), bulb: ball(0.0105, { sides: 18, rings: 10 }), panel: sheet((u, v): Vec3 => { const x = (u - 0.5) * 0.07, z = 0.185 + (v - 0.5) * 0.045; return [x, -0.0885 * Math.pow(1 - Math.pow(Math.abs(x) / 0.106, 2.4), 1 / 2.4) - 0.0012, z] }, 8, 4) }
     })
     const shell: Material3D = { color: o.color ?? '#e9e6df', rough: 0.36 }, dark = plastic('#555c66', 0.45), eyes = o.eyes ?? '#7fe9ff'
@@ -337,10 +356,10 @@ export function robot(options?: RobotOptions): Prop3D {
         const x = (Math.abs(u - 0.5) - 0.2) * 0.192, z = (v - 0.54) * 0.108, kind = mood(t), blink = kind === 'sleep' ? 0.1 : (t % 3.7 > 3.55 ? 0.12 : 1), on = kind === 'happy' ? (Math.abs(Math.hypot(x, z + 0.012) - 0.018) < 0.0045 && z > -0.008 ? 1 : 0) : Math.hypot(x / 0.0155, z / (0.02 * blink)) < 1 ? 1 : 0, glow = 0.18 * Math.exp(-(x * x + z * z) / 0.0007)
         return on ? 1 : [0.012 + glow * 0.2, 0.014 + glow * 0.2, 0.018 + glow * 0.25]
     } }
-    const wheels = [1, -1].map((s) => rig3d([part3d(m.wheel, rubber), part3d(m.treads, rubber), part3d(m.hub, shell, pose3d({ at: [0, 0, 0.02] }))], (t) => pose3d({ at: [s * 0.107, 0.005, 0.075], turn: [0, s * Math.PI / 2, 0] }, { turn: [0, 0, s * roll(t)] })))
+    const wheels = [1, -1].map((s) => rig3d([part3d(m.wheel, rubber), part3d(m.treads, rubber), part3d(m.hub, shell, pose3d({ at: [0, 0, 0.02] }))], (t) => pose3d({ at: [s * 0.107, 0.005, 0.0778], turn: [0, s * Math.PI / 2, 0] }, { turn: [0, 0, s * roll(t)] })))
     const limbs = ([0, 1] as const).map((side) => { const s = side === 0 ? 1 : -1; return rig3d([part3d(m.arm, dark), part3d(m.glove, shell)], (t) => pose3d({ at: [s * 0.104, -0.004, 0.245], turn: [-arms(t, side) * 2.5, s * -0.18, 0] }, { scale: [s, 1, 1] })) })
-    const head = rig3d([part3d(m.head, shell), part3d(m.visor, face), part3d(m.ears, dark), part3d(m.mast, dark), part3d(m.bulb, lit(eyes, 1.5), pose3d({ at: [0, 0.01, 0.133] }))], (t) => pose3d({ at: [0, 0, 0.395], turn: [0, 0, look(t)] }))
-    return new Prop3D('robot', [0.27, 0.19, 0.54], [part3d(m.body, shell), part3d(m.panel, { color: '#2a2f37', rough: 0.4, texture: (u, v, t) => (v > 0.35 && v < 0.65 && Math.abs((u * 5) % 1 - 0.5) < 0.22 ? [1.5, 4 + 3 * (Math.floor(t * 2 + u * 5) % 5 === 0 ? 1 : 0), 5] : 1) }), part3d(m.neck, dark, pose3d({ at: [0, 0, 0.3] })), ...wheels, ...limbs, head], o, { head: [0, 0, 0.395], 'left hand': [0.125, -0.05, 0.15], 'right hand': [-0.125, -0.05, 0.15] })
+    const head = rig3d([part3d(m.head, shell), part3d(m.visor, face), part3d(m.ears, dark), part3d(m.mast, dark), part3d(m.bulb, lit(eyes, 1.5), pose3d({ at: [0, 0.01, 0.133] }))], (t) => pose3d({ at: [0, 0, 0.395], turn: [0, 0, headTurn(t)] }))
+    return new Prop3D('robot', [0.326, 0.194, 0.54], [part3d(m.body, shell), part3d(m.panel, { color: '#2a2f37', rough: 0.4, texture: (u, v, t) => (v > 0.35 && v < 0.65 && Math.abs((u * 5) % 1 - 0.5) < 0.22 ? [1.5, 4 + 3 * (Math.floor(t * 2 + u * 5) % 5 === 0 ? 1 : 0), 5] : 1) }), part3d(m.neck, dark, pose3d({ at: [0, 0, 0.3] })), ...wheels, ...limbs, head], o, { head: [0, 0, 0.395], 'left hand': [0.125, -0.05, 0.15], 'right hand': [-0.125, -0.05, 0.15] })
 }
 export interface BatteryOptions extends PropOptions {
     /** How full it is, from 0 to 1. */
@@ -351,7 +370,7 @@ export interface BatteryOptions extends PropOptions {
 /** A battery with a window that shows its charge. It is 0.2 m high. */
 export function battery(options?: BatteryOptions): Prop3D {
     const o = checked('battery', options, ['charge', 'color']), charge = amount('battery', 'charge', o.charge, 0.75, 0, 1, 'a number from 0, empty, to 1, full'), R = 0.05, H = 0.2
-    const m = once('battery', () => ({ can: spun([[0, 0], [R, 0], [R, 0.026], [R - 0.003, 0.03]], 0.004, 56), top: spun([[R - 0.003, H - 0.03], [R, H - 0.026], [R, H - 0.004], [R - 0.006, H], [0.022, H], [0.022, H + 0.012], [0.016, H + 0.014], [0, H + 0.014]], 0.004, 56), core: lathe(Array.from({ length: 25 }, (_, k) => [R - 0.011, lerp(0.03, H - 0.03, k / 24)] as const), { sides: 40 }), glass: lathe([[R - 0.002, 0.028], [R - 0.002, H - 0.028]], { sides: 56 }), ribs: merge(...Array.from({ length: 4 }, (_, k) => { const a = k / 4 * TAU + 0.4; return moved(box(0.008, 0.006, H - 0.05, 0.002), [Math.cos(a) * (R - 0.003), Math.sin(a) * (R - 0.003), H / 2], [0, 0, a]) })), hoops: merge(...[0.03, H - 0.03].map((z) => moved(ringOf(R - 0.001, 0.0022, 56, 8), [0, 0, z]))) }))
+    const m = once('battery', () => ({ can: spun([[0, 0], [R, 0], [R, 0.026], [R - 0.003, 0.03]], 0.004, 56), top: spun([[R - 0.003, H - 0.03], [R, H - 0.026], [R, H - 0.004], [R - 0.006, H], [0.022, H], [0.022, H + 0.012], [0.016, H + 0.014], [0, H + 0.014]], 0.004, 56), core: lathe(Array.from({ length: 25 }, (_, k) => [R - 0.011, lerp(0.03, H - 0.03, k / 24)] as const), { sides: 40 }), glass: lathe([[R - 0.002, 0.028], [R - 0.002, H - 0.028]], { sides: 56 }), ribs: merge(...Array.from({ length: 4 }, (_, k) => { const a = k / 4 * TAU + 0.4; return moved(box(0.006, 0.008, H - 0.06, 0.0015), [Math.cos(a) * (R - 0.0045), Math.sin(a) * (R - 0.0045), H / 2], [0, 0, a]) })), hoops: merge(...[0.03, H - 0.03].map((z) => moved(ringOf(R - 0.001, 0.0022, 56, 8), [0, 0, z]))) }))
     const bars = 5, fill = (v: number, t: number) => { const i = Math.floor(v * bars), b = (v * bars - i - 0.1) / 0.8; return b > 0 && b < 1 && i + b < charge(t) * bars ? 1 : 0 }
     const low: readonly [number, number, number] = [1, 0.12, 0.06], mid: readonly [number, number, number] = [1, 0.55, 0.08], full: readonly [number, number, number] = [0.16, 1, 0.34]
     return new Prop3D('battery', [R * 2, R * 2, H + 0.014], [

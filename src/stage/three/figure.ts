@@ -2,16 +2,17 @@
  * People for a scene of solids. A person is dressed and posed in a few lines: its clothes, its head and its hands are
  * made one time around a skeleton, and a pose bends them, so a knee or an elbow is cloth that bends.
  */
-import { parseColor, toPaint, type ColorInput, type Rgba } from '../color'
+import { toPaint, type ColorInput, type Rgba } from '../color'
 import { clamp } from '../numbers'
 import { noise } from '../noise'
 import { add3, cross3, mix3, ramp, sub3, unit3 } from './field'
 import { mulPose, pose3d, type Mesh3D, type Pose3D } from './mesh'
+import { atTime, inScene, isPose3D } from './place'
 import { Part3D, part3d, rig3d, type Material3D } from './solid'
 import type { Vec3 } from './index'
-import { BEARDS, HAIRS, HATS, eyeColor, type BeardName, type HairName, type HatName } from './figure/head'
+import { BEARDS, FACES, HAIRS, HATS, eyeColor, type BeardName, type FaceName, type HairName, type HatName } from './figure/head'
 import { WEARS, dress, type Look, type Piece, type Slot, type WearName } from './figure/wardrobe'
-import { makeWalk, mixPoses, resolvePose, withHand, type FigureHand, type Person, type PoseBlend, type PoseLike, type Walk3D, type WalkOptions } from './figure/poses'
+import { handChange, isVec, known, makeWalk, mixPoses, resolvePose, shown, withHand, type FigureHand, type Person, type PoseBlend, type PoseLike, type Walk3D, type WalkOptions } from './figure/poses'
 import { BONES, CHEST, CLAVICLE, EACH, FOOT, FORE, HAND, HEAD, LEFT, NECK, PALM, PELVIS, REST, SHIN, SPINE, THIGH, THUMB, TOE, TWIST, UPPER, bend, frameOf, mirror, placed, poseOfTurn, sideBone, turned, unplaced, unplacedWay, type Bent, type BodyPose, type BoneShape, type Frame3D, type HandPose } from './figure/skeleton'
 
 type Moving<T> = T | ((time: number) => T)
@@ -40,17 +41,19 @@ export interface Figure3DOptions {
     hat?: HatName
     glasses?: 'none' | 'round' | 'square'
     skin?: ColorInput
+    /** 'soft' is a calm, sculpted face with no drawn eyes, brows and lips: its head says where it looks. 'drawn' has them. Defaults to 'soft'. */
+    face?: FaceName
     /** In meters. Defaults to 1.78 for a man, 1.66 for a woman, and to the height of a child of that age. */
     height?: number
     /** From -1, slim, to 1, heavy. Defaults to 0. */
     build?: number
     /** In years. A child has the proportions of a child, and an old person has gray hair and stands less straight. Defaults to 35. */
     age?: number
-    /** Where the person stands, in meters of the scene. */
+    /** Where the person stands, in meters of the scene: the middle between its feet, on the floor. For a person that sits, it is the floor under the hips. */
     at?: Moving<Vec3>
     /** How far the person is turned to its left, in radians. With 0 it looks to -y, which is to the camera of most scenes. */
     turn?: Moving<number>
-    /** A pose by name, by its joints, or a function of the time that gives one. `poses3d` goes from pose to pose. Defaults to 'stand'. */
+    /** A pose by name, by its joints, or a function of the time that gives one. `figurePoses` goes from pose to pose. Defaults to 'stand'. */
     pose?: PoseLike | ((time: number) => PoseLike)
     /** A walk along a path, from `walk3d`. It says where the person is, and how the legs move. Before and after it, the person is in its pose. */
     walk?: Walk3D | Walk3DOptions
@@ -62,7 +65,7 @@ export interface Figure3DOptions {
     look?: Moving<Vec3 | null>
     /** Set to false for a person that does not breathe. */
     alive?: boolean
-    /** How many triangles: 1, the default, is for a person near the camera, and 0.4 is for one in a crowd. */
+    /** How many triangles: 1, the default, is for a person near the camera, 0.4 is for one in a crowd, and 2 is for a close shot of a hand or a face. */
     detail?: number
     /** Materials in place of the ones of a part, such as { top: { color: '#333', rough: 0.4 } }. */
     materials?: Partial<Record<Slot, Material3D>>
@@ -71,10 +74,14 @@ export interface Walk3DOptions extends WalkOptions { path: readonly Vec3[] }
 
 // ── The people ──────────────────────────────────────────────────────────────
 
-const KEYS = ['wear', 'colors', 'tie', 'body', 'hair', 'hairColor', 'beard', 'hat', 'glasses', 'skin', 'height', 'build', 'age', 'at', 'turn', 'pose', 'walk', 'hands', 'feet', 'look', 'alive', 'detail', 'materials']
-const shown = (value: unknown) => { try { return JSON.stringify(value)?.slice(0, 60) ?? String(value) } catch { return String(value) } }
+const KEYS = ['wear', 'colors', 'tie', 'body', 'hair', 'hairColor', 'beard', 'hat', 'glasses', 'skin', 'face', 'height', 'build', 'age', 'at', 'turn', 'pose', 'walk', 'hands', 'feet', 'look', 'alive', 'detail', 'materials']
 const oneOf = (name: string, value: unknown, list: readonly string[]): void => { if (!list.includes(value as string)) throw new Error(`figure3d: ${name} is ${shown(value)}. Give one of ${list.join(', ')}`) }
-const inRange = (name: string, value: number, low: number, high: number, give: string): void => { if (!(Number.isFinite(value) && value >= low && value <= high)) throw new Error(`figure3d: ${name} is ${shown(value)}. Give ${give}`) }
+const say = (name: string, value: unknown, give: string): never => { throw new Error(`figure3d: ${name} is ${shown(value)}. Give ${give}`) }
+const inRange = (name: string, value: number, low: number, high: number, give: string): void => { if (!(Number.isFinite(value) && value >= low && value <= high)) say(name, value, give) }
+/** Check a value that can be a function of the time, where it is not one. */
+const checkNow = (name: string, value: unknown, good: (v: unknown) => boolean, give: string): void => { if (value !== undefined && typeof value !== 'function' && !good(value)) say(name, value, give) }
+const POINT = 'a point of the scene [x, y, z], or a function of the time that gives one'
+const COLORS = ['top', 'bottom', 'shirt', 'tie', 'shoes', 'belt', 'hat', 'band'], SLOTS: readonly Slot[] = ['top', 'lining', 'shirt', 'tie', 'bottom', 'belt', 'shoes', 'sole', 'skin', 'eyes', 'hair', 'brows', 'hat', 'band', 'button', 'metal', 'glasses']
 
 /** The bones of a body: how a woman, a child, and a slim or a heavy person differ from a man of 1.75 m. */
 function shapeOf(woman: boolean, build: number, age: number): (bone: number) => BoneShape {
@@ -85,13 +92,13 @@ function shapeOf(woman: boolean, build: number, age: number): (bone: number) => 
     middle[CHEST] = { wide: (1 + 0.08 * build) * (1 - 0.085 * w) * (1 - 0.1 * child) * teen, deep: (1 + 0.13 * build) * (1 - 0.08 * w) * (1 - 0.06 * child), long: 1 - 0.03 * w - 0.06 * child }
     middle[NECK] = { wide: (1 + 0.1 * build) * (1 - 0.07 * w) * (1 - 0.12 * child), long: 1 + 0.02 * w - 0.2 * child }
     middle[HEAD] = { wide: (1.05 - 0.035 * w) * (1 + 0.28 * child), long: (1.045 - 0.035 * w) * (1 + 0.25 * child) }
-    const hand: BoneShape = { long: 1 - 0.07 * w, wide: 1 - 0.09 * w + 0.03 * build }, foot: BoneShape = { long: 1 - 0.06 * w, wide: 1 - 0.08 * w }, side: BoneShape[] = []
+    const hand: BoneShape = { long: 0.94 - 0.06 * w, wide: 0.93 - 0.08 * w + 0.03 * build }, foot: BoneShape = { long: 1 - 0.06 * w, wide: 1 - 0.08 * w }, side: BoneShape[] = []
     side[CLAVICLE] = { long: (1 - 0.13 * w) * (1 - 0.14 * child) * teen * (1 + 0.04 * build), wide: (1 + 0.08 * build) * (1 - 0.1 * w) * (1 - 0.08 * child) }
     side[UPPER] = { long: 1 - 0.03 * w - 0.09 * child, wide: girth * (1 - 0.13 * w) }
     side[FORE] = { long: 1 - 0.03 * w - 0.07 * child, wide: girth * (1 - 0.12 * w) }
     side[TWIST] = { long: 1 - 0.03 * w - 0.07 * child, wide: (1 + 0.06 * build) * (1 - 0.1 * w) * (1 - 0.06 * child) }
-    side[THIGH] = { long: 1 + 0.01 * w - 0.12 * child, wide: girth }
-    side[SHIN] = { long: 1 - 0.12 * child, wide: girth * (1 - 0.06 * w) }
+    side[THIGH] = { long: 1.04 + 0.01 * w - 0.12 * child, wide: girth }
+    side[SHIN] = { long: 1.04 - 0.12 * child, wide: girth * (1 - 0.06 * w) }
     side[FOOT] = side[TOE] = foot
     return (bone) => (bone < LEFT ? middle[bone]! : side[(bone - LEFT) % EACH] ?? hand)
 }
@@ -158,6 +165,8 @@ export class Figure3D extends Part3D {
     private readonly dual = new Float64Array(BONES * 8)
     private readonly walk: Walk3D | null
     private readonly seed: number
+    private readonly held: { hand: 'left' | 'right' | 'both'; rig: Part3D; thing: Part3D; offset: Pose3D }[] = []
+    private moved: Moving<Pose3D> | null = null
     private last = NaN
     private bent: Bent | null = null
     private fresh = false
@@ -168,33 +177,45 @@ export class Figure3D extends Part3D {
         if (!o || typeof o !== 'object' || Array.isArray(o)) throw new Error(`figure3d: the options are ${shown(o)}. Give an object, such as { wear: 'suit', pose: 'walk', at: [0, 0, 0] }`)
         const unknown = Object.keys(o).find((key) => !KEYS.includes(key))
         if (unknown) throw new Error(`figure3d: there is no option ${shown(unknown)}. Give one of ${KEYS.join(', ')}`)
-        const { wear = 'shirt', body = wear === 'dress' ? 'woman' : 'man', beard = 'none', hat = 'none', glasses = 'none', build = 0, age = 35, detail = 1 } = o, woman = body === 'woman', hair = o.hair ?? (woman ? 'bob' : 'short')
-        oneOf('wear', wear, WEARS); oneOf('body', body, ['man', 'woman']); oneOf('hair', hair, HAIRS); oneOf('beard', beard, BEARDS); oneOf('hat', hat, HATS); oneOf('glasses', glasses, ['none', 'round', 'square'])
+        const { wear = 'shirt', body = wear === 'dress' ? 'woman' : 'man', beard = 'none', hat = 'none', glasses = 'none', face = 'soft', build = 0, age = 35, detail = 1 } = o, woman = body === 'woman', hair = o.hair ?? (woman ? 'bob' : 'short')
+        oneOf('wear', wear, WEARS); oneOf('body', body, ['man', 'woman']); oneOf('hair', hair, HAIRS); oneOf('beard', beard, BEARDS); oneOf('hat', hat, HATS); oneOf('face', face, FACES); oneOf('glasses', glasses, ['none', 'round', 'square'])
         inRange('build', build, -1, 1, 'a number from -1, slim, to 1, heavy'); inRange('age', age, 2, 110, 'an age in years, from 2 to 110'); inRange('detail', detail, 0.15, 2, 'a number from 0.15, for a crowd, to 2')
         this.height = o.height ?? heightOf(age, woman)
         inRange('height', this.height, 0.5, 3, 'a height in meters, such as 1.75')
+        check(o)
         this.frame = frameOf(shapeOf(woman, build, age), this.height)
-        this.person = { scale: this.frame.scale, rise: this.frame.hips - 0.97, stoop: 0.16 * clamp((age - 62) / 22) }
+        this.person = { scale: this.frame.scale, rise: this.frame.hips - 0.97, stoop: 0.16 * clamp((age - 62) / 22), frame: this.frame }
         this.seed = Math.round(this.height * 1000) + WEARS.indexOf(wear) * 17 + HAIRS.indexOf(hair) * 5 + Math.round(age)
-        this.walk = o.walk === undefined ? null : 'path' in o.walk ? makeWalk(o.walk.path, { ...walkOf(o.walk), scale: o.walk.scale ?? this.frame.scale }) : o.walk
-        const pieces = piecesOf({ wear, woman, child: age < 13, hair, beard, hat, glasses, tie: o.tie ?? wear === 'suit', detail })
+        this.walk = o.walk === undefined ? null : walkFor(o.walk, this.frame.scale)
+        const pieces = piecesOf({ wear, woman, child: age < 13, hair, beard, hat, glasses, tie: o.tie ?? wear === 'suit', face, detail })
         this.skins = pieces.map((piece) => { const { p, n } = shaped(piece, this.frame); return { piece, p, n, mesh: { p: new Float32Array(p), n: new Float32Array(n), uv: piece.mesh.uv, i: piece.mesh.i, closed: piece.mesh.closed } } })
         const materials = materialsOf(o, wear, age)
         this.add(...this.skins.map((s) => part3d(s.mesh, o.materials?.[s.piece.slot] ?? materials[s.piece.slot])))
-        this.pose = (t) => { this.bend(t); return this.scaled(t) }
+        // A person is bent at the time that asks where it is. A new place of it, as a copy can have, bends it too.
+        const drawn = (t: number): Pose3D => { this.bend(t); return this.placeIn(t) }
+        Object.defineProperty(this, 'pose', { configurable: true, enumerable: true, get: () => drawn, set: (pose: Moving<Pose3D>) => { this.moved = pose; this.last = NaN } })
     }
 
-    /** Where the person is: its floor point, its turn, and its scale. */
-    place(time: number): Pose3D {
+    /** Where the person is in the scene at a time: the floor point that it stands on, and its turn. */
+    place(time: number): Pose3D { return inScene('figure3d', this, this.ground(time), time) }
+    private ground(time: number): Pose3D {
+        if (this.moved !== null) {
+            const m = read(this.moved, time)
+            if (!isPose3D(m)) say('pose of the part', m, "pose3d({ at: [x, y, z] }). For how the person stands, give pose to figure3d")
+            return m
+        }
         if (this.walk) return this.walk.place(time)
         const at = read(this.options.at ?? ([0, 0, 0] as Vec3), time), turn = read(this.options.turn ?? 0, time)
-        if (!Number.isFinite(turn)) throw new Error(`figure3d: turn is ${shown(turn)}. Give how far the person is turned to its left, in radians`)
+        if (!isVec(at)) say('at', at, 'a point of the floor [x, y, z]')
+        if (!Number.isFinite(turn)) say('turn', turn, 'how far the person is turned to its left, in radians')
         return pose3d({ at, turn: [0, 0, turn] })
     }
-    private scaled(time: number): Pose3D {
-        const m = this.place(time), k = this.frame.scale
+    /** Its place in the rig that it is in, with its scale. */
+    placeIn(time: number): Pose3D {
+        const m = this.ground(time), k = this.frame.scale
         return [m[0] * k, m[1] * k, m[2] * k, m[3], m[4] * k, m[5] * k, m[6] * k, m[7], m[8] * k, m[9] * k, m[10] * k, m[11]]
     }
+    private scaled(time: number): Pose3D { return this.rigs.length === 0 ? this.placeIn(time) : inScene('figure3d', this, this.placeIn(time), time) }
 
     /** All joints at a time. */
     private bodyAt(time: number, place: Pose3D): BodyPose {
@@ -203,7 +224,7 @@ export class Figure3D extends Part3D {
         if (this.walk) {
             // Into the walk and out of it, the person goes from its own pose and back to it.
             const { from, to } = this.walk, own = o.pose === undefined ? 1 : ramp(time, from - 0.5, from) * ramp(time, to + 0.5, to)
-            body = own >= 1 ? this.walk.pose(time, person) : mixPoses(body, this.walk.pose(time, person), own)
+            body = own >= 1 ? this.walk.pose(time, person) : mixPoses(body, this.walk.pose(time, person), own, person)
         }
         if (o.alive !== false) {
             const s = this.seed, breath = Math.sin(time * 1.55 + s), sway = noise(time * 0.45, 0, s) - 0.5, slow = noise(time * 0.3, 4.5, s) - 0.5, steady = this.walk ? 0.3 : 1
@@ -212,17 +233,27 @@ export class Figure3D extends Part3D {
         const hands = (['left', 'right'] as const).map((side, k): HandPose => {
             const value = o.hands?.[side] === undefined ? null : read(o.hands[side]!, time), own = body.hands[k]!
             if (value === null) return own
-            const target: HandTarget = Array.isArray(value) ? { at: value as unknown as Vec3 } : (value as HandTarget), { weight = 1, at, ...rest } = target
-            if (!Array.isArray(at) || at.length !== 3 || !at.every(Number.isFinite)) throw new Error(`figure3d: hands.${side} is ${shown(value)}. Give a point of the scene [x, y, z], or { at: [x, y, z], shape: 'hold' }`)
+            const target: HandTarget = Array.isArray(value) ? { at: value as unknown as Vec3 } : (value as HandTarget)
+            if (!target || typeof target !== 'object' || !isVec(target.at)) say(`hands.${side}`, value, "a point of the scene [x, y, z], or { at: [x, y, z], shape: 'hold' }")
+            handChange(`hands.${side}`, target, ['weight'])
+            const { weight = 1, at, ...rest } = target
+            if (!Number.isFinite(weight)) say(`hands.${side}.weight`, weight, 'a number from 0, where the pose has the hand, to 1, at the point')
             const way = (v: Vec3 | undefined) => v && unplacedWay(place, v), full = withHand(own, { ...rest, at: unplaced(place, at), ...(rest.fingers ? { fingers: way(rest.fingers)! } : {}), ...(rest.palm ? { palm: way(rest.palm)! } : {}), ...(rest.elbow ? { elbow: way(rest.elbow)! } : {}) })
-            return weight >= 1 ? full : mixPoses(body, { ...body, hands: k === 0 ? [full, body.hands[1]] : [body.hands[0], full] }, clamp(weight)).hands[k]!
+            return mixPoses(body, { ...body, hands: k === 0 ? [full, body.hands[1]] : [body.hands[0], full] }, clamp(weight), person).hands[k]!
         }) as unknown as BodyPose['hands']
-        const feet = (['left', 'right'] as const).map((side, k) => { const value = o.feet?.[side] === undefined ? null : read(o.feet[side]!, time); return value ? { ...body.feet[k]!, at: unplaced(place, value) } : body.feet[k]! }) as unknown as BodyPose['feet']
+        const feet = (['left', 'right'] as const).map((side, k) => {
+            const value = o.feet?.[side] === undefined ? null : read(o.feet[side]!, time)
+            if (value === null) return body.feet[k]!
+            if (!isVec(value)) say(`feet.${side}`, value, POINT)
+            return { ...body.feet[k]!, at: unplaced(place, value) }
+        }) as unknown as BodyPose['feet']
         body = { ...body, hands, feet }
         const look = o.look === undefined ? null : read(o.look, time)
-        if (look) {
+        if (look !== null) {
+            if (!isVec(look)) say('look', look, POINT)
             const eyes = this.headOf(bend(body, this.frame)), d = sub3(unplaced(place, look), eyes), flat = Math.hypot(d[0], d[1])
-            const chest = body.chest[2], yaw = flat < 1e-4 ? 0 : Math.atan2(d[0], -d[1]), off = clamp(Math.atan2(Math.sin(yaw - chest), Math.cos(yaw - chest)), -1.5, 1.5), help = this.walk ? 0 : 0.3 * Math.sign(off) * Math.max(0, Math.abs(off) - 0.35)
+            // A point behind the person is not seen, so its head comes back to the front before it goes to the other side.
+            const chest = body.chest[2], yaw = flat < 1e-4 ? 0 : Math.atan2(d[0], -d[1]), raw = Math.atan2(Math.sin(yaw - chest), Math.cos(yaw - chest)), off = clamp(raw, -1.5, 1.5) * ramp(Math.abs(raw), Math.PI, 2.4), help = this.walk ? 0 : 0.3 * Math.sign(off) * Math.max(0, Math.abs(off) - 0.35)
             body = { ...body, chest: [body.chest[0], body.chest[1], chest + help], head: [clamp(-Math.atan2(d[2], flat), -0.85, 0.75), body.head[1] * 0.5, chest + help + clamp(off - help, -1.15, 1.15)] }
         }
         return body
@@ -279,12 +310,15 @@ export class Figure3D extends Part3D {
         }
     }
 
-    /** A place of the person in the scene: 'head', 'eyes', 'chest', 'hips', 'left hand', 'right hand', 'left foot', 'right foot', 'left knee', 'right knee', 'left elbow', 'right elbow', 'left shoulder' or 'right shoulder'. */
-    point(name: PointName, time: number): Vec3 {
+    /** The names of its places. */
+    get spotNames(): readonly FigureSpot[] { return SPOTS }
+    /** A place of the person in the scene at a time: 'head', 'eyes', 'chest', 'hips', or the 'hand', 'foot', 'knee', 'elbow' or 'shoulder' of a side, such as 'left hand'. */
+    spot(name: FigureSpot, time: number): Vec3 {
+        if (!SPOTS.includes(name)) throw new Error(`figure3d: there is no spot ${shown(name)}. Give one of ${SPOTS.join(', ')}`)
+        atTime('figure3d', name, time)
         const bent = this.bonesAt(time), j = bent.joints, sideOf = name.startsWith('left ') ? 0 : 1, bone = (b: number, off: Vec3): Vec3 => add3(bent.bones[b]!.to, turned(bent.bones[b]!.m, off))
         const p = name === 'head' ? bone(HEAD, [0, -0.01, 0.1]) : name === 'eyes' ? this.headOf(bent) : name === 'chest' ? bone(CHEST, [0, -0.12, 0.1]) : name === 'hips' ? bone(PELVIS, [0, 0, 0])
-            : name.endsWith(' hand') ? j.palms[sideOf]! : name.endsWith(' foot') ? bone(sideBone(sideOf, FOOT), [0, 0, -this.frame.ankle]) : name.endsWith(' knee') ? j.knees[sideOf]! : name.endsWith(' elbow') ? j.elbows[sideOf]! : name.endsWith(' shoulder') ? j.shoulders[sideOf]! : null
-        if (!p) throw new Error(`figure3d: there is no point ${shown(name)}. Give one such as 'head', 'chest', 'left hand' or 'right foot'`)
+            : name.endsWith(' hand') ? j.palms[sideOf]! : name.endsWith(' foot') ? bone(sideBone(sideOf, FOOT), [0, 0, -this.frame.ankle]) : name.endsWith(' knee') ? j.knees[sideOf]! : name.endsWith(' elbow') ? j.elbows[sideOf]! : j.shoulders[sideOf]!
         return placed(this.scaled(time), p)
     }
     /** The palm of a hand in the person's own space: its z goes to the thumb, and its front, -y, looks away from the palm. */
@@ -310,17 +344,66 @@ export class Figure3D extends Part3D {
     }
     /** Put a thing in a hand, or in both. `offset` moves and turns it in the hand. The result is the part, and the person has it. */
     hold(hand: 'left' | 'right' | 'both', thing: Part3D, offset: Pose3D = pose3d()): Part3D {
+        if (hand !== 'both' && hand !== 'left' && hand !== 'right') throw new Error(`figure3d: the hand of hold is ${shown(hand)}. Give 'left', 'right' or 'both'`)
+        if (!(thing instanceof Part3D)) throw new Error(`figure3d: the thing of hold is ${shown(thing)}. Give a part, such as prop3d.phone()`)
+        if (!isPose3D(offset)) throw new Error(`figure3d: the offset of hold is ${shown(offset)}. Give pose3d({ at: [0, 0, -0.06] })`)
+        if (thing.rigs.length > 0) throw new Error('figure3d: the thing of hold is in a hand or in a rig already. Give one of its own, such as a clone()')
         const at = hand === 'both' ? this.between() : this.grip(hand), inner = rig3d([thing], offset)
         // The parts of a person have its scale. The thing keeps its own size.
         const held = rig3d([inner], (t) => mulPose(inverseOf(this.scaled(t)), at(t)))
         this.add(held)
+        this.held.push({ hand, rig: held, thing, offset })
         return held
     }
+    /** A copy with a body of its own, which has copies of the things that this one holds. */
+    override clone(): Figure3D {
+        const copy = new Figure3D(this.options), own = this.held.map(({ rig }) => rig)
+        copy.visible = this.visible
+        if (this.moved !== null) copy.pose = this.moved
+        for (const { hand, thing, offset } of this.held) copy.hold(hand, thing.clone(), offset)
+        return copy.add(...this.parts.slice(this.skins.length).filter((part) => !own.includes(part)).map((part) => part.clone()))
+    }
 }
-export type PointName = 'head' | 'eyes' | 'chest' | 'hips' | `${'left' | 'right'} ${'hand' | 'foot' | 'knee' | 'elbow' | 'shoulder'}`
-function walkOf(o: Walk3DOptions): WalkOptions {
-    const { path: _, ...rest } = o
-    return rest
+export type FigureSpot = 'head' | 'eyes' | 'chest' | 'hips' | `${'left' | 'right'} ${'hand' | 'foot' | 'knee' | 'elbow' | 'shoulder'}`
+const SPOTS: readonly FigureSpot[] = ['head', 'eyes', 'chest', 'hips', ...(['left', 'right'] as const).flatMap((side) => (['hand', 'foot', 'knee', 'elbow', 'shoulder'] as const).map((name) => `${side} ${name}` as const))]
+function walkFor(walk: Walk3D | Walk3DOptions, scale: number): Walk3D {
+    if (!walk || typeof walk !== 'object' || Array.isArray(walk)) say('walk', walk, 'walk3d([[0, 0, 0], [3, 0, 0]]), or { path: [[0, 0, 0], [3, 0, 0]] }')
+    // Steps are as long as the person is large, so that its feet do not slide.
+    if ('sized' in walk) return walk.sized(scale)
+    const { path, ...rest } = walk
+    return makeWalk(path, { ...rest, scale: rest.scale ?? scale })
+}
+/** Check what the numbers and the names of a person do not say. */
+function check(o: Figure3DOptions): void {
+    if (o.walk !== undefined && (o.at !== undefined || o.turn !== undefined)) throw new Error(`figure3d: walk and ${o.at !== undefined ? 'at' : 'turn'} say both where the person is. Give one of them`)
+    checkNow('at', o.at, isVec, 'a point of the floor [x, y, z], or a function of the time that gives one')
+    checkNow('turn', o.turn, (v) => Number.isFinite(v), 'how far the person is turned to its left, in radians')
+    checkNow('look', o.look, (v) => v === null || isVec(v), POINT)
+    for (const key of ['hands', 'feet'] as const) {
+        const list = o[key]
+        if (list === undefined) continue
+        if (!list || typeof list !== 'object' || Array.isArray(list)) say(key, list, `points for the ${key}, such as { right: [0.3, -0.4, 1.1] }`)
+        known(key, list, ['left', 'right'])
+    }
+    for (const side of ['left', 'right'] as const) {
+        checkNow(`feet.${side}`, o.feet?.[side], (v) => v === null || isVec(v), POINT)
+        checkNow(`hands.${side}`, o.hands?.[side], (v) => v === null || isVec(v) || (!!v && typeof v === 'object' && isVec((v as HandTarget).at)), "a point of the scene [x, y, z], or { at: [x, y, z], shape: 'hold' }")
+    }
+    if (o.colors !== undefined) {
+        if (!o.colors || typeof o.colors !== 'object') say('colors', o.colors, "colors of the clothes, such as { top: '#334' }")
+        known('colors', o.colors, COLORS)
+    }
+    for (const [name, color] of [...Object.entries(o.colors ?? {}).map(([key, c]) => [`colors.${key}`, c] as const), ['skin', o.skin] as const, ['hairColor', o.hairColor] as const]) if (color !== undefined) try { paintOf(color) } catch { say(name, color, "a color, such as '#c99273'") }
+    if (o.materials !== undefined) {
+        if (!o.materials || typeof o.materials !== 'object') say('materials', o.materials, "materials of parts, such as { top: { color: '#333' } }")
+        known('materials', o.materials, SLOTS)
+        for (const [name, m] of Object.entries(o.materials)) if (m !== undefined && (!m || typeof m !== 'object' || m.color === undefined)) say(`materials.${name}`, m, "a material with a color, such as { color: '#333', rough: 0.4 }")
+    }
+}
+const paintOf = (c: ColorInput): Rgba => {
+    const paint = toPaint(c)
+    if (!Array.isArray(paint)) throw new Error('a color of a person is one color')
+    return paint as unknown as Rgba
 }
 function unscaled(m: Pose3D): Pose3D {
     const k = 1 / Math.hypot(m[0], m[4], m[8])
@@ -348,7 +431,7 @@ const WARDROBE: Readonly<Record<WearName, Record<'top' | 'bottom' | 'shirt' | 't
 const cloth = (color: ColorInput, rough = 0.93, deep = 0.62): Material3D => ({ color, rough, texture: (_u, v) => { const k = v < 1 ? v : 1; return 1 - deep * (1 - k) * (1 - 0.3 * k) } })
 /** Knitted cloth has fine ribs. */
 const knit = (color: ColorInput): Material3D => ({ color, rough: 0.97, texture: (u, v) => { const k = v < 1 ? v : 1; return (1 - 0.6 * (1 - k)) * (0.985 + 0.02 * Math.sin(u * 900)) } })
-const mixed = (a: ColorInput, b: ColorInput, t: number): string => { const [p, q] = [a, b].map((c) => toPaint(typeof c === 'string' ? parseColor(c) : c) as Rgba), c = [0, 1, 2].map((k) => Math.round(p![k]! + (q![k]! - p![k]!) * t)); return `rgb(${c.join(',')})` }
+const mixed = (a: ColorInput, b: ColorInput, t: number): string => { const [p, q] = [a, b].map(paintOf), c = [0, 1, 2].map((k) => Math.round(p![k]! + (q![k]! - p![k]!) * t)); return `rgb(${c.join(',')})` }
 
 function materialsOf(o: Figure3DOptions, wear: WearName, age: number): Record<Slot, Material3D> {
     const own = WARDROBE[wear], c = { ...own, ...o.colors }, gray = clamp((age - 48) / 22), hairColor = o.hairColor ?? mixed('#3b271b', '#b9b5ae', gray), hair = strandsOf(hairColor), sneakers = wear === 'hoodie' || wear === 't-shirt', knitted = wear === 'sweater'
@@ -373,9 +456,9 @@ export function walk3d(path: readonly Vec3[], options: WalkOptions = {}): Walk3D
     return makeWalk(path, options)
 }
 /** From pose to pose: each entry is a time and the pose that the person has then. Two entries with one pose hold it. */
-export function poses3d(keys: readonly (readonly [time: number, pose: PoseLike | ((time: number) => PoseLike)])[], ease: (u: number) => number = (u) => u * u * u * (u * (u * 6 - 15) + 10)): (time: number) => PoseBlend {
-    if (!Array.isArray(keys) || keys.length === 0 || !keys.every((k) => Array.isArray(k) && k.length === 2 && Number.isFinite(k[0]))) throw new Error(`poses3d: the keys are ${shown(keys)}. Give a list of times and poses, such as [[0, 'stand'], [1, 'point'], [2, 'point'], [2.8, 'stand']]`)
-    keys.forEach(([at], k) => { if (k > 0 && at < keys[k - 1]![0]) throw new Error(`poses3d: the time ${at} is after ${keys[k - 1]![0]} in the list. Give the times in rising order`) })
+export function figurePoses(keys: readonly (readonly [time: number, pose: PoseLike | ((time: number) => PoseLike)])[], ease: (u: number) => number = (u) => u * u * u * (u * (u * 6 - 15) + 10)): (time: number) => PoseBlend {
+    if (!Array.isArray(keys) || keys.length === 0 || !keys.every((k) => Array.isArray(k) && k.length === 2 && Number.isFinite(k[0]))) throw new Error(`figurePoses: the keys are ${shown(keys)}. Give a list of times and poses, such as [[0, 'stand'], [1, 'point'], [2, 'point'], [2.8, 'stand']]`)
+    keys.forEach(([at], k) => { if (k > 0 && at < keys[k - 1]![0]) throw new Error(`figurePoses: the time ${at} is after ${keys[k - 1]![0]} in the list. Give the times in rising order`) })
     return (time) => {
         let k = 0
         while (k + 1 < keys.length && keys[k + 1]![0] <= time) k++

@@ -1,59 +1,95 @@
 /** What the props share: their options, their materials, and shapes with round edges. */
-import type { ColorInput } from '../../color'
+import { toPaint, type ColorInput } from '../../color'
 import { clamp, lerp } from '../../numbers'
 import { hash } from '../../noise'
 import { circlePath, polyPath, reverseRing, type Ring } from '../../geometry'
 import { ball, box, capsule, extrude, lathe, loft, merge, mulPose, pose3d, sheet, tube, type Mesh3D, type Pose3D } from '../mesh'
+import { atTime, inScene, isPose3D, put } from '../place'
 import { Part3D, part3d, rig3d, type Material3D } from '../solid'
 import type { Vec3 } from '../index'
 
 export type Moving<T> = T | ((time: number) => T)
 export const read = <T>(value: Moving<T>, time: number): T => (typeof value === 'function' ? (value as (time: number) => T)(time) : value)
 export const TAU = Math.PI * 2
-export const shown = (value: unknown): string => { try { return JSON.stringify(value)?.slice(0, 60) ?? String(value) } catch { return String(value) } }
+export const shown = (value: unknown): string => { if (typeof value === 'number') return String(value); if (typeof value === 'function') return 'a function'; if (Array.isArray(value) && value.length > 0 && value.every((v) => typeof v === 'number')) return `[${value.join(',')}]`; try { return JSON.stringify(value)?.slice(0, 60) ?? String(value) } catch { return String(value) } }
 
 export interface PropOptions {
-    /** Where its foot is, in meters of the scene. A prop stands on the ground of its own space, and its front looks to -y. */
+    /** Where it is, in meters of the scene: the middle of its foot. A prop stands on the ground of its own space, and its front looks to -y. */
     at?: Moving<Vec3>
     /** How far it is turned to the left, in radians, or turns around the three axes. */
     turn?: Moving<number | Vec3>
     /** How much larger it is than the real thing. Defaults to 1. */
     scale?: number
-    /** A place to be in, such as the hand of a person: `pose: ada.grip('right')`. `at` and `turn` are then in that place. */
-    pose?: Moving<Pose3D>
+    /** A place to be in, such as the hand of a person: `place: ada.grip('right')`. `at` and `turn` are then in that place. */
+    place?: Moving<Pose3D>
 }
+type Spots = Readonly<Record<string, Vec3 | ((time: number) => Vec3)>>
+const isPoint = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every((q) => Number.isFinite(q))
 
 /** A thing of the scene: parts, its size, and named places on it. */
 export class Prop3D extends Part3D {
-    constructor(readonly name: string, /** Width, depth and height in meters. */ readonly size: Vec3, parts: readonly Part3D[], private readonly options: PropOptions, private readonly spots: Readonly<Record<string, Vec3 | ((time: number) => Vec3)>> = {}) {
+    /** Width, depth and height in meters, with its scale. */
+    readonly size: Vec3
+    constructor(readonly name: string, private readonly real: Vec3, parts: readonly Part3D[], private readonly options: PropOptions, private readonly spots: Spots = {}) {
         super(null, null)
+        const k = options.scale ?? 1
+        this.size = [real[0] * k, real[1] * k, real[2] * k]
         this.add(...parts)
-        this.pose = (time) => this.place(time)
+        this.pose = (time) => this.own(time)
     }
-    /** Where it is at a time. */
-    place(time: number): Pose3D {
-        const { at, turn, scale = 1, pose } = this.options, t = read(turn ?? 0, time), own = at === undefined && turn === undefined && scale === 1 ? null : pose3d({ at: read(at ?? ([0, 0, 0] as Vec3), time), turn: typeof t === 'number' ? [0, 0, t] : t, scale })
-        return pose === undefined ? own ?? pose3d() : own ? mulPose(read(pose, time), own) : read(pose, time)
+    /** Where its options have it. */
+    private own(time: number): Pose3D {
+        const { at, turn, scale = 1, place } = this.options, say = (key: string, v: unknown, give: string): never => { throw new Error(`prop3d.${this.name}: ${key} is ${shown(v)}. Give ${give}`) }
+        const p = at === undefined ? undefined : read(at, time), t = turn === undefined ? undefined : read(turn, time), q = place === undefined ? undefined : read(place, time)
+        if (p !== undefined && !isPoint(p)) say('at', p, 'a point of the scene [x, y, z], or a function of the time that gives one')
+        if (t !== undefined && !Number.isFinite(t) && !isPoint(t)) say('turn', t, 'how far it is turned to the left, in radians, or turns around the three axes [x, y, z]')
+        if (q !== undefined && !isPose3D(q)) say('place', q, "a place, such as ada.grip('right') or pose3d({ at: [0, 0, 1] })")
+        const own = p === undefined && t === undefined && scale === 1 ? null : pose3d({ at: p ?? [0, 0, 0], turn: typeof t === 'number' ? [0, 0, t] : t ?? [0, 0, 0], scale })
+        return q === undefined ? own ?? pose3d() : own ? mulPose(q, own) : q
     }
+    /** Where it is in the scene at a time, also in a rig or in a hand. */
+    place(time: number): Pose3D { return inScene(`prop3d.${this.name}`, this, read(this.pose, time), time) }
+    /** Its place in the rig that it is in. */
+    placeIn(time: number): Pose3D { return read(this.pose, time) }
     /** A named place on it, as a point of the scene at a time: where a hand takes it, or where a light shines. */
     spot(name: string, time: number): Vec3 {
         const spot = Object.hasOwn(this.spots, name) ? this.spots[name]! : undefined
-        if (!spot) throw new Error(`prop3d.${this.name}: there is no spot ${shown(name)}. Give one of ${Object.keys(this.spots).join(', ') || '(this prop has none)'}`)
-        const p = typeof spot === 'function' ? spot(time) : spot, m = this.place(time)
-        return [m[0] * p[0] + m[1] * p[1] + m[2] * p[2] + m[3], m[4] * p[0] + m[5] * p[1] + m[6] * p[2] + m[7], m[8] * p[0] + m[9] * p[1] + m[10] * p[2] + m[11]]
+        if (!spot) throw new Error(`prop3d.${this.name}: there is no spot ${shown(name)}. Give one of ${this.spotNames.join(', ')}`)
+        atTime(`prop3d.${this.name}`, name, time)
+        return put(this.place(time), typeof spot === 'function' ? spot(time) : spot)
     }
     /** The names of its places. */
     get spotNames(): string[] { return Object.keys(this.spots) }
+    /** A copy at the same place. Give it a place of its own with `copy.pose = pose3d({ at: [2, 0, 0] })`. */
+    override clone(): Prop3D {
+        const copy = this.remake ? this.remake() : new Prop3D(this.name, this.real, this.parts.map((part) => part.clone()), this.options, this.spots)
+        copy.visible = this.visible
+        copy.pose = this.pose
+        return copy
+    }
+    /** How to make another one, for a prop whose meshes bend or that asks for its own place. */
+    remake: (() => Prop3D) | null = null
 }
 
-const COMMON = ['at', 'turn', 'scale', 'pose']
+const COMMON = ['at', 'turn', 'scale', 'place']
+/** The options that are a color, in all props. */
+const COLORS = new Set(['color', 'light', 'accent', 'eyes', 'pips', 'back', 'trim', 'frame', 'roof', 'doorColor', 'tape', 'fillColor', 'seal'])
+export function isColor(value: unknown): boolean {
+    try { const paint = toPaint(value as ColorInput); return Array.isArray(paint) && paint.length === 4 && paint.every((v) => Number.isFinite(v)) } catch { return false }
+}
 /** The options of a prop, checked: each name is one that it has, and each number is in its range. */
 export function checked<T extends PropOptions>(name: string, options: T | undefined, own: readonly (keyof T & string)[]): T {
-    const o = options ?? ({} as T)
+    const o = options ?? ({} as T), say = (key: string, v: unknown, give: string): never => { throw new Error(`prop3d.${name}: ${key} is ${shown(v)}. Give ${give}`) }
     if (typeof o !== 'object' || Array.isArray(o)) throw new Error(`prop3d.${name}: the options are ${shown(o)}. Give an object, such as { at: [0, 0, 0] }`)
     const unknown = Object.keys(o).find((key) => !COMMON.includes(key) && !(own as readonly string[]).includes(key))
     if (unknown) throw new Error(`prop3d.${name}: there is no option ${shown(unknown)}. Give one of ${[...own, ...COMMON].join(', ')}`)
-    if (o.scale !== undefined && !(Number.isFinite(o.scale) && o.scale > 0)) throw new Error(`prop3d.${name}: scale is ${shown(o.scale)}. Give a number over 0`)
+    if (o.scale !== undefined && !(Number.isFinite(o.scale) && o.scale > 0)) say('scale', o.scale, 'a number over 0')
+    if (o.at !== undefined && typeof o.at !== 'function' && !isPoint(o.at)) say('at', o.at, 'a point of the scene [x, y, z], or a function of the time that gives one')
+    if (o.turn !== undefined && typeof o.turn !== 'function' && !Number.isFinite(o.turn) && !isPoint(o.turn)) say('turn', o.turn, 'how far it is turned to the left, in radians, or turns around the three axes [x, y, z]')
+    if (o.place !== undefined && typeof o.place !== 'function' && !isPose3D(o.place)) say('place', o.place, "a place, such as ada.grip('right') or pose3d({ at: [0, 0, 1] })")
+    for (const [key, value] of Object.entries(o)) if (COLORS.has(key) && value !== undefined && value !== null && !isColor(value)) say(key, value, "a color, such as '#c8483a'")
+    const { seed } = o as { seed?: unknown }
+    if (seed !== undefined && !Number.isFinite(seed)) say('seed', seed, 'a number')
     return o
 }
 /** A number that can move, held in its range. `what` says what to give. */
@@ -78,7 +114,11 @@ export function oneOf<T extends string>(name: string, key: string, value: T | un
 const kept = new Map<string, unknown>()
 /** A thing that is made one time, and that all props of a kind share. */
 export function once<T>(key: string, make: () => T): T {
-    if (!kept.has(key)) kept.set(key, make())
+    if (!kept.has(key)) {
+        // A film has few kinds. A long run that makes many, such as trees that all differ, does not keep all of them.
+        if (kept.size >= 256) kept.delete(kept.keys().next().value!)
+        kept.set(key, make())
+    }
     return kept.get(key) as T
 }
 
@@ -86,7 +126,8 @@ export function once<T>(key: string, make: () => T): T {
 
 const N = 128
 /** Smooth noise that repeats after 1, from 0 to 1. A texture reads it at each pixel, so it is a table. */
-const TILE = (() => {
+let tiles: Float32Array | null = null
+function tileTable(): Float32Array {
     const out = new Float32Array(N * N)
     for (let o = 0; o < 4; o++) {
         const cells = 8 << o, a = Math.pow(0.55, o), at = (i: number, j: number) => hash(((i % cells) + cells) % cells * 1.37 + (((j % cells) + cells) % cells) * 91.7 + o * 513.1)
@@ -95,11 +136,11 @@ const TILE = (() => {
     let low = Infinity, high = -Infinity
     for (const q of out) { low = Math.min(low, q); high = Math.max(high, q) }
     return out.map((q) => (q - low) / (high - low))
-})()
+}
 function soft(t: number): number { return t * t * (3 - 2 * t) }
 export function tile(x: number, y: number): number {
     const u = (x - Math.floor(x)) * N, v = (y - Math.floor(y)) * N, i = u | 0, j = v | 0, s = u - i, t = v - j, i1 = (i + 1) & 127, j1 = ((j + 1) & 127) * N, j0 = (j & 127) * N
-    const a = TILE[j0 + (i & 127)]!, b = TILE[j0 + i1]!, c = TILE[j1 + (i & 127)]!, d = TILE[j1 + i1]!
+    const table = tiles ??= tileTable(), a = table[j0 + (i & 127)]!, b = table[j0 + i1]!, c = table[j1 + (i & 127)]!, d = table[j1 + i1]!
     return a + (b - a) * s + (c - a + (a - b - c + d) * s) * t
 }
 type Tint = readonly [number, number, number]
@@ -136,6 +177,8 @@ export function inMeters(mesh: Mesh3D, shift = 0): Mesh3D {
     }
     return { ...mesh, uv }
 }
+/** Pieces as one mesh, where the grain of each one goes along that piece. */
+export const grained = (...pieces: readonly (Mesh3D | readonly [Mesh3D, Pose3D])[]): Mesh3D => merge(...pieces.map((piece, k) => inMeters('p' in piece ? piece : merge(piece), k * 1.7)))
 /** A plate with round corners and round edges. It lies on z = 0 and goes up to `high`. */
 export function slab(wide: number, deep: number, high: number, corner: number, edge = Math.min(high, corner) * 0.4, steps = 5): Mesh3D {
     const e = Math.min(edge, high / 2 - 1e-6, corner > 0 ? corner : edge), ring = (inset: number, z: number): Vec3[] => {
@@ -174,7 +217,12 @@ export function way(points: readonly Vec3[], pieces = 8): Vec3[] {
     return out
 }
 /** A ring of a round wire around an axis. */
-export const ringOf = (radius: number, thick: number, sides = 48, round = 10): Mesh3D => lathe(Array.from({ length: round + 1 }, (_, k) => { const a = k / round * TAU; return [radius + Math.cos(a) * thick, Math.sin(a) * thick] as const }), { sides })
+export function ringOf(radius: number, thick: number, sides = 48, round = 10): Mesh3D {
+    const mesh = lathe(Array.from({ length: round + 1 }, (_, k) => { const a = k / round * TAU; return [radius + Math.cos(a) * thick, Math.sin(a) * thick] as const }), { sides }), n = mesh.n.slice(), { p } = mesh
+    // Its light is the one of a round wire, also where it has few sides.
+    for (let k = 0; k < p.length; k += 3) { const r = Math.hypot(p[k]!, p[k + 1]!), q = (r - radius) / thick; n[k] = p[k]! / r * q; n[k + 1] = p[k + 1]! / r * q; n[k + 2] = p[k + 2]! / thick }
+    return { ...mesh, n }
+}
 /** A flat disc at z = 0 that looks up. */
 export const disc = (radius: number, sides = 32): Mesh3D => lathe([[radius, 0], [0, 0]], { sides })
 /** Flat faces, each with its own light. */
