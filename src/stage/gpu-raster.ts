@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { GpuBrowser } from './gpu-browser'
 import { GpuPictureError } from './gpu-picture'
 import type { GpuAsk } from './gpu-place'
-import { gpuRestarts, knownRestarts } from './gpu-restarts'
+import { gpuRestarts } from './gpu-restarts'
 import { encodeGpuJob, TextureLedger, type GpuJob } from './gpu-wire'
 import { bundleGpuFilm, type GpuFilmSource } from './gpu-source'
 
@@ -96,6 +96,8 @@ export class GpuRasterizer {
     private poll: ServerResponse | undefined
     private serial = 0
     private textures = new TextureLedger()
+    /** The last count of restarts of the GPU that this renderer has. A question that failed leaves it. */
+    private restarts: number | null = null
     /** The count of restarts of the GPU for which the page forgot what it keeps. */
     private freshFor: number | null = null
     private fresh = false
@@ -181,7 +183,7 @@ export class GpuRasterizer {
         }
         this.waitForStep()
         try { await this.ready } finally { clearTimeout(timer); this.waitForStep = () => {} }
-        await restarts
+        this.restarts = await restarts
     }
 
     private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -272,7 +274,8 @@ export class GpuRasterizer {
 
     private async sure(job: GpuJob): Promise<Uint8Array> {
         for (let tries = 0; ; tries++) {
-            const before = knownRestarts(), pixels = await this.send(job), now = await gpuRestarts()
+            const before = this.restarts, pixels = await this.send(job), now = await gpuRestarts()
+            this.restarts = now ?? this.restarts
             if (before === null || now === null || now === before) return pixels
             if (tries === RESTARTS) throw new GpuPictureError(`${'picture' in job ? `${job.picture.name}: ` : ''}another program makes the GPU hang again and again, and each time the picture lost a part. It was drawn ${tries + 1} times. Render again when that program is done`)
             if (this.freshFor === now) continue

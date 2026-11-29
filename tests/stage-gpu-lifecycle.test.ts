@@ -8,10 +8,9 @@ import type { Frame } from '../src/stage/index'
 
 vi.mock('../src/stage/gpu-browser', () => ({ GpuBrowser: { launch: vi.fn() } }))
 /** How often the GPU was started again, for each question. */
-const restarts = vi.hoisted(() => ({ counts: [0], known: 0 }))
+const restarts = vi.hoisted(() => ({ counts: [0] as (number | null)[] }))
 vi.mock('../src/stage/gpu-restarts', () => ({
-    knownRestarts: () => restarts.known,
-    gpuRestarts: async () => (restarts.known = restarts.counts.length > 1 ? restarts.counts.shift()! : restarts.counts[0]!),
+    gpuRestarts: async () => (restarts.counts.length > 1 ? restarts.counts.shift()! : restarts.counts[0]!),
 }))
 vi.mock('../src/stage/display-canvas', () => ({ paintFrame: vi.fn() }))
 vi.mock('../src/stage/bloom-canvas', () => ({ paintCanvasBloom: vi.fn() }))
@@ -175,7 +174,47 @@ describe('GPU startup settlement', () => {
             await renderer.close()
         } finally {
             restarts.counts = [0]
-            restarts.known = 0
+            said.mockRestore()
+        }
+    })
+
+    it('finds a restart that another renderer saw first, and one in the time of a question that failed', async () => {
+        const urls: string[] = []
+        vi.mocked(GpuBrowser.launch).mockResolvedValue({
+            async close() {},
+            async send(method: string, params?: { url: string }) {
+                if (method === 'Target.createTarget') { urls.push(params!.url); await fetch(new URL('./ready', params!.url), { method: 'POST' }) }
+                return { gpu: { auxAttributes: { glRenderer: 'Hardware GPU' }, featureStatus: { '2d_canvas': 'enabled' } } }
+            },
+        } as unknown as GpuBrowser)
+        const said = vi.spyOn(process.stderr, 'write').mockReturnValue(true), drawn: string[] = []
+        // A page draws what it is asked, and says if it was told to forget.
+        const page = async (name: string, url: string) => {
+            for (;;) {
+                const next = await fetch(new URL('./next', url)).catch(() => null)
+                if (!next || next.status !== 200) return
+                drawn.push(`${name}${decodeGpuJob(await next.arrayBuffer()).fresh ? ' fresh' : ''}`)
+                await fetch(new URL(`./result/${next.headers.get('x-frame-id')}`, url), { method: 'POST', body: Uint8Array.of(1, 1, 1, 255) })
+            }
+        }
+        try {
+            restarts.counts = [3]
+            const [a, b] = [await GpuRasterizer.create(undefined, undefined, false, true), await GpuRasterizer.create(undefined, undefined, false, true)]
+            void page('a', urls[0]!)
+            void page('b', urls[1]!)
+            const draw = (renderer: GpuRasterizer) => renderer.picture({ picture: { painter: 'shader', key: '', name: 'shader', width: 1, height: 1, data: {}, develop: { tone: 'plain' }, samples: { film: 1, draft: 1 }, seed: 0 }, shot: { width: 1, height: 1, matrix: [1, 0, 0, 1, 0, 0], quality: 'film' } })
+            restarts.counts = [4]
+            await draw(a)
+            await draw(b)
+            expect(drawn.splice(0)).toEqual(['a', 'a fresh', 'b', 'b fresh'])
+            restarts.counts = [null, 5]
+            await draw(a)
+            await draw(a)
+            expect(drawn).toEqual(['a', 'a', 'a fresh'])
+            await a.close()
+            await b.close()
+        } finally {
+            restarts.counts = [0]
             said.mockRestore()
         }
     })

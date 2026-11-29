@@ -156,8 +156,8 @@ It does what every film needs, so no scene types a time for it:
 - It sets the text font of the film once: text-serif, which stays readable at the size of a phone. `font: 'sans'` names another. Every text with no `font` has it: the labels of the kit, a `text()` of a scene, and the labels that an object draws.
 - It draws the title card from the title, for the `intro` seconds of the script. `intro: { title: 'A cache', subtitle: 'in two scenes' }` gives the card other words, `intro: (s, film) => { ... }` draws a card of your own, and `intro: false` shows none.
 - To show an object on frame zero, set `intro: false` and `firstSceneTransition: 'cut'`, then add the object with `s.add` at the start of the first scene. The shell preserves its authored opacity and animations. Later scenes keep their entrance fades.
-- It calls each scene at the moment that the picture of the scene opens, and fades in what the scene adds there. Each node fades by itself, so what is behind another node shows through it. For scenes with a sky, a wall or a photo behind other things, set `sceneFade: 'picture'`: a scene then arrives and leaves as one picture.
-- At the end of a scene, it fades out every node that the scene put on the stage. The picture of the last scene stays while the sound fades.
+- It calls each scene at the moment that the picture of the scene opens, and fades in what the scene adds there. Each node fades by itself, so what is behind another node shows through it. For scenes with a sky, a wall or a photo behind other things, set `sceneFade: 'picture'`: a scene then arrives and leaves as one picture. With `sceneFade: 'cut'`, a scene stays whole to its end and the next one is there in the next frame, as in a film with a camera: no fade goes to the background, which is a flash in a film with a light background.
+- At the end of a scene, it fades out every node that the scene put on the stage. The picture of the last scene stays while the sound fades, and in the last moments it fades to the background of the film. With `lastSceneTransition: 'cut'` it stays to the last frame, as authored: use it when the last scene ends in a picture of its own, such as an end card that goes to black.
 
 More about the film:
 
@@ -277,7 +277,7 @@ What the film makes of it:
 - A beat starts when the hold of the beat before it ends. A scene ends when the hold of its last beat ends.
 - A scene with a `start` cannot start before the scene before it ends. The time between the two is the lead of the scene: the picture of the scene opens when the scene before it is gone, so it is up before the first word.
 - The hold of the last beat of a scene is the time of the scene after its last word. The picture leaves in the last quarter of a second of it. In the example, the question ends at 3.25, and the answer has its picture from then to its first word at 3.95.
-- `c.keep` and `c.take` change the two copies 0.3 seconds before the first word of the next scene, with or without a `start`.
+- `c.keep` and `c.take` change the two copies 0.3 seconds before the first word of the next scene, with or without a `start`. With `sceneFade: 'cut'`, they change at the cut.
 - The film ends one gap and one tail after the last hold. With `gap: 0`, the tail is the time after the last hold.
 - An explicit first scene start overrides `lead`. Allow enough time for the title card before that start.
 

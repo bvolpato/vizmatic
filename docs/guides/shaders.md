@@ -173,7 +173,7 @@ export default film((s) => {
 
 Each pixel is the mean of several samples. They differ in their place in the pixel, on the lens and in time, so edges, focus and motion blur come from the same samples.
 
-- `samples` defaults to 16, and to 4 in a draft. A large preview that plays has 1, and a preview at rest has 4. Give 48 or more for a picture that is far out of focus, or that uses `random` and `glossy`. `{ film: 64, draft: 8 }` sets both.
+- `samples` defaults to 16, and to 4 in a draft. A large preview that plays has 1, and a preview at rest has 4. A part of the picture with little noise gets fewer, 4 at least: most pictures of 16 samples draw 5 to 12 on average, and look the same. Give 48 or more for a picture that is far out of focus, or that uses `random` and `glossy`. `{ film: 16, most: 64 }` gives the parts with much noise up to 64, which in many pictures takes the time of 16 for each and has two thirds of the noise. `{ film: 64, draft: 8, least: 64 }` gives all parts 64.
 - `shutter` is how long the shutter is open, in seconds. It is open around the time of the frame, so a label at `node.spot` stays on a thing that moves. It defaults to 1 / 96, and 0 is off. An export with motion blur of its own, as `high` and `master` have, gives each of its pictures a part of the samples, so it does not cost more.
 - `random(k)` in the GLSL is a random number of the pixel and of the sample, for a soft shadow or a rough mirror. Its noise is fine, and more samples make it smaller.
 

@@ -281,6 +281,53 @@ describe('sceneFade', () => {
         near(draw(compiled, 1.2)(100, 50), [255, 0, 0])
     })
 
+    it('cuts from one scene to the next with no fade, keeps what goes on, and lets a later scene bring a node back', async () => {
+        let back!: ReturnType<typeof circle>
+        const compiled = await compileFilm(narrated({
+            width: W, height: H, fps: 20, background: '#e0c080', bloom: 0, intro: false, timing, sceneFade: 'cut', firstSceneTransition: 'cut',
+            scenes: {
+                a: (s, c) => { const kept = circle(8, { fill: '#00ff00', stroke: null }).at(-90, 0); back = circle(8, { fill: '#ff00ff', stroke: null }).at(-60, 0); s.add(red(), back, kept); c.keep(kept) },
+                b: (s, c) => { s.add(blue()); const taken = circle(8, { fill: '#00ff00', stroke: null }).at(-90, 0); s.add(taken); c.take(taken); s.at(3, () => s.play(fadeIn(back, { duration: 0.2 }))) },
+            },
+        }))
+        // Scene a ends at 2, and the next one opens a moment before that.
+        const cut = 0.5 + 1.5 - 0.05, at = (time: number) => draw(compiled, time)
+        near(at(0)(100, 50), [255, 0, 0])
+        near(at(cut - 0.002)(100, 50), [255, 0, 0])
+        near(at(cut + 0.002)(100, 50), [0, 0, 255])
+        // No frame shows the background where a scene is, or both scenes, and no layer fades.
+        for (let time = cut - 0.4; time < cut + 0.4; time += 0.01) {
+            expect(layersOf(compiled, time)).toHaveLength(0)
+            near(at(time)(10, 50), [0, 255, 0])
+        }
+        near(at(2.5)(40, 50), [224, 192, 128])
+        near(at(3.4)(40, 50), [255, 0, 255])
+        // The last picture fades, and it is cut with lastSceneTransition.
+        expect(at(compiled.duration - 0.2)(100, 50)[0]).toBeGreaterThan(20)
+    })
+
+    it('puts a cut on a frame for both scenes, hands a kept picture over there, and stops a node that comes after it', async () => {
+        const wall = (fill: string) => rect(W, H, { fill, stroke: null }), mark = () => circle(8, { fill: '#00ff00', stroke: null }).at(-90, 0)
+        // Lengths that put the end of scene a on, beside and between the frames.
+        for (const duration of [1, 1.0167, 1.02, 1.0333, 1.051, 1.0667]) {
+            const own = { ...timing, gap: 0.2, scenes: timing.scenes.map((scene) => ({ ...scene, beats: scene.beats.map((beat) => ({ ...beat, duration })) })) }
+            const compiled = await compileFilm(narrated({
+                width: W, height: H, fps: 30, background: '#e0c080', bloom: 0, intro: false, timing: own, sceneFade: 'cut', firstSceneTransition: 'cut',
+                scenes: { a: (s, c) => { const kept = mark(); s.add(wall('#ff0000'), kept); c.keep(kept) }, b: (s, c) => { s.add(wall('#0000ff')); const taken = mark(); c.take(taken) } },
+            }))
+            const end = 0.5 + duration + 0.5
+            for (let frame = Math.floor((end - 0.2) * 30); frame < (end + 0.4) * 30; frame++) {
+                const color = draw(compiled, frame / 30)(150, 50)
+                expect([color[0]! > 250 && color[2]! < 5, color[0]! < 5 && color[2]! > 250].filter(Boolean)).toHaveLength(1)
+                near(draw(compiled, frame / 30)(10, 50), [0, 255, 0])
+            }
+        }
+        await expect(async () => compileFilm(narrated({
+            width: W, height: H, fps: 30, background: '#e0c080', bloom: 0, intro: false, timing, sceneFade: 'cut',
+            scenes: { a: (s) => { const late = red(); s.add(late); s.at(1.98, () => late.show()) }, b: (s) => { s.add(blue()) } },
+        }))).rejects.toThrow('It would stay over the next scene')
+    })
+
     it('fades the title card as one picture', async () => {
         const compiled = await compileFilm(narrated({
             width: W, height: H, fps: 20, background: '#000000', bloom: 0, timing: { ...timing, intro: 1, lead: 1.5 }, sceneFade: 'picture',
@@ -296,7 +343,7 @@ describe('sceneFade', () => {
         const same = await make(), marks = await make('marks')
         for (let time = 0; time < same.duration; time += 0.05) expect(frameToSvg(same.frame(time))).toBe(frameToSvg(marks.frame(time)))
         expect(layersOf(same, 1.9)).toHaveLength(0)
-        expect(() => narrated({ timing, scenes: {}, sceneFade: 'all' as never })).toThrow('sceneFade must be marks or picture')
+        expect(() => narrated({ timing, scenes: {}, sceneFade: 'all' as never })).toThrow('sceneFade must be marks, picture or cut')
     })
 })
 

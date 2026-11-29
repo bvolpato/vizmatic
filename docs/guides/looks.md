@@ -138,7 +138,7 @@ export default film({ fps: 30 }, (s) => {
 - A blended mark in a layer blends with the marks of its layer, and not with what is behind the layer. Put the blend on the layer itself: `layer(a, b).set('blend', 'screen')`.
 - `vizmatic check` reads the marks in a layer as it reads other marks. It does not read the letters of a matte as a text.
 - A node that has a blur at some time of the film is one picture at each time, so nothing jumps when the blur comes to zero.
-- In a narrated film, `sceneFade: 'picture'` fades each scene as one picture.
+- In a narrated film, `sceneFade: 'picture'` fades each scene as one picture, and `sceneFade: 'cut'` cuts from one scene to the next.
 
 ## Make your own
 

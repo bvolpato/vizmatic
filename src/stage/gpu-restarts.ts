@@ -7,7 +7,6 @@ import { execFile } from 'node:child_process'
 
 let running: Promise<number | null> | null = null
 let next: Promise<number | null> | null = null
-let known: number | null = null
 
 function read(): Promise<number | null> {
     return new Promise((done) => {
@@ -15,8 +14,7 @@ function read(): Promise<number | null> {
         execFile('/usr/sbin/ioreg', ['-r', '-c', 'IOAccelerator', '-d', '1', '-l'], { timeout: 10_000, maxBuffer: 64 * 1024 * 1024 }, (error, out) => {
             const counts = error ? [] : [...out.matchAll(/"recoveryCount"=(\d+)/g)].map(([, count]) => Number(count))
             // Where the system does not say it, nobody knows.
-            known = counts.length > 0 ? counts.reduce((sum, count) => sum + count, 0) : null
-            done(known)
+            done(counts.length > 0 ? counts.reduce((sum, count) => sum + count, 0) : null)
         })
     })
 }
@@ -26,6 +24,3 @@ export function gpuRestarts(): Promise<number | null> {
     if (!running) return running = read().finally(() => { running = null })
     return next ??= running.then(() => { next = null; return gpuRestarts() })
 }
-
-/** The count of the last question. */
-export const knownRestarts = (): number | null => known
