@@ -157,6 +157,9 @@ describe.skipIf(!ready)('the checks of the files of a film', () => {
         }
         await writeFile(join(folder, 'film.json'), JSON.stringify({ render: { jobs: 'all' } }))
         expect(tool('verify', folder, '--step', 'check').said).toEqual(['verify: film.json: render.jobs: "all" is not a number of processes. Give "auto", or a whole number over 0, such as 4'])
+        // A declared input that is not there would never change, so it is a mistake.
+        await writeFile(join(folder, 'film.json'), JSON.stringify({ inputs: ['toto.ts', '.', '../dta'] }))
+        expect(tool('verify', folder, '--step', 'check').said).toEqual(['verify: film.json: inputs: "../dta" is not there. Give paths from this folder, such as ["data", "../shared/logo.png"]'])
         // A folder with no film.json is a film with every default.
         await rm(join(folder, 'film.json'))
         expect(JSON.parse(tool('verify', folder, '--step', 'check', '--json').stdout).output).toBe('film')

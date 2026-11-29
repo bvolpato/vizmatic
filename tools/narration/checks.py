@@ -351,6 +351,10 @@ def check_film(given, root, looks, report, composed=False):
     for key, rule, what in (("inputs", lambda path: path and not Path(path).is_absolute(), 'paths from this folder, such as ["data", "../shared/logo.png"]'), ("env", VARIABLE.match, 'names of variables, such as ["NIGHT_SIZE"]')):
         if key in given and not (isinstance(given[key], list) and all(isinstance(word, str) and rule(word) for word in given[key])):
             report.add(file, key, f"is not a list of {'paths' if key == 'inputs' else 'names'}", f"Give {what}")
+        elif key == "inputs":
+            for path in given.get(key, []):
+                if not ((root / path).is_file() or (root / path).is_dir()):
+                    report.add(file, key, f"{shown(path)} is not there", f"Give {what}")
     check_mix(given.get("mix", {}), root, file, report, composed)
 
 

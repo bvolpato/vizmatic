@@ -43,7 +43,7 @@ export type FilmHashes = Record<string, string>
 export interface BuildRecord {
     version: 3
     options: string
-    /** The hash of each file in dist/ that the build made, and of poster.png when scenes/poster.ts draws it. */
+    /** The hash of each file in dist/ that the build made, and of poster.png when the build drew it. */
     outputs: Record<string, string>
     poster?: string
     film: FilmHashes
@@ -72,8 +72,10 @@ export const POSTER_SOURCE = join('scenes', 'poster.ts')
 const SOUND = ['timing.json', 'narration.wav']
 /** Its caches: the takes of the voice, the marks of the picture, the record of the mix, and what Python compiles. They follow from the other files. */
 const CACHE = /^audio\/(?:(?:mix|marks)\.json|[^/]+-\d+-[0-9a-f]{12}\.(?:wav|json))$|(?:^|\/)__pycache__$/
-/** What is there only while a command runs, the report of a batch, and what the Finder writes into a folder that it shows. */
-const PASSING = /(?:^|\/)(?:narrated-batch\.json|\.narrated\.lock|\.poster-film\.ts|\.[^/]+\.vizmatic-[0-9a-f-]{36}\.\w+|\.DS_Store)$/
+/** What the batch and the gallery read and write beside a film. The movie does not come from it, unless the film imports or declares it. */
+const BESIDE = /^(?:dist|stills|meta\.json|poster\.png|narrated-batch\.json)$/
+/** What is there only while a command runs, and what the Finder writes into a folder that it shows. */
+const PASSING = /(?:^|\/)(?:\.narrated\.lock|\.poster-film\.ts|\.[^/]+\.vizmatic-[0-9a-f-]{36}\.\w+|\.DS_Store)$/
 
 export function fileHash(path: string): Promise<string | undefined> {
     return new Promise((done) => {
@@ -106,20 +108,20 @@ async function modulesOf(folder: string, entry: string): Promise<string[]> {
 
 /** Each file that a film is made from. The folder is the real one, because a module has its real path. */
 async function filmFiles(folder: string, { entry, inputs }: FilmMovie): Promise<Set<string>> {
-    const drawn = existsSync(join(folder, POSTER_SOURCE))
-    const made = (path: string) => {
+    const left = (path: string) => {
         const name = relative(folder, path).split(sep).join('/')
-        return name === 'dist' || name === 'stills' || (drawn && name === 'poster.png') || CACHE.test(name) || PASSING.test(name)
+        return BESIDE.test(name) || CACHE.test(name) || PASSING.test(name)
     }
     const found = new Set<string>()
-    for await (const path of filesIn(folder, (path, isFolder) => made(path) || (isFolder && /^(?:\..*|node_modules)$/.test(basename(path))))) found.add(path)
-    for (const path of await modulesOf(folder, entry)) found.add(path)
+    for await (const path of filesIn(folder, (path, isFolder) => left(path) || (isFolder && /^(?:\..*|node_modules)$/.test(basename(path))))) found.add(path)
+    for (const path of await modulesOf(folder, entry).catch(() => { throw new Error('the modules of the film cannot be listed') })) found.add(path)
     // A poster with a mistake does not stop the film, and the file itself is in the folder.
-    if (drawn) for (const path of await modulesOf(folder, POSTER_SOURCE).catch(() => [])) found.add(path)
+    if (existsSync(join(folder, POSTER_SOURCE))) for (const path of await modulesOf(folder, POSTER_SOURCE).catch(() => [])) found.add(path)
     for (const input of inputs) {
         const at = resolve(folder, input), kind = await stat(at).catch(() => undefined)
         if (kind?.isFile()) found.add(at)
-        else if (kind?.isDirectory()) for await (const path of filesIn(at, made)) found.add(path)
+        else if (kind?.isDirectory()) for await (const path of filesIn(at, left)) found.add(path)
+        else throw new Error(`film.json: inputs: ${JSON.stringify(input)} is not there`)
     }
     return found
 }
@@ -145,10 +147,9 @@ async function vizmaticHash(film: string): Promise<string> {
     return hash.digest('hex')
 }
 
-/** What a film is made from now. Undefined when its modules cannot be listed. */
-export async function filmHashes(movie: FilmMovie): Promise<FilmHashes | undefined> {
-    const folder = await realpath(movie.folder), files = await filmFiles(folder, movie).catch(() => undefined)
-    if (!files) return undefined
+/** What a film is made from now. It throws when a module or a declared input is not there. */
+export async function filmHashes(movie: FilmMovie): Promise<FilmHashes> {
+    const folder = await realpath(movie.folder), files = await filmFiles(folder, movie)
     const hashes: FilmHashes = { 'the code of Vizmatic': await vizmaticHash(folder) }
     for (const path of [...files].sort()) {
         const hash = await fileHash(path)
@@ -224,8 +225,9 @@ export interface Built {
 
 /** Keep what a build made and what it was made from. Returns why there is no record, when the film was not one film all the time. */
 export async function writeBuildRecord(movie: FilmMovie, { before, written, findings, length, poster }: Built): Promise<string | undefined> {
-    const { folder, name, options } = movie, film = await filmHashes(movie)
-    if (!before || !film) return 'the modules of the film cannot be listed'
+    const { folder, name, options } = movie, film = await filmHashes(movie).catch((error: Error) => error.message)
+    if (typeof film === 'string') return film
+    if (!before) return 'its modules could not be listed at the start'
     const other = difference(before, film, await soundOf(folder))
     if (other) return `${other} while it was built`
     // A file that changed and came back has the same hash, and the movie can be made from what it was in between.
@@ -255,8 +257,8 @@ export async function movieState(movie: FilmMovie, allowFindings: boolean): Prom
     if (record.findings.length > 0 && !allowFindings) return no(`its check had ${record.findings.length} finding(s)`)
     if (!record.outputs[`${name}.mp4`]) return no('its movie was not there when the build ended')
     for (const [output, hash] of Object.entries(record.outputs)) if (await fileHash(join(folder, 'dist', output)) !== hash) return no(`dist/${output} is not the file that the build made`)
-    const film = await filmHashes(movie)
-    if (!film) return no('the modules of the film cannot be listed')
+    const film = await filmHashes(movie).catch((error: Error) => error.message)
+    if (typeof film === 'string') return no(film)
     const changed = difference(record.film, film)
     return changed ? no(changed) : { current: true, why: 'nothing of it changed', poster, record }
 }

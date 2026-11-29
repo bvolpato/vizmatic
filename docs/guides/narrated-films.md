@@ -509,9 +509,9 @@ build: dist/A-Cache-in-Two-Scenes.mp4 is made again: scenes/answer.ts changed
 
 For that, a build keeps `dist/<name>.build.json` beside its movie. It has the hash of the movie, of the options, and of what the film is made from:
 
-- **The folder:** every file in it, but for `dist/`, `stills/`, `node_modules`, dot folders, and the caches of the build (the takes, `marks.json` and `mix.json` in `audio/`, and `__pycache__`).
-- **The modules:** each module that the film imports from another place, and Vizmatic with its fonts and its sound tools.
-- **What `film.json` declares:** `"inputs": ["../data", "../shared/logo.svg"]` names files and folders, and `"env": ["NIGHT_SIZE"]` names variables of the environment.
+- **The folder:** every file in it, but for `dist/`, `stills/`, `meta.json`, `poster.png`, `node_modules`, dot folders, and the caches of the build (the takes, `marks.json` and `mix.json` in `audio/`, and `__pycache__`).
+- **The modules:** each module that the film imports with a fixed `import`, in any place, and Vizmatic with its fonts and its sound tools. Declare a module that the film loads in another way from another place.
+- **What `film.json` declares:** `"inputs": ["../data", "../shared/logo.svg"]` names files and folders, and `"env": ["NIGHT_SIZE"]` names variables of the environment. A path that is not there stops the build.
 
 A film that depends on something else, such as the clock, a network, or a file in another folder, declares it, or is built without `--changed`.
 

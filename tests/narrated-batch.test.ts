@@ -290,6 +290,8 @@ describe.skipIf(!hasUv || !hasFfmpeg || process.platform === 'win32')('vizmatic 
 
     it('keeps no record of a film that changed while it was built, and says what changed', async () => {
         const directory = await project(), folder = join(directory, 'videos', 'first'), bin = join(directory, 'bin')
+        await mkdir(folder, { recursive: true })
+        await writeFile(join(folder, '..', 'size.txt'), 'old')
         await spokenFilm(folder, 'First', { before: [['node', 'make.mjs']], inputs: ['../size.txt'] })
         await mkdir(bin)
         const path = `${bin}:${process.env.PATH}`
@@ -300,7 +302,6 @@ describe.skipIf(!hasUv || !hasFfmpeg || process.platform === 'win32')('vizmatic 
         }
         const remix = () => rm(join(folder, 'narration.wav'), { force: true })
         // A command before the voice, and the author while it runs.
-        await writeFile(join(folder, '..', 'size.txt'), 'old')
         await writeFile(join(folder, 'make.mjs'), "import { writeFileSync } from 'fs'\nwriteFileSync('../size.txt', 'new')\n")
         expect(build()).toEqual(['build: dist/First-draft.mp4 is made again: no build of it is on record', '../size.txt changed while it was built'])
         // The second build has the same input from its start to its end.
@@ -317,6 +318,17 @@ describe.skipIf(!hasUv || !hasFfmpeg || process.platform === 'win32')('vizmatic 
         await writeFile(join(folder, 'film.ts'), filmFile('First'))
         expect(build()[1]).toBeUndefined()
         expect(build()[0]).toBe('build: dist/First-draft.mp4 is current: nothing of it changed')
+        // The place of the film in the gallery, and a poster that was made by hand, leave the movie as it is.
+        await writeFile(join(folder, 'meta.json'), '{ "order": 5 }')
+        expect(cli(['narrated', 'poster', 'videos/first'], directory).status).toBe(0)
+        expect(existsSync(join(folder, 'poster.png'))).toBe(true)
+        expect(build()[0]).toBe('build: dist/First-draft.mp4 is current: nothing of it changed')
+        // An input that is not there stops the build.
+        await rm(join(folder, '..', 'size.txt'))
+        const stopped = cli(['narrated', 'build', 'videos/first', '--draft', '--changed'], directory)
+        expect(stopped.status).toBe(1)
+        expect(stopped.stderr).toContain('build: dist/First-draft.mp4 is made again: film.json: inputs: "../size.txt" is not there')
+        expect(stopped.stderr).toContain('verify: film.json: inputs: "../size.txt" is not there. Give paths from this folder')
     }, 300_000)
 
     it.each(['SIGTERM', 'SIGINT'] as const)('stops on %s: it says which films did not start, and leaves no lock and no process', async (signal) => {

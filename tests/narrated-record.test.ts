@@ -41,7 +41,7 @@ interface Steps {
 
 /** A build as `narrated build` does it. Returns why it has no record. */
 async function build(folder: string, more: More = {}, steps: Steps = {}, { findings = [] as { severity: string; code: string; message: string }[], poster = false } = {}): Promise<string | undefined> {
-    const movie = film(folder, more), before = await filmHashes(movie), written = { film: 0, sound: 0 }
+    const movie = film(folder, more), before = await filmHashes(movie).catch(() => undefined), written = { film: 0, sound: 0 }
     await steps.before?.()
     written.film = await lastWrite(movie, 'film')
     await steps.sound?.()
@@ -102,15 +102,20 @@ describe('a movie is current', () => {
     it('whatever is in dist/, in stills/, in node_modules, in a dot folder and in a cache, but for a module', async () => {
         const folder = await builtFilm({ 'node_modules/kit/index.js': 'export const size = 1\n', 'node_modules/kit/package.json': '{ "name": "kit", "type": "module", "main": "index.js" }', 'word.ts': 'export { size as word } from "kit"\n' })
         await build(folder)
-        for (const name of ['dist/other.mp4', 'stills/beats/0.png', 'node_modules/other/index.js', '.git/HEAD', 'data/.cache/x', 'audio/one-0-0123456789ab.wav', 'audio/one-0-0123456789ab.json', 'audio/mix.json', 'audio/marks.json', 'data/__pycache__/make.pyc', '.narrated.lock', '.poster-film.ts', `.film.vizmatic-${crypto.randomUUID()}.mts`, 'data/.DS_Store', 'narrated-batch.json']) {
+        for (const name of ['dist/other.mp4', 'stills/beats/0.png', 'node_modules/other/index.js', '.git/HEAD', 'data/.cache/x', 'audio/one-0-0123456789ab.wav', 'audio/one-0-0123456789ab.json', 'audio/mix.json', 'audio/marks.json', 'data/__pycache__/make.pyc', '.narrated.lock', '.poster-film.ts', `.film.vizmatic-${crypto.randomUUID()}.mts`, 'data/.DS_Store', 'narrated-batch.json', 'meta.json', 'poster.png']) {
             expect(await changed(folder, name, 'x'), name).toBe('current')
         }
         // A file of the author is not a cache, and a package that the film imports is a module.
         expect(await changed(folder, 'audio/wind.wav', 'x')).toBe('audio/wind.wav is new')
         expect(await changed(folder, 'scenes/dist/data.json', 'x')).toBe('scenes/dist/data.json is new')
         expect(await changed(folder, 'node_modules/kit/index.js', 'export const size = 2\n')).toBe('node_modules/kit/index.js changed')
-        // Without scenes/poster.ts, poster.png is a file of the author.
-        expect(await changed(folder, 'poster.png', 'x')).toBe('poster.png is new')
+        // Those names are for the folder of the film, and a file of them counts when the film imports or declares it.
+        for (const name of ['data/narrated-batch.json', 'data/meta.json', 'data/poster.png']) expect(await changed(folder, name, '{}')).toBe(`${name} is new`)
+        await write(folder, { 'meta.json': '{ "order": 1 }', 'poster.png': 'x', 'film.ts': 'import meta from "./meta.json"\nexport default meta.order\n' })
+        const declared: More = { inputs: ['poster.png'] }
+        expect(await build(folder, declared)).toBeUndefined()
+        expect(await changed(folder, 'meta.json', '{ "order": 2 }', declared)).toBe('meta.json changed')
+        expect(await changed(folder, 'poster.png', 'y', declared)).toBe('poster.png changed')
         // A link is what it leads to, and one that leads to its own folder ends.
         await symlink('../../kit: shared', join(folder, 'data', 'kit'))
         await symlink('..', join(folder, 'data', 'up'))
@@ -120,14 +125,16 @@ describe('a movie is current', () => {
 
     it('only when what film.json declares is the same: files, folders and variables', async () => {
         const folder = await builtFilm({ '../data/in/a.csv': '1', '../size.txt': '1' })
-        const more: More = { inputs: ['../data', '../size.txt', '../later.txt', '.'], env: ['NIGHT_SIZE'] }
+        const more: More = { inputs: ['../data', '../size.txt', '.'], env: ['NIGHT_SIZE'] }
         expect(await build(folder, more)).toBeUndefined()
         expect(await why(folder, more)).toBe('current')
         expect(await changed(folder, '../data/in/a.csv', '2', more)).toBe('../data/in/a.csv changed')
         expect(await changed(folder, '../data/in/node_modules/x', '2', more)).toBe('../data/in/node_modules/x is new')
         expect(await changed(folder, '../size.txt', '2', more)).toBe('../size.txt changed')
-        expect(await changed(folder, '../later.txt', '2', more)).toBe('../later.txt is new')
         expect(await changed(folder, '../other.txt', '2', more)).toBe('current')
+        // A path that is not there is a mistake, and no input that never changes.
+        expect(await changed(folder, '../size.txt', undefined, more)).toBe('film.json: inputs: "../size.txt" is not there')
+        expect(await build(folder, { ...more, inputs: ['../dta'] })).toBe('film.json: inputs: "../dta" is not there')
         process.env.NIGHT_SIZE = '4'
         expect(await why(folder, more)).toBe('the variable NIGHT_SIZE is new')
         await build(folder, more)
@@ -179,6 +186,7 @@ describe('a movie is current', () => {
         await write(folder, { 'word.ts': 'import "./nothing"\n' })
         expect(await why(folder, more)).toBe('the modules of the film cannot be listed')
         expect(await build(folder, more)).toBe('the modules of the film cannot be listed')
+        expect(await build(folder, more, { before: put('word.ts', 'export const word = 1\n') })).toBe('its modules could not be listed at the start')
     })
 
     it('with findings of its check only when they are allowed', async () => {
