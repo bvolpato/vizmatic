@@ -45,8 +45,12 @@ function partsOf(op: PathOp, path: Path, paint: Paint, alpha: number): readonly 
     return made
 }
 
-function canvasPaint(ctx: Canvas2D, paint: Paint): string | CanvasGradient {
-    if (!isGradient(paint)) return css(paint as Rgba)
+/** The largest alpha of a paint. */
+const alphaOf = (paint: Paint): number => (isGradient(paint) ? Math.max(...paint.stops.map(([, color]) => color[3])) : (paint as Rgba)[3]) || 1
+
+/** A paint with each alpha divided by `alpha`. */
+function canvasPaint(ctx: Canvas2D, paint: Paint, alpha: number): string | CanvasGradient {
+    if (!isGradient(paint)) return css(paint as Rgba, 1 / alpha)
     let perCtx = gradientCache.get(ctx)
     const cached = perCtx?.get(paint)
     if (cached) return cached
@@ -55,8 +59,8 @@ function canvasPaint(ctx: Canvas2D, paint: Paint): string | CanvasGradient {
         : paint.type === 'radial'
             ? ctx.createRadialGradient(paint.center[0], paint.center[1], 0, paint.center[0], paint.center[1], paint.radius)
             : null
-    if (!gradient) return css(sampleStops(paint.stops, 0.5))
-    for (const [at, color] of paint.stops) gradient.addColorStop(at, css(color))
+    if (!gradient) return css(sampleStops(paint.stops, 0.5), 1 / alpha)
+    for (const [at, color] of paint.stops) gradient.addColorStop(at, css(color, 1 / alpha))
     if (!perCtx) {
         perCtx = new WeakMap()
         gradientCache.set(ctx, perCtx)
@@ -148,8 +152,12 @@ interface Sheet {
     readonly textures: { painted: boolean }
 }
 
+const inHalfFloats = (sheet: Sheet): boolean => (sheet.format as { colorType?: string }).colorType === 'float16'
+
 function paintMarks(ctx: Canvas2D, ops: readonly DrawOp[], sheet: Sheet): void {
     const { frame, scale, images, left, top, room } = sheet
+    // A canvas keeps 8 bits of the alpha of a color, and all bits of `globalAlpha`. In half floats, the alpha of a paint goes there.
+    const fine = inHalfFloats(sheet)
     // Adjacent marks from a clipped group share its paths, even when their clip arrays differ.
     let activeClips: readonly Path[] | undefined
     let hasDash = false
@@ -265,10 +273,11 @@ function paintMarks(ctx: Canvas2D, ops: readonly DrawOp[], sheet: Sheet): void {
                 continue
             }
             if (op.fill && op.fillAlpha > 0) {
-                ctx.globalAlpha = op.fillAlpha
+                const alpha = fine ? alphaOf(op.fill) : 1
+                ctx.globalAlpha = op.fillAlpha * alpha
                 if (op.fill !== lastFillPaint) {
                     lastFillPaint = op.fill
-                    lastFillStyle = canvasPaint(ctx, op.fill)
+                    lastFillStyle = canvasPaint(ctx, op.fill, alpha)
                     ctx.fillStyle = lastFillStyle
                 }
                 const parts = partsOf(op, op.path, op.fill, op.fillAlpha)
@@ -276,10 +285,11 @@ function paintMarks(ctx: Canvas2D, ops: readonly DrawOp[], sheet: Sheet): void {
                 else ctx.fill(ringsToPath2D(op.path))
             }
             if (op.stroke && op.strokeAlpha > 0 && op.strokePath.length) {
-                ctx.globalAlpha = op.strokeAlpha
+                const alpha = fine ? alphaOf(op.stroke) : 1
+                ctx.globalAlpha = op.strokeAlpha * alpha
                 if (op.stroke !== lastStrokePaint) {
                     lastStrokePaint = op.stroke
-                    lastStrokeStyle = canvasPaint(ctx, op.stroke)
+                    lastStrokeStyle = canvasPaint(ctx, op.stroke, alpha)
                     ctx.strokeStyle = lastStrokeStyle
                 }
                 if (op.strokeWidth !== lastLineWidth) {
@@ -318,7 +328,7 @@ function paintMarks(ctx: Canvas2D, ops: readonly DrawOp[], sheet: Sheet): void {
 /** A light is a picture of its own: in half floats on such a canvas, and else with the grain of the bytes of this canvas. */
 function paintLight(ctx: Canvas2D, op: ImageOp, sheet: Sheet): void {
     const { image, matrix: m } = op, light = image.light!, { scale } = sheet
-    const soft = (sheet.format as { colorType?: string }).colorType === 'float16' ? lightCanvas(light) : null
+    const soft = inHalfFloats(sheet) ? lightCanvas(light) : null
     const pixels = soft ? null : lightPixels(light, image.width * Math.hypot(m[0], m[1]) * scale, image.height * Math.hypot(m[2], m[3]) * scale, scale, op.alpha)
     if (soft && light.grain) return
     let source = soft ?? pixelCanvas(pixels!)
