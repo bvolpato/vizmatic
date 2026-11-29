@@ -87,8 +87,11 @@ export interface ShaderOptions {
     up?: 'y' | 'z'
     /** How long the shutter is open, in seconds, so that what moves has a blur. Defaults to 1 / 96. 0 is off. */
     shutter?: number
-    /** The samples of each pixel, for edges, focus and motion. Defaults to 16, and 4 in a draft. */
-    samples?: number | { film: number; draft?: number }
+    /**
+     * The samples of each pixel, for edges, focus and motion. Defaults to 16, and 4 in a draft. A part of the picture with
+     * little noise gets as few as `least`, which defaults to 4. With `most`, a part with much noise gets more than `film`.
+     */
+    samples?: number | { film: number; draft?: number; least?: number; most?: number }
     /** What becomes of the light. 'film' has the contrast of a film and keeps the hue of a bright light. 'neutral' keeps the colors of what is not brighter than the screen. 'plain' shows the colors as they are. Defaults to 'film' for light, and to 'plain' for paint. */
     tone?: Develop['tone']
     /** How much light there is, as a factor. Defaults to 1. */
@@ -198,6 +201,8 @@ const numberOf = (text: string): number => texts.get(text) ?? (texts.set(text, t
 const idOf = (array: object): number => arrays.get(array) ?? (arrays.set(array, ++arrayCount), arrayCount)
 const NAME = /^[A-Za-z][A-Za-z0-9_]*$/
 const WORDS = new Set('attribute const uniform varying break continue do for while if else in out inout float int uint void bool true false discard return mat2 mat3 mat4 vec2 vec3 vec4 ivec2 ivec3 ivec4 bvec2 bvec3 bvec4 sampler2D sampler3D struct union filter sample input output texture common active smooth flat'.split(' '))
+/** The error of a part of a picture with few samples, on a screen from 0 to 1. Two levels are less than the noise of 16 samples in most pictures. */
+const ERROR = 0.008
 /** More numbers than this of one uniform are read one time for a frame, and not for each sample. */
 const MANY = 256
 
@@ -298,7 +303,7 @@ export class ShaderNode extends Node {
             tone: this.tone(), exposure: this.least('exposure', read(options.exposure ?? 1, time), time), glare: options.glare ?? (entry === 'light' ? 0.04 : 0),
             vignette: options.vignette ?? 0, grain: options.grain ?? 0,
         }
-        const samples = this.samples(), shutter = clock.part?.open ?? options.shutter ?? 1 / 96
+        const { least, most, ...samples } = this.samples(), shutter = clock.part?.open ?? options.shutter ?? 1 / 96
         if (!(shutter >= 0) || !Number.isFinite(shutter)) throw new Error(`${who}: the shutter is ${String(shutter)}. Give the seconds that it is open, such as 1 / 96, or 0`)
         const uses = readsTime(options.glsl)
         const all = Math.max(1, Math.ceil(samples.film / (clock.part?.of ?? 1)))
@@ -321,12 +326,14 @@ export class ShaderNode extends Node {
         const rests = !moving || times.length > 1 && !uses && still && uniforms.every((u) => u.moments === 1) && points.every((p) => p.at === p.to)
         const seed = rests ? 0 : Math.round((time - (clock.part ? clock.part.index * clock.part.open : 0)) * 60)
         const key = JSON.stringify([
-            numberOf(`${options.glsl} ${entry} ${data.up}`), width, height, develop, samples.film, samples.draft, clock.part ? [clock.part.index, clock.part.of] : 0, seed, uses ? times : 0, camera ? [...camera] : 0,
+            numberOf(`${options.glsl} ${entry} ${data.up}`), width, height, develop, samples.film, samples.draft, least, most, clock.part ? [clock.part.index, clock.part.of] : 0, seed, uses ? times : 0, camera ? [...camera] : 0,
             uniforms.map(({ values, ...u }) => [u, values.length > 4096 ? idOf(values) : [...values]]),
             textures.map((t) => (t.kind === 'numbers' ? { ...t, array: idOf(t.array) } : t.kind === 'shape' ? { ...t, segments: idOf(t.segments) } : { ...t, index: idOf(layers[t.index]!.ops), of: layers[t.index]!.box })),
             points.map((p) => ({ ...p, at: idOf(p.at), to: idOf(p.to), color: p.color.length > 3 ? idOf(p.color) : [...p.color], size: p.size.length > 1 ? idOf(p.size) : [...p.size] })),
         ])
-        return { painter: 'shader', key, name: who, width, height, data, develop, samples, seed, ...(clock.part ? { part: clock.part } : {}), ...(layers.length > 0 ? { layers } : {}) }
+        // With few samples, all parts of a picture need all of them.
+        const adapts = samples.film >= 8 && (least < samples.film || most > samples.film) ? { least, most, error: ERROR } : undefined
+        return { painter: 'shader', key, name: who, width, height, data, develop, samples, ...(adapts ? { adapts } : {}), seed, ...(clock.part ? { part: clock.part } : {}), ...(layers.length > 0 ? { layers } : {}) }
     }
 
     private tone(): Develop['tone'] {
@@ -335,12 +342,14 @@ export class ShaderNode extends Node {
         return tone
     }
 
-    private samples(): { film: number; draft: number } {
+    private samples(): { film: number; draft: number; least: number; most: number } {
         const given = this.options.samples ?? 16
-        if (typeof given === 'object') for (const key of Object.keys(given)) if (key !== 'film' && key !== 'draft') throw new Error(`${this.who}: the samples have no ${key}. They have film and draft`)
+        if (typeof given === 'object') for (const key of Object.keys(given)) if (!['film', 'draft', 'least', 'most'].includes(key)) throw new Error(`${this.who}: the samples have no ${key}. They have film, draft, least and most`)
         const film = typeof given === 'object' ? given.film : given, draft = (typeof given === 'object' ? given.draft : undefined) ?? Math.max(1, Math.ceil(film / 4))
-        for (const n of [film, draft]) if (!Number.isInteger(n) || n < 1 || n > 4096) throw new Error(`${this.who}: the samples are ${String(n)}. Give a whole number, such as 16, or { film: 64, draft: 8 }`)
-        return { film, draft }
+        const least = (typeof given === 'object' ? given.least : undefined) ?? Math.min(4, film), most = (typeof given === 'object' ? given.most : undefined) ?? film
+        for (const n of [film, draft, least, most]) if (!Number.isInteger(n) || n < 1 || n > 4096) throw new Error(`${this.who}: the samples are ${String(n)}. Give a whole number, such as 16, or { film: 64, draft: 8 }`)
+        if (least > film || most < film) throw new Error(`${this.who}: the samples are from ${least} to ${most}, and film is ${film}. Give a least that is not over film, and a most that is not under it`)
+        return { film, draft, least, most }
     }
 
     private number(name: string, value: number, time: number): number {

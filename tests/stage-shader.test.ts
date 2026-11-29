@@ -6,7 +6,7 @@ import { circle, compileFilm, film, frameToSvg, group, letters, numbers, picture
 import { renderFilmVideo } from '../src/stage/export'
 import { authorError, functionsOf, glslFor } from '../src/stage/gpu-glsl'
 import { GLSL_LIBRARY } from '../src/stage/gpu-glsl-library'
-import { sampleAt, sampleCount, type GpuPicture } from '../src/stage/gpu-picture'
+import { orderOf, sampleAt, sampleCount, type GpuPicture } from '../src/stage/gpu-picture'
 import { GpuPictures } from '../src/stage/gpu-pictures'
 import { exactPixels, placeOf, withPixels, type GpuAsk } from '../src/stage/gpu-place'
 import { sameFrame } from '../src/stage/gpu-same'
@@ -120,6 +120,30 @@ describe('the node of a shader', () => {
         expect(new Set(places(1)).size).toBe(16)
     })
 
+    it('has an order of the samples whose first ones are spread as all of them are', () => {
+        for (const count of [8, 12, 16, 24, 64]) {
+            expect([...orderOf(count)].sort((a, b) => a - b)).toEqual(Array.from({ length: count }, (_, i) => i))
+            // Each one is the sample that a picture without an order has.
+            const key = (adapts: boolean) => Array.from({ length: count }, (_, i) => JSON.stringify(sampleAt(i, count, undefined, adapts))).sort()
+            expect(key(true)).toEqual(key(false))
+            for (const first of [4, 8]) {
+                const own = Array.from({ length: first }, (_, i) => sampleAt(i, count, undefined, true)), mean = (of: (one: (typeof own)[number]) => number) => own.reduce((sum, one) => sum + of(one), 0) / first
+                expect(Math.abs(mean((one) => one.shutter) - 0.5), `the time of the first ${first} of ${count}`).toBeLessThan(0.12)
+                expect(Math.abs(mean((one) => one.lens[0] ** 2 + one.lens[1] ** 2) - 0.5)).toBeLessThan(0.12)
+                for (const axis of [0, 1] as const) expect(Math.abs(mean((one) => one.jitter[axis]))).toBeLessThan(0.2)
+            }
+        }
+    })
+
+    it('says how many samples a part of a picture can have', async () => {
+        const of = async (samples: ShaderOptions['samples']) => pictureOf(await frameOf((s) => s.add(shader({ glsl: PAINT, samples }))))
+        expect((await of(16)).adapts).toMatchObject({ least: 4, most: 16 })
+        expect((await of({ film: 16, most: 64 })).adapts).toMatchObject({ least: 4, most: 64 })
+        for (const samples of [4, { film: 16, least: 16 }]) expect((await of(samples)).adapts).toBeUndefined()
+        await expect(of({ film: 16, most: 8 })).rejects.toThrow(/the samples are from 4 to 8, and film is 16/)
+        expect((await of(16)).key).not.toBe((await of({ film: 16, most: 32 })).key)
+    })
+
     it.skipIf(process.platform === 'win32')('is a part in each picture of a frame that an export blurs', async () => {
         const folder = await mkdtemp(join(tmpdir(), 'vizmatic-part-')), encoder = join(folder, 'encoder.sh'), parts: unknown[] = []
         try {
@@ -210,7 +234,7 @@ describe('the node of a shader', () => {
         [{ uniforms: { glow: [1, [2]] } }, /the uniform glow is \[1,\[2\]\]/],
         [{ uniforms: { glow: (t: number) => (t < 1.02 ? 1 : [1, 2]) }, shutter: 0.1 }, /is a float at 0\.00 s and a vec2 at 1\.0\d s\. Give one kind of value/],
         [{ samples: 0 }, /the samples are 0/],
-        [{ samples: { film: 4, drafts: 1 } as never }, /the samples have no drafts/],
+        [{ samples: { film: 4, drafts: 1 } as never }, /the samples have no drafts. They have film, draft, least and most/],
         [{ tone: 'aces' }, /the tone is "aces"\. Give 'film', 'neutral' or 'plain'/],
         [{ exposure: -1 }, /exposure is -1/],
         [{ exposure: () => Number.NaN }, /exposure is NaN/],

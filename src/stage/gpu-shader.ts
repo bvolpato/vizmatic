@@ -185,11 +185,12 @@ export const shaderPainter: GpuPainter<ShaderData> = {
         }
         const pictures = data.points.map((points, i) => points.read ? pointTexture(gpu, points, i, view, common) : null)
         // What a ray sees goes to textures of its own, so that the lights behind it are hidden and the ones before it light it.
-        const seen = data.points.length > 0 ? gpu.surface('seen', view.width, view.height, ['rgba16f', 'rgba32f', 'rgba16f']) : null
+        const seen = data.points.length > 0 ? gpu.surface('seen', view.width, view.height, ['rgba16f', 'rgba32f', 'rgba16f'], { depth: target.skips }) : null
         if (seen) {
             // GLSL of an author can leave a pixel out, and then nothing is seen there.
             gpu.into(seen)
             for (const [k, value] of [[0, 0, 0, 0], [-1, 0, 0, 0], [0, 0, 0, 0]].entries()) gl.clearBufferfv(gl.COLOR, k, value)
+            target.skip(seen)
         } else target.begin()
         program.use().set(common).textures({ vz_grain: gpu.noise })
         data.points.forEach(({ name }, i) => { if (pictures[i]) program.textures({ [`vz_points_${name}`]: pictures[i]! }) })
