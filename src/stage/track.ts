@@ -30,6 +30,11 @@ export const clock = {
      * that it put off the frame stops the build.
      */
     canvas: null as { readonly width: number; readonly height: number; readonly checks: (() => void)[]; readonly network: boolean } | null,
+    /**
+     * One of several frames of one moment, whose mean is the motion blur of an export, or null. A picture that blurs
+     * motion itself takes only its part of the samples and of the time.
+     */
+    part: null as { readonly index: number; readonly of: number; readonly open: number } | null,
 }
 
 export interface Overlayable {

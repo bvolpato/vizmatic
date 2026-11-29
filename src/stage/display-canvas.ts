@@ -4,6 +4,9 @@ import type { BlendMode, StageImage } from './node'
 import { browserImageSource, ImageAssetError } from './image'
 import { beginPainting, lightCanvas, lightPixels } from './light-picture'
 import { frameDone, pixelCanvas, type PixelImage } from './pixels'
+import { GpuMissingError, type GpuLayer, type GpuQuality } from './gpu-picture'
+import { paintGpuPicture } from './gpu-paint'
+import { placeOf } from './gpu-place'
 import { BLUR_REACH, glowBounds, glowOf, glowProfile, marksBounds, texturesOf, type DrawOp, type Frame, type ImageOp, type LayerOp, type PathOp } from './display'
 
 // ── Canvas backend ──────────────────────────────────────────────────────────
@@ -102,19 +105,19 @@ function dimCopy(source: CanvasImageSource, image: StageImage, dim: number, back
     return copy
 }
 
-/** Paint a frame to a 2D context at a device scale. Same result as the SVG backend. */
-export function paintFrame(ctx: Canvas2D, frame: Frame, scale = 1, images?: ImageLookup): void {
+/** Paint a frame to a 2D context at a device scale. Same result as the SVG backend. `quality` is the work that a GPU picture may be. */
+export function paintFrame(ctx: Canvas2D, frame: Frame, scale = 1, images?: ImageLookup, quality: GpuQuality = 'draft'): void {
     beginPainting()
     // Isolate retained paint state so earlier gradients cannot alter later glows.
     ctx.save()
     try {
-        paintFrameContents(ctx, frame, scale, images)
+        paintFrameContents(ctx, frame, scale, images, quality)
     } finally {
         ctx.restore()
     }
 }
 
-function paintFrameContents(ctx: Canvas2D, frame: Frame, scale: number, images?: ImageLookup): void {
+function paintFrameContents(ctx: Canvas2D, frame: Frame, scale: number, images: ImageLookup | undefined, quality: GpuQuality): void {
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.globalAlpha = 1
     ctx.globalCompositeOperation = 'source-over'
@@ -125,7 +128,7 @@ function paintFrameContents(ctx: Canvas2D, frame: Frame, scale: number, images?:
         ctx.fillRect(0, 0, frame.width, frame.height)
     }
     const textures = { painted: false }
-    paintMarks(ctx, frame.ops, { frame, scale, images, left: 0, top: 0, room: 0, depth: 0, format: formatOf(ctx), textures })
+    paintMarks(ctx, frame.ops, { frame, scale, images, left: 0, top: 0, room: 0, depth: 0, format: formatOf(ctx), textures, quality })
     if (textures.painted) frameDone()
     ctx.globalAlpha = 1
     ctx.globalCompositeOperation = 'source-over'
@@ -150,6 +153,7 @@ interface Sheet {
     readonly format: CanvasRenderingContext2DSettings
     /** Say here that the frame shows a texture, in a layer or not. */
     readonly textures: { painted: boolean }
+    readonly quality: GpuQuality
 }
 
 const inHalfFloats = (sheet: Sheet): boolean => (sheet.format as { colorType?: string }).colorType === 'float16'
@@ -201,6 +205,7 @@ function paintMarks(ctx: Canvas2D, ops: readonly DrawOp[], sheet: Sheet): void {
                 paintLayer(ctx, op, sheet)
                 continue
             }
+            if (op.kind === 'image' && op.image.gpu && paintGpu(ctx, op, sheet)) continue
             if (op.kind === 'image' && op.image.light) {
                 paintLight(ctx, op, sheet)
                 continue
@@ -352,6 +357,64 @@ function paintLight(ctx: Canvas2D, op: ImageOp, sheet: Sheet): void {
         ctx.drawImage(source, 0, 0, image.width, image.height)
     }
     ctx.restore()
+}
+
+/** Draw a GPU picture. False when this page has no GPU and the image has pixels of its own. */
+function paintGpu(ctx: Canvas2D, op: ImageOp, sheet: Sheet): boolean {
+    const picture = op.image.gpu!, place = placeOf(op, picture, sheet.frame, sheet.scale, sheet.room, sheet.quality)
+    if (!place) return true
+    const { shot } = place
+    let drawn: HTMLCanvasElement | OffscreenCanvas
+    try {
+        drawn = paintGpuPicture(picture, shot, { layer: (layer) => gpuLayer(layer, sheet.images, sheet.quality, sheet.depth + 1) }, inHalfFloats(sheet))
+    } catch (error) {
+        if (!(error instanceof GpuMissingError)) throw error
+        if (op.image.pixels) return false
+        // An export stops. A page shows the rest of the film, and says what is missing.
+        if (sheet.quality === 'film') throw error
+        paintMissing(ctx, op, sheet, error.message)
+        return true
+    }
+    ctx.save()
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    ctx.globalAlpha = op.alpha
+    ctx.globalCompositeOperation = BLEND[op.blend ?? 'normal']
+    ctx.imageSmoothingEnabled = false
+    ctx.drawImage(drawn, 0, drawn.height - shot.height, shot.width, shot.height, place.x + sheet.left, place.y + sheet.top, shot.width, shot.height)
+    ctx.restore()
+    return true
+}
+
+const missing = new Set<string>()
+/** A dark box with a message, in place of a GPU picture in a page that cannot draw one. */
+function paintMissing(ctx: Canvas2D, op: ImageOp, sheet: Sheet, why: string): void {
+    const { image: { width, height, gpu }, matrix: m } = op
+    if (!missing.has(why)) console.warn(`${gpu!.name}: ${why} The picture is not shown.`)
+    missing.add(why)
+    ctx.save()
+    ctx.transform(m[0], m[1], m[2], m[3], m[4], m[5])
+    ctx.globalAlpha = op.alpha
+    ctx.fillStyle = sheet.frame.dark ? '#15171d' : '#efe9db'
+    ctx.fillRect(0, 0, width, height)
+    ctx.fillStyle = sheet.frame.dark ? '#a5a7ad' : '#5e5a50'
+    ctx.textAlign = 'center'
+    ctx.font = `${Math.max(12, Math.min(34, width / 34))}px sans-serif`
+    ctx.fillText('This picture needs a browser with WebGL 2 and float targets', width / 2, height / 2)
+    ctx.restore()
+}
+
+/** A drawing that a GPU picture has as a texture. `depth` is how many layers are being painted. */
+export function gpuLayer(layer: GpuLayer, images?: ImageLookup, quality: GpuQuality = 'draft', depth = 1): HTMLCanvasElement {
+    const { box, width, height } = layer, scale = width / box.width
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const pen = canvas.getContext('2d')!
+    pen.setTransform(scale, 0, 0, scale, -box.x * scale, -box.y * scale)
+    // The marks are around the box of the drawing, which can be anywhere.
+    const frame: Frame = { width: box.x + box.width, height: box.y + box.height, background: null, bloom: 0, dark: layer.dark, ops: layer.ops }
+    paintMarks(pen, layer.ops, { frame, scale, images, left: -box.x * scale, top: -box.y * scale, room: Math.max(0, -box.x, -box.y), depth, format: {}, textures: { painted: false }, quality })
+    return canvas
 }
 
 // ── Layers ──────────────────────────────────────────────────────────────────

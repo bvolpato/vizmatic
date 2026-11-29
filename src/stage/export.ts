@@ -6,6 +6,8 @@ import * as gifenc from 'gifenc'
 import { HARDWARE_H264_ENCODERS, renderRgbaVideo, resolveH264Encoder, type H264Encoder, type H264EncoderRequest, type HardwareH264Encoder, type RgbaVideoOutput, type VideoCodec, type VideoFrameInfo } from '../video'
 import { parseColor } from './color'
 import { frameToSvg, type Frame } from './display'
+import { GpuPictures } from './gpu-pictures'
+import type { GpuQuality } from './gpu-picture'
 import { RasterPool, defaultPoolSize, framesToJob, reportExportStats, sameRasterJob, type ExportStats, type RasterJob } from './raster'
 import type { GpuRasterizer } from './gpu-raster'
 import { film as defineFilm, isFilm, isSuspend, type CompiledFilm, type CompileOverrides, type FilmDefinition } from './stage'
@@ -110,14 +112,22 @@ async function resolveFilm(film: FilmDefinition | CompiledFilm, overrides: Compi
     return isFilm(film) ? film.compile(overrides) : film
 }
 
-function frameAt(film: CompiledFilm, time: number): Frame | Promise<Frame> {
+type Part = Parameters<CompiledFilm['frame']>[1]
+
+function frameAt(film: CompiledFilm, time: number, part: Part = null): Frame | Promise<Frame> {
     try {
-        return film.frame(time)
+        return film.frame(time, part)
     } catch (error) {
         if (!isSuspend(error)) throw error
-        return error.promise.then(() => frameAt(film, time))
+        return error.promise.then(() => frameAt(film, time, part))
     }
 }
+
+/** Which one of the frames of a shutter it is. A picture that blurs motion itself takes its part. */
+const partOf = (index: number, of: number, span: number): Part => (of > 1 ? { index, of, open: span / of } : null)
+
+/** The work that a GPU picture may be at a quality. */
+const gpuQuality = (quality: Quality | undefined): GpuQuality => (quality === 'draft' ? 'draft' : 'film')
 
 function backgroundBytes(color: string | null): readonly [number, number, number] {
     if (!color) return [0, 0, 0]
@@ -186,6 +196,7 @@ interface Rendered {
 function frameStream(
     film: CompiledFilm,
     pool: RasterPool,
+    pictures: GpuPictures,
     timeOf: (index: number) => number,
     size: { width: number; height: number },
     count: number,
@@ -193,6 +204,7 @@ function frameStream(
     subframes = 1,
     shutterSpan = 0,
     dither = true,
+    quality: GpuQuality = 'film',
 ): (index: number) => Promise<Uint8Array> {
     const inFlight = new Map<number, Promise<Uint8Array>>()
     const stats = pool.stats
@@ -205,12 +217,13 @@ function frameStream(
             const frames: Frame[] = []
             for (let sub = 0; sub < subframes; sub++) {
                 const started = performance.now()
-                const frame = frameAt(film, base + (sub / subframes) * shutterSpan)
+                const frame = frameAt(film, base + (sub / subframes) * shutterSpan, partOf(sub, subframes, shutterSpan))
                 stats.mainMs += performance.now() - started
                 frames.push(await frame)
             }
+            const drawn = frames.some((frame) => frame.gpu) ? await pictures.frames(frames, size.width, quality) : frames
             let started = performance.now()
-            const job = framesToJob(frames, size.width, backgroundBytes, size.height, dither)
+            const job = framesToJob(drawn, size.width, backgroundBytes, size.height, dither)
             stats.mainMs += performance.now() - started
             // A frame before that failed has nothing to share. Its own index reports the failure.
             const last = await previous.catch(() => null)
@@ -291,13 +304,13 @@ export async function renderFilmVideo(
     let keptPool: RasterPool | undefined
     let source = false, float = false
     const demanding = motionBlur > 1 || size.width * size.height >= 3840 * 2160 || plan.workers < 8
-        || (compiled.bloom > 0 && compiled.look?.dark === true)
+        || (compiled.bloom > 0 && compiled.look?.dark === true) || compiled.drawsOnGpu === true
     let backendReason = ci ? 'CI uses CPU rendering' : request === 'cpu' ? 'CPU requested' : 'CPU avoids GPU probing for a short, small, or inexpensive export'
     if (!ci && request !== 'cpu' && (request === 'gpu' || (demanding && count >= 300 && size.width * size.height >= 1280 * 720))) {
         const { selectGpuRenderer } = await import('./gpu-selection')
         const selection = await selectGpuRenderer(compiled, {
             request, ...size, from, to, count, subframes: motionBlur, shutterSpan: shutter / fps, dither,
-            workers: plan.workers, memoryBudget: options.memoryBudget, keepPool: true, signal: options.signal,
+            workers: plan.workers, memoryBudget: options.memoryBudget, keepPool: true, signal: options.signal, quality: gpuQuality(options.quality),
         })
         gpu = selection.gpu; keptPool = selection.pool; source = selection.source; float = selection.float; backendReason = selection.reason
     }
@@ -305,6 +318,7 @@ export async function renderFilmVideo(
     // default encoder, so that choice comes after the choice of the renderer.
     const grain = dither && (float || (compiled.bloom > 0 && compiled.look?.dark === true))
     const pool = gpu ? undefined : (keptPool ?? new RasterPool(plan.workers))
+    const pictures = new GpuPictures()
     try {
         if (codec === 'h264' && encoder === undefined && !ci && !grain && size.width * size.height >= 1280 * 720 && count >= 60) encoder = await probeEncoder('auto')
         const hardware = isHardware(encoder)
@@ -313,8 +327,8 @@ export async function renderFilmVideo(
             frameWaitMs: 0, encoderWaitMs: 0, encoderFinishMs: 0,
         }
         const next = gpu
-            ? gpuFrameStream(compiled, gpu, source, size, count, from, motionBlur, shutter / fps, dither, stats)
-            : frameStream(compiled, pool!, (index) => from + index / fps, size, count, plan.readAhead, motionBlur, shutter / fps, dither)
+            ? gpuFrameStream(compiled, gpu, source, size, count, from, motionBlur, shutter / fps, dither, stats, gpuQuality(options.quality))
+            : frameStream(compiled, pool!, pictures, (index) => from + index / fps, size, count, plan.readAhead, motionBlur, shutter / fps, dither, gpuQuality(options.quality))
         // When the export loop took the last frame. From then, it waits for the encoder.
         let handed = 0
         let lastPixels: Uint8Array | undefined
@@ -357,13 +371,14 @@ export async function renderFilmVideo(
     } finally {
         await pool?.close()
         await gpu?.close()
+        await pictures.close()
     }
 }
 
 /** Keep GPU readback and delivery overlapped without retaining a film's worth of raw frames. */
 function gpuFrameStream(
     film: CompiledFilm, gpu: GpuRasterizer, source: boolean, size: { width: number; height: number },
-    count: number, from: number, subframes: number, shutterSpan: number, dither: boolean, stats: ExportStats,
+    count: number, from: number, subframes: number, shutterSpan: number, dither: boolean, stats: ExportStats, quality: GpuQuality,
 ): (index: number) => Promise<Uint8Array> {
     const pending = new Map<number, Promise<Uint8Array>>()
     let before: Promise<{ job: RasterJob | null; pixels: Promise<Uint8Array> } | null> = Promise.resolve(null)
@@ -375,8 +390,9 @@ function gpuFrameStream(
             const frames: Frame[] = []
             let job: RasterJob | null = null
             if (!source) {
-                for (const time of times) frames.push(await frameAt(film, time))
-                job = framesToJob(frames, size.width, backgroundBytes, size.height, dither)
+                for (const [sub, time] of times.entries()) frames.push(await frameAt(film, time, partOf(sub, subframes, shutterSpan)))
+                // A frame with a GPU picture has no raster job: the page knows if it shows the same.
+                job = frames.some((frame) => frame.gpu) ? null : framesToJob(frames, size.width, backgroundBytes, size.height, dither)
             }
             const last = await previous.catch(() => null)
             if (job && last?.job && sameRasterJob(last.job, job)) {
@@ -384,7 +400,7 @@ function gpuFrameStream(
                 stats.reused++
                 return last
             }
-            const pixels = gpu.run(source ? { ...size, times, dither } : { ...size, frames, dither })
+            const pixels = gpu.run(source ? { ...size, times, dither, quality, open: shutterSpan } : { ...size, frames, dither, quality })
             stats.mainMs += performance.now() - started
             stats.computed++
             return { job, pixels }
@@ -470,13 +486,13 @@ export async function renderFilmGif(film: FilmDefinition | CompiledFilm, outputP
     const count = Math.max(1, Math.round((to - from) * fps))
     const delay = 1000 / fps
     const plan = planRender(size.width, size.height, 1, options)
-    const pool = new RasterPool(plan.workers)
+    const pool = new RasterPool(plan.workers), pictures = new GpuPictures()
     try {
         // Build one palette from frames across the film, so colors do not flicker between frames.
         const sampleCount = Math.min(count, GIF_PALETTE_FRAMES)
         const samples = await Promise.all(Array.from({ length: sampleCount }, async (_, i) => {
             const index = Math.floor((i + 0.5) * count / sampleCount)
-            return pool.run(framesToJob([await frameAt(compiled, from + index / fps)], size.width, backgroundBytes, size.height, false))
+            return pool.run(framesToJob([await pictures.frame(await frameAt(compiled, from + index / fps), size.width)], size.width, backgroundBytes, size.height, false))
         }))
         const perFrame = Math.max(1, Math.floor(GIF_PALETTE_PIXELS / sampleCount))
         const combined = new Uint8Array(perFrame * sampleCount * 4)
@@ -490,7 +506,7 @@ export async function renderFilmGif(film: FilmDefinition | CompiledFilm, outputP
         const palette = gifApi.quantize(combined, 256, { format: 'rgb565' })
         const gif = gifApi.GIFEncoder()
         // A palette of 256 colors cannot hold the grain of a dithered bloom, so a GIF gets the plain write.
-        const next = frameStream(compiled, pool, (index) => from + index / fps, size, count, plan.readAhead, 1, 0, false)
+        const next = frameStream(compiled, pool, pictures, (index) => from + index / fps, size, count, plan.readAhead, 1, 0, false)
         const repeat = options.loop === false ? -1 : 0
         let previous: Uint8Array | null = null
         let pending: { index: Uint8Array; region: { x: number; y: number; width: number; height: number }; delay: number } | null = null
@@ -552,6 +568,7 @@ export async function renderFilmGif(film: FilmDefinition | CompiledFilm, outputP
         return { width: size.width, height: size.height, frameCount: count, duration: count * delay, fps, bytes: (await stat(path)).size, outputPath: path, title: compiled.title }
     } finally {
         await pool.close()
+        await pictures.close()
     }
 }
 
@@ -565,9 +582,9 @@ export async function renderFilmFrame(
     const compiled = await resolveFilm(film, options)
     const { width, height } = outputSize(compiled, options.width)
     const ownsPool = !options.pool
-    const pool = options.pool ?? new RasterPool(1)
+    const pool = options.pool ?? new RasterPool(1), pictures = new GpuPictures()
     try {
-        const frame = await frameAt(compiled, time)
+        const frame = await pictures.frame(await frameAt(compiled, time), width, gpuQuality(options.quality))
         // A still is for a look at the picture, so it has the dither unless the export turns it off.
         const pixels = await pool.run(framesToJob([frame], width, backgroundBytes, height, options.dither !== false))
         const path = resolve(outputPath)
@@ -576,6 +593,7 @@ export async function renderFilmFrame(
         return { width, height, outputPath: path }
     } finally {
         if (ownsPool) await pool.close()
+        await pictures.close()
     }
 }
 
@@ -584,12 +602,12 @@ export async function renderFilmFrames(film: FilmDefinition | CompiledFilm, time
     const compiled = await resolveFilm(film, options)
     const { width, height } = outputSize(compiled, options.width)
     const plan = planRender(width, height, 1, options)
-    const pool = new RasterPool(plan.workers)
+    const pool = new RasterPool(plan.workers), pictures = new GpuPictures()
     try {
         await mkdir(dirname(resolve(outputPrefix)), { recursive: true })
         // Frames are sampled one at a time because the engine's clock is shared.
         const frames: Frame[] = []
-        for (const time of times) frames.push(await frameAt(compiled, time))
+        for (const time of times) frames.push(await pictures.frame(await frameAt(compiled, time), width))
         return await Promise.all(frames.map(async (frame, index) => {
             const pixels = await pool.run(framesToJob([frame], width, backgroundBytes, height, options.dither !== false))
             const path = resolve(`${outputPrefix}${String(index).padStart(3, '0')}.png`)
@@ -598,6 +616,7 @@ export async function renderFilmFrames(film: FilmDefinition | CompiledFilm, time
         }))
     } finally {
         await pool.close()
+        await pictures.close()
     }
 }
 
@@ -649,11 +668,11 @@ export async function renderFilmSheet(film: FilmDefinition | CompiledFilm, times
     const height = rows * (tile.height + band) + (rows + 1) * gap
     const corner = (index: number) => ({ x: gap + (index % columns) * (tile.width + gap), y: gap + Math.floor(index / columns) * (tile.height + band + gap) })
     const plan = planRender(tile.width, tile.height, 1, options)
-    const pool = new RasterPool(plan.workers)
+    const pool = new RasterPool(plan.workers), pictures = new GpuPictures()
     try {
         // Frames are sampled one at a time because the engine's clock is shared.
         const frames: Frame[] = []
-        for (const time of times) frames.push(await frameAt(compiled, time))
+        for (const time of times) frames.push(await pictures.frame(await frameAt(compiled, time), tile.width))
         const tiles = await Promise.all(frames.map((frame) => pool.run(framesToJob([frame], tile.width, backgroundBytes, tile.height, options.dither !== false))))
         // The times are a film frame of their own, so they use the film's look and its fonts.
         const labels = await defineFilm({ width, height, look: compiled.look, background: 'surface', bloom: 0 }, (stage) => {
@@ -675,6 +694,7 @@ export async function renderFilmSheet(film: FilmDefinition | CompiledFilm, times
         return { width, height, columns, rows, times: [...times], outputPath: path }
     } finally {
         await pool.close()
+        await pictures.close()
     }
 }
 
@@ -683,9 +703,12 @@ export async function renderFilmSvg(film: FilmDefinition | CompiledFilm, time: n
     const compiled = await resolveFilm(film, options)
     const path = resolve(outputPath)
     await mkdir(dirname(path), { recursive: true })
-    const frame = await frameAt(compiled, time)
-    const scale = (options.width ?? compiled.width) / compiled.width
-    await writeFile(path, frameToSvg(frame, { scale }))
+    const scale = (options.width ?? compiled.width) / compiled.width, pictures = new GpuPictures()
+    try {
+        await writeFile(path, frameToSvg(await pictures.frame(await frameAt(compiled, time), compiled.width * scale), { scale }))
+    } finally {
+        await pictures.close()
+    }
     return { width: Math.round(compiled.width * scale), height: Math.round(compiled.height * scale), outputPath: path }
 }
 

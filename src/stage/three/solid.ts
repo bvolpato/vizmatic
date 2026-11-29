@@ -1,7 +1,7 @@
 /**
  * Solids: meshes in space with a light, shadows and materials, drawn as a picture. Each pixel has its own depth, so
- * parts go through each other in the right order, and its own light, so a round thing is round. The picture is made
- * in plain numbers, with no GPU, so each machine draws the same one.
+ * parts go through each other in the right order, and its own light, so a round thing is round. The GPU of a browser
+ * draws the picture (see gpu/). Where there is none, it is made in plain numbers, and each machine draws the same one.
  */
 import { Node, objectName } from '../node'
 import type { Block } from '../layout'
@@ -12,6 +12,8 @@ import { sub } from './solid-geometry'
 import { checkKeys, shown } from './solid-light'
 import { isPart, type Moving, type Part3D } from './solid-part'
 import { drawSolids, viewOf, type Picture3D } from './solid-picture'
+import { solidImage } from './gpu/data'
+import { idOf, type Gpu3DOptions } from './gpu/frame'
 import type { Vec3 } from './index'
 
 export { floor3d, instances3d, Instances3D, isUpright, Part3D, part3d, rig3d, type Floor3DOptions, type Instance3D, type Material3D } from './solid-part'
@@ -41,7 +43,7 @@ export interface Light3D {
     shadow?: boolean
 }
 
-export interface Solid3DOptions {
+export interface Solid3DOptions extends Gpu3DOptions {
     /** The place of the camera, in units of the scene. z is up. */
     eye: Moving<Vec3>
     target: Moving<Vec3>
@@ -92,13 +94,14 @@ export function studio3d({ size = 4 }: { size?: number } = {}): Pick<Solid3DOpti
     }
 }
 
-const KEYS: readonly (keyof Solid3DOptions)[] = ['eye', 'target', 'roll', 'lens', 'center', 'width', 'height', 'detail', 'sun', 'lights', 'rim', 'sky', 'fog', 'exposure', 'tone', 'corners', 'soft', 'shutter', 'smooth']
+const KEYS: readonly (keyof Solid3DOptions)[] = ['eye', 'target', 'roll', 'lens', 'center', 'width', 'height', 'detail', 'sun', 'lights', 'rim', 'sky', 'fog', 'exposure', 'tone', 'corners', 'soft', 'shutter', 'smooth', 'focus', 'aperture', 'air', 'samples']
 
 /** A scene of solids on the stage. */
 export class Solid3D extends Node {
     readonly parts: Part3D[] = []
     readonly size: readonly [number, number]
     private last: { time: number; picture: Picture3D | null } | null = null
+    private shown: { time: number; part: typeof clock.part; made: ReturnType<typeof solidImage> } | null = null
 
     constructor(readonly options: Solid3DOptions) {
         checkKeys('solid3d', options, KEYS)
@@ -107,11 +110,11 @@ export class Solid3D extends Node {
         this.size = [width, height]
         objectName(this, 'solids')
         this.rawOps = function (this: Solid3D, matrix, alpha, ops, blend) {
-            const picture = this.pictureAt(clock.now)
+            const picture = this.imageAt(clock.now)
             if (!picture) return
             const [a, b, c, d, e, f] = matrix
             ops.push({
-                kind: 'image', image: { src: '', width: picture.width, height: picture.height, pixels: picture.pixels },
+                kind: 'image', image: picture.image,
                 matrix: [a, b, c, d, e + a * picture.x + c * picture.y, f + b * picture.x + d * picture.y],
                 alpha, blend: this.get('blend') !== 'normal' ? this.get('blend') : (blend ?? 'normal'), node: this,
             })
@@ -127,7 +130,7 @@ export class Solid3D extends Node {
                 item.rig = null
             }
         }
-        this.last = null
+        this.last = this.shown = null
         return this
     }
 
@@ -135,11 +138,17 @@ export class Solid3D extends Node {
     override clone(): this {
         const copy = super.clone()
         ;(copy as { parts: Part3D[] }).parts = this.parts.map((part) => part.clone())
-        copy.last = null
+        copy.last = copy.shown = null
         return copy
     }
 
-    /** The picture at a time. A time that is asked for again gives the same one. */
+    /** The picture at a time for the stage: one that a GPU draws, with the pixels of the CPU for a machine that has none. */
+    private imageAt(time: number): ReturnType<typeof solidImage> {
+        if (this.shown?.time !== time || this.shown.part !== clock.part) this.shown = { time, part: clock.part, made: solidImage(idOf(this), this.parts, this.options, this.size[0], this.size[1], time) }
+        return this.shown.made
+    }
+
+    /** The picture of the CPU at a time. A time that is asked for again gives the same one. */
     pictureAt(time: number): Picture3D | null {
         if (this.last?.time !== time) this.last = { time, picture: drawSolids(this.parts, this.options, this.size[0], this.size[1], time) }
         return this.last.picture

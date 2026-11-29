@@ -1,12 +1,13 @@
-import { paintFrame } from './display-canvas'
+import { gpuLayer, paintFrame } from './display-canvas'
+import { readGpuPicture } from './gpu-paint'
+import { GpuPictureError } from './gpu-picture'
 import { paintCanvasBloom, type CanvasBloom } from './bloom-canvas'
 import { createWebGLBloomPresenter, supportsWebGLBloom, WebGLSubframeAccumulator, type WebGLBloomPresenter } from './bloom-webgl'
 import { parseColor } from './color'
 import type { Frame, DrawOp, ImageOp } from './display'
 import { sameFrame } from './gpu-same'
-import { decodeGpuJob, type GpuFrameJob } from './gpu-wire'
+import { decodeGpuJob, PageTextures, type GpuFrameJob, type GpuPictureJob } from './gpu-wire'
 import type { StageImage } from './node'
-import type { PixelImage } from './pixels'
 import { isSuspend, type CompiledFilm, type CompileOverrides } from './stage'
 import type * as Engine from './browser'
 
@@ -74,10 +75,11 @@ async function prepareFilm(source: FilmSource): Promise<CompiledFilm> {
     return compiled
 }
 
-async function sample(time: number) {
+async function sample(time: number, index: number, times: readonly number[], open = 0) {
     if (!film) throw new Error('No film was loaded in the GPU renderer')
+    const of = times.length
     for (;;) {
-        try { return film.frame(time) } catch (error) {
+        try { return film.frame(time, of > 1 ? { index, of, open: open / of } : null) } catch (error) {
             if (!isSuspend(error)) throw error
             await error.promise
         }
@@ -90,12 +92,14 @@ function* filePictures(ops: readonly DrawOp[]): Generator<ImageOp> {
         if (op.kind === 'layer') {
             yield* filePictures(op.ops)
             if (op.matte) yield* filePictures(op.matte.ops)
+        } else if (op.kind === 'image' && op.image.gpu) {
+            for (const layer of op.image.gpu.layers ?? []) yield* filePictures(layer.ops)
         } else if (op.kind === 'image' && !op.image.pixels && !op.image.light) yield op
     }
 }
 
-async function prepareImages(job: GpuFrameJob): Promise<void> {
-    for (const frame of job.frames) for (const op of filePictures(frame.ops)) {
+async function prepareImages(lists: readonly (readonly DrawOp[])[]): Promise<void> {
+    for (const ops of lists) for (const op of filePictures(ops)) {
         const source = op.image.asset?.src ?? op.image.src
         if (images.has(source)) continue
         if (!/^data:image\/(png|jpeg|gif);base64,/.test(source)) throw new Error('GPU image assets must contain embedded image bytes')
@@ -121,7 +125,8 @@ async function paint(job: GpuFrameJob): Promise<{ repeat?: boolean; pixels: Prom
         canvas.height = accumulated.height = height
         bloom = null
     }
-    await prepareImages(job)
+    await prepareImages(frames.map(frame => frame.ops))
+    const quality = job.quality ?? 'film'
     const started = performance.now()
     let directSource: HTMLCanvasElement | null = null
     if (frames.length > 1) {
@@ -129,7 +134,7 @@ async function paint(job: GpuFrameJob): Promise<{ repeat?: boolean; pixels: Prom
         if (floatAccum?.begin(canvas)) {
             let ok = true
             for (let i = 0; i < frames.length; i++) {
-                paintFrame(context, frames[i], width / frames[i].width, lookup)
+                paintFrame(context, frames[i], width / frames[i].width, lookup, quality)
                 if (!floatAccum.add(canvas)) { ok = false; break }
             }
             if (ok) directSource = floatAccum.resolveCanvas()
@@ -138,7 +143,7 @@ async function paint(job: GpuFrameJob): Promise<{ repeat?: boolean; pixels: Prom
     let target: HTMLCanvasElement
     let targetCtx: CanvasRenderingContext2D | null = null
     if (frames.length === 1) {
-        paintFrame(context, frames[0], width / frames[0].width, lookup)
+        paintFrame(context, frames[0], width / frames[0].width, lookup, quality)
         target = canvas
         targetCtx = context
     } else if (directSource) {
@@ -149,7 +154,7 @@ async function paint(job: GpuFrameJob): Promise<{ repeat?: boolean; pixels: Prom
         average.globalCompositeOperation = 'source-over'
         average.clearRect(0, 0, width, height)
         for (let i = 0; i < frames.length; i++) {
-            paintFrame(context, frames[i], width / frames[i].width, lookup)
+            paintFrame(context, frames[i], width / frames[i].width, lookup, quality)
             if (i === 0) {
                 average.globalCompositeOperation = 'copy'
                 average.drawImage(canvas, 0, 0)
@@ -210,13 +215,26 @@ async function paint(job: GpuFrameJob): Promise<{ repeat?: boolean; pixels: Prom
     return { pixels, rasterMs, bloomMs, readbackStarted }
 }
 
+/** The bytes of one GPU picture, for a painter in Node. */
+async function picture(job: GpuPictureJob): ReturnType<typeof paint> {
+    await prepareImages((job.picture.layers ?? []).map(layer => layer.ops))
+    const started = performance.now()
+    // The frame before this picture is not the last answer any more.
+    lastRenderedJob = null
+    const pixels = readGpuPicture(job.picture, job.shot, { layer: layer => gpuLayer(layer, lookup, job.shot.quality) })
+    pixels.catch(() => {})
+    return { pixels, rasterMs: performance.now() - started, bloomMs: 0, readbackStarted: started }
+}
+
 async function run(): Promise<void> {
-    const { source, float: wanted } = await (await fetch('./config')).json() as { source?: FilmSource; float?: boolean }
+    const { source, float: wanted, pictures } = await (await fetch('./config')).json() as { source?: FilmSource; float?: boolean; pictures?: boolean }
     float = wanted === true
-    const main = context2d(canvas, float), sums = context2d(accumulated, float)
-    if (!main || !sums || !supportsWebGLBloom(canvas)) throw new Error('Hardware Canvas/WebGL bloom is unavailable')
-    context = main
-    average = sums
+    if (!pictures) {
+        const main = context2d(canvas, float), sums = context2d(accumulated, float)
+        if (!main || !sums || !supportsWebGLBloom(canvas)) throw new Error('Hardware Canvas/WebGL bloom is unavailable')
+        context = main
+        average = sums
+    }
     // Node can prepare display frames when the browser cannot load the film or its local assets.
     if (source) film = await prepareFilm(source).catch(() => undefined)
     await fetch('./ready', { method: 'POST', headers: { 'x-film-source': film ? 'ready' : 'frames' } })
@@ -225,7 +243,7 @@ async function run(): Promise<void> {
     try {
         let next = fetch('./next', { signal })
         const pending: Promise<void>[] = []
-        const textures = new Map<number, PixelImage>()
+        const textures = new PageTextures()
         for (;;) {
             const response = await next
             if (response.status === 204) { await Promise.all(pending); return }
@@ -234,12 +252,24 @@ async function run(): Promise<void> {
             const decoded = decodeGpuJob(await response.arrayBuffer(), textures)
             next = fetch('./next', { signal })
             next.catch(() => {})
-            const job: GpuFrameJob = 'times' in decoded ? { ...decoded, frames: await Promise.all(decoded.times.map(sample)) } : decoded
-            const { repeat, pixels, rasterMs, bloomMs, readbackStarted } = await paint(job)
+            // An error in a picture of the film stops its frame with a message, and not the page.
+            let failed: string | undefined
+            const { repeat, pixels, rasterMs, bloomMs, readbackStarted } = await ('picture' in decoded ? picture(decoded) : (async () => {
+                const job: GpuFrameJob = 'times' in decoded ? { ...decoded, frames: await Promise.all(decoded.times.map((time, index) => sample(time, index, decoded.times, decoded.open))) } : decoded
+                return paint(job)
+            })()).catch((error: unknown) => {
+                if (!(error instanceof GpuPictureError)) throw error
+                failed = error.message
+                lastRenderedJob = null
+                return { repeat: false, pixels: Promise.resolve(new TextEncoder().encode(failed)), rasterMs: 0, bloomMs: 0, readbackStarted: performance.now() }
+            })
             // Keep pixel readback pipelined, but serialize HTTP delivery so full frames
             // never overtake each other and corrupt a subsequent x-frame-repeat snapshot.
             const prior = pending[pending.length - 1]
-            const sent = pixels.then(async buffer => {
+            const sent = pixels.catch((error: unknown) => {
+                if (!(error instanceof GpuPictureError)) throw error
+                return new TextEncoder().encode(failed = error.message)
+            }).then(async buffer => {
                 if (prior) await prior
                 const headers: Record<string, string> = {
                     'x-raster-ms': String(rasterMs),
@@ -247,6 +277,7 @@ async function run(): Promise<void> {
                     'x-readback-ms': String(repeat ? 0 : performance.now() - readbackStarted),
                 }
                 if (repeat) headers['x-frame-repeat'] = '1'
+                if (failed !== undefined) headers['x-picture-error'] = '1'
                 const result = await fetch(`./result/${id}`, { method: 'POST', body: buffer, signal, headers })
                 if (!result.ok) throw new Error(`GPU frame delivery returned HTTP ${result.status}`)
             })
