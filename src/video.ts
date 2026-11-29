@@ -487,14 +487,23 @@ export function platformHardwareCandidates(): HardwareH264Encoder[] {
     return existsSync(vaapiDevice()) ? ['nvenc', 'vaapi', 'qsv'] : ['nvenc', 'qsv']
 }
 
-/** Check each encoded presentation time before replacing the caller's movie. */
-async function verifyHardwareFrames(ffmpeg: string, path: string, count: number, fps: number, signal?: AbortSignal): Promise<void> {
+/** The pictures of a movie as they are in its file. */
+interface PicturePackets {
+    /** What a decoder must know before the first picture: the hash of it. */
+    setup: string
+    /** The size and the checksum of each packet, in the order of the file. */
+    payloads: string[]
+}
+
+/** Read the packets of a movie, and check that each frame has one packet with its even presentation time. */
+async function readPicturePackets(ffmpeg: string, path: string, count: number, fps: number, mismatch: string, signal?: AbortSignal): Promise<PicturePackets> {
     const seen = new Uint8Array(Math.ceil(count / 8))
     // Stream copy preserves the packet timestamps and avoids a second encode or decode.
     const child = spawn(ffmpeg, ['-nostdin', '-v', 'error', '-xerror', '-copyts', '-i', path, '-map', '0:v:0',
         '-c:v', 'copy', '-avoid_negative_ts', 'disabled', '-f', 'framecrc', 'pipe:1'], { stdio: ['ignore', 'pipe', 'pipe'], signal })
-    let timeScale = 0, timeUnit = 0, packets = 0
+    let timeScale = 0, timeUnit = 0, setup = ''
     let stderr = '', invalid = false
+    const payloads: string[] = []
     child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-MAX_STDERR_CHARS) })
     const lines = createInterface({ input: child.stdout })
     lines.on('line', line => {
@@ -504,10 +513,12 @@ async function verifyHardwareFrames(ffmpeg: string, path: string, count: number,
                 timeUnit = Number(clock[1])
                 timeScale = Number(clock[2])
             }
+            const extradata = /^#extradata 0:\s*(\d+),\s*(0x[0-9a-f]+)/i.exec(line)
+            if (extradata) setup = `${extradata[1]} ${extradata[2]}`
             return
         }
-        const pts = /^0,\s*-?\d+,\s*(-?\d+),/.exec(line)
-        const index = pts ? Number(pts[1]) * timeUnit * fps / timeScale : NaN
+        const packet = /^0,\s*-?\d+,\s*(-?\d+),(?:\s*\d+,\s*(\d+),\s*(0x[0-9a-f]+))?/i.exec(line)
+        const index = packet ? Number(packet[1]) * timeUnit * fps / timeScale : NaN
         if (!timeScale || !timeUnit || !Number.isSafeInteger(index) || index < 0 || index >= count) {
             invalid = true
             return
@@ -515,18 +526,24 @@ async function verifyHardwareFrames(ffmpeg: string, path: string, count: number,
         const byte = Math.floor(index / 8), mask = 1 << (index % 8)
         if (seen[byte]! & mask) invalid = true
         seen[byte] = seen[byte]! | mask
-        packets++
+        payloads.push(`${packet![2]} ${packet![3]}`)
     })
     await new Promise<void>((done, fail) => {
         child.once('error', fail)
         child.once('close', (code, sig) => code === 0 ? done() : fail(describeExit(code, sig, stderr)))
     })
-    if (invalid || packets !== count) {
+    if (invalid || payloads.length !== count) {
         let missing = 0
         while (missing < count && (seen[Math.floor(missing / 8)]! & (1 << (missing % 8)))) missing++
         const detail = missing < count ? `; missing frame ${missing}` : ''
-        throw new Error(`Hardware H.264 packet timing mismatch: expected ${count} frames at ${fps} fps, found ${packets}${detail}`)
+        throw new Error(`${mismatch}: expected ${count} frames at ${fps} fps, found ${payloads.length}${detail}`)
     }
+    return { setup, payloads }
+}
+
+/** Check each encoded presentation time before replacing the caller's movie. */
+async function verifyHardwareFrames(ffmpeg: string, path: string, count: number, fps: number, signal?: AbortSignal): Promise<void> {
+    await readPicturePackets(ffmpeg, path, count, fps, 'Hardware H.264 packet timing mismatch', signal)
 }
 
 const hardwareProbes = new Set<string>()
@@ -682,6 +699,68 @@ function rgbaPacketHeader(bytes: number, index: number): Buffer {
     return header
 }
 
+/** What a movie has beside its picture: the sound, the captions, the chapters and the title, as FFmpeg arguments. */
+interface MovieTracks {
+    /** The inputs. The picture is input 0, so these start at input 1. */
+    inputs: string[]
+    maps: string[]
+    encoders: string[]
+    remove(): Promise<void>
+}
+
+type MovieTrackOptions = Pick<RgbaVideoOptions, 'audioPath' | 'audioOffset' | 'title' | 'chapters' | 'captions'>
+
+async function movieTracks(options: MovieTrackOptions & { ffmpegPath?: string }, codec: VideoCodec, duration: number, outputPath: string): Promise<MovieTracks> {
+    const ffmpegPath = options.ffmpegPath ?? 'ffmpeg'
+    const inputs: string[] = [], maps: string[] = [], encoders: string[] = [], sidecars: string[] = []
+    const directory = dirname(outputPath)
+    let count = 1
+    let audioInput = -1
+    if (options.audioPath) {
+        if (options.audioOffset) inputs.push('-ss', String(options.audioOffset))
+        inputs.push('-i', resolve(options.audioPath))
+        audioInput = count++
+    }
+    // Chapters and captions travel inside an MP4. Other containers keep their sidecar files.
+    let metadataInput = -1, captionInput = -1
+    if (codec === 'h264') {
+        const durationSeconds = duration / 1_000
+        const chapters = options.chapters ?? []
+        if (options.title || chapters.length > 0) {
+            const path = join(directory, `.${basename(outputPath)}.${randomUUID()}.tmp.ffmeta`)
+            await writeFile(path, chapterMetadata(options.title, chapters, durationSeconds), { mode: 0o600 })
+            sidecars.push(path)
+            inputs.push('-f', 'ffmetadata', '-i', path)
+            metadataInput = count++
+        }
+        const srt = captionsToSrt(options.captions ?? [], durationSeconds)
+        if (srt) {
+            const path = join(directory, `.${basename(outputPath)}.${randomUUID()}.tmp.srt`)
+            await writeFile(path, srt, { mode: 0o600 })
+            sidecars.push(path)
+            inputs.push('-f', 'srt', '-i', path)
+            captionInput = count++
+        }
+    }
+    if (options.audioPath) maps.push('-map', `${audioInput}:a:0`, '-af', `asetpts=PTS-STARTPTS,apad,atrim=duration=${formatSeconds(duration)}`)
+    if (captionInput >= 0) maps.push('-map', `${captionInput}:0`, '-c:s', 'mov_text', '-metadata:s:s:0', 'language=eng')
+    if (metadataInput >= 0) maps.push('-map_metadata', String(metadataInput), '-map_chapters', String(metadataInput))
+    if (options.audioPath) {
+        if (codec === 'vp9') encoders.push('-c:a', 'libopus', '-b:a', '160k', '-ar', '48000', '-ac', '2')
+        // 384 kbit/s is what YouTube asks for in a stereo upload. A site encodes the sound again, so the file keeps more than a viewer needs.
+        else {
+            encoders.push('-c:a', 'aac', '-b:a', '384k', '-ar', '48000', '-ac', '2')
+            // Noise reconstruction can produce isolated decoder-dependent spikes, even at this bitrate.
+            if (await hasFfmpegOption(ffmpegPath, 'encoder=aac', '-aac_pns')) encoders.push('-aac_pns', '0')
+        }
+    }
+    if (codec === 'h264') {
+        encoders.push('-movflags', '+faststart')
+        if (metadataInput >= 0 && await hasMovieTimescale(ffmpegPath)) encoders.push('-movie_timescale', '1000')
+    }
+    return { inputs, maps, encoders, remove: async () => { for (const path of sidecars) await rm(path, { force: true }) } }
+}
+
 /**
  * Encodes caller-rendered RGBA frames as H.264 MP4 or VP9 WebM, tagged BT.709.
  * Frames are requested and written one at a time, so the caller controls
@@ -770,39 +849,8 @@ export async function renderRgbaVideo(
             : ['-f', 'rawvideo', '-pixel_format', 'rgba', '-video_size', `${width}x${height}`, '-framerate', String(fps)]),
         '-i', 'pipe:0',
     ]
-    let inputs = 1
-    let audioInput = -1
-    if (options.audioPath) {
-        if (options.audioOffset) args.push('-ss', String(options.audioOffset))
-        args.push('-i', resolve(options.audioPath))
-        audioInput = inputs++
-    }
-    // Chapters and captions travel inside an MP4. Other containers keep their sidecar files.
-    const sidecars: string[] = []
-    let metadataInput = -1, captionInput = -1
-    if (codec === 'h264') {
-        const durationSeconds = schedule.duration / 1_000
-        const chapters = options.chapters ?? []
-        if (options.title || chapters.length > 0) {
-            const path = join(outputDirectory, `.${basename(outputPath)}.${randomUUID()}.tmp.ffmeta`)
-            await writeFile(path, chapterMetadata(options.title, chapters, durationSeconds), { mode: 0o600 })
-            sidecars.push(path)
-            args.push('-f', 'ffmetadata', '-i', path)
-            metadataInput = inputs++
-        }
-        const srt = captionsToSrt(options.captions ?? [], durationSeconds)
-        if (srt) {
-            const path = join(outputDirectory, `.${basename(outputPath)}.${randomUUID()}.tmp.srt`)
-            await writeFile(path, srt, { mode: 0o600 })
-            sidecars.push(path)
-            args.push('-f', 'srt', '-i', path)
-            captionInput = inputs++
-        }
-    }
-    args.push('-map', '0:v:0')
-    if (options.audioPath) args.push('-map', `${audioInput}:a:0`, '-af', `asetpts=PTS-STARTPTS,apad,atrim=duration=${seconds}`)
-    if (captionInput >= 0) args.push('-map', `${captionInput}:0`, '-c:s', 'mov_text', '-metadata:s:s:0', 'language=eng')
-    if (metadataInput >= 0) args.push('-map_metadata', String(metadataInput), '-map_chapters', String(metadataInput))
+    const tracks = await movieTracks(options, codec, schedule.duration, outputPath)
+    args.push(...tracks.inputs, '-map', '0:v:0', ...tracks.maps)
     // VideoToolbox can reach the frame limit before FFmpeg finishes muxing AAC.
     // The input already ends at the last scheduled frame, including held frames.
     if (h264Encoder !== 'videotoolbox' || !options.audioPath) args.push('-frames:v', String(schedule.count))
@@ -826,19 +874,7 @@ export async function renderRgbaVideo(
     const pixFmt = hw ? hw.pixFmt : 'yuv420p'
     if (pixFmt) args.push('-pix_fmt', pixFmt)
     args.push(...COLOR_TAGS)
-    if (options.audioPath) {
-        if (codec === 'vp9') args.push('-c:a', 'libopus', '-b:a', '160k', '-ar', '48000', '-ac', '2')
-        // 384 kbit/s is what YouTube asks for in a stereo upload. A site encodes the sound again, so the file keeps more than a viewer needs.
-        else {
-            args.push('-c:a', 'aac', '-b:a', '384k', '-ar', '48000', '-ac', '2')
-            // Noise reconstruction can produce isolated decoder-dependent spikes, even at this bitrate.
-            if (await hasFfmpegOption(ffmpegPath, 'encoder=aac', '-aac_pns')) args.push('-aac_pns', '0')
-        }
-    }
-    if (codec === 'h264') {
-        args.push('-movflags', '+faststart')
-        if (metadataInput >= 0 && await hasMovieTimescale(ffmpegPath)) args.push('-movie_timescale', '1000')
-    }
+    args.push(...tracks.encoders)
     args.push(tempPath)
 
     let stderr = ''
@@ -851,7 +887,7 @@ export async function renderRgbaVideo(
         pair?.ours.destroy()
         pair?.theirs.destroy()
         await rm(tempPath, { force: true })
-        for (const path of sidecars) await rm(path, { force: true })
+        await tracks.remove()
         throw error
     }
     // The child has its own copy of its end. This copy must close, so that the child alone reads the frames.
@@ -997,6 +1033,83 @@ export async function renderRgbaVideo(
     } finally {
         pair?.ours.destroy()
         await rm(tempPath, { force: true })
-        for (const path of sidecars) await rm(path, { force: true })
+        await tracks.remove()
+    }
+}
+
+/** A part of a movie: a closed MP4 of some frames, with a picture and nothing else. */
+export interface VideoPart {
+    path: string
+    frames: number
+}
+
+/** Can a part of an earlier run be joined? A machine that lost its power can leave a part that is not whole. */
+export async function isWholeVideoPart(part: VideoPart, fps: number, ffmpegPath = 'ffmpeg', signal?: AbortSignal): Promise<boolean> {
+    try {
+        await readPicturePackets(ffmpegPath, part.path, part.frames, fps, 'not whole', signal)
+        return true
+    } catch {
+        return false
+    }
+}
+
+export interface JoinVideoOptions extends MovieTrackOptions {
+    /** The parts in the order of the movie, all with one size, one frame rate and one encoder. */
+    parts: readonly VideoPart[]
+    fps: number
+    outputPath: string
+    ffmpegPath?: string
+    signal?: AbortSignal
+}
+
+/**
+ * Join the parts of a movie without encoding them again, and add its sound, its captions, its chapters and its title.
+ * The parts must have one set of decoder settings, because a player reads them one time. Each frame of the joined movie
+ * is compared with the parts, and has an even time, before the movie takes its name.
+ */
+export async function joinVideoParts(options: JoinVideoOptions): Promise<{ frameCount: number; duration: number; bytes: number; outputPath: string; audioIncluded: boolean }> {
+    const { parts, fps, signal } = options
+    const ffmpegPath = options.ffmpegPath ?? 'ffmpeg'
+    if (parts.length === 0) throw new Error('A movie needs at least one part.')
+    const frameCount = parts.reduce((sum, part) => sum + part.frames, 0)
+    const duration = frameCount * 1_000 / fps
+    let setup: string | undefined
+    const payloads: string[] = []
+    for (const part of parts) {
+        const name = basename(part.path)
+        const packets = await readPicturePackets(ffmpegPath, part.path, part.frames, fps, `The part ${name} is not whole`, signal)
+        setup ??= packets.setup
+        if (packets.setup !== setup) throw new Error(`The part ${name} has other decoder settings than ${basename(parts[0]!.path)}, so the parts do not join to one movie. Was the encoder or FFmpeg changed between the parts?`)
+        for (const payload of packets.payloads) payloads.push(payload)
+    }
+    const outputPath = resolve(options.outputPath)
+    const directory = dirname(outputPath)
+    await mkdir(directory, { recursive: true })
+    const id = randomUUID()
+    const list = join(directory, `.${basename(outputPath)}.${id}.tmp.ffconcat`), made = join(directory, `.${basename(outputPath)}.${id}.tmp.mp4`)
+    const tracks = await movieTracks(options, 'h264', duration, outputPath)
+    try {
+        // The list gives the length of each part. Without it, FFmpeg takes the length from the header of the part, in milliseconds.
+        const entries = parts.map((part) => `file 'file:${resolve(part.path).replaceAll('\\', '/').replaceAll("'", "'\\''")}'\nduration ${(part.frames / fps).toFixed(6)}`)
+        await writeFile(list, `ffconcat version 1.0\n${entries.join('\n')}\n`, { mode: 0o600 })
+        await new Promise<void>((done, fail) => {
+            execFile(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-abort_on', 'empty_output',
+                '-f', 'concat', '-safe', '0', '-auto_convert', '0', '-protocol_whitelist', 'file', '-i', list, ...tracks.inputs,
+                '-map', '0:v:0', ...tracks.maps, '-c:v', 'copy', ...tracks.encoders, made,
+            ], { signal, maxBuffer: 1 << 20 }, (error, _stdout, stderr) => {
+                if (!error) done()
+                else fail(signal?.aborted ? abortError() : new Error(`FFmpeg could not join the parts of the movie: ${stderr.trim() || error.message}`))
+            })
+        })
+        const joined = await readPicturePackets(ffmpegPath, made, frameCount, fps, 'The joined movie is not whole', signal)
+        if (joined.setup !== setup || joined.payloads.some((payload, index) => payload !== payloads[index])) throw new Error('The joined movie does not hold the frames of its parts.')
+        const { size } = await stat(made)
+        await chmod(made, 0o644)
+        await rename(made, outputPath)
+        return { frameCount, duration, bytes: size, outputPath, audioIncluded: options.audioPath !== undefined }
+    } finally {
+        await rm(made, { force: true })
+        await rm(list, { force: true })
+        await tracks.remove()
     }
 }

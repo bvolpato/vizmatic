@@ -137,6 +137,12 @@ function hasBrokenMark(ops: readonly DrawOp[]): boolean {
         : op.kind === 'image' ? op.matrix.some(value => !Number.isFinite(value)) : broken(op.path) || broken(op.strokePath))
 }
 
+/** Open the renderer that a selection chose, in another process. The selection checked its pixels, so nothing is sampled again. */
+export async function openGpuRenderer(film: CompiledFilm, float: boolean, signal?: AbortSignal): Promise<{ gpu: GpuRasterizer; source: boolean }> {
+    const gpu = await GpuRasterizer.create(signal, gpuSourceOf(film), float)
+    return { gpu, source: gpu.usesFilmSource }
+}
+
 export async function selectGpuRenderer(film: CompiledFilm, options: GpuExportOptions): Promise<GpuSelection> {
     if (options.signal?.aborted) throw new DOMException('The export was aborted', 'AbortError')
     const { width, height, dither, subframes, shutterSpan, workers } = options

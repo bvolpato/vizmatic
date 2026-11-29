@@ -1,10 +1,11 @@
 import { spawnSync } from 'child_process'
 import { existsSync } from 'fs'
-import { cp, mkdir, rename, stat, writeFile } from 'fs/promises'
+import { cp, mkdir, rename, rm, stat, writeFile } from 'fs/promises'
 import { cpus } from 'os'
 import { basename, dirname, extname, join, relative, resolve } from 'path'
 import { fileURLToPath } from 'url'
-import { captionsToVtt, posterTime, renderFilmFrame, renderFilmGif, renderFilmSheet, renderFilmSvg, renderFilmVideo, type Quality, type RenderBackend, type H264EncoderRequest } from './stage/export'
+import type { FilmCompileOptions, FilmJobsOptions, JobsProgress } from './film-jobs'
+import { captionsToVtt, posterTime, renderFilmFrame, renderFilmGif, renderFilmSheet, renderFilmSvg, renderFilmVideo, type FilmRenderOptions, type FilmVideoOutput, type Quality, type RenderBackend, type H264EncoderRequest } from './stage/export'
 import { checkFilm, type FilmCheckOptions, type FilmCheckReport } from './stage/check'
 import { LOOKS, type LookName } from './stage/look'
 import { FILM_TEMPLATES } from './stage/templates'
@@ -43,6 +44,8 @@ export interface FilmArgs {
     poster: boolean
     formats: FilmFormat[]
     workers?: number
+    /** Render an MP4 in parts, in this many processes at a time. */
+    jobs?: number | 'auto'
     backend?: RenderBackend
     encoder?: H264EncoderRequest
     /** The name of the output files and of the manifest, in place of the name of the film file. For one film only. */
@@ -72,6 +75,10 @@ export interface FilmOutputRecord {
     quality?: Quality
     motionBlur?: number
     workers?: number
+    /** For a movie that was made in parts: the processes, the parts, and the parts that an earlier run had finished. */
+    jobs?: number
+    parts?: number
+    keptParts?: number
     renderSeconds?: number
     renderFps?: number
     backend?: 'cpu' | 'gpu'
@@ -153,6 +160,12 @@ export function parseFilmArgs(argv: readonly string[]): FilmArgs {
             case '--dither': args.dither = true; break
             case '--no-dither': args.dither = false; break
             case '--workers': args.workers = positiveInteger(requireValue(argv, i++, arg), arg); break
+            case '--jobs': {
+                const value = requireValue(argv, i++, arg)
+                if (value !== 'auto' && !/^[1-9]\d*$/.test(value)) throw new Error(`--jobs is auto, or how many processes render the movie at a time, such as 4, but received ${value}`)
+                args.jobs = value === 'auto' ? value : Number(value)
+                break
+            }
             case '--backend': {
                 const value = requireValue(argv, i++, arg) as RenderBackend
                 if (!['auto', 'cpu', 'gpu'].includes(value)) throw new Error('--backend must be auto, cpu or gpu')
@@ -291,6 +304,32 @@ function progressReporter(label: string, quiet: boolean): { update: (frame: Vide
     }
 }
 
+/** The folder of the parts of a movie. The name of the movie is in it, so a draft never touches the parts of the delivered movie. */
+export const partsFolder = (outputPath: string): string => join(dirname(outputPath), `.${basename(outputPath)}.parts`)
+
+/** One line for all the processes of a movie in parts. The time that is left follows the cost of the frames, because the heavy parts come first. */
+function jobsReporter(label: string, quiet: boolean): (progress: JobsProgress) => void {
+    const started = performance.now()
+    const live = process.stderr.isTTY === true
+    let lastPrint = 0
+    let lastDecile = -1
+    return ({ done, count, share, jobs, partsDone, parts, kept }) => {
+        if (quiet) return
+        const now = performance.now()
+        if (live && done < count && now - lastPrint < 80) return
+        lastPrint = now
+        const elapsed = (now - started) / 1000
+        const percent = Math.floor((done / count) * 100)
+        const left = share > 0.01 ? `  ETA ${formatClock(elapsed / share - elapsed)}` : ''
+        const line = `${label}  frame ${done}/${count}  ${percent}%  ${((done - kept) / Math.max(elapsed, 1e-3)).toFixed(1)} fps${left}  part ${partsDone}/${parts}  ${jobs} job${jobs === 1 ? '' : 's'}`
+        if (live) process.stderr.write(`\r\x1b[2K${line}`)
+        else if (Math.floor(percent / 10) !== lastDecile) {
+            lastDecile = Math.floor(percent / 10)
+            process.stderr.write(`${line}\n`)
+        }
+    }
+}
+
 function frameStamp(time: number): string {
     return `t${time.toFixed(3).padStart(7, '0')}`
 }
@@ -324,6 +363,7 @@ async function renderOneLook(
     args: FilmArgs,
     signal: AbortSignal,
     say: (line: string) => void,
+    source: Pick<FilmJobsOptions, 'file' | 'compile' | 'reads'>,
 ): Promise<FilmOutputRecord[]> {
     const outputs: FilmOutputRecord[] = []
     const stem = lookLabel ? `${name}_${lookLabel}` : name
@@ -383,20 +423,28 @@ async function renderOneLook(
             say(`rendered ${shown(gif.outputPath)} (${gif.frameCount} frames at ${gif.width}x${gif.height}, ${formatBytes(gif.bytes)}, ${seconds.toFixed(1)}s)`)
             continue
         }
-        const video = await renderFilmVideo(compiled, path, {
-            ...common, codec: format === 'webm' ? 'vp9' : 'h264', onProgress, backend: args.backend,
+        const options: FilmRenderOptions = {
+            ...common, onProgress, backend: args.backend,
             ...(format === 'mp4' ? { h264Encoder: args.encoder, requireH264Encoder: args.encoder !== undefined && args.encoder !== 'auto' } : {}),
-        })
+        }
+        const inParts = format === 'mp4' && args.jobs !== undefined && args.jobs !== 1
+        const video: FilmVideoOutput & { jobs?: number; parts?: number; keptParts?: number } = inParts
+            ? await (await import('./film-jobs')).renderFilmJobs(compiled, path, { ...options, ...source, jobs: args.jobs!, onJobs: jobsReporter(basename(path), args.json) })
+            : await renderFilmVideo(compiled, path, { ...options, codec: format === 'webm' ? 'vp9' : 'h264' })
+        // A movie that one process made leaves no use for the parts of a run that stopped.
+        if (format === 'mp4' && !inParts && !existsSync(join(partsFolder(video.outputPath), 'lock'))) await rm(partsFolder(video.outputPath), { recursive: true, force: true })
         const seconds = progress.done()
+        const parts = video.parts !== undefined && video.parts > 1 ? { jobs: video.jobs, parts: video.parts, keptParts: video.keptParts } : {}
         outputs.push({
             format, path: shown(video.outputPath), look, width: video.width, height: video.height, bytes: video.bytes,
             frameCount: video.frameCount, fps: video.fps, duration: video.duration / 1000, codec: video.codec,
-            quality: args.quality, motionBlur: video.motionBlur, workers: video.workers,
+            quality: args.quality, motionBlur: video.motionBlur, workers: video.workers, ...parts,
             backend: video.backend, backendReason: video.backendReason, gpuDevice: video.gpuDevice, gpuPrecision: video.gpuPrecision, encoder: video.h264Encoder ?? 'libvpx-vp9',
             renderSeconds: Math.round(seconds * 100) / 100, renderFps: Math.round((video.frameCount / seconds) * 10) / 10,
         })
         say(`rendered ${shown(video.outputPath)} (${video.frameCount} frames at ${video.width}x${video.height}, ${formatBytes(video.bytes)}, ${(video.frameCount / seconds).toFixed(1)} render fps)`)
-        say(`  ${video.backend} renderer, ${video.h264Encoder ?? 'libvpx-vp9'} encoder: ${video.backendReason}`)
+        const made = parts.parts === undefined ? '' : `; ${parts.parts} parts, ${parts.jobs} at a time${parts.keptParts ? `, ${parts.keptParts} of an earlier run` : ''}`
+        say(`  ${video.backend} renderer, ${video.h264Encoder ?? 'libvpx-vp9'} encoder: ${video.backendReason}${made}`)
     }
     return outputs
 }
@@ -405,6 +453,7 @@ async function renderOneLook(
 export async function runFilmCommand(args: FilmArgs, files: readonly string[], stems: Map<string, string>, load: FilmLoader): Promise<void> {
     if (files.length === 0) throw new Error('No film files were found.')
     if (args.formats.length === 0 && args.frames.length === 0 && args.every === undefined && !args.sheet) args.formats = ['mp4']
+    if (args.jobs !== undefined && !args.formats.includes('mp4')) throw new Error(`--jobs renders an MP4 in parts, and this command writes ${args.formats.length > 0 ? args.formats.join(' and ') : 'stills'}. Leave --jobs out, or add --format mp4.`)
     const say = (line: string) => {
         if (!args.json) console.log(line)
     }
@@ -417,21 +466,25 @@ export async function runFilmCommand(args: FilmArgs, files: readonly string[], s
     try {
         await mkdir(args.outDir, { recursive: true })
         for (const file of files) {
-            const definition = await loadFilmDefinition(file, load)
+            // The parts of an earlier run are of use only when no file of the film changed.
+            const reads = new Set<string>()
+            const watched = args.jobs === undefined ? <T>(run: () => Promise<T>) => run() : (await import('./film-inputs')).watcher(reads)
+            const definition = await watched(() => loadFilmDefinition(file, load))
             const name = args.name ?? stems.get(file) ?? basename(file, extname(file))
             const looks: (LookName | undefined)[] = args.looks.length > 0 ? args.looks : [undefined]
             const outputs: FilmOutputRecord[] = []
             let first: CompiledFilm | undefined
             let captionsPath: string | undefined
             for (const look of looks) {
-                const compiled = await definition.compile({
+                const compile: FilmCompileOptions = {
                     ...(look ? { look } : {}),
                     ...(args.fps ? { fps: args.fps } : {}),
                     ...(args.background !== undefined ? { background: args.background } : {}),
-                })
+                }
+                const compiled = await watched(() => definition.compile({ ...compile }))
                 rememberGpuSource(compiled, file)
                 first ??= compiled
-                const rendered = await renderOneLook(compiled, name, args.looks.length > 1 ? look! : '', args, controller.signal, say)
+                const rendered = await renderOneLook(compiled, name, args.looks.length > 1 ? look! : '', args, controller.signal, say, { file, compile, reads })
                 outputs.push(...rendered)
                 const movie = rendered.find(({ format }) => format === 'mp4' || format === 'webm')
                 if (compiled.captions.length > 0 && !captionsPath && movie?.duration !== undefined) {

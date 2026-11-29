@@ -148,6 +148,13 @@ describe.skipIf(!ready)('the checks of the files of a film', () => {
         await writeFile(join(folder, 'toto.ts'), '')
         await writeFile(join(folder, 'film.json'), JSON.stringify({ entry: 'toto.ts', look: 'paper', check: ['--text-margin', '30'], render: { workers: 10 }, before: [['uv', 'run', 'x.py']] }))
         expect(JSON.parse(tool('verify', folder, '--step', 'check', '--json').stdout)).toMatchObject({ entry: 'toto.ts', output: 'toto', look: 'paper', check: ['--text-margin', '30'], render: { workers: 10, draftWorkers: 3 }, before: [['uv', 'run', 'x.py']] })
+        // A film can ask for a render in parts, and says auto or how many.
+        for (const jobs of ['auto', 4]) {
+            await writeFile(join(folder, 'film.json'), JSON.stringify({ render: { jobs } }))
+            expect(JSON.parse(tool('verify', folder, '--step', 'check', '--json').stdout).render).toEqual({ workers: 6, draftWorkers: 3, jobs })
+        }
+        await writeFile(join(folder, 'film.json'), JSON.stringify({ render: { jobs: 'all' } }))
+        expect(tool('verify', folder, '--step', 'check').said).toEqual(['verify: film.json: render.jobs: "all" is not a number of processes. Give "auto", or a whole number over 0, such as 4'])
         // A folder with no film.json is a film with every default.
         await rm(join(folder, 'film.json'))
         expect(JSON.parse(tool('verify', folder, '--step', 'check', '--json').stdout).output).toBe('film')
