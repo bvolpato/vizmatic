@@ -4,11 +4,17 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { GpuBrowser } from './gpu-browser'
+import { GpuPictureError } from './gpu-picture'
+import type { GpuAsk } from './gpu-place'
 import { encodeGpuJob, TextureLedger, type GpuJob } from './gpu-wire'
 import { bundleGpuFilm, type GpuFilmSource } from './gpu-source'
 
 /** How long a page may take to answer at all, then for each step to load a film, and for each shutter sample of a frame. */
 const ANSWER_MS = 10_000, STEP_MS = 60_000, SAMPLE_MS = 30_000
+/** How long one GPU picture may take on a machine with no GPU, where the processor draws it. */
+const SOFTWARE_MS = 900_000
+/** A GPU picture that takes longer than this gets a warning, one time. */
+const SLOW_MS = 4_000
 
 export class GpuUnavailableError extends Error {
     constructor(message: string) { super(message); this.name = 'GpuUnavailableError' }
@@ -67,6 +73,9 @@ export class GpuRasterizer {
     private source: Buffer = Buffer.alloc(0)
     private readonly files = new Map<string, Uint8Array>()
     private starting = true
+    private target: string | undefined
+    /** The processor draws in place of a GPU. */
+    software = false
     /** What the page does before it is ready. */
     private step = ''
     private waitForStep = (): void => {}
@@ -83,15 +92,18 @@ export class GpuRasterizer {
     private readyReject!: (error: Error) => void
     private readonly ready = new Promise<void>((resolve, reject) => { this.readyResolve = resolve; this.readyReject = reject })
 
-    private constructor(private readonly signal?: AbortSignal, private readonly filmSource?: GpuFilmSource, private readonly float = false) {
+    private constructor(private readonly signal?: AbortSignal, private readonly filmSource?: GpuFilmSource, private readonly float = false, private readonly pictures = false) {
         this.ready.catch(() => {})
         this.server.on('error', error => this.fail(error))
         signal?.addEventListener('abort', this.abort, { once: true })
     }
 
-    /** `float` paints in half floats, so that soft light has no steps. The dithered write at the end is the only one that rounds. */
-    static async create(signal?: AbortSignal, source?: GpuFilmSource, float = false): Promise<GpuRasterizer> {
-        const renderer = new GpuRasterizer(signal, source, float)
+    /**
+     * `float` paints in half floats, so that soft light has no steps. The dithered write at the end is the only one that
+     * rounds. With `pictures`, the page only draws GPU pictures, and a processor may stand for the GPU.
+     */
+    static async create(signal?: AbortSignal, source?: GpuFilmSource, float = false, pictures = false): Promise<GpuRasterizer> {
+        const renderer = new GpuRasterizer(signal, source, float, pictures)
         try {
             await renderer.start()
             if (renderer.failure) throw renderer.failure
@@ -134,11 +146,11 @@ export class GpuRasterizer {
         this.browser = await GpuBrowser.launch(error => this.fail(new GpuUnavailableError(error.message)), this.signal)
         if (this.signal?.aborted) { await this.browser.close(); throw new DOMException('The export was aborted', 'AbortError') }
         await this.browser.send('Target.setDiscoverTargets', { discover: true })
-        await this.browser.send('Target.createTarget', { url: `${this.origin}/${this.token}/` })
+        this.target = (await this.browser.send<{ targetId?: string }>('Target.createTarget', { url: `${this.origin}/${this.token}/` }))?.targetId
         const { gpu } = await this.browser.send<{ gpu: { auxAttributes?: { glRenderer?: string }; featureStatus?: Record<string, string> } }>('SystemInfo.getInfo')
         this.device = String(gpu.auxAttributes?.glRenderer ?? '')
-        if (!this.device || /SwiftShader|llvmpipe|softpipe|software rasterizer|Microsoft Basic Render/i.test(this.device)
-            || !String(gpu.featureStatus?.['2d_canvas']).startsWith('enabled')) {
+        this.software = !this.device || /SwiftShader|llvmpipe|softpipe|software rasterizer|Microsoft Basic Render/i.test(this.device)
+        if (!this.pictures && (this.software || !String(gpu.featureStatus?.['2d_canvas']).startsWith('enabled'))) {
             throw new GpuUnavailableError('The browser has no hardware-accelerated Canvas renderer')
         }
         // The page cannot answer while a film builds its meshes, so each step that it reports has a time of its own.
@@ -171,7 +183,7 @@ export class GpuRasterizer {
         } else if (request.method === 'GET' && route === 'runtime.js') {
             response.writeHead(200, { 'Content-Type': 'text/javascript' }).end(this.source)
         } else if (request.method === 'GET' && route === 'config') {
-            response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ float: this.float, source: this.files.has('film.js') && this.filmSource && { overrides: this.filmSource.overrides, expected: this.filmSource.expected } }))
+            response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ float: this.float, ...(this.pictures ? { pictures: true } : {}), source: this.files.has('film.js') && this.filmSource && { overrides: this.filmSource.overrides, expected: this.filmSource.expected } }))
         } else if (request.method === 'GET' && this.filmSource && route.startsWith('film-fonts/')) {
             // The font comes from Node by its name. An address beside the page can be another file with the same path.
             const bytes = await this.filmSource.fontFile(route.slice('film-fonts/'.length)).catch(() => null)
@@ -195,6 +207,12 @@ export class GpuRasterizer {
             const id = Number(route.slice(7)), job = this.pending.get(id)
             if (!job) { response.writeHead(404, { Connection: 'close' }).end(); return }
             let pixels: Uint8Array
+            if (request.headers['x-picture-error'] === '1') {
+                const message = (await body(request, 65536)).toString('utf8').replace(/[\x00-\x09\x0b-\x1f\x7f]/g, ' ')
+                this.pending.delete(id); clearTimeout(job.timer)
+                response.end(); job.reject(new GpuPictureError(message))
+                return
+            }
             if (request.headers['x-frame-repeat'] === '1') {
                 await body(request, 0)
                 if (!this.lastPixels || this.lastPixels.byteLength !== job.bytes || this.lastPixelsId !== id - 1) {
@@ -233,11 +251,28 @@ export class GpuRasterizer {
         if (this.closing) return Promise.reject(new GpuUnavailableError('The GPU renderer is closed'))
         const packet = encodeGpuJob(job, this.textures), id = this.serial++
         return new Promise((resolve, reject) => {
-            const timer = setTimeout(() => this.fail(new GpuUnavailableError('The GPU renderer timed out while painting a frame')), SAMPLE_MS * Math.max(1, 'times' in job ? job.times.length : job.frames.length))
+            const asked = 'picture' in job ? job.picture.name : '', limit = 'picture' in job ? (this.software ? SOFTWARE_MS : SAMPLE_MS) : SAMPLE_MS * Math.max(1, 'times' in job ? job.times.length : job.frames.length)
+            const timer = setTimeout(() => this.fail(asked
+                ? new GpuPictureError(`${asked}: the picture of one frame took more than ${limit / 1000} seconds. Give it fewer samples, or fewer steps in its loops`)
+                : new GpuUnavailableError('The GPU renderer timed out while painting a frame')), limit)
             const pending = { id, packet, bytes: job.width * job.height * 4, resolve, reject, timer }
             this.pending.set(id, pending); this.queue.push(pending); this.dispatch()
         })
     }
+
+    /** The bytes of a GPU picture. */
+    async picture({ picture, shot }: Pick<GpuAsk, 'picture' | 'shot'>): Promise<Uint8Array> {
+        const started = performance.now(), waits = this.pending.size
+        const bytes = await this.run({ picture, shot, width: shot.width, height: shot.height })
+        const took = (performance.now() - started) / (waits + 1)
+        if (took > SLOW_MS && !this.software && !this.slow.has(picture.name)) {
+            this.slow.add(picture.name)
+            process.stderr.write(`${picture.name}: the picture of one frame takes about ${(took / 1000).toFixed(1)} seconds at ${shot.width} by ${shot.height}. Fewer samples and fewer steps in its loops are faster\n`)
+        }
+        return bytes
+    }
+
+    private readonly slow = new Set<string>()
 
     private fail(error: Error): void {
         this.failure ??= error
@@ -252,6 +287,8 @@ export class GpuRasterizer {
         this.closing = (async () => {
             this.signal?.removeEventListener('abort', this.abort)
             this.fail(new GpuUnavailableError('The GPU renderer is closed'))
+            // The browser can have another page that is in use.
+            if (this.target) await this.browser?.send('Target.closeTarget', { targetId: this.target }).catch(() => {})
             await this.browser?.close().catch(() => {})
             this.server.closeAllConnections()
             if (this.server.listening) await new Promise<void>(resolve => this.server.close(() => resolve()))

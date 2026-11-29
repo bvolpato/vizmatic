@@ -5,11 +5,13 @@ import { cpus } from 'os'
 import { basename, dirname, extname, join, relative, resolve } from 'path'
 import { fileURLToPath } from 'url'
 import { captionsToVtt, posterTime, renderFilmFrame, renderFilmGif, renderFilmSheet, renderFilmSvg, renderFilmVideo, type Quality, type RenderBackend, type H264EncoderRequest } from './stage/export'
-import { checkFilm, type FilmCheckOptions, type FilmCheckReport } from './stage/check'
+import { checkFilm, type FilmCheckOptions, type FilmCheckReport, type FilmDiagnostic } from './stage/check'
+import { GpuPictureError } from './stage/gpu-picture'
+import { GpuPictures } from './stage/gpu-pictures'
 import { LOOKS, type LookName } from './stage/look'
 import { FILM_TEMPLATES } from './stage/templates'
 import { FILM_OBJECTS } from './stage/catalog'
-import { isFilm, type CompiledFilm, type FilmDefinition } from './stage/stage'
+import { isFilm, isSuspend, type CompiledFilm, type FilmDefinition } from './stage/stage'
 import * as stageApi from './stage/index'
 import { HARDWARE_H264_ENCODERS, probeAvailableH264Encoders, resolveH264Encoder, type VideoFrameInfo } from './video'
 import { rememberGpuSource } from './stage/gpu-source'
@@ -414,6 +416,8 @@ export async function runFilmCommand(args: FilmArgs, files: readonly string[], s
     process.once('SIGTERM', abort)
     const manifest: FilmManifestEntry[] = []
     const started = performance.now()
+    // The page for GPU pictures stays open from one output to the next one.
+    const pictures = new GpuPictures()
     try {
         await mkdir(args.outDir, { recursive: true })
         for (const file of files) {
@@ -463,6 +467,7 @@ export async function runFilmCommand(args: FilmArgs, files: readonly string[], s
     } finally {
         process.removeListener('SIGINT', abort)
         process.removeListener('SIGTERM', abort)
+        await pictures.close()
     }
 }
 
@@ -483,9 +488,40 @@ export async function checkFilmFile(
     const reports: FilmCheckFileReport[] = []
     for (const look of looks.length > 0 ? looks : [undefined]) {
         const compiled = await definition.compile(look ? { look } : {})
-        reports.push({ source, title: compiled.title, ...await checkFilm(compiled, options) })
+        reports.push({ source, title: compiled.title, ...await withGpuPictures(compiled, await checkFilm(compiled, options)) })
     }
     return reports
+}
+
+/** The width at which a check draws a GPU picture, and the most moments at which it does. */
+const GPU_CHECK_WIDTH = 320, GPU_CHECK_MOMENTS = 8
+
+/** Draw the GPU pictures of a film, small and at a few moments, so that a check finds GLSL that does not compile. */
+async function withGpuPictures(compiled: CompiledFilm, report: FilmCheckReport): Promise<FilmCheckReport> {
+    if (!compiled.drawsOnGpu) return report
+    const step = Math.max(1, Math.ceil(report.sampled.length / GPU_CHECK_MOMENTS)), found = new Map<string, FilmDiagnostic>()
+    const pictures = new GpuPictures()
+    try {
+        for (const time of report.sampled.filter((_, index) => index % step === 0)) {
+            let frame
+            try { frame = compiled.frame(time) } catch (error) {
+                if (!isSuspend(error)) throw error
+                await error.promise
+                continue
+            }
+            try { await pictures.frame(frame, GPU_CHECK_WIDTH, 'live') } catch (error) {
+                // A film can have another copy of the engine, so the name counts.
+                if (!(error instanceof GpuPictureError) && (error as Error)?.name !== 'GpuPictureError') throw error
+                const { message } = error as Error, known = found.get(message)
+                if (known) known.until = time
+                else found.set(message, { code: 'film.gpu_picture', severity: 'error', message, time, until: time, box: { x: 0, y: 0, width: compiled.width, height: compiled.height }, stage: { x: 0, y: 0 } })
+            }
+        }
+    } finally {
+        await pictures.close()
+    }
+    if (found.size === 0) return report
+    return { ...report, ok: false, diagnostics: [...report.diagnostics, ...found.values()], summary: { ...report.summary, errors: report.summary.errors + found.size } }
 }
 
 /** Print a film check the way a person reads it. */

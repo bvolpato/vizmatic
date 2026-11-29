@@ -2,6 +2,7 @@ import { paintCanvasBloom, type CanvasBloom } from './bloom-canvas'
 import { createWebGLBloomPresenter, supportsWebGLBloom, type WebGLBloomPresenter } from './bloom-webgl'
 import { parseColor } from './color'
 import { paintFrame, type DrawOp, type Frame } from './display'
+import type { GpuQuality } from './gpu-picture'
 import { isSuspend, type CompiledFilm } from './stage'
 import type { StageImage } from './node'
 import { browserImageSource, ImageAssetError } from './image'
@@ -24,6 +25,8 @@ export interface PlayerOptions {
     pixelRatio?: number
     /** Maximum backing-store width in pixels when `pixelRatio` is not forced. Defaults to the film's authored width (or 1280 on CPU bloom fallback). */
     maxWidth?: number
+    /** The work that a GPU picture may be. By default it is a draft at rest, and less while the film plays. */
+    gpuQuality?: GpuQuality
     /** Paint bloom onto the canvas. Set false when a caller averages subframes before blooming. */
     bloom?: boolean
     /** Optional sibling WebGL canvas for zero-copy direct bloom presentation (used by `<vz-film>`). */
@@ -202,6 +205,11 @@ export class FilmPlayer {
         this.raf = 0
         this.options.onState?.({ playing: false })
         this.releasePresenter(true)
+        // A GPU picture that plays has one sample for each pixel. At rest, it has more.
+        if (this.lastFrame?.gpu && !this.destroyed) {
+            this.lastFrame = null
+            this.paint()
+        }
     }
 
     toggle(): void {
@@ -350,7 +358,7 @@ export class FilmPlayer {
         this.pendingPaint = null
         if (skipIfSame && this.lastFrame && samePaintedFrame(this.lastFrame, frame)) return
         this.lastFrame = frame
-        paintFrame(this.ctx, frame, this.scale, this.lookupImage)
+        paintFrame(this.ctx, frame, this.scale, this.lookupImage, this.options.gpuQuality ?? (this.playing ? 'live' : 'draft'))
         if (this.options.bloom !== false && frame.bloom > 0 && frame.dark) {
             // Use a dedicated direct-present WebGL2 context only while actively playing so paused
             // films hold zero WebGL contexts and multi-film pages stay under browser context limits.
@@ -415,7 +423,7 @@ function samePaintedMarks(a: readonly DrawOp[], b: readonly DrawOp[]): boolean {
             if (oa.alpha !== ob.alpha || oa.blur !== ob.blur || oa.under !== ob.under || oa.matte?.invert !== ob.matte?.invert
                 || !samePaintedMarks(oa.ops, ob.ops) || !samePaintedMarks(oa.matte?.ops ?? [], ob.matte?.ops ?? [])) return false
         } else if (oa.kind === 'image' && ob.kind === 'image') {
-            if (oa.image !== ob.image || oa.alpha !== ob.alpha || oa.dim !== ob.dim) return false
+            if (oa.alpha !== ob.alpha || oa.dim !== ob.dim || (oa.image !== ob.image && !(oa.image.gpu && oa.image.gpu.key === ob.image.gpu?.key))) return false
             for (let k = 0; k < 6; k++) if (oa.matrix[k] !== ob.matrix[k]) return false
         } else if (oa.kind === 'path' && ob.kind === 'path') {
             if (oa.path !== ob.path || oa.strokePath !== ob.strokePath

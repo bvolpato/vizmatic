@@ -188,6 +188,8 @@ export default film({ fps: 30 }, (s) => {
 })
 ```
 
+For a place that is made of distances and light, such as carved stone, fog, terrain, water or a sky, see [Pictures from GLSL](shaders.md).
+
 ## Why it uses no GPU
 
 Each frame projects the 3D objects to ordinary paths. The same code paints to a canvas in the browser and to a rasterizer during export, so the two match. Large meshes cost more than they would on a GPU. Keep `resolution` near what the frame needs, because a mesh of 40 by 40 cells is 1600 faces.

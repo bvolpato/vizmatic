@@ -85,6 +85,8 @@ export interface Frame {
     readonly bloom: number
     readonly ops: readonly DrawOp[]
     readonly dark: boolean
+    /** A mark of it is a picture that a GPU draws. */
+    readonly gpu?: boolean
 }
 
 export interface CameraState {
@@ -617,6 +619,7 @@ export function frameToSvg(frame: Frame, options: { scale?: number; transparent?
     const imageMark = (op: ImageOp, style: string): string => {
         const m = op.matrix
         const { image } = op, crop = image.crop
+        if (image.gpu && !image.pixels) throw new Error(`${image.gpu.name}: a GPU draws this picture, and an SVG of a frame needs its pixels. Render the film with renderFilmFrame, renderFilmSvg or renderFilmVideo of vizmatic/stage/export, or with the command vizmatic film, which draw it in a browser`)
         const light = image.light && lightPixels(image.light, image.width * Math.hypot(m[0], m[1]) * detail, image.height * Math.hypot(m[2], m[3]) * detail, detail, op.alpha)
         const pixels = light ?? image.pixels
         // A dim light is a light with less of it.
@@ -625,7 +628,7 @@ export function frameToSvg(frame: Frame, options: { scale?: number; transparent?
         const textures = texturesOf(op, detail)
         // The rasterizer moves a picture that it does not scale in whole pixels, and a pan would go in steps. So a texture always has a scale that is not 1.
         const picture = textures
-            ? textures.map((layer) => `<image href="${escapeAttr((inMask ? undefined : options.texture?.(layer.pixels)) ?? pixelDataUri(layer.pixels))}" width="${image.width * (1 + 1e-6)}" height="${image.height}" preserveAspectRatio="none"${textures.length > 1 && layer.alpha < 1 ? ` opacity="${exact(layer.alpha)}"` : ''}/>`).join('')
+            ? textures.map((layer) => `<image href="${escapeAttr((inMask ? undefined : options.texture?.(layer.pixels)) ?? pixelDataUri(layer.pixels))}" width="${image.width * (1 + 1e-6)}" height="${image.height}" preserveAspectRatio="none"${layer.pixels.coarse ? ' image-rendering="optimizeSpeed"' : ''}${textures.length > 1 && layer.alpha < 1 ? ` opacity="${exact(layer.alpha)}"` : ''}/>`).join('')
             : `<image href="${escapeAttr(pixels ? pixelDataUri(pixels) : image.src)}" width="${crop ? image.asset!.width : image.width}" height="${crop ? image.asset!.height : image.height}" preserveAspectRatio="none"${pixels?.coarse ? ' image-rendering="optimizeSpeed"' : ''}/>`
         const content = crop
             ? `<svg width="${fmt(image.width)}" height="${fmt(image.height)}" viewBox="${[crop.x, crop.y, crop.width, crop.height].map(fmt).join(' ')}" preserveAspectRatio="none" overflow="hidden">${picture}</svg>`

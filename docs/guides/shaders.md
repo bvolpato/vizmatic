@@ -1,0 +1,269 @@
+---
+title: Pictures from GLSL
+nav: Pictures from GLSL
+section: Motion
+order: 5
+description: A picture whose pixels come from a few lines of GLSL. The library gives the camera, focus, motion blur, a film tone, carved letters, noise, lamps, fog and water, and a GPU draws it.
+---
+
+## A first picture
+
+`shader({ glsl })` is a node whose pixels come from GLSL of the film. Use it for what no mark and no mesh can be: a stone with a word in it, fog with light in it, a sea of lights, a night sky, a macro shot. It lies in the film as a picture does. It fades, moves, blends and has a matte, and the marks of the stage are over and under it.
+
+```film paired label="A word in a stone, in the light of a low sun"
+import { film, letters, shader } from 'vizmatic/stage'
+
+export default film({ fps: 30, bloom: 0 }, (s) => {
+    s.add(shader({
+        camera: (t) => ({ eye: [-1.6 + t * 0.3, -6, 1.5], target: [0, 0, 1.05], lens: 2200, aperture: 0.02 }),
+        uniforms: { sun: [-0.9, -0.35, 0.28], warm: '#ffc890' },
+        textures: { word: letters('ATTENTION', { font: 'serif', size: 0.3 }) },
+        glsl: `
+        float map(vec3 p) {
+            float stone = sdRoundBox(p - vec3(0.0, 0.2, 1.0), vec3(1.6, 0.25, 0.95), 0.05) + 0.02 * fbm(p * 5.0, 3);
+            stone = carve(stone, word(p.xz - vec2(0.0, 1.05)), p.y + 0.05, 0.08);
+            return min(stone, p.z - 0.08 * fbm(p.xy * 1.5, 3));
+        }
+        vec3 light(Ray ray) {
+            vec3 toSun = normalize(sun), air = sky(ray.direction, toSun);
+            Hit hit = march(ray, 60.0);
+            if (!hit.found) return air;
+            hit.n = bumped(hit.n, hit.p, 40.0, 0.04);
+            Surface s = surface(vec3(0.34) + 0.16 * fbm(hit.p * 7.0), 0.8);
+            vec3 c = shade(s, hit, ray, toSun, warm * 2.4) * shadow(hit.p, toSun)
+                + around(s, hit, ray, vec3(0.08, 0.12, 0.22), vec3(0.16, 0.14, 0.14), vec3(0.05)) * occlusion(hit.p, hit.n);
+            return mix(c, air, fog(ray, hit.t, 0.05, 0.5));
+        }`,
+    }))
+    s.wait(3)
+})
+```
+
+The GLSL is GLSL ES 3.00 without its first lines: no `#version`, no `precision`, no `main`. A number with a point is a float, so write `2.0` and not `2`. A line of GLSL that does not compile stops the film with that line, what is wrong, and often what to write.
+
+## Light in space, or paint on the stage
+
+The GLSL starts with one of two functions.
+
+- `vec3 light(Ray ray)` is a scene in space. It gives the light that comes along a ray: `ray.origin` and `ray.direction`. It needs a `camera`. Units are yours, and z is up, as in `solid3d`. Set `up: 'y'` for a scene where y is up.
+- `vec3 paint(vec2 at)` is a drawing. `at` is a place of the picture in stage pixels, from its middle, with y down.
+
+Both can return `vec4`, with an alpha. A shader in the form of Shadertoy, with `mainImage`, works too.
+
+Numbers are light: twice the number is twice the light, and there is no limit at 1. A color of a film, such as `'#ffc890'`, arrives as light when it is a uniform. In the GLSL, `fromScreen(vec3(1.0, 0.8, 0.6))` is the light of a color.
+
+## The camera
+
+| Camera | What it does |
+|---|---|
+| `eye`, `target` | Where the camera is, and where it looks. |
+| `lens` | How long the lens is, in stage pixels. 1680 is a normal view, and 4000 is a long lens. |
+| `focus` | What is sharp: a distance, or a point of the scene. Defaults to the target. |
+| `aperture` | How wide the lens is open, as a radius in units of the scene. 0 is all sharp. |
+| `roll`, `center` | A turn around the line of sight, and where on the picture the target is. |
+
+The camera, and each of its values, can be a function of the time. `node.spot([x, y, z])` is `[x, y, scale]`: the place of a point of the scene on the stage, for a label or a mark of the film. It is null behind the camera.
+
+## Values
+
+`uniforms` are values by their names in the GLSL, with no declaration there. A uniform can be a function of the time, or a value of the timeline.
+
+```ts
+import { film, shader } from 'vizmatic/stage'
+
+export default film((s) => {
+    const open = s.value(0)
+    s.add(shader({
+        uniforms: {
+            open, // a value of the timeline is a float
+            pulse: (t) => 0.5 + 0.5 * Math.sin(t * 4), // a function of the time, read at each sample while the shutter is open
+            center: [120, -40], // 2, 3 or 4 numbers are a vec2, a vec3 or a vec4
+            ink: '#5cc4f0', // a color is a vec3 of light
+            stops: [[0, 0.1], [0.5, 0.8], [1, 0.2]], // a list of vec2, with int stopsCount
+        },
+        glsl: `
+        vec4 paint(vec2 at) {
+            float ring = abs(length(at - center) - 300.0 * open) - 6.0 - 4.0 * pulse;
+            float glow = 0.0;
+            for (int i = 0; i < stopsCount; i++) glow += stops[i].y * exp(-abs(ring) * 0.05);
+            return vec4(ink * (1.0 + glow), cover(ring));
+        }`,
+    }))
+    s.play(open.to(1, { duration: 2 }))
+})
+```
+
+9 numbers are a `mat3`, 16 are a `mat4`, and any other count is a list of floats. A list that is a function can change its length: the count says how many are in use. A value that is not a finite number stops the film, and the message has the name and the time.
+
+## Letters, drawings and lists
+
+`textures` are larger things by their names. Each name is a function in the GLSL, and the sampler for `texture` and `texelFetch`.
+
+```ts
+import { circle, film, group, letters, numbers, picture, rect, shader, text } from 'vizmatic/stage'
+
+export default film((s) => {
+    const page = group(rect(400, 300, { fill: '#f4efe2', stroke: null }), text('PAGE', { size: 90, color: '#222222' }))
+    const heights = Float32Array.from({ length: 64 * 64 }, (_, i) => Math.sin(i % 64 / 5) * Math.cos(Math.floor(i / 64) / 7))
+    s.add(shader({
+        camera: { eye: [0, -8, 3], target: [0, 0, 0.5] },
+        textures: {
+            word: letters('attention', { font: 'serif', size: 0.6 }), // float word(vec2 at): less than 0 inside of the letters
+            ring: letters(circle(50, { stroke: 'ink', width: 12 }), { size: 2 }), // the shape of a node, 2 units high
+            page: picture(page, { width: 2 }), // vec4 page(vec2 at): a drawing, 2 units wide
+            lamps: [[0, 0, 1], [1, 0, 2]], // vec3 lamps(int i), with int lampsCount
+            hills: numbers(heights, { size: [64, 64], repeat: true }), // float hills(vec2 uv), smooth
+        },
+        glsl: `
+        vec3 light(Ray ray) {
+            Hit hit = ground(ray, 0.0);
+            if (!hit.found) return vec3(0.02);
+            vec4 sheet = page(hit.p.xy + vec2(2.0, 0.0));
+            vec3 c = vec3(0.1 + 0.05 * hills(hit.p.xy * 0.1)) * (1.0 - sheet.a) + sheet.rgb;
+            c += smoothstep(0.01, -0.01, min(word(hit.p.xy), ring(hit.p.xy - vec2(3.0, 0.0))));
+            for (int i = 0; i < lampsCount; i++) c += heat(2700.0) * lampAir(ray, hit.t, lamps(i), 0.05) * 0.1;
+            return c;
+        }`,
+    }))
+    s.wait(1)
+})
+```
+
+- `letters` gives the distance to the edge of letters of any font, so an edge is sharp from near and from far. `size` is how high a capital is, in units of the GLSL, and 0, 0 is the middle of the text. `fat` makes thin strokes wider. A node or a path has a distance too, and then `size` is how high all of it is. The distance is smooth, so cut letters have walls and bevels: `carve` and `raise` do that.
+- In `light`, y of a letter or of a drawing goes up. In `paint`, it goes down, as on the stage.
+- The color of a drawing is light, with its alpha multiplied in: `under * (1.0 - page.a) + page.rgb`.
+- A texture can be a function of the time. It is read one time for each frame.
+
+## Many small lights
+
+`points` are lights in the scene: a swarm, a city, lanterns on a sea. A hundred thousand of them cost a few milliseconds. A light that is smaller than a pixel keeps its light, so a far plain does not flicker, and a light that is out of focus is a disc of the lens.
+
+```ts
+import { film, hash, shader } from 'vizmatic/stage'
+
+export default film((s) => {
+    const home = Array.from({ length: 2000 }, (_, i) => [hash(i) * 20 - 10, hash(i, 1) * 20, 0.2 + hash(i, 2)] as const)
+    s.add(shader({
+        camera: { eye: [0, -4, 1.4], target: [0, 8, 0.5], aperture: 0.04, focus: 6 },
+        points: {
+            flies: {
+                at: (t) => home.map(([x, y, z], i) => [x + 0.2 * Math.sin(t + i), y, z + 0.1 * Math.sin(t * 1.7 + i * 2)] as const),
+                color: '#d8ff9a', strength: 6, size: 0.012, reach: 1.2,
+            },
+        },
+        glsl: `
+        float map(vec3 p) { return p.z - 0.2 * fbm(p.xy * 0.6); }
+        vec3 light(Ray ray) {
+            Hit hit = march(ray, 60.0);
+            Surface s = surface(vec3(0.05, 0.08, 0.03), 0.9);
+            seen(hit, s);
+            return hit.found ? s.color * 0.02 : vec3(0.001, 0.002, 0.004);
+        }`,
+    }))
+    s.wait(1)
+})
+```
+
+- `seen(hit, surface)` in the GLSL says what hides the lights, and what they light when they have a `reach`. Without it, no light is hidden.
+- `color` is one color, a color for each, or a `Float32Array` of light, with three numbers for each light. `size` is the radius.
+- `fade` is how much of their light the air takes on each unit of the way to the eye.
+- `vec3 flies(vec2 at)` in the GLSL is a picture of the lights at a place of the picture, for a reflection in water or in a wet floor. `flies(at, soft)` is that picture, softer by this many stage pixels. `spot(p)` is the place of a point. With `shown: false`, only the GLSL shows the lights.
+
+## Samples, focus and motion blur
+
+Each pixel is the mean of several samples. They differ in their place in the pixel, on the lens and in time, so edges, focus and motion blur come from the same samples.
+
+- `samples` defaults to 16, and to 4 in a draft. A large preview that plays has 1, and a preview at rest has 4. Give 48 or more for a picture that is far out of focus, or that uses `random` and `glossy`. `{ film: 64, draft: 8 }` sets both.
+- `shutter` is how long the shutter is open, in seconds. It defaults to 1 / 96, and 0 is off. An export with motion blur of its own, as `high` and `master` have, gives each of its pictures a part of the samples, so it does not cost more.
+- `random(k)` in the GLSL is a random number of the pixel and of the sample, for a soft shadow or a rough mirror. Its noise is fine, and more samples make it smaller.
+
+## Tone
+
+| Option | What it does |
+|---|---|
+| `tone` | `'film'` has the contrast of a film, keeps the hue of a bright light, and lets it go to white in the end. It is the default for `light`. `'plain'` shows each color as it is, and is the default for `paint`. |
+| `exposure` | How much light there is. It can be a function of the time. |
+| `glare` | How much light the lens spreads around bright things. Defaults to 0.04 for `light`, and 0 is off. |
+| `vignette`, `grain` | Dark corners, and film grain, from 0 to 1. Both are off. |
+
+The bloom of the film comes after that, as for each picture. A picture with lights of its own often looks best in a film with `bloom: 0`.
+
+## The library of GLSL
+
+Each function is there when the GLSL names it. A function of your own with the same name takes its place.
+
+`march`, `normal`, `shadow`, `shadowTo`, `occlusion` and `thin` need `float map(vec3 p)`: the distance from a place to the nearest thing. A map can return `vec2`, and then its y is in `hit.id`, so that one map has several materials. `marchLand` and `landShadow` need `float land(vec2 p)`, the height of a land. `throughAir` needs `float air(vec3 p)`, how thick the air is, and `vec3 airLight(vec3 p)`, the light at a place.
+
+| The picture and the camera | |
+|---|---|
+| `float time`, `vec2 size`, `vec3 eye`, `vec3 UP` | The time of the film in seconds, the size of the picture, where the camera is, and the direction that goes up. |
+| `struct Ray { vec3 origin; vec3 direction; }` | A ray. `Ray(p, d)` makes one. |
+| `struct Hit { bool found; float t; vec3 p; vec3 n; float id; }` | What a ray meets: the distance on the ray, the place, and the direction that the surface looks to. |
+| `struct Surface { vec3 color; float rough; float metal; vec3 glow; }` | A surface. `surface(color, rough)` and `surface(color, rough, metal)` make one. |
+| `float height(vec3 p)`, `vec2 plan(vec3 p)`, `vec3 place(vec2 plan, float height)` | How high a place is, where it is on the ground, and back. |
+| `float footprint(float t)` | How wide a pixel is at a distance. |
+| `float random(int k)` | A random number of this pixel and this sample. Give another `k` for each use. |
+| `vec2 spot(vec3 p)`, `Ray ray(vec2 at)` | Where a place is on the picture, and the ray through a place of the picture. |
+| `void seen(Hit hit, Surface s)`, `seen(hit, s, left)` | For `points`. `left` is how much light is left behind fog. |
+| `vec3 fromScreen(vec3 color)`, `vec3 toScreen(vec3 light)`, `float luma(vec3 light)` | The light of a color, the color of light, and how bright it is. |
+| `vec3 heat(float kelvin)` | The color of a thing that glows: 1900 is a candle, 2700 a bulb, 6500 daylight. |
+
+| Noise | |
+|---|---|
+| `float hash(p)`, `vec2 hash2(p)`, `vec3 hash3(p)` | Random numbers of a place, from 0 to 1. `p` is a `vec2`, a `vec3`, or a float. |
+| `float noise(p)`, `float valueNoise(p)` | Smooth waves from about -1 to 1, and smooth random numbers from 0 to 1. |
+| `float fbm(p)`, `fbm(p, octaves)` | Noise of many sizes, from about -0.6 to 0.6. |
+| `float ridges(p, octaves)` | Noise with sharp crests, as of mountains, from 0 to about 1. |
+| `vec3 voronoi(p)` | Cells: the distance to the nearest point, the distance to the edge, and a random number of the cell. |
+
+| Distances | |
+|---|---|
+| `sdSphere(p, r)`, `sdBox(p, halfSize)`, `sdRoundBox(p, halfSize, r)`, `sdEllipsoid(p, r)` | A ball, a block, a block with round edges, an egg. The blocks also work in 2D. |
+| `sdCylinder(p, r, halfHeight)`, `sdCone(p, r1, r2, halfHeight)`, `sdTorus(p, R, r)`, `sdCapsule(p, a, b, r)` | A post and a cone that stand, a ring that lies, and a limb from a to b. |
+| `sdCircle(p, r)`, `sdSegment(p, a, b)` | Flat shapes. |
+| `min(a, b)`, `smin(a, b, k)` | Two shapes as one, and with a round where they meet. |
+| `max(a, -b)`, `smax(a, -b, k)` | A shape with another one cut out of it. |
+| `extrude(d, z, halfDepth)`, `revolve(p, offset)` | A flat shape with a thickness, and the place in a profile that turns. |
+| `carve(body, letters, below, depth)`, `raise(body, letters, below, height)` | Letters that a chisel cut, and letters that stand on a face. `below` is how far under the face a place is. |
+| `turn(p, angle)`, `repeat(p, cell)` | A turn in a plane, and a pattern. |
+| `float cover(float d)` | How much of a pixel a flat shape covers, for `paint`. |
+
+| Rays | |
+|---|---|
+| `Hit march(ray)`, `march(ray, far)`, `march(ray, far, steps)` | The first place of the map on a ray. |
+| `Hit marchLand(ray, far, steps)`, `Hit ground(ray, height)` | The first place of a land, and of a flat ground. |
+| `vec3 normal(p, step)` | The direction that the surface of the map looks to. |
+| `float shadow(p, toLight)`, `shadow(p, toLight, far, soft)`, `shadow(p, toLight, far, soft, steps)` | How much of a light far away comes to a place. `soft` is its size over its distance: 0.01 is the sun, and 0.1 is a window. |
+| `float shadowTo(p, lamp, radius)`, `float landShadow(p, toLight, far, soft)` | The same for a lamp, and for a land. |
+| `float occlusion(p, n, reach)`, `float thin(p, n, depth)` | How open a place is to the light around it, and how much light comes through a thing from behind. |
+| `vec3 glossy(direction, n, rough, k)`, `vec2 nearRay(ray, p)` | Where a rough mirror sends a ray, and how near a ray comes to a place. |
+| `vec3 bumped(n, p, scale, amount)` | The direction `n` with bumps of noise. |
+
+| Light | |
+|---|---|
+| `vec3 shade(s, hit, ray, toLight, light)` | What a surface gives back of a light from one direction: GGX, rough and metal. With a light of 1, a white surface that looks to it is 1. |
+| `vec3 lamp(s, hit, ray, at, color, reach)`, `vec3 spotlamp(s, hit, ray, at, aim, cone, color, reach)` | Lamps. At a third of the reach, a surface has its own color. Multiply with `shadowTo`. |
+| `vec3 around(s, hit, ray, top, side, below)` | The light of the sky, of the horizon and of the ground, also in a mirror. Multiply with `occlusion`. |
+| `vec3 sky(direction, toSun)`, `vec3 stars(direction, amount)`, `vec3 moon(direction, toMoon, radius)` | Skies from noon to night. |
+| `float fresnel(cosine, f0)`, `float reachOf(distance, reach)` | Parts of the above. |
+
+| Air, snow, sparks and water | |
+|---|---|
+| `float fog(ray, t, density, falloff)` | How much of a ray is lost in fog on the ground. `mix(color, fogColor, fog(...))`. |
+| `float lampAir(ray, t, at, radius)` | The glow of a lamp in air, exact, for any number of lamps. |
+| `vec4 throughAir(ray, t, steps)` | Air of your own, with light and shadows in it: `color * a.a + a.rgb`. |
+| `float snowfall(ray, t, amount)`, `vec3 sparks(ray, t, at, count, speed, life)` | Snow that falls, and sparks that fly, nearer than `t`. |
+| `vec3 waves(p, time, amount, footprint)` | The direction that water looks to. |
+
+## Where it is drawn
+
+A GPU draws the picture at the size of the output, so a zoom of the camera of the film shows more of it, and not larger pixels.
+
+- The preview, `<vz-film>` and Studio draw it in the page, with WebGL 2.
+- A movie with `--backend gpu` draws it in the page of the export. With the dither, it is in half floats from the first sample to the last write.
+- A movie with the CPU, a still, a contact sheet, a GIF, `vizmatic check` and the SVG export start one headless Chrome, Edge or Chromium for the process, ask it for the pixels of these pictures only, and close it. resvg draws the rest. Set `VIZMATIC_BROWSER_EXECUTABLE_PATH` to use another browser, and `VIZMATIC_BROWSER_ARGS` for arguments of its command line.
+- A machine with no GPU, such as a CI runner, draws with its processor. The picture is the same to one level, and it can take a minute. Give such a run a small width or few samples.
+
+The same machine gives the same bytes for a frame, in any order. Another GPU can differ in a level here and there, as two GPUs round differently.
+
+A picture that stands still is drawn one time. What it costs in motion is what the GLSL does for each pixel. On an Apple M5 Max with other load, a frame at 1920 by 1080 with 16 samples takes 65 ms for a sea with 100,000 lights, 270 ms for a macro shot of a chip with mirrors, and 880 ms for a carved stone with moss, grass, and fog with shadows in it. At 3840 by 2160, they take 250 ms, 890 ms and 3.2 seconds. Of each, 35 ms at 1920 and 120 ms at 3840 are the way of the pixels out of the browser, which a movie does not wait for. Fog with shadows in it takes the most. To make a picture faster, give `shadow` fewer steps, look at `throughAir` first, and return early in `map` when a place is far from a thing: `if (box > 0.5) return box - 0.2;`.

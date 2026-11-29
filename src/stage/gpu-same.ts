@@ -65,6 +65,9 @@ export function sameFrame(a: Frame, b: Frame): boolean {
         && a.bloom === b.bloom && a.dark === b.dark && sameMarks(a.ops, b.ops)
 }
 
+/** Do two lists of marks show the same? */
+export const sameOps = (a: readonly DrawOp[], b: readonly DrawOp[]): boolean => sameMarks(a, b)
+
 function sameMarks(a: readonly DrawOp[], b: readonly DrawOp[]): boolean {
     if (a.length !== b.length) return false
     for (let i = 0; i < a.length; i++) {
@@ -75,7 +78,10 @@ function sameMarks(a: readonly DrawOp[], b: readonly DrawOp[]): boolean {
                 || !sameMarks(oa.ops, ob.ops) || !sameMarks(oa.matte?.ops ?? [], ob.matte?.ops ?? [])) return false
         } else if (oa.kind === 'image' && ob.kind === 'image') {
             // A texture does not change, and a light and its samples do not. Any other picture from pixels can change in place.
-            if (oa.image.light !== ob.image.light || oa.image.pixels !== ob.image.pixels || (oa.image.pixels && !oa.image.pixels.half)) return false
+            // The key of a GPU picture says what it shows.
+            if (oa.image.gpu || ob.image.gpu) {
+                if (oa.image.gpu?.key !== ob.image.gpu?.key) return false
+            } else if (oa.image.light !== ob.image.light || oa.image.pixels !== ob.image.pixels || (oa.image.pixels && !oa.image.pixels.half)) return false
             if (oa.alpha !== ob.alpha || oa.blend !== ob.blend || oa.dim !== ob.dim
                 || !samePaint(oa.backdrop, ob.backdrop) || !sameClips(oa.clips, ob.clips)
                 || !sameCrop(oa.image.crop, ob.image.crop)
