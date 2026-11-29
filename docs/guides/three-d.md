@@ -171,6 +171,87 @@ A part is a mesh with a material and a place: `part3d(mesh, material, pose)`. A 
 - `detail` is the pixels of the picture for each pixel of the stage. The default of 2 is sharp at 3840 by 2160. Use `detail: 1` for a movie at 1920 by 1080, or for a draft.
 - The picture is made on one core, and the same numbers give the same picture. On an Apple M5 Max with other load, the sample above takes 0.8 seconds for each frame at the default detail. Things that fill a frame of 3840 by 2160 take 1.8 seconds, and 0.7 seconds at `detail: 1`.
 
+## People
+
+`figure3d(options)` is a person for a scene of solids. It is dressed and posed in a few lines. Its body is one skin around a skeleton, so a knee is cloth that bends. A person stands at `at`, in meters, and looks to -y, which is to the camera of most scenes. Its left side is +x.
+
+```film paired label="A woman in a coat walks to a man, who turns his head to her and waves"
+import { figure3d, film, mesh3d, part3d, pose3d, poses3d, solid3d } from 'vizmatic/stage'
+
+export default film({ fps: 30 }, (s) => {
+    const scene = solid3d({ eye: [0, -5.4, 1.3], target: [-0.1, 0, 0.92], lens: 2250, detail: 1, soft: 0.025, corners: { reach: 0.06 }, sun: { from: [-0.7, -0.8, 1] } })
+    const floor = part3d(mesh3d.box(40, 40, 0.1), { color: '#3a4152', rough: 1 }, pose3d({ at: [0, 0, -0.05] }))
+    const she = figure3d({ wear: 'coat', body: 'woman', hair: 'bun', walk: { path: [[-2.4, 0.4, 0], [-0.8, 0, 0], [0.2, -0.1, 0]] } })
+    const he = figure3d({
+        wear: 'shirt', tie: true, hair: 'side', glasses: 'square', at: [1.3, 0, 0], turn: -0.7,
+        pose: poses3d([[1.4, 'stand'], [1.9, (t) => ({ base: 'wave', phase: t * 1.6 })], [3, (t) => ({ base: 'wave', phase: t * 1.6 })], [3.6, 'stand']]),
+        look: (t) => she.point('head', t),
+    })
+    s.add(scene.add(floor, she, he))
+    s.wait(4)
+})
+```
+
+| Option | What it is |
+|---|---|
+| `wear` | `'suit'`, `'vest'`, `'shirt'`, `'t-shirt'`, `'sweater'`, `'hoodie'`, `'coat'`, `'lab coat'` or `'dress'`. `colors: { top, bottom, shirt, tie, shoes, belt, hat, band }` changes its colors, and `tie` adds a tie. |
+| `body`, `age`, `height`, `build` | `'man'` or `'woman'`, the years, the meters, and from -1, slim, to 1, heavy. A child has the proportions of a child, and an old person has gray hair. |
+| `hair`, `hairColor`, `beard`, `hat`, `glasses`, `skin` | The head. The message of a wrong name lists the names. |
+| `pose` | A name, joints, or a function of the time that gives one. |
+| `walk` | A path on the floor: `{ path, from, to, run, arms }`, or a `walk3d`. |
+| `hands`, `feet`, `look` | Points of the scene that a hand, a foot or the head goes to. Each one can be a function of the time, and null lets go. |
+| `detail` | 1 is for a person near the camera, and 0.4 is for one in a crowd. |
+
+The poses are `stand`, `walk`, `run`, `sit`, `type`, `write`, `reach`, `point`, `present`, `carry`, `read`, `phone`, `think`, `talk`, `wave`, `cheer`, `look up`, `push`, `climb`, `kneel` and `lie`.
+
+- A pose with joints starts from a pose by name: `{ base: 'sit', head: [0.3, 0, 0], right: { at: [-0.2, -0.4, 1.1], shape: 'point' } }`. Its places are in meters of a person of 1.75 m, from the middle between the feet. `pelvis`, `chest` and `head` are how far the part leans forward, leans to the left, and is turned to the left.
+- `phase` is where `walk`, `run`, `type`, `write`, `talk`, `wave`, `cheer`, `push` and `climb` are in their cycle: `pose: (t) => ({ base: 'type', phase: t })`. `seat` and `desk` are the heights of the furniture.
+- `poses3d([[0, 'stand'], [1, 'point'], [2, 'point'], [2.8, 'stand']])` goes from pose to pose, and holds one that comes twice. `blendPoses(a, b, u)` is between two poses.
+- `walk3d(path, { from })` is a walk whose feet do not slide: each step has its place on the floor. Read when it ends with `walk.to`. With `arms: 'carry'`, the hands stay where that pose has them.
+- A hand target is a point, or `{ at, fingers, palm, elbow, shape, weight }`. `shape` is `'rest'`, `'open'`, `'fist'`, `'hold'`, `'grip'`, `'point'`, `'pinch'`, `'type'` or `'thumb'`. A `weight` that grows takes the hand there.
+- `who.hold('right', thing)` puts a thing in a hand, and `who.hold('both', box)` between the two palms. `who.grip('right')` and `who.between()` are those places for a prop: `prop3d.phone({ pose: who.grip('right') })`. `who.point('head', t)` is a place of the person in the scene.
+- A person breathes. With `alive: false`, it is still.
+- A person has fewer than 15,000 triangles. The first person of a look takes about a second to make. After that, its skin takes about 2 milliseconds of a frame.
+- The skirt of a dress is made for a person that stands, walks or sits. It tears in `climb` and in `lie`.
+
+## Props
+
+`prop3d` has things for films about computing, mathematics and stories, with the size of the real thing in meters. Each one stands on the ground at `at`, looks to -y, and is turned by `turn`. Its moving parts are numbers from 0 to 1, or functions of the time.
+
+```film paired label="A lamp and a book on a desk: the book opens, and a die lands on five"
+import { film, mesh3d, part3d, prop3d, smoothstep, solid3d } from 'vizmatic/stage'
+
+export default film({ fps: 30 }, (s) => {
+    const scene = solid3d({ eye: [0.12, -1.75, 1.5], target: [0.02, 0, 0.93], lens: 2100, detail: 1, soft: 0.012, corners: { reach: 0.04 }, sun: { from: [-0.6, -0.5, 1] } })
+    const top = 0.74
+    scene.add(
+        part3d(mesh3d.box(12, 12, 0.02), { color: '#2d3344', rough: 1 }),
+        prop3d.desk(),
+        prop3d.lamp({ at: [-0.36, 0.12, top], turn: 0.7 }),
+        prop3d.book({ at: [-0.02, 0, top], turn: 0.1, open: (t) => smoothstep((t - 0.4) / 1), page: (t) => Math.max(0, t - 1.6) * 0.8 }),
+        prop3d.die({ at: [0.32, -0.14, top], size: 0.04, face: 5, roll: { start: 1, duration: 1.4, from: [0.5, 0.4, 0.4] } }),
+        prop3d.chip({ at: [0.36, 0.1, top], scale: 2, turn: -0.4, work: (t) => smoothstep(t - 1) }),
+    )
+    s.add(scene)
+    s.wait(4)
+})
+```
+
+| Props | Names, with what moves |
+|---|---|
+| Computing | `chip` (`work`), `gpu` (`spin`, `light`), `serverRack` (`load`, `alarm`), `laptop` (`open`, `screen`), `monitor` (`screen`), `keyboard` (`press`), `phone` (`screen`), `robotArm` (`reach`, `open`), `robot` (`look`, `arms`, `mood`, `roll`), `battery` (`charge`) |
+| A room | `desk` (`drawer`), `chair` (`spin`), `lamp` (`on`, `bend`), `book` (`open`, `page`), `paperStack` (`high`), `envelope` (`open`, `letter`), `shelf`, `filingCabinet` (`drawers`), `door` (`open`) |
+| Machines | `gear` (`turns`), `lever` (`pull`), `dial` (`value`), `gauge` (`value`), `key`, `lock` (`open`, `key`), `vault` (`open`, `wheel`), `balance` (`lean`), `funnel` (`fill`), `conveyor` (`move`), `crate` (`open`), `package` (`open`) |
+| Small things | `die` (`face`, `roll`), `coin` (`flip`, `high`, `spin`), `card` (`show`, `bend`), `bulb` (`on`), `flask` (`fill`, `bubbles`), `magnifier`, `telescope` (`up`, `around`) |
+| Places | `tree` (`kind`, `wind`), `house` (`lights`, `door`), `train` (`roll`), `trafficLight` (`show`) |
+
+- `prop.spot('keys', t)` is a named place on a prop, as a point of the scene: a hand target for a person, or the place of a light. `prop.spotNames` lists them, and `prop.size` is `[width, depth, height]`.
+- A screen shows a color, `'code'`, `'terminal'`, `'chart'`, `'chat'` or `'off'`, a function `(x, y, time) => [red, green, blue]`, or a drawing of the stage: `prop3d.monitor({ screen: group(panel, text('42')) })`. Do not add that drawing to the stage. A drawing for a screen has shapes and texts, and no images.
+- `pose` puts a prop in a place that moves, and `at` and `turn` are then in that place.
+- Two gears of one `module` fit when their middles are `(teeth + teeth) * module / 2` apart and one turns `-teeth / teeth` of the other.
+- A prop is a part as any other: put it in a `rig3d`, hide it with `visible`, or scale it. Props of one kind share their meshes.
+- The glow of a lamp, a bulb or a screen does not light other things. Put a light of the scene at its spot.
+
 ## Curves, points, and trails
 
 `curve3d(f, from, to)` draws a curve in space. `line3d`, `vector3d`, `points3d`, and `point3d` draw marks. `trail3d(point, from, to)` keeps the recent path of a moving point, and `label3d` places text that faces the camera.
