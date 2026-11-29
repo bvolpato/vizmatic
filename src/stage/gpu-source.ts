@@ -26,13 +26,11 @@ export function rememberGpuSource(film: CompiledFilm, file: string): void {
 export function gpuSourceOf(film: CompiledFilm): GpuFilmSource | undefined { return sources.get(film) }
 
 /** esbuild is already supplied by tsx, as it is for the local preview server. */
-export function loadEsbuild(): typeof import('esbuild') {
-    const from = createRequire(import.meta.url || __filename)
-    try { return from('esbuild') } catch { return createRequire(from.resolve('tsx/package.json'))('esbuild') }
-}
-
 export async function bundleGpuFilm(source: GpuFilmSource): Promise<Uint8Array> {
-    const result = await loadEsbuild().build({
+    const from = createRequire(import.meta.url || __filename)
+    let esbuild: typeof import('esbuild')
+    try { esbuild = from('esbuild') } catch { esbuild = createRequire(from.resolve('tsx/package.json'))('esbuild') }
+    const result = await esbuild.build({
         entryPoints: [source.file], bundle: true, format: 'esm', target: 'es2022', platform: 'browser',
         write: false, outfile: 'film.js', minify: true, logLevel: 'silent', jsx: 'automatic',
         plugins: [{

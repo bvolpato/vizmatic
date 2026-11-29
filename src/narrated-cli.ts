@@ -184,7 +184,7 @@ function checkValues(request: NarratedRequest): void {
         if (given !== undefined && !(Number.isInteger(Number(given)) && Number(given) > 0)) throw new Error(`${name} must be a whole number over 0, but received ${given}`)
     }
     const jobs = value(request, '--jobs')
-    if (jobs !== undefined && jobs !== 'auto' && !(Number.isInteger(Number(jobs)) && Number(jobs) > 0)) throw new Error(`--jobs is auto, or a whole number over 0, but received ${jobs}`)
+    if (jobs !== undefined && jobs !== 'auto' && !/^[1-9]\d*$/.test(jobs)) throw new Error(`--jobs is auto, or a whole number over 0, but received ${jobs}`)
     const name = value(request, '--name')
     if (name !== undefined && !FILE_NAME.test(name)) throw new Error(`--name is the name of a folder under stills/, with letters, digits, dots, hyphens and underscores, but received ${JSON.stringify(name)}`)
     for (const id of scenesOf(request)) {
@@ -282,17 +282,15 @@ interface ScoreWork {
  */
 export function buildSteps(request: NarratedRequest, film: NarratedParticulars, self: readonly string[], voiceRan = !film.voice.current, score?: ScoreWork): NarratedStep[] {
     const target = buildTarget(request, film)
+    const workers = value(request, '--workers') ?? String(target.draft ? film.render.draftWorkers : film.render.workers)
     const jobs = value(request, '--jobs') ?? String(film.render.jobs ?? 1)
-    const own = value(request, '--workers')
-    // With jobs, the processes share the cores. The threads of film.json are for one process.
-    const workers = jobs === '1' ? ['--workers', own ?? String(target.draft ? film.render.draftWorkers : film.render.workers)] : [...(own === undefined ? [] : ['--workers', own]), '--jobs', jobs]
     const [node, ...script] = self
     const partial = target.scenes.length > 0
     const check = checkArgs(film, ['--motion'])
     const range = partial ? sceneRange(film, target.scenes) : undefined
     const movie = join('dist', `${target.name}.mp4`)
     const render = vizmatic(self, 'render', [
-        'film', film.entry, '--name', target.name, '--quality', target.quality, '--out', 'dist', '--look', film.look, '--format', 'mp4', ...workers, '--audio', 'narration.wav',
+        'film', film.entry, '--name', target.name, '--quality', target.quality, '--out', 'dist', '--look', film.look, '--format', 'mp4', '--workers', workers, ...(jobs === '1' ? [] : ['--jobs', jobs]), '--audio', 'narration.wav',
         ...(range ? ['--range', `${range[0]}:${range[1]}`] : []),
         // The render takes the dither options as they are, in the order given: its last one decides.
         ...[...request.options.keys()].filter((name) => name === '--dither' || name === '--no-dither'),

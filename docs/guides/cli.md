@@ -155,7 +155,7 @@ npx vizmatic film intro.ts --out dist/films --look midnight,paper --quality high
 | `--columns <n>` | Tiles in a row of a contact sheet. |
 | `--poster` | Also write a poster frame. |
 | `--workers <n>` | Rasterizer threads, of all processes together with `--jobs`. |
-| `--jobs <n>\|auto` | Render an MP4 in parts, in this many processes at a time, and continue an earlier run that stopped. See [A movie in parts](exporting.md#a-movie-in-parts). |
+| `--jobs <n>\|auto` | Render an MP4 in parts, in this many processes at a time. `auto` measures some frames, and keeps one process when more would save little time. See [A movie in parts](exporting.md#a-movie-in-parts). |
 | `--backend auto\|cpu\|gpu` | Movie renderer. Auto compares local GPU speed and sampled pixels for longer, demanding HD exports; CI uses CPU. GPU requires installed Chrome, Edge, or Chromium. With the dither, `gpu` paints in [half floats](exporting.md#half-floats), for smooth light from many halos, rays, or gradients. |
 | `--encoder auto\|libx264\|nvenc\|videotoolbox\|vaapi\|qsv\|amf` | MP4 encoder. Auto probes local hardware H.264 encoders on non-grain HD exports (`>= 720p`, `>= 60` frames) and keeps `libx264` for grain, short clips, and CI. An explicit hardware encoder must pass a real encode probe. |
 | `--audio <file>` | Add a sound track. |

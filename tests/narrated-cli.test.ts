@@ -172,10 +172,10 @@ describe('the steps of vizmatic narrated', () => {
         expect(movieName(film({ output: 'My-Film' }), true, ['hook', 'the-answer'])).toBe('My-Film-draft-hook-the-answer')
         expect(words(plan(['build', '.', '--draft', '--workers', '2']))[4]).toContain('--workers 2')
         expect(words(plan(['build', '.'], { render: { workers: 10, draftWorkers: 3 } }))[4]).toContain('--workers 10')
-        // A movie in parts: the processes share the cores, so the threads of one process are not given. One job is one process.
+        // A movie in parts has the threads of film.json for all processes. One job is one process.
         const inParts = (argv: string[], jobs?: number | 'auto') => words(plan(['build', '.', ...argv], { render: { workers: 10, draftWorkers: 3, ...(jobs === undefined ? {} : { jobs }) } }))[4]
-        expect(inParts(['--jobs', '4'])).toContain('--format mp4 --jobs 4 --audio')
-        expect(inParts([], 'auto')).toContain('--format mp4 --jobs auto --audio')
+        expect(inParts(['--jobs', '4'])).toContain('--format mp4 --workers 10 --jobs 4 --audio')
+        expect(inParts([], 'auto')).toContain('--format mp4 --workers 10 --jobs auto --audio')
         expect(inParts(['--draft', '--jobs', '2', '--workers', '8'], 'auto')).toContain('--format mp4 --workers 8 --jobs 2 --audio')
         expect(inParts(['--jobs', '1'], 'auto')).toContain('--format mp4 --workers 10 --audio')
         expect(inParts([])).not.toContain('--jobs')
@@ -288,7 +288,7 @@ describe('the steps of vizmatic narrated', () => {
         expect(() => parseNarratedArgs(['build'])).toThrow('vizmatic narrated build needs the folder of the film')
         expect(() => parseNarratedArgs(['build', '.', '--quality', 'best'])).toThrow('--quality must be one of draft, standard, high, master, but received best')
         expect(() => parseNarratedArgs(['build', '.', '--workers', 'many'])).toThrow('--workers must be a whole number over 0, but received many')
-        expect(() => parseNarratedArgs(['build', '.', '--jobs', 'all'])).toThrow('--jobs is auto, or a whole number over 0, but received all')
+        for (const wrong of ['all', '1e1', '0']) expect(() => parseNarratedArgs(['build', '.', '--jobs', wrong])).toThrow(`--jobs is auto, or a whole number over 0, but received ${wrong}`)
         expect(() => parseNarratedArgs(['build', '.', '--quality'])).toThrow('--quality needs a value: --quality <draft|standard|high|master>')
         expect(() => parseNarratedArgs(['stills', '.', '--width', '0'])).toThrow('--width must be a whole number over 0')
     })
