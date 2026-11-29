@@ -79,11 +79,14 @@ describe('the films of a batch', () => {
         expect(() => chooseFilms(films, ['tow'])).toThrow('--only names "tow", and no film has that name. The films are: series/one, b-second, a-last, audio/lesson, other/one, x,y')
         const problem = async (meta: string) => {
             await writeFile(join(root, 'a-last', 'meta.json'), meta)
-            return findFilms(root).find((film) => film.id === 'a-last')!.problem
+            const found = findFilms(root).find((film) => film.id === 'a-last')!
+            return found.problem ?? found.warnings.join()
         }
         expect(await problem('{ "order": "first" }')).toBe('meta.json: order must be a number')
-        expect(await problem('{ "catagory": "Systems" }')).toBe('meta.json: "catagory" is not a key. Did you mean "category"? The keys are: title, description, category, order, thumbnailAt')
-        expect(await problem('{ "posterAt": 3 }')).toContain('Did you mean "thumbnailAt"?')
+        // Other keys are for other readers, and one that looks like a mistake has a warning.
+        expect(await problem('{ "title": "T", "featured": true, "fps": 30, "height": 1080, "posterAt": 3, "published": "2026", "release": 1, "score": "x", "series": "s", "width": 1920, "tags": [], "slug": "t", "date": 1 }')).toBe('')
+        expect(await problem('{ "catagory": "Systems", "Title": "T" }')).toBe('meta.json: "catagory" is not a key of the batch or of the gallery. Did you mean "category"?,meta.json: "Title" is not a key of the batch or of the gallery. Did you mean "title"?')
+        expect(await problem('{ "thumbnail": 3 }')).toContain('Did you mean "thumbnailAt"?')
         expect(await problem('{ "thumbnailAt": -5 }')).toContain('thumbnailAt is a time from the start of the movie, in seconds, so it must be 0 or more')
         expect(await problem('{ not JSON')).toContain('meta.json is not JSON')
     })
@@ -285,14 +288,46 @@ describe.skipIf(!hasUv || !hasFfmpeg || process.platform === 'win32')('vizmatic 
         expect(await thumbnail()).not.toBe(before)
     }, 600_000)
 
+    it('keeps no record of a film that changed while it was built, and says what changed', async () => {
+        const directory = await project(), folder = join(directory, 'videos', 'first'), bin = join(directory, 'bin')
+        await spokenFilm(folder, 'First', { before: [['node', 'make.mjs']], inputs: ['../size.txt'] })
+        await mkdir(bin)
+        const path = `${bin}:${process.env.PATH}`
+        const build = () => {
+            const made = spawnSync(process.execPath, [...CLI, 'narrated', 'build', 'videos/first', '--draft', '--changed'], { cwd: directory, encoding: 'utf8', env: { ...environment(), PATH: path } })
+            expect(made.status, made.stderr).toBe(0)
+            return [made.stderr.split('\n').find((line) => line.startsWith('build: dist/'))!.replace(/ since its build.*/, ''), /so the next one with --changed makes the movie again: (.*)/.exec(made.stderr)?.[1]]
+        }
+        const remix = () => rm(join(folder, 'narration.wav'), { force: true })
+        // A command before the voice, and the author while it runs.
+        await writeFile(join(folder, '..', 'size.txt'), 'old')
+        await writeFile(join(folder, 'make.mjs'), "import { writeFileSync } from 'fs'\nwriteFileSync('../size.txt', 'new')\n")
+        expect(build()).toEqual(['build: dist/First-draft.mp4 is made again: no build of it is on record', '../size.txt changed while it was built'])
+        // The second build has the same input from its start to its end.
+        expect(build()).toEqual(['build: dist/First-draft.mp4 is made again: no build of it is on record', undefined])
+        expect(build()[0]).toBe('build: dist/First-draft.mp4 is current: nothing of it changed')
+        // A save of the film in the mix, and one of the timing in the check, with the content of before.
+        const ffmpeg = spawnSync('which', ['ffmpeg'], { encoding: 'utf8' }).stdout.trim()
+        await writeFile(join(bin, 'ffmpeg'), `#!/bin/bash\ncase "$*" in *loudnorm*) touch ${JSON.stringify(join(folder, 'film.ts'))};; esac\nexec ${ffmpeg} "$@"\n`, { mode: 0o755 })
+        await remix()
+        expect(build()).toEqual(['build: dist/First-draft.mp4 is made again: narration.wav is gone', 'a file of the film was written while it was built'])
+        await rm(join(bin, 'ffmpeg'))
+        await writeFile(join(folder, 'film.ts'), `import { readFileSync, writeFileSync } from 'node:fs'\nif (process.argv.includes('check')) writeFileSync('timing.json', readFileSync('timing.json'))\n${filmFile('First')}`)
+        expect(build()[1]).toBe('a file of the sound was written while it was built')
+        await writeFile(join(folder, 'film.ts'), filmFile('First'))
+        expect(build()[1]).toBeUndefined()
+        expect(build()[0]).toBe('build: dist/First-draft.mp4 is current: nothing of it changed')
+    }, 300_000)
+
     it.each(['SIGTERM', 'SIGINT'] as const)('stops on %s: it says which films did not start, and leaves no lock and no process', async (signal) => {
         const directory = await project(), root = join(directory, 'videos')
         await spokenFilm(join(root, 'a'), 'A')
         await writeFile(join(root, 'a', 'film.ts'), `${filmFile('A')}\nawait new Promise((done) => setTimeout(done, 20_000))\n`)
         for (const id of ['b', 'c']) await cp(join(root, 'a'), join(root, id), { recursive: true })
-        const child = spawn(process.execPath, [...CLI, 'narrated', 'batch', 'videos', '--draft', '--films', '1'], { cwd: directory, env: environment(), stdio: ['ignore', 'pipe', 'pipe'] })
-        let out = ''
+        const child = spawn(process.execPath, [...CLI, 'narrated', 'batch', 'videos', '--draft', '--films', '2'], { cwd: directory, env: environment(), stdio: ['ignore', 'pipe', 'pipe'] })
+        let out = '', progress = ''
         child.stdout.on('data', (chunk) => { out += chunk })
+        child.stderr.on('data', (chunk) => { progress += chunk })
         const log = join(root, 'a', 'dist', 'A-draft.batch.log')
         for (let i = 0; i < 600 && !(existsSync(log) && (await readFile(log, 'utf8')).includes('> vizmatic check')); i++) await new Promise((done) => setTimeout(done, 50))
         const steps = spawnSync('pgrep', ['-P', String(child.pid)], { encoding: 'utf8' }).stdout.trim().split('\n').filter(Boolean)
@@ -302,8 +337,10 @@ describe.skipIf(!hasUv || !hasFfmpeg || process.platform === 'win32')('vizmatic 
         for (const pid of steps) expect(spawnSync('ps', ['-p', pid]).status, pid).not.toBe(0)
         const report = JSON.parse(await readFile(join(root, 'narrated-batch.json'), 'utf8')) as BatchReport
         expect(report.ok).toBe(false)
-        expect(report.films.map((film) => [film.id, film.result])).toEqual([['a', 'stopped'], ['b', 'not started'], ['c', 'not started']])
-        expect(out).toMatch(/b +not started/)
+        expect(report.films.map((film) => [film.id, film.result])).toEqual([['a', 'stopped'], ['b', 'stopped'], ['c', 'not started']])
+        expect(out).toMatch(/c +not started/)
+        // Each film that ends has the next number.
+        expect(progress.split('\n').filter((line) => line.startsWith('[')).map((line) => /^\[\d\/3\]/.exec(line)?.[0])).toEqual(['[1/3]', '[2/3]'])
         for (const id of ['a', 'b', 'c']) expect(existsSync(join(root, id, '.narrated.lock'))).toBe(false)
     }, 120_000)
 
@@ -318,15 +355,20 @@ describe.skipIf(!hasUv || !hasFfmpeg || process.platform === 'win32')('vizmatic 
         expect(batch().ran).toEqual(['mix', 'check', 'render', 'record', 'poster'])
         expect(await color()).toEqual([255, 0, 0])
         expect(batch()).toMatchObject({ result: 'current', ran: [] })
+        // scenes/poster.ts is a file of the folder, so the movie is made again too. A poster that is gone is drawn alone.
         await writeFile(join(folder, 'scenes', 'poster.ts'), poster('#0000ff'))
-        // The poster is not a file of the film, so the movie stays.
-        expect(batch()).toMatchObject({ result: 'built', ran: ['poster'] })
+        expect(batch()).toMatchObject({ result: 'built', ran: ['check', 'render', 'record', 'poster'] })
         expect(await color()).toEqual([0, 0, 255])
         await rm(join(folder, 'poster.png'))
         expect(batch().ran).toEqual(['poster'])
+        expect(batch()).toMatchObject({ result: 'current', ran: [] })
+        // A build by hand makes no poster, so the batch draws it one time.
+        expect(cli(['narrated', 'build', 'videos/first'], directory).status).toBe(0)
+        expect(batch().ran).toEqual(['poster'])
+        expect(batch()).toMatchObject({ result: 'current', ran: [] })
         // A color of the look: the poster follows film.json.
         await writeFile(join(folder, 'scenes', 'poster.ts'), poster('bg'))
-        expect(batch()).toMatchObject({ result: 'built', ran: ['poster'] })
+        expect(batch().ran).toContain('poster')
         const dark = await color()
         await writeFile(join(folder, 'film.json'), JSON.stringify({ output: 'First', look: 'paper', render: { workers: 2, draftWorkers: 2 } }))
         expect(batch().ran).toContain('poster')
@@ -336,10 +378,12 @@ describe.skipIf(!hasUv || !hasFfmpeg || process.platform === 'win32')('vizmatic 
         await writeFile(join(folder, 'scenes', 'poster.ts'), "import { nothing } from './missing'\nexport const poster = () => { nothing() }\n")
         expect(batch()).toMatchObject({ result: 'failed', step: 'poster', again: 'vizmatic narrated poster videos/first', movie: 'videos/first/dist/First.mp4', error: expect.stringMatching(/^the step "poster" failed with exit code 1: .*missing/) })
         await writeFile(join(folder, 'scenes', 'poster.ts'), 'export const card = 1\n')
-        expect(batch()).toMatchObject({ result: 'failed', step: 'poster', error: expect.stringContaining('scenes/poster.ts draws no poster. Export a function from it') })
+        expect(batch()).toMatchObject({ result: 'failed', step: 'poster', ran: ['check', 'render', 'record'], error: expect.stringContaining('scenes/poster.ts draws no poster. Export a function from it') })
+        // The movie is current after that, and only the poster is tried again.
+        expect(batch()).toMatchObject({ result: 'failed', step: 'poster', ran: [] })
         // A poster can be a film of its own.
         await writeFile(join(folder, 'scenes', 'poster.ts'), "import { film, rect } from 'vizmatic/stage'\nexport default film({ poster: 0 }, (s) => { s.add(rect(1920, 1080, { fill: '#00ff00', stroke: null })); s.wait(1) })\n")
-        expect(batch().ran).toEqual(['poster'])
+        expect(batch().ran).toEqual(['check', 'render', 'record', 'poster'])
         expect(await color()).toEqual([0, 255, 0])
         expect(batch()).toMatchObject({ result: 'current', ran: [] })
     }, 300_000)

@@ -12,6 +12,7 @@ import type { Block } from './layout'
 import type { Anim, AnimOptions } from './anim'
 import type { LightPicture } from './light-picture'
 import type { PixelImage } from './pixels'
+import type { GpuPicture } from './gpu-picture'
 
 /** Internal hook used by stage objects that store state outside their child nodes. */
 export const rebindCloneParts = Symbol('rebindCloneParts')
@@ -76,6 +77,8 @@ export interface StageImage {
     readonly pixels?: PixelImage
     /** A soft light. The painter makes its picture at the size of the output, so the same light is smooth at 4K. */
     readonly light?: LightPicture
+    /** A picture that a GPU draws at the size of the output. Where there is no GPU, the `pixels` are drawn, if it has them. */
+    readonly gpu?: GpuPicture
 }
 
 export type PropName = keyof NodeProps

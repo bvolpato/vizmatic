@@ -7,7 +7,7 @@ import { apply, invert, mul, pathBounds, polyPath, signedArea, transformPath, ty
 import { allWithMattes, type Node } from './node'
 import { isFilm, isSuspend, Stage, type CompiledFilm, type CompileOverrides, type FilmDefinition } from './stage'
 
-export type FilmDiagnosticCode = 'film.off_canvas' | 'film.text_edge' | 'film.text_crowded' | 'film.text_overlap' | 'film.text_crossed' | 'film.text_brief' | 'film.text_small' | 'film.text_contrast' | 'film.empty_space' | 'film.missing_glyph' | 'film.blank' | 'film.image_asset'
+export type FilmDiagnosticCode = 'film.off_canvas' | 'film.text_edge' | 'film.text_crowded' | 'film.text_overlap' | 'film.text_crossed' | 'film.text_brief' | 'film.text_small' | 'film.text_contrast' | 'film.empty_space' | 'film.missing_glyph' | 'film.blank' | 'film.image_asset' | 'film.gpu_picture' | 'film.gpu_missing'
 
 export interface FilmDiagnostic {
     code: FilmDiagnosticCode
@@ -1399,7 +1399,7 @@ function inspect(frame: Frame, time: number, zoomed: boolean, bleed: boolean, li
             const outside = box.x < -EDGE_TOLERANCE || box.y < -EDGE_TOLERANCE
                 || box.x + box.width > width + EDGE_TOLERANCE || box.y + box.height > height + EDGE_TOLERANCE
             // A wall that goes past the frame on two sides is a backdrop. A loose brick and a shadow go where they go.
-            const backdrop = !!op.image.pixels?.half && ((box.x <= 0 && box.x + box.width >= width) || (box.y <= 0 && box.y + box.height >= height) || !!op.node?.data['decoration'])
+            const backdrop = (!!op.image.pixels?.half || !!op.image.gpu) && ((box.x <= 0 && box.x + box.width >= width) || (box.y <= 0 && box.y + box.height >= height) || !!op.node?.data['decoration'])
             if (outside && !zoomed && !bleed && !backdrop) findings.push({
                 key: `film.off_canvas:image:${ownerKey(op.node)}`,
                 code: 'film.off_canvas', severity: 'warning', time, box,

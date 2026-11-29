@@ -173,8 +173,94 @@ The color and the numbers of a material can be functions of the time: `{ color: 
 - `soft` is how soft the edge of a shadow is, and `corners` is how dark corners are and how far that reaches. Both are in units of the scene, so set them for a scene that is very large or very small.
 - `scene.stagePoint([x, y, z])` is `[x, y, scale]`: the place of a point on the stage, and how many pixels one unit is there, for a label or a spark. It is null for a point behind the camera.
 - A scene of solids is a node: it fades, blurs, moves and blends as another node does. A node that you add to it is drawn over the picture.
-- `detail` is the pixels of the picture for each pixel of the stage. The default of 2 is sharp at 3840 by 2160. Use `detail: 1` for a movie at 1920 by 1080, or for a draft.
-- The picture is made on one core, and the same numbers give the same picture. On an Apple M5 Max with a load average of 25, the sample above takes 0.3 seconds for each frame at the default detail. A scene of 70,000 triangles that fills the frame takes 0.5 seconds at `detail: 1`, and 1.6 seconds at 3840 by 2160. A movie makes its solids on one core, so a film with many of them takes minutes.
+- `detail` is how fine the textures are, and how fine the picture of the CPU is, in pixels for each pixel of the stage. The default of 2 is sharp at 3840 by 2160. Use `detail: 1` for a movie at 1920 by 1080, or for a draft.
+
+### Who draws it
+
+The GPU of a browser draws solids: the preview draws them live, and an export starts one Chrome, Edge or Chromium that nobody sees. A film does not change for it. The CPU can draw them too, on one core. Its picture has the same light, the same colors and the same shadows, and it is the picture that the tests judge by.
+
+One of the two draws all the solids of a render, and one line of the output says which one and why:
+
+| What is there | Who draws |
+|---|---|
+| A browser with a GPU | The GPU. |
+| A browser with no GPU | The CPU. A film with `aperture`, `air`, `field3d` or two lamps with a shadow is drawn in the browser, which is right and slow. |
+| No browser | The CPU, and the line says what is left out. A film with `field3d` or two lamps with a shadow stops, and so does its check. |
+| A browser that does not start | Nobody. The browser has a second try, and then the command stops. |
+
+`--solids cpu` or `--solids gpu` chooses for `vizmatic film` and `vizmatic check`, with no other way: a browser that is not there then stops the command. In the folder of a narrated film, `render.solids` in `film.json` chooses for each step.
+
+The GPU has more time for a picture, so it shows more:
+
+| | On the GPU | With no GPU |
+|---|---|---|
+| Edges | 16 samples for each pixel, as many as 24 where something is far out of focus, and as many as 48 where something is fast. | `smooth` by `smooth` samples. |
+| Shadows | Each lamp with `shadow: true` throws one, and a large lamp is many points of light. A shadow of the sun is sharp where it starts. | One lamp throws one. A scene with more stops with a message. |
+| Metal and other smooth things | They show the things around them, where the picture has them. | They show the sky. |
+| `glass` | A closed mesh, such as a ball, bends the light that comes through it. | What is behind it shows where it is. |
+| `aperture`, `air` and `field3d` | Yes. | `aperture` and `air` are left out. A field stops with a message. |
+| A blur of `shutter` | Lamps and their shadows move too. | The shadow of a lamp is the one at the time of the frame. |
+
+On an Apple M5 Max with a load average of 45, a scene of 211,000 triangles with three lamps that throw shadows takes 0.09 to 0.13 seconds for each frame at 1920 by 1080, and more than four times as long at 3840 by 2160. Another program that uses the GPU makes it slower. A machine of 160,000 triangles in the sun takes 0.01 to 0.02 seconds. The first frame takes a second more, for the shaders. A `texture` is a function of the film, and not of the GPU, so its values are made on the CPU, one time for what is seen of it. A texture that names the time, `(u, v, t) => ...`, is made again for each frame, so use it for small things. A texture of `u` and `v` alone is looked at in 512 places for each frame, and is made again when a value there is another one. A change that is smaller than that, such as one digit on a screen, can be missed: name the time, `(u, v, t)`, for a texture that changes.
+
+### Focus and air
+
+With an `aperture`, what is nearer or farther than the target is soft, as in a photograph, and a small light that is out of focus is a disc. `air` is haze that light shows in: the beam of a lamp, the light of a window, a lamp with a glow around it.
+
+```film paired label="A lamp shines through haze, and the far pillars are soft"
+import { film, mesh3d, part3d, pose3d, solid3d, type Vec3 } from 'vizmatic/stage'
+
+export default film({ fps: 30, bloom: 0.2, background: '#020408' }, (s) => {
+    const { ball, lathe, sheet } = mesh3d, stone = { color: '#8d8577', rough: 0.8 }
+    const pillar = lathe([[0.3, 0], [0.3, 0.1], [0.2, 0.2], [0.18, 3], [0.3, 3.1], [0.3, 3.3]], { sides: 48 })
+    const hall = solid3d({
+        eye: (t) => [0.4 + t * 0.06, -5, 1.4], target: [0, 2, 1.3], lens: 1400, detail: 1, tone: 'film', sun: null,
+        sky: { top: '#1c2434', horizon: '#141a26', ground: '#0a0a0a', strength: 0.4 },
+        lights: [{ at: [0, 1.4, 3.4], reach: 8, color: '#ffd8a0', strength: 2, size: 0.12, shadow: true, aim: [0, 1.4, 0], cone: 0.9 }, { at: [0, 8, 1.6], reach: 12, color: '#7fb0ff', size: 0.3, shadow: true }],
+        air: { sight: 30 }, focus: [0, 1.4, 0.4], aperture: 0.04,
+    })
+    hall.add(part3d(sheet((u, v): Vec3 => [u * 14 - 7, v * 20 - 7, 0], 2, 2), { color: '#4a4640', rough: 0.4 }), part3d(ball(0.4), { color: '#c8ced8', metal: 1, rough: 0.2 }, pose3d({ at: [0, 1.4, 0.4] })))
+    for (let i = 0; i < 10; i++) hall.add(part3d(pillar, stone, pose3d({ at: [i % 2 ? 1.8 : -1.8, Math.floor(i / 2) * 2.2 - 1, 0] })))
+    s.add(hall)
+    s.wait(3)
+})
+```
+
+- `aperture` is how wide the lens is open, as a radius in units of the scene. With none, all things are sharp. `focus` is what is sharp: a point of the scene, or a distance from the eye. It defaults to the target. The two mean the same as in the camera of a `shader`.
+- `air: true` is a light haze. `sight` is how far one sees in it, `color` is its color, and `strength` is how much light shows in it. `height` keeps it near the ground at z = 0, `uneven` is slow clouds in it, and `ahead` is how bright it is when the eye looks to the lamp.
+- A lamp with `aim` and `cone` has a beam in the air. With `shadow: true`, things cut the beam.
+- The blur of the lens and the shutter have from 16 to 48 samples for each pixel. `samples` sets them: a number, or `{ film: 64, draft: 8 }`.
+
+### Fields
+
+A thing that is not made of flat sides, such as clay, rock, a drop or foam, can be a distance in GLSL: `field3d({ distance, material, bound })`. It is in the same world as the meshes: it hides them, they hide it, and the lamps and the shadows are the same.
+
+```film paired label="A drop of metal turns over a floor"
+import { field3d, film, floor3d, pose3d, solid3d, studio3d } from 'vizmatic/stage'
+
+export default film({ fps: 30, bloom: 0.2, background: '#030406' }, (s) => {
+    const drop = field3d({
+        distance: `float map(vec3 p) {
+    float d = sdSphere(p, 0.6);
+    for (int i = 0; i < 4; i++) {
+        float a = float(i) * 1.57 + turn;
+        d = smin(d, sdSphere(p - vec3(cos(a), sin(a), 0.4 * sin(a * 2.0)) * 0.75, 0.28), 0.3);
+    }
+    return d;
+}`,
+        uniforms: { turn: (t) => t * 1.2 }, bound: 1.3, material: { color: '#d8a24a', metal: 1, rough: 0.2 },
+    }, pose3d({ at: [0, 0, 1.2] }))
+    s.add(solid3d({ ...studio3d({ size: 2.6 }), eye: [1.4, -4.4, 2], target: [0, 0, 1], lens: 1700, detail: 1 }).add(floor3d(), drop))
+    s.wait(3)
+})
+```
+
+- `distance` is an expression, such as `'sdTorus(p, 1.0, 0.3)'`, or functions with one that is `float map(vec3 p)`. `p` is a place of the body, and z is up. The GLSL library of `shader` is there.
+- `bound` is how far the body goes from its middle, or two corners of a box. What is outside of it is cut off, and a tight one is faster.
+- `paint` is the color at a place: `'mix(vec3(1.0), vec3(0.4, 0.2, 0.1), step(0.0, noise(p * 8.0)))'`. The color of the material is multiplied by it.
+- `uniforms` are numbers, lists of two to four numbers, and colors. Each of them can be a function of the time. The GLSL has `time` too.
+- `steps` is the most steps of a ray, and `step` is the part of the distance that it goes in one. Use `step: 0.7` where a distance is too long, as after a twist, or where holes show.
+- A field has no `texture`, `clear`, `glass` or `mirror`. It can be in a rig, and it blurs with the `shutter`.
 
 ### Lamps
 
@@ -207,7 +293,7 @@ export default film({ fps: 30, bloom: 0.3 }, (s) => {
 
 - `color`, `strength` and `reach` are the light. `size` is how large the thing is that gives it: a large lamp has a soft light, a large mirror of itself, and a soft shadow.
 - A lamp goes through walls, unless it has a shadow. `within` is two corners of a box that its light stays in, such as the walls of a room. `aim` and `cone` are for a lamp with a shade, or a spot.
-- `shadow: true` is for one lamp of a scene. Its shadow is sharp next to the thing that throws it, and soft far from it. A part that glows throws none, so a bulb can be at the place of its lamp.
+- `shadow: true` throws a shadow. On the GPU, each lamp can. With no GPU, one lamp of a scene can. Its shadow is sharp next to the thing that throws it, and soft far from it. A part that glows throws none, so a bulb can be at the place of its lamp.
 - `bounce` is how much of the light comes back from the things around, so that the back of a thing is not black. It is 0.1 without it. It is light from everywhere near the lamp, so it goes through walls, also with a shadow. `within` keeps it in a room.
 - A lamp does not draw itself. Put a part with a `glow` at its place. The `bloom` of the film gives it a halo. A lampshade is a part with `through`.
 - `sun: null` is a scene with no sun. A lamp, and the list of lamps, can be a function of the time.
@@ -260,12 +346,12 @@ export default film({ fps: 30, bloom: 0.2, background: '#030406' }, (s) => {
 })
 ```
 
-A frame has up to 16 moments of the time that the shutter is open. What moves has the light of its place at each of them, and its pixels spread along their way to the next one. So a highlight stays where the light is, and a fast thing is a smear and not a row of copies. Each part of the picture has as many moments as the fastest thing there needs, and all that is there is in each of them. So a slow thing hides a fast one and shows it again, as in a camera. The shadow of the sun is a smear too. A thing that goes less than a pixel in that time costs nothing.
+A frame has up to 48 moments of the time that the shutter is open, and with no GPU up to 16. What moves has the light of its place at each of them, and its pixels spread along their way to the next one. So a highlight stays where the light is, and a fast thing is a smear and not a row of copies. Each part of the picture has as many moments as the fastest thing there needs, and all that is there is in each of them. So a slow thing hides a fast one and shows it again, as in a camera. The shadow of the sun is a smear too. A thing that goes less than a pixel in that time costs nothing.
 
 - A cut of the camera, a thing that jumps to another place and a thing that comes have no double picture. The frame has only the moments on its side of the cut.
 - Many things (`instances3d`) go in a line from the start to the middle of that time, and from there to the end.
-- The shadow of a lamp is the one at the time of the frame.
-- The time of a frame goes up with the part of the picture that moves. On an Apple M5 Max with a load average of 25, the fan above takes 4.2 seconds for a frame at 1920 by 1080, at two seconds of the film. A frame at 3840 by 2160 in which the camera moves past a fan over a mirror takes 10.8 seconds, and 1.3 gigabytes of memory.
+- With no GPU, the shadow of a lamp is the one at the time of the frame.
+- With no GPU, the time of a frame goes up with the part of the picture that moves. On an Apple M5 Max with a load average of 25, the fan above then takes 4.2 seconds for a frame at 1920 by 1080, at two seconds of the film. A frame at 3840 by 2160 in which the camera moves past a fan over a mirror takes 10.8 seconds, and 1.3 gigabytes of memory.
 
 Use the blur of a rig for the thing that turns fast. The shutter of an export (`--motion-blur`) blurs the whole film, and takes more frames of it. With `--quality high` or `master`, which have it, the two add up. The `--shutter` of the CLI is for that one: it is a share of a frame, from 0 to 1, and not seconds.
 
@@ -275,7 +361,7 @@ Use the blur of a rig for the thing that turns fast. The shutter of an export (`
 
 - `rough` and `mirror` of the floor are how soft its mirror is and how much it shows. The mirror is sharp where a thing stands on it and soft far from it. A flat part can have a `mirror` of its own. The mirrors of a scene are in one plane.
 - `rim: { color, strength, from }` sets the light behind the thing. With no `from`, it is behind it for each camera.
-- Thin edges that are very bright need `smooth: 3`, or a larger `detail`.
+- With no GPU, thin edges that are very bright need `smooth: 3`, or a larger `detail`.
 - What gives light in a mirror or a lamp is light in plain numbers, so a small thing with a `glow` of 2 to 5 is as bright in the floor as it should be.
 
 ## People
@@ -430,8 +516,10 @@ export default film({ fps: 30 }, (s) => {
 })
 ```
 
-## Why it uses no GPU
+For a place that is made of distances and light, such as carved stone, fog, terrain, water or a sky, see [Pictures from GLSL](shaders.md).
 
-Each frame projects the 3D objects to ordinary paths. The same code paints to a canvas in the browser and to a rasterizer during export, so the two match. Large meshes cost more than they would on a GPU. Keep `resolution` near what the frame needs, because a mesh of 40 by 40 cells is 1600 faces.
+## Vector marks and solids
+
+`scene3d` uses no GPU: each frame projects the 3D objects to ordinary paths. The same code paints to a canvas in the browser and to a rasterizer during export, so the two match. Large meshes cost more than they would on a GPU. Keep `resolution` near what the frame needs, because a mesh of 40 by 40 cells is 1600 faces. `solid3d` is a picture that a GPU draws, see [Who draws it](#who-draws-it).
 
 Browse [SVD: reorient, stretch, reorient](../film/svd-3d.html) and the [films showcase](../films.html) for full-length spatial and mathematical animations, including 3D singular value decomposition, optimization landscapes, and strange attractors.

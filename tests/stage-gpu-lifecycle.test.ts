@@ -2,11 +2,16 @@ import { setImmediate } from 'node:timers/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GpuBrowser } from '../src/stage/gpu-browser'
 import { GpuRasterizer } from '../src/stage/gpu-raster'
-import { encodeGpuJob } from '../src/stage/gpu-wire'
+import { decodeGpuJob, encodeGpuJob } from '../src/stage/gpu-wire'
 import * as sourceBundle from '../src/stage/gpu-source'
 import type { Frame } from '../src/stage/index'
 
 vi.mock('../src/stage/gpu-browser', () => ({ GpuBrowser: { launch: vi.fn() } }))
+/** How often the GPU was started again, for each question. */
+const restarts = vi.hoisted(() => ({ counts: [0] as (number | null)[] }))
+vi.mock('../src/stage/gpu-restarts', () => ({
+    gpuRestarts: async () => (restarts.counts.length > 1 ? restarts.counts.shift()! : restarts.counts[0]!),
+}))
 vi.mock('../src/stage/display-canvas', () => ({ paintFrame: vi.fn() }))
 vi.mock('../src/stage/bloom-canvas', () => ({ paintCanvasBloom: vi.fn() }))
 vi.mock('../src/stage/bloom-webgl', () => ({
@@ -117,6 +122,101 @@ describe('GPU startup settlement', () => {
             expect([...await second]).toEqual([1, 2, 3, 255])
             await renderer.close()
         } finally { vi.useRealTimers() }
+    })
+
+    it.each([['Hardware GPU', 241_000, '240 seconds'], ['SwiftShader', 901_000, '900 seconds']])('stops a picture that takes too long on %s', async (glRenderer, limit, said) => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        vi.mocked(GpuBrowser.launch).mockResolvedValue({
+            async close() {},
+            async send(method: string, params?: { url: string }) {
+                if (method === 'Target.createTarget') await fetch(new URL('./ready', params!.url), { method: 'POST' })
+                return { gpu: { auxAttributes: { glRenderer }, featureStatus: { '2d_canvas': 'enabled' } } }
+            },
+        } as unknown as GpuBrowser)
+        try {
+            const renderer = await GpuRasterizer.create(undefined, undefined, false, true)
+            const asked = renderer.picture({ picture: { painter: 'shader', key: '', name: "shader 'sea'", width: 1, height: 1, data: {}, develop: { tone: 'plain' }, samples: { film: 1, draft: 1 }, seed: 0 }, shot: { width: 1, height: 1, matrix: [1, 0, 0, 1, 0, 0], quality: 'film' } })
+            let settled = false
+            asked.catch(() => {}).finally(() => { settled = true })
+            vi.advanceTimersByTime(limit - 2000)
+            await setImmediate()
+            expect(settled).toBe(false)
+            vi.advanceTimersByTime(2000)
+            await expect(asked).rejects.toThrow(`shader 'sea': the picture of one frame took more than ${said}. Give it fewer samples`)
+            await renderer.close()
+        } finally { vi.useRealTimers() }
+    })
+
+    it('draws a picture again when the GPU was started again in that time, with nothing that the page kept', async () => {
+        let url = ''
+        vi.mocked(GpuBrowser.launch).mockResolvedValue({
+            async close() {},
+            async send(method: string, params?: { url: string }) {
+                if (method === 'Target.createTarget') { url = params!.url; await fetch(new URL('./ready', url), { method: 'POST' }) }
+                return { gpu: { auxAttributes: { glRenderer: 'Hardware GPU' }, featureStatus: { '2d_canvas': 'enabled' } } }
+            },
+        } as unknown as GpuBrowser)
+        const said = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+        restarts.counts = [3, 4, 4]
+        try {
+            const renderer = await GpuRasterizer.create(undefined, undefined, false, true), list = new Float32Array(5000)
+            const asked = renderer.picture({ picture: { painter: 'shader', key: '', name: 'shader', width: 1, height: 1, data: { list }, develop: { tone: 'plain' }, samples: { film: 1, draft: 1 }, seed: 0 }, shot: { width: 1, height: 1, matrix: [1, 0, 0, 1, 0, 0], quality: 'film' } })
+            const deliver = async (value: number) => {
+                const next = await fetch(new URL('./next', url)), job = decodeGpuJob(await next.arrayBuffer())
+                await fetch(new URL(`./result/${next.headers.get('x-frame-id')}`, url), { method: 'POST', body: Uint8Array.of(value, value, value, 255) })
+                return job
+            }
+            expect((await deliver(1)).fresh).toBeUndefined()
+            // The large list goes again, because the page forgets the one that it has.
+            expect(await deliver(2)).toMatchObject({ fresh: true, picture: { data: { list } } })
+            expect([...await asked]).toEqual([2, 2, 2, 255])
+            expect(String(said.mock.calls[0]![0])).toMatch(/the GPU was started again/)
+            await renderer.close()
+        } finally {
+            restarts.counts = [0]
+            said.mockRestore()
+        }
+    })
+
+    it('finds a restart that another renderer saw first, and one in the time of a question that failed', async () => {
+        const urls: string[] = []
+        vi.mocked(GpuBrowser.launch).mockResolvedValue({
+            async close() {},
+            async send(method: string, params?: { url: string }) {
+                if (method === 'Target.createTarget') { urls.push(params!.url); await fetch(new URL('./ready', params!.url), { method: 'POST' }) }
+                return { gpu: { auxAttributes: { glRenderer: 'Hardware GPU' }, featureStatus: { '2d_canvas': 'enabled' } } }
+            },
+        } as unknown as GpuBrowser)
+        const said = vi.spyOn(process.stderr, 'write').mockReturnValue(true), drawn: string[] = []
+        // A page draws what it is asked, and says if it was told to forget.
+        const page = async (name: string, url: string) => {
+            for (;;) {
+                const next = await fetch(new URL('./next', url)).catch(() => null)
+                if (!next || next.status !== 200) return
+                drawn.push(`${name}${decodeGpuJob(await next.arrayBuffer()).fresh ? ' fresh' : ''}`)
+                await fetch(new URL(`./result/${next.headers.get('x-frame-id')}`, url), { method: 'POST', body: Uint8Array.of(1, 1, 1, 255) })
+            }
+        }
+        try {
+            restarts.counts = [3]
+            const [a, b] = [await GpuRasterizer.create(undefined, undefined, false, true), await GpuRasterizer.create(undefined, undefined, false, true)]
+            void page('a', urls[0]!)
+            void page('b', urls[1]!)
+            const draw = (renderer: GpuRasterizer) => renderer.picture({ picture: { painter: 'shader', key: '', name: 'shader', width: 1, height: 1, data: {}, develop: { tone: 'plain' }, samples: { film: 1, draft: 1 }, seed: 0 }, shot: { width: 1, height: 1, matrix: [1, 0, 0, 1, 0, 0], quality: 'film' } })
+            restarts.counts = [4]
+            await draw(a)
+            await draw(b)
+            expect(drawn.splice(0)).toEqual(['a', 'a fresh', 'b', 'b fresh'])
+            restarts.counts = [null, 5]
+            await draw(a)
+            await draw(a)
+            expect(drawn).toEqual(['a', 'a', 'a fresh'])
+            await a.close()
+            await b.close()
+        } finally {
+            restarts.counts = [0]
+            said.mockRestore()
+        }
     })
 
     it('serves a font of the film by its name', async () => {

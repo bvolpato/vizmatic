@@ -111,6 +111,44 @@ def open_film(root, step, looks=None, shown=None):
     return Film(root, shown, given, written, measured, plan)
 
 
+def uses_marks(given):
+    """True when an effect of film.json is on a mark of the picture, so that the mix needs the marks of the film."""
+    effects = given.get("mix", {}).get("effects") or []
+    return any("mark" in anchor for spec in effects for anchor in (spec, spec.get("until", {})) if isinstance(anchor, dict))
+
+
+def plan_marks(plan):
+    """The names of the marks of the picture that a plan of a score uses."""
+    plan = plan or {}
+    places = [place for section in plan.get("sections") or [] for name in checks.GESTURES for place in section.get(name, ())]
+    return sorted({place["mark"] for place in [*places, *(plan.get("moments") or [])] if "mark" in place})
+
+
+def marks(found, score=False):
+    """The marks of the scenes for the sound, or None for a film that uses none: in its effects, or with `score` in its
+    plan. The marks step writes the file from the scenes. It compiles the film, so the marks have the times of the picture
+    as it is then."""
+    names = plan_marks(found.plan) if score else []
+    if not (names if score else uses_marks(found.given)):
+        return None
+    path = found.root / checks.MARKS
+    remedy = f"Run the marks step first: {found.next('marks')}"
+    if not path.exists():
+        fail(f"{checks.MARKS} is missing, and {'score.json names a mark' if score else 'film.json has an effect on a mark'} of the picture. {remedy}")
+    try:
+        written = json.loads(path.read_text())
+        rows = [(mark["name"], mark["scene"], float(mark["time"])) for mark in written["marks"]]
+        length = float(written["duration"])
+    except (ValueError, KeyError, TypeError):
+        fail(f"{checks.MARKS} is not whole. {remedy}")
+    if abs(length - place(found.timing).total) > SAME_LENGTH:
+        fail(f"{checks.MARKS} is of another timing: its film is {length:.2f} s long, and timing.json is {place(found.timing).total:.2f} s. {remedy}")
+    missing = [name for name in names if all(name != row[0] for row in rows)]
+    if missing:
+        fail(f"score.json: no scene marks \"{missing[0]}\". The marks of the film are: {', '.join(sorted({row[0] for row in rows})) or 'none'}. Mark the moment in the scene, with c.mark('{missing[0]}')")
+    return [dict(mark, name=name, scene=scene, time=time) for mark, (name, scene, time) in zip(written["marks"], rows)]
+
+
 @dataclass(frozen=True)
 class Beat:
     scene: str
@@ -255,8 +293,12 @@ def mix_record(root):
 
 def mix_inputs(found):
     """A short name for all that a mix is made from: the timing, the mix of film.json, and the tools that mix."""
-    tools = hashlib.sha256(b"".join((Path(__file__).parent / name).read_bytes() for name in ("mix.py", "soundbed.py", "studio.py", "checks.py", "film.py"))).hexdigest()
-    return hashlib.sha256(json.dumps([found.timing, found.mix, tools], sort_keys=True).encode()).hexdigest()[:16]
+    names = ("mix.py", "soundbed.py", "studio.py", "checks.py", "film.py", "sounds.py", "foley.py", "acoustics.py")
+    tools = hashlib.sha256(b"".join((Path(__file__).parent / name).read_bytes() for name in names)).hexdigest()
+    path = found.root / checks.MARKS
+    # A mark that moves moves its sound. A film with no effect on a mark does not read the file.
+    moments = [path.read_text()] if uses_marks(found.given) and path.exists() else []
+    return hashlib.sha256(json.dumps([found.timing, found.mix, tools, *moments], sort_keys=True).encode()).hexdigest()[:16]
 
 
 def authored_wavs(found, read):
@@ -306,7 +348,7 @@ def mix_state(found):
 
 # ── The mark of a score: what the WAV of mix.music was composed from ─────────────────────────────
 
-SCORE_TOOLS = ("score.py", "compose.py", "harmony.py", "instruments.py", "desk.py", "tempo.py", "studio.py")
+SCORE_TOOLS = ("score.py", "compose.py", "forms.py", "harmony.py", "instruments.py", "desk.py", "tempo.py", "studio.py")
 MARK = "vizmatic narrated score"
 
 
@@ -315,7 +357,18 @@ def score_inputs(found):
     that compose. A new chapter title or a new cue does not change the music."""
     heard = [found.timing["lead"], found.timing["gap"], found.timing["tail"], [[scene["id"], [[take[key] for key in ("duration", "hold", "words")] for take in scene["beats"]]] for scene in found.timing["scenes"]]]
     tools = hashlib.sha256(b"".join((Path(__file__).parent / name).read_bytes() for name in SCORE_TOOLS)).hexdigest()
-    return hashlib.sha256(json.dumps([heard, found.plan, found.score_seed, tools], sort_keys=True).encode()).hexdigest()[:16]
+    # A mark of the picture that moves moves what the plan has on it.
+    names, path = plan_marks(found.plan), found.root / checks.MARKS
+    moved = []
+    if names and path.exists():
+        try:
+            moved = [[[mark["name"], mark["scene"], mark["time"]] for mark in json.loads(path.read_text())["marks"] if mark["name"] in names]]
+        except (ValueError, KeyError, TypeError):
+            moved = [["not whole"]]
+    # To keep a score is not a part of the music. The second name is for a score that is kept: it says nothing of the tools.
+    plan = {key: value for key, value in found.plan.items() if key != "keep"}
+    name = lambda *rows: hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
+    return f"{name(heard, plan, found.score_seed, tools, *moved)[:16]}.{name(heard, plan, found.score_seed, *moved)[:8]}"
 
 
 def write_score(path, samples, rate, inputs):
@@ -360,6 +413,18 @@ def score_mark(path):
     return words[1] if len(words) == 3 and words[0] == MARK and words[2] == sound else None
 
 
+def score_kept(found):
+    """Why the score of a film stays as it is, for a plan that keeps the one it has, and None for another plan. The tools
+    can change, and a film that is delivered does not have to sound like them."""
+    if not found.plan.get("keep"):
+        return None
+    mark = score_mark(found.root / found.score_wav)
+    if mark is None:
+        return None
+    moved = mark.count(".") and mark.split(".")[1] != score_inputs(found).split(".")[1]
+    return f'{found.score_wav} is kept, because score.json has "keep": true' + (". The timing or score.json changed after it, so it can be beside the words. To compose it again, take \"keep\" out of score.json" if moved else "")
+
+
 def score_state(found):
     """Is the WAV of mix.music the score of this timing and of this plan? Returns the answer, and why. A WAV that the
     step did not write is the music that the author chose, so the step leaves it."""
@@ -369,6 +434,9 @@ def score_state(found):
     mark = score_mark(found.root / name)
     if mark is None:
         return True, f"{name} is a file of your own, so the score step leaves it as it is"
+    kept = score_kept(found)
+    if kept is not None:
+        return True, kept
     if mark != score_inputs(found):
         return False, "the timing or score.json changed after the last score"
     return True, f"{name} is the score of this timing and of this score.json"

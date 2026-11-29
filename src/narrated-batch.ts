@@ -8,10 +8,10 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, 
 import { rename } from 'fs/promises'
 import { basename, dirname, join, relative, resolve, sep } from 'path'
 import { jobMemory, thisMachine, type Machine } from './film-jobs'
-import { BuildError, buildState, lockFolder, makePoster, movieName, parseNarratedArgs, POSTER_SOURCE, readFilmJson, readParticulars, runBuild, runCheckOnly, type NarratedParticulars, type NarratedRequest, type StepRunner } from './narrated-cli'
-import { posterState, type CheckFinding } from './narrated-record'
+import { BuildError, buildState, filmMovie, lockFolder, makePoster, movieName, parseNarratedArgs, readFilmJson, readParticulars, runBuild, runCheckOnly, type BuildResult, type NarratedRequest, type StepRunner } from './narrated-cli'
+import { lastWrite, POSTER_SOURCE, recordPoster, type CheckFinding } from './narrated-record'
 
-/** What `meta.json` says of a film, for the batch and for the gallery. Every key is optional. */
+/** What `meta.json` says of a film, for the batch and for the gallery. Every key is optional, and other keys are for other readers. */
 export interface FilmMeta {
     title?: string
     description?: string
@@ -29,6 +29,8 @@ export interface FoundFilm {
     meta: FilmMeta
     /** What is wrong with its meta.json. The film fails, and the others go on. */
     problem?: string
+    /** Keys of its meta.json that look like a mistake in a key. */
+    warnings: string[]
 }
 
 const META_KEYS: Readonly<Record<keyof FilmMeta, 'string' | 'number'>> = { title: 'string', description: 'string', category: 'string', order: 'number', thumbnailAt: 'number' }
@@ -44,13 +46,10 @@ function distance(a: string, b: string): number {
     return row[b.length]!
 }
 
-/** The key of meta.json that a person meant. */
-function nearest(key: string): string {
-    if (/^poster|thumb/i.test(key)) return 'thumbnailAt'
-    return Object.keys(META_KEYS).sort((a, b) => distance(key, a) - distance(key, b))[0]!
-}
+/** The key of meta.json that a person can have meant. */
+const nearKey = (key: string): string | undefined => Object.keys(META_KEYS).find((known) => distance(key, known) <= 2)
 
-function readMeta(folder: string): FilmMeta {
+function readMeta(folder: string, warnings: string[]): FilmMeta {
     const path = 'meta.json'
     if (!existsSync(join(folder, path))) return {}
     let meta: unknown
@@ -61,7 +60,11 @@ function readMeta(folder: string): FilmMeta {
     }
     if (typeof meta !== 'object' || meta === null || Array.isArray(meta)) throw new Error(`${path} must hold one object, such as { "title": "My film", "order": 1 }`)
     for (const [key, value] of Object.entries(meta)) {
-        if (!Object.hasOwn(META_KEYS, key)) throw new Error(`${path}: ${JSON.stringify(key)} is not a key. Did you mean ${JSON.stringify(nearest(key))}? The keys are: ${Object.keys(META_KEYS).join(', ')}`)
+        if (!Object.hasOwn(META_KEYS, key)) {
+            const near = nearKey(key)
+            if (near) warnings.push(`${path}: ${JSON.stringify(key)} is not a key of the batch or of the gallery. Did you mean ${JSON.stringify(near)}?`)
+            continue
+        }
         const kind = META_KEYS[key as keyof FilmMeta]
         if (typeof value !== kind || (kind === 'number' && !Number.isFinite(value))) throw new Error(`${path}: ${key} must be a ${kind === 'string' ? 'text' : 'number'}`)
     }
@@ -75,9 +78,9 @@ export function findFilms(root: string): FoundFilm[] {
     const films: FoundFilm[] = []
     const walk = (folder: string) => {
         if (existsSync(join(folder, 'film.json'))) {
-            const film: FoundFilm = { id: folder === root ? basename(root) : relative(root, folder).split(sep).join('/'), folder, meta: {} }
+            const film: FoundFilm = { id: folder === root ? basename(root) : relative(root, folder).split(sep).join('/'), folder, meta: {}, warnings: [] }
             try {
-                film.meta = readMeta(folder)
+                film.meta = readMeta(folder, film.warnings)
             } catch (error) {
                 film.problem = (error as Error).message
             }
@@ -311,27 +314,31 @@ async function buildFilm(film: FoundFilm, args: BatchArgs, alone: boolean, self:
         const drawn = !args.draft && existsSync(join(film.folder, POSTER_SOURCE))
         const state = args.changed ? await buildState(request) : undefined
         if (state) inner.line(`build: ${state.current ? 'current' : 'made again'}: ${state.why}`)
-        let particulars: NarratedParticulars | undefined
+        let built: BuildResult | undefined
         if (state?.current) {
             Object.assign(report, { length: state.record!.length, check: counted(state.record!.findings) })
         } else {
-            const built = await runBuild(request, self, false, inner, at)
-            particulars = built.film
+            built = await runBuild(request, self, false, inner, at)
             Object.assign(report, { length: built.film.length, check: counted(built.findings), ran: [...new Set(built.ran)] })
         }
         movie.bytes = statSync(join(film.folder, 'dist', `${name}.mp4`)).size
         Object.assign(report, movie)
-        if (drawn) {
-            const poster = state?.current ? await posterState(film.folder) : undefined
-            if (poster) inner.line(`poster: ${poster.current ? 'current' : 'made again'}: ${poster.why}`)
-            if (!poster?.current) {
+        const draws = drawn && !(state?.current && state.poster)
+        const written = draws ? await lastWrite(filmMovie(request), 'film') : 0
+        let poster = false
+        try {
+            if (draws) {
                 at('poster')
                 // The movie is there, so what runs again is the poster alone.
                 report.again = command('poster', [])
                 const posterRequest: NarratedRequest = { ...request, command: 'poster', options: new Map() }
-                await makePoster(posterRequest, particulars ?? await readParticulars(posterRequest, inner), self, inner)
+                await makePoster(posterRequest, built?.film ?? await readParticulars(posterRequest, inner), self, inner)
                 report.ran.push('poster')
+                poster = true
             }
+        } finally {
+            if (built) await built.keep(poster)
+            else if (poster) await recordPoster(filmMovie(request), written)
         }
         return done(report.ran.length > 0 ? 'built' : 'current')
     } catch (error) {
@@ -377,6 +384,7 @@ export async function runBatch(args: BatchArgs, self: readonly string[], signal:
     if (films.length === 0) throw new Error(`${args.shown} holds no film: no folder in it has a film.json.`)
     const together = Math.min(films.length, args.films === 'auto' ? autoFilms(thisMachine(), films.length) : args.films)
     say(`batch: ${films.length} film${films.length === 1 ? '' : 's'}, ${together} at a time`)
+    for (const film of films) for (const warning of film.warnings) say(`batch: ${film.id}: ${warning}`)
     const reports = new Map<FoundFilm, FilmReport>()
     const working = new Map<string, string>()
     const turn = turns()
@@ -384,6 +392,7 @@ export async function runBatch(args: BatchArgs, self: readonly string[], signal:
     const status = () => live?.(`${reports.size} of ${films.length} done${failures() > 0 ? `, ${failures()} failed` : ''}. Now: ${[...working].map(([id, step]) => `${id} (${step})`).join(', ')}`)
     const bare = (film: FoundFilm, result: FilmResult, error?: string): FilmReport => ({ id: film.id, folder: relative(process.cwd(), film.folder) || '.', result, log: '-', seconds: 0, ran: [], ...(error === undefined ? {} : { error }) })
     const queue = [...films]
+    let ended = 0
     const work = async () => {
         for (let film = queue.shift(); film; film = queue.shift()) {
             if (signal.aborted) {
@@ -402,7 +411,7 @@ export async function runBatch(args: BatchArgs, self: readonly string[], signal:
             working.delete(id)
             reports.set(film, report)
             const what = report.result === 'failed' ? `failed: ${report.error}` : `${report.result}${report.check ? `, ${findingWords(report.check)}` : ''}`
-            say(`[${reports.size}/${films.length}] ${id}: ${what} (${clock(report.seconds)})`)
+            say(`[${++ended}/${films.length}] ${id}: ${what} (${clock(report.seconds)})`)
             status()
         }
     }

@@ -1,16 +1,20 @@
 /**
  * Is the movie of a film current? `narrated build --changed` and `narrated batch --changed` ask here, and nowhere else.
  *
- * A build keeps `dist/<name>.build.json` beside its movie: the hash of each file that it made and of each thing that it
- * made it from. The movie is current when all of that is the same now. A movie with something that nobody can compare,
- * or that changed while it was built, has a record that says so, and it is never current. So a mistake here costs a
- * render, and it never leaves a stale movie.
+ * A build takes the hash of everything that a film is made from, before its first step and after its last one. When
+ * both are the same, it keeps them in `dist/<name>.build.json` beside the movie, with the hash of the movie itself. The
+ * movie is current while all of that is the same. Otherwise there is no record, and the film is built again: a mistake
+ * here costs a render, and it never leaves a stale movie.
+ *
+ * Nothing looks at what a film reads while it runs. What counts is the folder of the film, each module that it imports
+ * from another place, what film.json declares in "inputs" and "env", and Vizmatic.
  */
 import { createHash } from 'crypto'
 import { createReadStream, existsSync } from 'fs'
 import { mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'fs/promises'
-import { basename, dirname, join, resolve } from 'path'
-import { changedInput, filmLibrary, isWrittenSince, writtenSince, type FilmInputs } from './film-inputs'
+import { basename, dirname, join, posix, relative, resolve, sep } from 'path'
+import { fileURLToPath } from 'url'
+import { loadEsbuild } from './stage/gpu-source'
 
 export interface CheckFinding {
     severity: string
@@ -20,30 +24,30 @@ export interface CheckFinding {
     until?: number
 }
 
-/** What a film declares in film.json for a record: the files that its programs read, and the variables that it reads. */
-export interface Declared {
-    inputs?: string[]
-    env: string[]
-    /** Commands that run before the voice. */
-    before: boolean
+/** A movie of a film, with what film.json says of it. */
+export interface FilmMovie {
+    folder: string
+    entry: string
+    /** The name of the movie, without .mp4. */
+    name: string
+    /** The options of the build. Those in film.json are in the hash of that file. */
+    options: string
+    /** Paths from the folder, and names of variables, that the film declares. */
+    inputs: readonly string[]
+    env: readonly string[]
 }
 
+/** The hash of each file that a film is made from, by its path from the folder, of each variable, and of Vizmatic. */
+export type FilmHashes = Record<string, string>
+
 export interface BuildRecord {
-    version: 2
-    /** The options of the build. The options in film.json are in the hash of that file. */
+    version: 3
     options: string
-    /** Why the movie can never be current. */
-    unknown?: string
-    /** The hash of each file in dist/ that the build made. */
+    /** The hash of each file in dist/ that the build made, and of poster.png when scenes/poster.ts draws it. */
     outputs: Record<string, string>
-    /** The hash of the files of the script and of the sound. A file that is not there has none. */
-    sources: Record<string, string>
-    /** The hash of what film.json declares as inputs, by its path. */
-    declared: Record<string, string>
-    /** The hash of the value of each declared variable. A variable that is not set has none. */
-    env: Record<string, string>
-    inputs: FilmInputs
-    /** What the check found in the film that was rendered. */
+    poster?: string
+    film: FilmHashes
+    /** What the check found. */
     findings: CheckFinding[]
     /** Seconds of film. */
     length: number
@@ -53,10 +57,23 @@ export interface MovieState {
     current: boolean
     /** What changed, or why nobody knows. */
     why: string
+    /** poster.png is the one that the build made. */
+    poster: boolean
     record?: BuildRecord
 }
 
-const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex')
+/** The file of a film that draws its poster, as a scene does. */
+export const POSTER_SOURCE = join('scenes', 'poster.ts')
+
+/**
+ * What the sound steps of a build write into the folder of a film, with the WAV of the score. They are in the record,
+ * and a build can change them until its check.
+ */
+const SOUND = ['timing.json', 'narration.wav']
+/** Its caches: the takes of the voice, the marks of the picture, the record of the mix, and what Python compiles. They follow from the other files. */
+const CACHE = /^audio\/(?:(?:mix|marks)\.json|[^/]+-\d+-[0-9a-f]{12}\.(?:wav|json))$|(?:^|\/)__pycache__$/
+/** What is there only while a command runs, the report of a batch, and what the Finder writes into a folder that it shows. */
+const PASSING = /(?:^|\/)(?:narrated-batch\.json|\.narrated\.lock|\.poster-film\.ts|\.[^/]+\.vizmatic-[0-9a-f-]{36}\.\w+|\.DS_Store)$/
 
 export function fileHash(path: string): Promise<string | undefined> {
     return new Promise((done) => {
@@ -65,13 +82,108 @@ export function fileHash(path: string): Promise<string | undefined> {
     })
 }
 
-/** The hash of a file, or of all files in a folder with their names. */
-async function treeHash(path: string): Promise<string | undefined> {
-    const found = await stat(path).catch(() => undefined)
-    if (!found) return undefined
-    if (!found.isDirectory()) return fileHash(path)
-    const names = (await readdir(path)).sort()
-    return sha256(JSON.stringify(await Promise.all(names.map(async (name) => [name, await treeHash(join(path, name))]))))
+/** Each file in a folder and in the folders of it, also behind links. */
+async function* filesIn(folder: string, skip: (path: string, isFolder: boolean) => boolean, above: readonly string[] = []): AsyncGenerator<string> {
+    const place = await realpath(folder)
+    // A link can lead to a folder that it is in.
+    if (above.includes(place)) return
+    for (const name of (await readdir(folder)).sort()) {
+        const path = join(folder, name), kind = await stat(path).catch(() => undefined)
+        if (!kind || skip(path, kind.isDirectory())) continue
+        if (kind.isDirectory()) yield* filesIn(path, skip, [...above, place])
+        else if (kind.isFile()) yield path
+    }
+}
+
+/** The modules that a file imports, in any folder. */
+async function modulesOf(folder: string, entry: string): Promise<string[]> {
+    const { metafile } = await loadEsbuild().build({
+        entryPoints: [join(folder, entry)], bundle: true, write: false, metafile: true, platform: 'node', format: 'esm', target: 'es2022',
+        absWorkingDir: folder, outfile: 'film.js', logLevel: 'silent', jsx: 'automatic', loader: { '.node': 'empty' }, external: ['vizmatic', 'vizmatic/*'],
+    })
+    return Object.keys(metafile.inputs).map((path) => resolve(folder, path))
+}
+
+/** Each file that a film is made from. The folder is the real one, because a module has its real path. */
+async function filmFiles(folder: string, { entry, inputs }: FilmMovie): Promise<Set<string>> {
+    const drawn = existsSync(join(folder, POSTER_SOURCE))
+    const made = (path: string) => {
+        const name = relative(folder, path).split(sep).join('/')
+        return name === 'dist' || name === 'stills' || (drawn && name === 'poster.png') || CACHE.test(name) || PASSING.test(name)
+    }
+    const found = new Set<string>()
+    for await (const path of filesIn(folder, (path, isFolder) => made(path) || (isFolder && /^(?:\..*|node_modules)$/.test(basename(path))))) found.add(path)
+    for (const path of await modulesOf(folder, entry)) found.add(path)
+    // A poster with a mistake does not stop the film, and the file itself is in the folder.
+    if (drawn) for (const path of await modulesOf(folder, POSTER_SOURCE).catch(() => [])) found.add(path)
+    for (const input of inputs) {
+        const at = resolve(folder, input), kind = await stat(at).catch(() => undefined)
+        if (kind?.isFile()) found.add(at)
+        else if (kind?.isDirectory()) for await (const path of filesIn(at, made)) found.add(path)
+    }
+    return found
+}
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+
+/** One hash for Vizmatic: this command line, the engine that the film imports when it has its own, the fonts and the sound tools. */
+async function vizmaticHash(film: string): Promise<string> {
+    const folders = new Set([HERE])
+    for (let folder = film; ; folder = dirname(folder)) {
+        const engine = await realpath(join(folder, 'node_modules', 'vizmatic', 'dist')).catch(() => undefined)
+        if (engine) folders.add(engine)
+        if (engine || dirname(folder) === folder) break
+    }
+    const hash = createHash('sha256')
+    for (const folder of folders) {
+        const root = dirname(folder), parts = [folder, join(root, 'assets', 'fonts'), join(root, 'tools', 'narration')].filter((part) => existsSync(part))
+        // The versions of the packages that rasterize and encode are in the first file.
+        const paths = [join(root, 'package.json')]
+        for (const part of parts) for await (const path of filesIn(part, (path) => basename(path) === '__pycache__')) paths.push(path)
+        for (const path of paths) hash.update(`${relative(root, path)} ${await fileHash(path)}\n`)
+    }
+    return hash.digest('hex')
+}
+
+/** What a film is made from now. Undefined when its modules cannot be listed. */
+export async function filmHashes(movie: FilmMovie): Promise<FilmHashes | undefined> {
+    const folder = await realpath(movie.folder), files = await filmFiles(folder, movie).catch(() => undefined)
+    if (!files) return undefined
+    const hashes: FilmHashes = { 'the code of Vizmatic': await vizmaticHash(folder) }
+    for (const path of [...files].sort()) {
+        const hash = await fileHash(path)
+        if (hash) hashes[relative(folder, path).split(sep).join('/')] = hash
+    }
+    // A value can be a secret, so the record has its hash.
+    for (const name of movie.env) if (process.env[name] !== undefined) hashes[`the variable ${name}`] = createHash('sha256').update(process.env[name]).digest('hex')
+    return hashes
+}
+
+/**
+ * When the last file of a film was written, of those that the sound steps write or of the others. A file can be put in
+ * place with an old time of its content, so the time of its entry counts.
+ */
+export async function lastWrite(movie: FilmMovie, which: 'film' | 'sound'): Promise<number> {
+    const folder = await realpath(movie.folder), sound = await soundOf(folder)
+    let last = 0
+    for (const path of await filmFiles(folder, movie).catch(() => [])) {
+        if (sound.includes(relative(folder, path).split(sep).join('/')) === (which === 'sound')) last = Math.max(last, (await stat(path).catch(() => undefined))?.ctimeMs ?? 0)
+    }
+    return last
+}
+
+/** A difference between two states of a film, in words. A file that changed says more than a module that it imports no more. */
+function difference(before: FilmHashes, now: FilmHashes, except: readonly string[] = []): string | undefined {
+    const names = [...new Set([...Object.keys(before), ...Object.keys(now)])].sort().filter((key) => before[key] !== now[key] && !except.includes(key))
+    const name = names.find((key) => before[key] !== undefined && now[key] !== undefined) ?? names[0]
+    return name && `${name} ${before[name] === undefined ? 'is new' : now[name] === undefined ? 'is gone' : 'changed'}`
+}
+
+/** The files that the sound steps write. */
+async function soundOf(folder: string): Promise<string[]> {
+    if (!existsSync(join(folder, 'score.json'))) return SOUND
+    const wav = (await readJson<{ mix?: { music?: { wav?: unknown } } }>(join(folder, 'film.json')))?.mix?.music?.wav
+    return [...SOUND, typeof wav === 'string' ? posix.normalize(wav) : 'audio/score.wav']
 }
 
 const recordPath = (folder: string, name: string): string => join(folder, 'dist', `${name}.build.json`)
@@ -85,171 +197,66 @@ async function readJson<T>(path: string): Promise<T | undefined> {
 }
 
 /** Write a small file in one step: a reader never sees half of it. */
-async function writeJson(path: string, content: unknown): Promise<void> {
+async function writeRecord(folder: string, name: string, record: BuildRecord): Promise<void> {
+    const path = recordPath(folder, name), part = join(dirname(path), `.${basename(path)}.${process.pid}`)
     await mkdir(dirname(path), { recursive: true })
-    const part = join(dirname(path), `.${basename(path)}.${process.pid}`)
-    await writeFile(part, `${JSON.stringify(content, null, 1)}\n`)
+    await writeFile(part, `${JSON.stringify(record, null, 1)}\n`)
     await rename(part, path)
 }
 
 export async function readBuildRecord(folder: string, name: string): Promise<BuildRecord | undefined> {
     const record = await readJson<BuildRecord>(recordPath(folder, name))
-    return record?.version === 2 ? record : undefined
+    return record?.version === 3 ? record : undefined
 }
 
 export const removeBuildRecord = (folder: string, name: string): Promise<void> => rm(recordPath(folder, name), { force: true })
 
-/** A time of the file system of the film. A clock of the machine can be ahead of it or behind it. */
-export async function fileTime(folder: string): Promise<number> {
-    const place = existsSync(join(folder, 'audio')) ? join(folder, 'audio') : folder, mark = join(place, `.time.${process.pid}`)
-    await writeFile(mark, '')
-    try {
-        return (await stat(mark)).mtimeMs
-    } finally {
-        await rm(mark, { force: true })
-    }
-}
-
-/** The files that the script and the sound of a film come from, and the hash of each one that is there. */
-async function soundSources(folder: string): Promise<Record<string, string>> {
-    // The WAVs of the film itself, which the mix read, are in the record of the mix.
-    const mix = await readJson<{ wavs?: Record<string, string> }>(join(folder, 'audio', 'mix.json'))
-    const found: Record<string, string> = {}
-    for (const name of ['film.json', 'script.json', 'score.json', 'timing.json', 'narration.wav', 'audio/mix.json', ...Object.keys(mix?.wavs ?? {})]) {
-        const hash = await fileHash(join(folder, name))
-        if (hash) found[name] = hash
-    }
-    return found
-}
-
-async function declaredHashes(folder: string, declared: Declared): Promise<Record<string, string>> {
-    const found: Record<string, string> = {}
-    for (const path of declared.inputs ?? []) {
-        const hash = await treeHash(resolve(folder, path))
-        if (hash) found[path] = hash
-    }
-    return found
-}
-
-function variableHashes(names: readonly string[]): Record<string, string> {
-    return Object.fromEntries(names.filter((name) => process.env[name] !== undefined).map((name) => [name, sha256(process.env[name]!)]))
-}
-
-const same = (a: Record<string, string>, b: Record<string, string>): string | undefined => [...new Set([...Object.keys(a), ...Object.keys(b)])].sort().find((key) => a[key] !== b[key])
-
-/** Why nobody can know if a film changed, beside what its modules read. */
-function unknownOf(inputs: FilmInputs, declared: Declared): string | undefined {
-    if (declared.before && !declared.inputs) return 'film.json runs programs before the voice, and declares no "inputs" for them'
-    // The author says what the programs read.
-    const left = declared.inputs ? inputs.unknown.filter((reason) => !reason.startsWith('it runs a program')) : inputs.unknown
-    if (left.length > 0) return left[0]
-    const variable = inputs.env.find((name) => !declared.env.includes(name))
-    return variable === undefined ? undefined : `it reads the variable ${variable}, and film.json does not declare it in "env"`
-}
-
-/** Programs that the author declared are known, so the comparison does not stop at them. */
-const declaredInputs = (inputs: FilmInputs, declared: Declared): FilmInputs => (declared.inputs ? { ...inputs, unknown: inputs.unknown.filter((reason) => !reason.startsWith('it runs a program')) } : inputs)
-
-export interface BuiltFilm {
-    folder: string
-    entry: string
-    name: string
-    options: string
-    declared: Declared
-    /** A time of the file system, from before the check of the build. */
-    started: number
+export interface Built {
+    /** What the film was made from before the first step of the build. */
+    before: FilmHashes | undefined
+    /** When its last file was written: before the sound steps, and before the check for the files that the sound steps write. */
+    written: { film: number; sound: number }
     findings: CheckFinding[]
     length: number
+    /** The build drew poster.png too. */
+    poster: boolean
 }
 
-/** Keep what a build made and what it was made from. The check and the render saw one film when nothing of it was written since `started`. */
-export async function writeBuildRecord(built: BuiltFilm): Promise<void> {
-    const { folder, entry, name, declared, started } = built
-    const file = join(folder, entry), dist = (end: string) => `${name}.${end}`
-    const manifest = await readJson<{ films: { inputs?: FilmInputs }[] }>(join(folder, 'dist', dist('manifest.json')))
-    const inputs = manifest?.films[0]?.inputs ?? { library: '', files: {}, folders: {}, absent: [], env: [], unknown: ['the render wrote no list of its files'] }
+/** Keep what a build made and what it was made from. Returns why there is no record, when the film was not one film all the time. */
+export async function writeBuildRecord(movie: FilmMovie, { before, written, findings, length, poster }: Built): Promise<string | undefined> {
+    const { folder, name, options } = movie, film = await filmHashes(movie)
+    if (!before || !film) return 'the modules of the film cannot be listed'
+    const other = difference(before, film, await soundOf(folder))
+    if (other) return `${other} while it was built`
+    // A file that changed and came back has the same hash, and the movie can be made from what it was in between.
+    for (const which of ['film', 'sound'] as const) if (await lastWrite(movie, which) !== written[which]) return `a file of the ${which} was written while it was built`
     const outputs: Record<string, string> = {}
     for (const end of ['mp4', 'timing.json', 'vtt']) {
-        const hash = await fileHash(join(folder, 'dist', dist(end)))
-        if (hash) outputs[dist(end)] = hash
+        const hash = await fileHash(join(folder, 'dist', `${name}.${end}`))
+        if (hash) outputs[`${name}.${end}`] = hash
     }
-    const sources = await soundSources(folder), declaredNow = await declaredHashes(folder, declared)
-    let unknown = unknownOf(inputs, declared)
-    if (unknown === undefined) {
-        let late = await writtenSince(file, inputs, started)
-        for (const path of [...Object.keys(sources), ...declared.inputs ?? []]) if (late === undefined && await isWrittenSince(resolve(folder, path), started)) late = path
-        if (late !== undefined) unknown = `${late} was written while the film was built`
-        else if (await filmLibrary(file) !== inputs.library) unknown = 'Vizmatic changed while the film was built'
-    }
-    await writeJson(recordPath(folder, name), {
-        version: 2, options: built.options, ...(unknown === undefined ? {} : { unknown }), outputs, sources, declared: declaredNow, env: variableHashes(declared.env),
-        inputs, findings: built.findings, length: built.length,
-    } satisfies BuildRecord)
+    await writeRecord(folder, name, { version: 3, options, outputs, ...(poster ? { poster: await fileHash(join(folder, 'poster.png')) } : {}), film, findings, length })
+    return undefined
 }
 
-export interface WantedMovie {
-    folder: string
-    entry: string
-    name: string
-    options: string
-    declared: Declared
-    /** A movie with findings of its check is right when they are allowed. */
-    allowFindings: boolean
+/** Keep the poster of a movie that is current. Nothing of the film was written since the time before it, or the poster has no record. */
+export async function recordPoster(movie: FilmMovie, written: number): Promise<void> {
+    const { current, record } = await movieState(movie, true)
+    if (current && await lastWrite(movie, 'film') === written) await writeRecord(movie.folder, movie.name, { ...record!, poster: await fileHash(join(movie.folder, 'poster.png')) })
 }
 
-/** Is the movie what a build would make now? */
-export async function movieState({ folder, entry, name, options, declared, allowFindings }: WantedMovie): Promise<MovieState> {
-    const record = await readBuildRecord(folder, name)
-    const no = (why: string): MovieState => ({ current: false, why, ...(record ? { record } : {}) })
-    if (!record) return no('no build of it is on record')
-    if (record.unknown !== undefined) return no(record.unknown)
-    if (record.options !== options) return no('the options of the build changed')
+/** Is the movie what a build would make now? A movie with findings of its check is right only when they are allowed. */
+export async function movieState(movie: FilmMovie, allowFindings: boolean): Promise<MovieState> {
+    const { folder, name } = movie, record = await readBuildRecord(folder, name)
+    if (!record) return { current: false, why: 'no build of it is on record', poster: false }
+    const poster = record.poster !== undefined && await fileHash(join(folder, 'poster.png')) === record.poster
+    const no = (why: string): MovieState => ({ current: false, why, poster, record })
+    if (record.options !== movie.options) return no('the options of the build changed')
     if (record.findings.length > 0 && !allowFindings) return no(`its check had ${record.findings.length} finding(s)`)
     if (!record.outputs[`${name}.mp4`]) return no('its movie was not there when the build ended')
     for (const [output, hash] of Object.entries(record.outputs)) if (await fileHash(join(folder, 'dist', output)) !== hash) return no(`dist/${output} is not the file that the build made`)
-    const source = same(record.sources, await soundSources(folder))
-    if (source !== undefined) return no(`${source} changed`)
-    const unknown = unknownOf(record.inputs, declared)
-    if (unknown !== undefined) return no(unknown)
-    const input = same(record.declared, await declaredHashes(folder, declared))
-    if (input !== undefined) return no(`${input} changed`)
-    const variable = same(record.env, variableHashes(declared.env))
-    if (variable !== undefined) return no(`the variable ${variable} changed`)
-    const changed = await changedInput(join(folder, entry), declaredInputs(record.inputs, declared))
-    return changed === undefined ? { current: true, why: 'nothing of it changed', record } : no(changed)
-}
-
-/** The record of a poster. It is hidden, because a film can have a movie with the name "poster". */
-const posterPath = (folder: string): string => join(folder, 'dist', '.poster.json')
-
-interface PosterRecord {
-    version: 2
-    /** The file that draws it, and the folder that the paths of its inputs count from. */
-    entry: string
-    base: string
-    unknown?: string
-    /** The hash of poster.png, and of film.json, which has the look. */
-    poster: string
-    film: string
-    inputs: FilmInputs
-}
-
-export async function writePosterRecord(folder: string, entry: string, base: string, inputs: FilmInputs | undefined, declared: Declared, started: number): Promise<void> {
-    const poster = await fileHash(join(folder, 'poster.png')), film = await fileHash(join(folder, 'film.json')) ?? ''
-    if (!poster || !inputs) return
-    const late = await writtenSince(join(folder, entry), inputs, started, await realpath(join(folder, base)))
-    const unknown = unknownOf(inputs, declared) ?? (inputs.env.length > 0 ? `it reads the variable ${inputs.env[0]}` : late === undefined ? undefined : `${late} was written while the poster was made`)
-    await writeJson(posterPath(folder), { version: 2, entry, base, ...(unknown === undefined ? {} : { unknown }), poster, film, inputs } satisfies PosterRecord)
-}
-
-/** Is poster.png what a build would make now? */
-export async function posterState(folder: string): Promise<{ current: boolean; why: string }> {
-    const record = await readJson<PosterRecord>(posterPath(folder))
-    const no = (why: string) => ({ current: false, why })
-    if (record?.version !== 2) return no('no poster is on record')
-    if (record.unknown !== undefined) return no(record.unknown)
-    if (await fileHash(join(folder, 'poster.png')) !== record.poster) return no('poster.png is not the file that the build made')
-    if (await fileHash(join(folder, 'film.json')) !== record.film) return no('film.json changed')
-    const changed = await changedInput(join(folder, record.entry), record.inputs, await realpath(join(folder, record.base)))
-    return changed === undefined ? { current: true, why: 'nothing of it changed' } : no(changed)
+    const film = await filmHashes(movie)
+    if (!film) return no('the modules of the film cannot be listed')
+    const changed = difference(record.film, film)
+    return changed ? no(changed) : { current: true, why: 'nothing of it changed', poster, record }
 }

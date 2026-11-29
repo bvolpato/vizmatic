@@ -1,10 +1,8 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { setTimeout as wait } from 'node:timers/promises'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { noReads, readFilmInputs, type FilmInputs } from '../src/film-inputs'
-import { fileTime, movieState, posterState, readBuildRecord, writeBuildRecord, writePosterRecord, type Declared, type WantedMovie } from '../src/narrated-record'
+import { filmHashes, lastWrite, movieState, readBuildRecord, recordPoster, writeBuildRecord, type FilmMovie } from '../src/narrated-record'
 
 const tempDirs: string[] = []
 afterEach(async () => {
@@ -12,147 +10,205 @@ afterEach(async () => {
     await Promise.all(tempDirs.splice(0).map((directory) => rm(directory, { recursive: true, force: true })))
 })
 
+const write = async (folder: string, files: Record<string, string>) => {
+    for (const [name, text] of Object.entries(files)) {
+        await mkdir(dirname(join(folder, name)), { recursive: true })
+        await writeFile(join(folder, name), text)
+    }
+}
+
 /** A film folder as a build leaves it, with no tool and no render: the record reads files, and nothing else. */
-async function builtFilm(): Promise<string> {
-    const folder = await mkdtemp(join(tmpdir(), 'vizmatic-record-'))
-    tempDirs.push(folder)
-    for (const name of ['dist', 'audio', 'data', 'assets']) await mkdir(join(folder, name))
-    for (const [name, text] of Object.entries({
-        'film.ts': 'import { word } from "./word"\nexport default word\n', 'word.ts': 'export const word = 1\n', 'film.json': '{}', 'script.json': '{}', 'timing.json': '{}', 'narration.wav': 'sound',
-        'audio/mix.json': '{ "wavs": { "assets/score.wav": "x" } }', 'assets/score.wav': 'score', 'data/a.csv': '1', 'dist/T.mp4': 'movie', 'dist/T.timing.json': '{}', 'dist/T.vtt': 'WEBVTT',
-    })) await writeFile(join(folder, name), text)
-    await wait(20)
+async function builtFilm(more: Record<string, string> = {}): Promise<string> {
+    const folder = join(await realpath(await mkdtemp(join(tmpdir(), 'vizmatic-record-'))), 'film')
+    tempDirs.push(dirname(folder))
+    await write(folder, {
+        'film.ts': 'import { word } from "./word"\nimport { kit } from "../kit: shared/kit"\nexport default word + kit\n', 'word.ts': 'export const word = 1\n', '../kit: shared/kit.ts': 'export const kit = 1\n',
+        'film.json': '{}', 'script.json': '{}', 'timing.json': '{}', 'narration.wav': 'sound', 'assets/score.wav': 'score', 'data/a.csv': '1', 'pictures/logo.png': 'png',
+        'dist/T.mp4': 'movie', 'dist/T.timing.json': '{}', 'dist/T.vtt': 'WEBVTT', ...more,
+    })
     return folder
 }
 
-const declaredNothing: Declared = { env: [], before: false }
-const wanted = (folder: string, declared = declaredNothing): WantedMovie => ({ folder, entry: 'film.ts', name: 'T', options: 'delivered, quality standard', declared, allowFindings: false })
+type More = Partial<FilmMovie>
+const film = (folder: string, more: More = {}): FilmMovie => ({ folder, entry: 'film.ts', name: 'T', options: 'delivered, quality standard', inputs: [], env: [], ...more })
 
-/** Write the record of a build that read what a watch saw. `during` happens while the film is built. */
-async function record(folder: string, { declared = declaredNothing, reads = noReads(), findings = [] as { severity: string; code: string; message: string }[], during = async () => {} } = {}) {
-    const started = await fileTime(folder)
-    await wait(20)
-    await writeFile(join(folder, 'dist', 'T.manifest.json'), JSON.stringify({ films: [{ inputs: await readFilmInputs(join(folder, 'film.ts'), reads) }] }))
-    await during()
-    await writeBuildRecord({ ...wanted(folder, declared), started, findings, length: 3 })
+interface Steps {
+    /** What happens in the commands before the voice, in the sound steps, and from the check on. */
+    before?: () => Promise<void>
+    sound?: () => Promise<void>
+    render?: () => Promise<void>
 }
-const why = async (folder: string, declared = declaredNothing, more: Partial<WantedMovie> = {}) => {
-    const { current, why: reason } = await movieState({ ...wanted(folder, declared), ...more })
+
+/** A build as `narrated build` does it. Returns why it has no record. */
+async function build(folder: string, more: More = {}, steps: Steps = {}, { findings = [] as { severity: string; code: string; message: string }[], poster = false } = {}): Promise<string | undefined> {
+    const movie = film(folder, more), before = await filmHashes(movie), written = { film: 0, sound: 0 }
+    await steps.before?.()
+    written.film = await lastWrite(movie, 'film')
+    await steps.sound?.()
+    written.sound = await lastWrite(movie, 'sound')
+    await steps.render?.()
+    return writeBuildRecord(movie, { before, written, findings, length: 3, poster })
+}
+
+const why = async (folder: string, more: More = {}, allowFindings = false) => {
+    const { current, why: reason } = await movieState(film(folder, more), allowFindings)
     return current ? 'current' : reason
+}
+/** Change a file, see what the state says, and put it back. */
+async function changed(folder: string, path: string, text: string | undefined, more: More = {}): Promise<string> {
+    const at = join(folder, path), before = await readFile(at).catch(() => undefined)
+    if (text === undefined) await rm(at)
+    else await write(folder, { [path]: text })
+    const said = await why(folder, more)
+    if (before) await writeFile(at, before)
+    else await rm(at)
+    expect(await why(folder, more)).toBe('current')
+    return said
 }
 
 describe('a movie is current', () => {
-    it('only when each file that it was made from, and each file that the build made, is the same', async () => {
+    it('only when each file of its folder, each module and each file that the build made is the same', async () => {
         const folder = await builtFilm()
         expect(await why(folder)).toBe('no build of it is on record')
-        await record(folder)
+        expect(await build(folder)).toBeUndefined()
         expect(await why(folder)).toBe('current')
         expect((await readBuildRecord(folder, 'T'))!.length).toBe(3)
-        const change = async (path: string, text: string | undefined, reason: string) => {
-            const at = join(folder, path), before = await readFile(at).catch(() => undefined)
-            if (text === undefined) await rm(at)
-            else await writeFile(at, text)
-            expect(await why(folder)).toBe(reason)
-            if (before) await writeFile(at, before)
-            else await rm(at)
-            expect(await why(folder)).toBe('current')
+        for (const name of ['film.ts', 'word.ts', 'film.json', 'script.json', 'timing.json', 'narration.wav', 'assets/score.wav', 'data/a.csv', 'pictures/logo.png', '../kit: shared/kit.ts']) {
+            // A film file that imports a module less is the file that changed.
+            const text = name.endsWith('film.ts') ? 'import { word } from "./word"\nexport default word\n' : 'export const word = 2, kit = 2\n'
+            expect(await changed(folder, name, text)).toBe(`${name} changed`)
         }
-        await change('dist/T.mp4', 'a movie with another sound', 'dist/T.mp4 is not the file that the build made')
-        await change('dist/T.mp4', undefined, 'dist/T.mp4 is not the file that the build made')
-        await change('dist/T.timing.json', '{ "picture": 1 }', 'dist/T.timing.json is not the file that the build made')
-        await change('dist/T.vtt', undefined, 'dist/T.vtt is not the file that the build made')
-        for (const source of ['film.json', 'script.json', 'narration.wav', 'assets/score.wav']) await change(source, 'other', `${source} changed`)
-        await change('score.json', '{}', 'score.json changed')
-        await change('word.ts', 'export const word = 2\n', 'word.ts changed')
-        expect(await why(folder, declaredNothing, { options: 'delivered, quality high' })).toBe('the options of the build changed')
+        expect(await changed(folder, 'data/b.csv', '1')).toBe('data/b.csv is new')
+        expect(await changed(folder, 'data/a.csv', undefined)).toBe('data/a.csv is gone')
+        expect(await changed(folder, 'score.json', '{}')).toBe('score.json is new')
+        expect(await changed(folder, '.env', 'A=1')).toBe('.env is new')
+        for (const [name, text] of [['dist/T.mp4', 'a movie with another sound'], ['dist/T.mp4', undefined], ['dist/T.timing.json', '[]'], ['dist/T.vtt', undefined]] as const) {
+            expect(await changed(folder, name, text)).toBe(`${name} is not the file that the build made`)
+        }
+        expect(await why(folder, { options: 'delivered, quality high' })).toBe('the options of the build changed')
         // Another draft or another film has a record of its own.
-        expect(await why(folder, declaredNothing, { name: 'T-draft' })).toBe('no build of it is on record')
-        await writeFile(join(folder, 'dist', 'T.build.json'), '{ "version": 1 }')
+        expect(await why(folder, { name: 'T-draft' })).toBe('no build of it is on record')
+        const path = join(folder, 'dist', 'T.build.json'), record = JSON.parse(await readFile(path, 'utf8')) as { film: Record<string, string> }
+        await writeFile(path, JSON.stringify({ ...record, film: { ...record.film, 'the code of Vizmatic': 'of before' } }))
+        expect(await why(folder)).toBe('the code of Vizmatic changed')
+        await writeFile(path, JSON.stringify({ ...record, version: 2 }))
         expect(await why(folder)).toBe('no build of it is on record')
-    })
-
-    it('never when a file was written while the film was built: the check and the render can have seen two films', async () => {
-        for (const path of ['word.ts', 'film.json', 'narration.wav']) {
-            const folder = await builtFilm()
-            await record(folder, { during: async () => { await writeFile(join(folder, path), 'export const word = 3\n') } })
-            expect(await why(folder)).toBe(`${path} was written while the film was built`)
-        }
-        const folder = await builtFilm()
-        await record(folder, { during: async () => { await rm(join(folder, 'dist', 'T.manifest.json')) } })
-        expect(await why(folder)).toBe('the render wrote no list of its files')
-        // Vizmatic was replaced between the render and the end of the build, and then it was put back.
-        const other = await builtFilm(), manifest = join(other, 'dist', 'T.manifest.json')
-        await record(other, { during: async () => {
-            const { films: [film] } = JSON.parse(await readFile(manifest, 'utf8')) as { films: { inputs: FilmInputs }[] }
-            await writeFile(manifest, JSON.stringify({ films: [{ inputs: { ...film!.inputs, library: 'of before' } }] }))
-        } })
-        expect(await why(other)).toBe('Vizmatic changed while the film was built')
         // A movie that was not there when the build ended.
-        const gone = await builtFilm()
-        await record(gone, { during: async () => { await rm(join(gone, 'dist', 'T.mp4')) } })
-        expect(await why(gone)).toBe('its movie was not there when the build ended')
+        await rm(join(folder, 'dist', 'T.mp4'))
+        await build(folder)
+        expect(await why(folder)).toBe('its movie was not there when the build ended')
     })
 
-    it('with a program or a variable only when film.json declares what it reads', async () => {
-        const folder = await builtFilm(), reads = noReads()
-        reads.unknown.add('it runs a program (make)')
-        reads.env.add('NIGHT_SIZE')
-        await record(folder, { reads, declared: { env: ['NIGHT_SIZE'], before: false } })
-        expect(await why(folder, { env: ['NIGHT_SIZE'], before: false })).toBe('it runs a program (make)')
-        const declared: Declared = { inputs: ['data'], env: ['NIGHT_SIZE'], before: true }
-        await record(folder, { reads, declared })
-        expect(await why(folder, declared)).toBe('current')
-        expect(await why(folder, { ...declared, env: [] })).toBe('it reads the variable NIGHT_SIZE, and film.json does not declare it in "env"')
+    it('whatever is in dist/, in stills/, in node_modules, in a dot folder and in a cache, but for a module', async () => {
+        const folder = await builtFilm({ 'node_modules/kit/index.js': 'export const size = 1\n', 'node_modules/kit/package.json': '{ "name": "kit", "type": "module", "main": "index.js" }', 'word.ts': 'export { size as word } from "kit"\n' })
+        await build(folder)
+        for (const name of ['dist/other.mp4', 'stills/beats/0.png', 'node_modules/other/index.js', '.git/HEAD', 'data/.cache/x', 'audio/one-0-0123456789ab.wav', 'audio/one-0-0123456789ab.json', 'audio/mix.json', 'audio/marks.json', 'data/__pycache__/make.pyc', '.narrated.lock', '.poster-film.ts', `.film.vizmatic-${crypto.randomUUID()}.mts`, 'data/.DS_Store', 'narrated-batch.json']) {
+            expect(await changed(folder, name, 'x'), name).toBe('current')
+        }
+        // A file of the author is not a cache, and a package that the film imports is a module.
+        expect(await changed(folder, 'audio/wind.wav', 'x')).toBe('audio/wind.wav is new')
+        expect(await changed(folder, 'scenes/dist/data.json', 'x')).toBe('scenes/dist/data.json is new')
+        expect(await changed(folder, 'node_modules/kit/index.js', 'export const size = 2\n')).toBe('node_modules/kit/index.js changed')
+        // Without scenes/poster.ts, poster.png is a file of the author.
+        expect(await changed(folder, 'poster.png', 'x')).toBe('poster.png is new')
+        // A link is what it leads to, and one that leads to its own folder ends.
+        await symlink('../../kit: shared', join(folder, 'data', 'kit'))
+        await symlink('..', join(folder, 'data', 'up'))
+        expect(await build(folder)).toBeUndefined()
+        expect(await changed(folder, '../kit: shared/notes.md', 'x')).toBe('data/kit/notes.md is new')
+    })
+
+    it('only when what film.json declares is the same: files, folders and variables', async () => {
+        const folder = await builtFilm({ '../data/in/a.csv': '1', '../size.txt': '1' })
+        const more: More = { inputs: ['../data', '../size.txt', '../later.txt', '.'], env: ['NIGHT_SIZE'] }
+        expect(await build(folder, more)).toBeUndefined()
+        expect(await why(folder, more)).toBe('current')
+        expect(await changed(folder, '../data/in/a.csv', '2', more)).toBe('../data/in/a.csv changed')
+        expect(await changed(folder, '../data/in/node_modules/x', '2', more)).toBe('../data/in/node_modules/x is new')
+        expect(await changed(folder, '../size.txt', '2', more)).toBe('../size.txt changed')
+        expect(await changed(folder, '../later.txt', '2', more)).toBe('../later.txt is new')
+        expect(await changed(folder, '../other.txt', '2', more)).toBe('current')
         process.env.NIGHT_SIZE = '4'
-        expect(await why(folder, declared)).toBe('the variable NIGHT_SIZE changed')
+        expect(await why(folder, more)).toBe('the variable NIGHT_SIZE is new')
+        await build(folder, more)
+        expect(await why(folder, more)).toBe('current')
+        process.env.NIGHT_SIZE = '5'
+        expect(await why(folder, more)).toBe('the variable NIGHT_SIZE changed')
         // The value is in the record as a hash: it can be a secret.
-        await record(folder, { reads, declared })
-        expect(await why(folder, declared)).toBe('current')
-        expect((await readBuildRecord(folder, 'T'))!.env.NIGHT_SIZE).toMatch(/^[0-9a-f]{64}$/)
-        await writeFile(join(folder, 'data', 'b.csv'), '2')
-        expect(await why(folder, declared)).toBe('data changed')
-        await rm(join(folder, 'data', 'b.csv'))
-        expect(await why(folder, declared)).toBe('current')
-        // Programs before the voice read what they read.
-        const before: Declared = { env: ['NIGHT_SIZE'], before: true }
-        await record(folder, { reads: noReads(), declared: before })
-        expect(await why(folder, before)).toBe('film.json runs programs before the voice, and declares no "inputs" for them')
-        // What is declared covers programs, and no other thread and no network.
-        reads.unknown.add('it asks a network (x)')
-        await record(folder, { reads, declared })
-        expect(await why(folder, declared)).toBe('it asks a network (x)')
+        expect((await readBuildRecord(folder, 'T'))!.film['the variable NIGHT_SIZE']).toMatch(/^[0-9a-f]{64}$/)
+    })
+
+    it('only when it was one film all the time that it was built', async () => {
+        const folder = await builtFilm({ '../size.txt': 'old' }), more: More = { inputs: ['../size.txt'] }
+        const put = (name: string, text: string) => async () => { await write(folder, { [name]: text }) }
+        let edit = 0
+        // A declared input in each phase, a file of film.json, and a file of the sound after the sound steps.
+        for (const phase of ['before', 'sound', 'render'] as const) {
+            for (const name of ['../size.txt', 'film.json', 'data/a.csv', '../kit: shared/kit.ts']) {
+                expect(await build(folder, more, { [phase]: put(name, `export const kit = ${edit++}`) })).toBe(`${name} changed while it was built`)
+                expect(await why(folder, more)).toBe('no build of it is on record')
+            }
+        }
+        for (const name of ['timing.json', 'narration.wav']) expect(await build(folder, more, { render: put(name, String(edit++)) })).toBe('a file of the sound was written while it was built')
+        expect(await build(folder, more, { render: put('data/new.csv', '1') })).toBe('data/new.csv is new while it was built')
+        // An edit that is taken back: the files are the same at the end, and the movie can be another one.
+        for (const phase of ['sound', 'render'] as const) {
+            expect(await build(folder, more, { [phase]: async () => {
+                await put('word.ts', 'export const word = 3\n')()
+                await put('word.ts', 'export const word = 1\n')()
+            } })).toBe('a file of the film was written while it was built')
+        }
+        // A file that comes with an old time of its content.
+        await put('../old.ts', 'export const word = 1\n')()
+        await put('data/last.csv', '1')()
+        expect(await build(folder, more, { render: async () => { await rename(join(folder, '..', 'old.ts'), join(folder, 'word.ts')) } })).toBe('a file of the film was written while it was built')
+        // The sound steps write their files, and a score has one more.
+        expect(await build(folder, more, { sound: async () => { await put('timing.json', '{ "new": 1 }')(); await put('narration.wav', 'new')(); await put('audio/one-0-0123456789ab.wav', 'take')() } })).toBeUndefined()
+        expect(await why(folder, more)).toBe('current')
+        for (const [given, wav] of [['{}', 'audio/score.wav'], ['{ "mix": { "music": { "wav": "./assets/score.wav" } } }', 'assets/score.wav']] as const) {
+            await write(folder, { 'score.json': '{}', 'film.json': given })
+            expect(await build(folder, more, { sound: put(wav, `composed ${edit++}`) })).toBeUndefined()
+            expect(await changed(folder, wav, 'other', more)).toBe(`${wav} changed`)
+        }
+        // A command before the voice that writes a module: the second build has a record.
+        const make = { before: put('word.ts', 'export const word = 9\n') }
+        expect(await build(folder, more, make)).toBe('word.ts changed while it was built')
+        expect(await build(folder, more, make)).toBeUndefined()
+        expect(await why(folder, more)).toBe('current')
+        // A film whose modules cannot be listed.
+        await write(folder, { 'word.ts': 'import "./nothing"\n' })
+        expect(await why(folder, more)).toBe('the modules of the film cannot be listed')
+        expect(await build(folder, more)).toBe('the modules of the film cannot be listed')
     })
 
     it('with findings of its check only when they are allowed', async () => {
         const folder = await builtFilm()
-        await record(folder, { findings: [{ severity: 'warning', code: 'film.blank', message: 'Nothing is visible.' }] })
+        await build(folder, {}, {}, { findings: [{ severity: 'warning', code: 'film.blank', message: 'Nothing is visible.' }] })
         expect(await why(folder)).toBe('its check had 1 finding(s)')
-        expect(await why(folder, declaredNothing, { allowFindings: true })).toBe('current')
+        expect(await why(folder, {}, true)).toBe('current')
     })
-})
 
-describe('a poster is current', () => {
-    it('only when it, its files and film.json are the same', async () => {
-        const folder = await builtFilm()
-        await mkdir(join(folder, 'scenes'))
-        await writeFile(join(folder, 'scenes', 'poster.ts'), 'export const poster = 1\n')
+    it('and its poster is, when the build drew it and it is the same', async () => {
+        const folder = await builtFilm({ 'scenes/poster.ts': 'export const poster = 1\n', 'poster.png': 'old' }), movie = film(folder)
+        const poster = async () => { const { current, poster } = await movieState(movie, false); return [current, poster] }
+        await build(folder)
+        expect(await poster()).toEqual([true, false])
         await writeFile(join(folder, 'poster.png'), 'picture')
-        const state = async () => (await posterState(folder)).why
-        expect(await state()).toBe('no poster is on record')
-        await wait(20)
-        const started = await fileTime(folder)
-        const write = async () => writePosterRecord(folder, 'scenes/poster.ts', 'scenes', await readFilmInputs(join(folder, 'scenes', 'poster.ts'), noReads()), declaredNothing, started)
-        await write()
-        expect(await state()).toBe('nothing of it changed')
-        await writeFile(join(folder, 'film.json'), '{ "look": "paper" }')
-        expect(await state()).toBe('film.json changed')
-        await writeFile(join(folder, 'film.json'), '{}')
+        await recordPoster(movie, await lastWrite(movie, 'film'))
+        expect(await poster()).toEqual([true, true])
+        await writeFile(join(folder, 'poster.png'), 'another picture')
+        expect(await poster()).toEqual([true, false])
+        await build(folder, {}, { render: () => writeFile(join(folder, 'poster.png'), 'new picture') }, { poster: true })
+        expect(await poster()).toEqual([true, true])
         await rm(join(folder, 'poster.png'))
-        expect(await state()).toBe('poster.png is not the file that the build made')
-        await writeFile(join(folder, 'poster.png'), 'picture')
+        expect(await poster()).toEqual([true, false])
+        // A poster that was drawn while a file of the film changed has no record.
+        const before = await lastWrite(movie, 'film')
+        await writeFile(join(folder, 'word.ts'), 'export const word = 1\n')
+        await writeFile(join(folder, 'poster.png'), 'a picture of something else')
+        await recordPoster(movie, before)
+        expect(await poster()).toEqual([true, false])
         await writeFile(join(folder, 'scenes', 'poster.ts'), 'export const poster = 2\n')
-        expect(await state()).toBe('poster.ts changed')
-        await write()
-        expect(await state()).toBe('poster.ts was written while the poster was made')
+        expect(await why(folder)).toBe('scenes/poster.ts changed')
     })
 })

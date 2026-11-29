@@ -1,7 +1,7 @@
 /**
  * Solids: meshes in space with a light, shadows and materials, drawn as a picture. Each pixel has its own depth, so
- * parts go through each other in the right order, and its own light, so a round thing is round. The picture is made
- * in plain numbers, with no GPU, so each machine draws the same one.
+ * parts go through each other in the right order, and its own light, so a round thing is round. The GPU of a browser
+ * draws the picture (see gpu/). Where there is none, it is made in plain numbers, and each machine draws the same one.
  */
 import { Node, objectName } from '../node'
 import type { Block } from '../layout'
@@ -12,6 +12,10 @@ import { sub } from './solid-geometry'
 import { checkKeys, shown } from './solid-light'
 import { isPart, type Moving, type Part3D } from './solid-part'
 import { drawSolids, viewOf, type Picture3D } from './solid-picture'
+import type { FilmSolids, SolidsBy, SolidsScene } from '../solids'
+import { solidImage } from './gpu/data'
+import { Field3D } from './gpu/field'
+import type { Gpu3DOptions } from './gpu/frame'
 import type { Vec3 } from './index'
 
 export { floor3d, instances3d, Instances3D, isUpright, Part3D, part3d, rig3d, type Floor3DOptions, type Instance3D, type Material3D } from './solid-part'
@@ -37,11 +41,11 @@ export interface Light3D {
     cone?: number
     /** How much of its light comes back from the things around it, and is also where the lamp does not look. It has no shadow, so it goes through walls too: `within` keeps it. From 0 to 1. Defaults to 0.1. */
     bounce?: number
-    /** It throws a soft shadow. One lamp of a scene can. */
+    /** It throws a soft shadow. Each lamp of a scene can on a GPU, and one of them on the CPU. */
     shadow?: boolean
 }
 
-export interface Solid3DOptions {
+export interface Solid3DOptions extends Gpu3DOptions {
     /** The place of the camera, in units of the scene. z is up. */
     eye: Moving<Vec3>
     target: Moving<Vec3>
@@ -92,26 +96,47 @@ export function studio3d({ size = 4 }: { size?: number } = {}): Pick<Solid3DOpti
     }
 }
 
-const KEYS: readonly (keyof Solid3DOptions)[] = ['eye', 'target', 'roll', 'lens', 'center', 'width', 'height', 'detail', 'sun', 'lights', 'rim', 'sky', 'fog', 'exposure', 'tone', 'corners', 'soft', 'shutter', 'smooth']
+const KEYS: readonly (keyof Solid3DOptions)[] = ['eye', 'target', 'roll', 'lens', 'center', 'width', 'height', 'detail', 'sun', 'lights', 'rim', 'sky', 'fog', 'exposure', 'tone', 'corners', 'soft', 'shutter', 'smooth', 'focus', 'aperture', 'air', 'samples']
+
+/** Put a scene that the callback of a film makes in the list of the film. Its number there is the same in each process. Null for another scene. */
+function numberOf(scene: Solid3D): number | null {
+    const scenes = clock.mode === 'compile' ? clock.canvas?.solids?.scenes : undefined
+    return scenes ? scenes.push(scene) - 1 : null
+}
+/** Keep what a scene needs that is not in the list of its film. */
+function noteSolids(solids: FilmSolids, { gpuOnly }: SolidsScene): void {
+    const known = solids.others ??= { must: [], may: [] }
+    for (const name of ['must', 'may'] as const) for (const one of gpuOnly[name]) if (!known[name].includes(one)) known[name].push(one)
+}
+let inFrame = 0, others = 0
+/** A scene that is in no list, such as one that a drawing makes for each frame, has its place in the frame: -1, -2 and so on. */
+function otherOf(): number {
+    if (inFrame !== clock.frame) { inFrame = clock.frame; others = 0 }
+    return --others
+}
 
 /** A scene of solids on the stage. */
 export class Solid3D extends Node {
     readonly parts: Part3D[] = []
     readonly size: readonly [number, number]
     private last: { time: number; picture: Picture3D | null } | null = null
+    private shown: { time: number; part: typeof clock.part; by: SolidsBy; made: ReturnType<typeof solidImage> } | null = null
+    private shadows = 0
+    private number: number | null
 
     constructor(readonly options: Solid3DOptions) {
         checkKeys('solid3d', options, KEYS)
         const width = options.width ?? clock.canvas?.width ?? 1920, height = options.height ?? clock.canvas?.height ?? 1080
         super(rectPath(-width / 2, -height / 2, width, height))
         this.size = [width, height]
+        this.number = numberOf(this)
         objectName(this, 'solids')
         this.rawOps = function (this: Solid3D, matrix, alpha, ops, blend) {
-            const picture = this.pictureAt(clock.now)
+            const picture = this.imageAt(clock.now)
             if (!picture) return
             const [a, b, c, d, e, f] = matrix
             ops.push({
-                kind: 'image', image: { src: '', width: picture.width, height: picture.height, pixels: picture.pixels },
+                kind: 'image', image: picture.image,
                 matrix: [a, b, c, d, e + a * picture.x + c * picture.y, f + b * picture.x + d * picture.y],
                 alpha, blend: this.get('blend') !== 'normal' ? this.get('blend') : (blend ?? 'normal'), node: this,
             })
@@ -127,7 +152,7 @@ export class Solid3D extends Node {
                 item.rig = null
             }
         }
-        this.last = null
+        this.last = this.shown = null
         return this
     }
 
@@ -135,11 +160,33 @@ export class Solid3D extends Node {
     override clone(): this {
         const copy = super.clone()
         ;(copy as { parts: Part3D[] }).parts = this.parts.map((part) => part.clone())
-        copy.last = null
+        copy.last = copy.shown = null
+        copy.number = numberOf(copy)
         return copy
     }
 
-    /** The picture at a time. A time that is asked for again gives the same one. */
+    /** The picture at a time for the stage: one that a GPU draws, with the pixels of the CPU where nobody chose one of the two. */
+    private imageAt(time: number): ReturnType<typeof solidImage> {
+        const by = clock.canvas?.solids?.by ?? 'auto'
+        if (this.shown?.time !== time || this.shown.part !== clock.part || this.shown.by !== by) {
+            const { must, may } = this.gpuOnly, { number = null } = this
+            this.shown = { time, part: clock.part, by, made: solidImage(number ?? otherOf(), this.parts, this.options, this.size[0], this.size[1], time, by, must.length + may.length === 0) }
+            this.shadows = Math.max(this.shadows, this.shown.made?.shadows ?? 0)
+            if (number === null && clock.canvas?.solids && clock.canvas.solids.reason === null) noteSolids(clock.canvas.solids, this)
+        }
+        return this.shown.made
+    }
+
+    /** What only the GPU draws: what the CPU stops at, and what it leaves out. */
+    get gpuOnly(): { must: readonly string[]; may: readonly string[] } {
+        const fields = (parts: readonly Part3D[]): boolean => parts.some((part) => part instanceof Field3D || fields(part.parts))
+        return {
+            must: [...(fields(this.parts) ? ['field3d'] : []), ...(this.shadows > 1 ? ['two lamps with a shadow'] : [])],
+            may: [...(this.options.aperture === undefined ? [] : ['aperture']), ...(this.options.air ? ['air'] : [])],
+        }
+    }
+
+    /** The picture of the CPU at a time. A time that is asked for again gives the same one. */
     pictureAt(time: number): Picture3D | null {
         if (this.last?.time !== time) this.last = { time, picture: drawSolids(this.parts, this.options, this.size[0], this.size[1], time) }
         return this.last.picture

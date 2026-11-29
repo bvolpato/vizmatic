@@ -144,6 +144,8 @@ interface CheckArgs {
     readingSpeed?: number
     /** For film files: the film plays one chapter at a time, so text that is up at a stop has time. */
     stepped: boolean
+    /** For film files: who draws the solids. */
+    solids?: 'cpu' | 'gpu'
 }
 
 interface VideoArgs extends RenderArgs {
@@ -231,20 +233,21 @@ const framesNeedingGlobalReact = new WeakSet<object>()
 function usageText() {
     return `Films:
   vizmatic new <name> [--template explainer|equation|architecture|chart|deck|story|narrated] [--force]
-  vizmatic narrated <build|voice|score|mix|check|poster|stills|sheet|beats|transcribe|sync|lag|probe|resound|draft> <folder> [options of the step] [--dry-run]
+  vizmatic narrated <build|voice|score|marks|mix|check|poster|stills|sheet|beats|transcribe|sync|lag|probe|resound|draft> <folder> [options of the step] [--dry-run]
   vizmatic narrated batch <folder of films> [--films <n>|auto] [--jobs <n>|auto] [--only <id ...>] [--changed] [--draft] [--check-only] [--json]
   vizmatic narrated gallery <folder of films> --out <folder> [--draft] [--copy] [--title <text>]
   vizmatic preview <file> [--port <n>] [--open]
-  vizmatic check <file> [--look midnight,paper] [--motion] [--content-top <px>] [--text-margin <px>] [--text-gap <part>] [--text-size <px>] [--empty-space <part>] [--empty-seconds <s>] [--reading-speed <n>] [--stepped] [--json]
+  vizmatic check <file> [--look midnight,paper] [--motion] [--content-top <px>] [--text-margin <px>] [--text-gap <part>] [--text-size <px>] [--empty-space <part>] [--empty-seconds <s>] [--reading-speed <n>] [--stepped] [--solids cpu|gpu] [--json]
   vizmatic film <file...> [--out <dir>] [--look midnight,paper] [--format mp4,webm,gif,png,svg] [--quality draft|standard|high|master]
-                [--backend auto|cpu|gpu] [--encoder auto|libx264|nvenc|videotoolbox|vaapi|qsv|amf]
+                [--backend auto|cpu|gpu] [--solids cpu|gpu] [--encoder auto|libx264|nvenc|videotoolbox|vaapi|qsv|amf]
                 [--dither|--no-dither] [--fps <n>] [--width <n>] [--motion-blur <n>] [--shutter <0-1>] [--range a:b] [--frame t[,t]] [--every <seconds>]
-                [--sheet] [--columns <n>] [--poster] [--workers <n>] [--jobs <n>|auto] [--audio <file>] [--name <output name>] [--background <color|none>]
+                [--sheet] [--columns <n>] [--poster] [--marks <file.json>] [--workers <n>] [--jobs <n>|auto] [--audio <file>] [--name <output name>] [--background <color|none>]
                 [--ffmpeg <path>] [--json]
   vizmatic doctor [--probe-gpu] [--ffmpeg <path>] [--json]
   vizmatic looks [--json]
   vizmatic sounds [list]
-  vizmatic sounds render <name> --out <file.wav>
+  vizmatic sounds render <name> --out <file.wav> [--seconds s] [--size n] [--speed n] [--pitch n] [--material name] [--seed n]
+  vizmatic sounds sheet [--out <folder>]
   vizmatic sounds bed --voice <recording|-> --out <bed.wav|-> [--seed N] [--palette warm|open|low] [--timing <file.json>] [--start-sample N] [--end-sample N]
   vizmatic objects [--json]
 
@@ -1136,12 +1139,16 @@ async function parseCheckArgs(argv: string[]): Promise<CheckArgs> {
     let emptySeconds: number | undefined
     let readingSpeed: number | undefined
     let stepped = false
+    let solids: 'cpu' | 'gpu' | undefined
 
     for (let index = 0; index < argv.length; index += 1) {
         const arg = argv[index]
         if (!arg) continue
 
-        if (arg === '--theme') {
+        if (arg === '--solids') {
+            const { parseSolids } = await loadFilmCli()
+            solids = parseSolids(argv[++index] ?? usage())
+        } else if (arg === '--theme') {
             const raw = argv[++index] ?? usage()
             themes = raw.split(',').map((theme) => theme.trim()).filter(Boolean) as ThemeMode[]
             if (themes.length === 0 || themes.some((theme) => theme !== 'dark' && theme !== 'light')) usage()
@@ -1193,7 +1200,7 @@ async function parseCheckArgs(argv: string[]): Promise<CheckArgs> {
     }
 
     if (inputs.length === 0) usage()
-    return { inputs, themes, background, json, looks, explicitTheme, motion, contentTop, textMargin, textGap, textSize, emptySpace, emptySeconds, readingSpeed, stepped }
+    return { inputs, themes, background, json, looks, explicitTheme, motion, contentTop, textMargin, textGap, textSize, emptySpace, emptySeconds, readingSpeed, stepped, solids }
 }
 
 async function findFrameFiles(inputs: string[]): Promise<string[]> {
@@ -1987,7 +1994,7 @@ async function checkCommandWithArgs(args: CheckArgs) {
             const looks = args.looks.length > 0 ? args.looks : looksForThemes(args.themes, args.explicitTheme)
             const module = imported.value
             try {
-                const filmReports = await checkFilmFile(file, async () => module, looks, { motion: args.motion, contentTop: args.contentTop, textMargin: args.textMargin, textGap: args.textGap, textSize: args.textSize, emptySpace: args.emptySpace, emptySeconds: args.emptySeconds, readingSpeed: args.readingSpeed, stepped: args.stepped })
+                const filmReports = await checkFilmFile(file, async () => module, looks, { motion: args.motion, contentTop: args.contentTop, textMargin: args.textMargin, textGap: args.textGap, textSize: args.textSize, emptySpace: args.emptySpace, emptySeconds: args.emptySeconds, readingSpeed: args.readingSpeed, stepped: args.stepped, solids: args.solids })
                 filmReports.forEach((filmReport, index) => {
                     const mergedDiagnostics = [...diagnostics, ...filmReport.diagnostics]
                     const ok = filmReport.ok && !diagnostics.some((diagnostic) => diagnostic.severity === 'error')

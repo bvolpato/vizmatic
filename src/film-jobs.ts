@@ -16,12 +16,11 @@ import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
 import { availableParallelism, freemem, loadavg, totalmem } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { loadFilmDefinition, type FilmLoader } from './film-cli'
-import { addReads, libraryFolders, noReads, sentReads, watchReads, type FilmReads, type ReadWatch, type SentReads } from './film-inputs'
 import { chooseFilmMovie, filmMovieTracks, openFilmMovie, paintOf, planRender, renderChosenFilmMovie, type ChosenFilmMovie, type FilmMoviePlan, type FilmRenderOptions, type FilmVideoOutput, type OpenFilmMovie } from './stage/export'
 import { GpuUnavailableError } from './stage/gpu-raster'
 import { sampleGpuFrames } from './stage/gpu-selection'
 import { rememberGpuSource } from './stage/gpu-source'
-import { encodeGpuJob } from './stage/gpu-wire'
+import { frameContent } from './stage/gpu-wire'
 import type { LookName } from './stage/look'
 import type { CompiledFilm } from './stage/stage'
 import { RasterPool, defaultPoolSize } from './stage/raster'
@@ -32,6 +31,8 @@ export interface FilmCompileOptions {
     look?: LookName
     fps?: number
     background?: string | null
+    /** Who draws the solids. The parent chose. */
+    solids?: 'cpu' | 'gpu'
 }
 
 export interface FilmPart {
@@ -171,7 +172,7 @@ const sha256 = (bytes: Uint8Array | string): string => createHash('sha256').upda
 /** One name for the marks and the pictures of a frame. */
 async function drawList(compiled: CompiledFilm, seconds: number, signal?: AbortSignal): Promise<string> {
     const frames = await sampleGpuFrames(compiled, [seconds], signal)
-    return sha256(encodeGpuJob({ frames, width: compiled.width, height: compiled.height, dither: false }))
+    return sha256(frameContent({ frames, width: compiled.width, height: compiled.height, dither: false }))
 }
 
 /** What a film is: one name for what does not change in time, and one for each compared draw list. */
@@ -207,8 +208,6 @@ export interface FilmJobsOptions extends FilmRenderOptions {
     compile: FilmCompileOptions
     /** Milliseconds that this process took to load and compile the film. */
     compileMs: number
-    /** What the film reads, for a build that keeps it. What a frame reads in a worker is added. */
-    reads?: FilmReads
     onJobs?: (progress: JobsProgress) => void
 }
 
@@ -218,7 +217,7 @@ export interface FilmJobsOutput extends FilmVideoOutput {
 }
 
 type ToWorker =
-    | { kind: 'start'; file: string; compile: FilmCompileOptions; plan: FilmMoviePlan; workers: number; ffmpegPath?: string; watch: boolean }
+    | { kind: 'start'; file: string; compile: FilmCompileOptions; plan: FilmMoviePlan; workers: number; ffmpegPath?: string }
     | { kind: 'probe'; id: number; first: number; count: number }
     | { kind: 'part'; id: number; first: number; count: number; path: string }
     /** Does the frame at a time depend on the frames before it? */
@@ -231,7 +230,7 @@ type FromWorker =
     /** The first frame of a part. */
     | { kind: 'begun'; id: number; first: string }
     /** The first frame of the next part, drawn after this one. `changed` is the moment of a compared frame that is not what it was, in seconds. */
-    | { kind: 'made'; id: number; after?: string; changed?: number; reads?: SentReads }
+    | { kind: 'made'; id: number; after?: string; changed?: number }
     | { kind: 'answer'; depends: boolean }
     /** `again`: another try can go well. `leaves`: the worker ends, because its browser is of no use. */
     | { kind: 'failed'; message: string; again: boolean; leaves: boolean }
@@ -465,7 +464,6 @@ async function makeParts(compiled: CompiledFilm, plan: FilmMoviePlan, parts: rea
                         other = { seconds: message.changed, message: changedFrame(message.changed) }
                         return end()
                     }
-                    if (message.reads && options.reads) addReads(options.reads, message.reads)
                     if (message.after !== undefined) afters.set(task.part.index, message.after)
                     compare(parts[task.part.index + 1])
                     partial.delete(task.part.index)
@@ -479,7 +477,7 @@ async function makeParts(compiled: CompiledFilm, plan: FilmMoviePlan, parts: rea
             })
             child.once('error', (error) => gone(worker, `A worker did not start: ${error.message}`))
             child.once('close', (code, signal) => gone(worker, endOf(code, signal, worker)))
-            send(worker, { kind: 'start', file: options.file, compile: options.compile, plan, workers: jobWorkers(options.workers, jobs), ffmpegPath: options.ffmpegPath, watch: options.reads !== undefined })
+            send(worker, { kind: 'start', file: options.file, compile: options.compile, plan, workers: jobWorkers(options.workers, jobs), ffmpegPath: options.ffmpegPath })
         }
         options.signal?.addEventListener('abort', end, { once: true })
         if (options.signal?.aborted) return end()
@@ -551,9 +549,6 @@ export async function runFilmWorker(load: FilmLoader): Promise<void> {
     }
     let open: { movie: OpenFilmMovie; compiled: CompiledFilm; marks: string[]; plan: FilmMoviePlan } | undefined
     const frameAt = (frame: number) => drawList(open!.compiled, open!.plan.from + frame / open!.plan.fps, controller.signal)
-    // The parent knows what the film reads while it compiles. A frame can read more.
-    const late = noReads()
-    let watch: ReadWatch | undefined
     let compared = 0
     /** Is a compared frame still what it was before this process drew the others? One of them after each part, in turn. */
     const changed = async (): Promise<number | undefined> => {
@@ -564,10 +559,6 @@ export async function runFilmWorker(load: FilmLoader): Promise<void> {
         for (let message = await next(); message; message = await next()) {
             try {
                 if (message.kind === 'start') {
-                    if (message.watch) {
-                        watch = watchReads(late, await libraryFolders(message.file))
-                        watch.framesOnly()
-                    }
                     open = await openWorkerMovie(message, load, controller.signal)
                     reply({ kind: 'ready', marks: open.marks, page: open.movie.page })
                 } else if (message.kind === 'probe') {
@@ -595,8 +586,7 @@ export async function runFilmWorker(load: FilmLoader): Promise<void> {
                     })
                     // It is drawn now, so it is the frame that one process has here.
                     const after = end < open!.plan.count ? await frameAt(end) : undefined
-                    const now = await changed()
-                    reply({ kind: 'made', id, after, changed: now, ...(watch ? { reads: sentReads(late) } : {}) })
+                    reply({ kind: 'made', id, after, changed: await changed() })
                 }
             } catch (error) {
                 if (controller.signal.aborted) return
@@ -608,7 +598,6 @@ export async function runFilmWorker(load: FilmLoader): Promise<void> {
             }
         }
     } finally {
-        watch?.stop()
         await open?.movie.close().catch(() => {})
         if (process.connected) process.disconnect?.()
         process.exitCode ??= controller.signal.aborted ? 130 : 0

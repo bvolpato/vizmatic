@@ -148,7 +148,7 @@ async function galleryFilm(film: FoundFilm, args: GalleryArgs): Promise<GalleryF
     return made
 }
 
-export async function buildGallery(args: GalleryArgs): Promise<{ gallery: Gallery; page: string }> {
+export async function buildGallery(args: GalleryArgs): Promise<{ gallery: Gallery; page: string; warnings: string[] }> {
     const films = findFilms(args.root)
     if (films.length === 0) throw new Error(`${args.shown} holds no film: no folder in it has a film.json.`)
     const made = new Array<GalleryFilm>(films.length)
@@ -175,14 +175,15 @@ export async function buildGallery(args: GalleryArgs): Promise<{ gallery: Galler
     mkdirSync(args.out, { recursive: true })
     const page = join(args.out, 'index.html')
     writeFileSync(page, galleryPage(gallery))
-    return { gallery, page }
+    return { gallery, page, warnings: films.flatMap((film) => film.warnings.map((warning) => `${film.id}: ${warning}`)) }
 }
 
 export async function runGalleryCommand(argv: readonly string[]): Promise<void> {
     const args = parseGalleryArgs(argv)
     if (!existsSync(args.root) || !statSync(args.root).isDirectory()) throw new Error(`${args.shown} is not a folder. Give the folder that holds the films.`)
-    const { gallery, page } = await buildGallery(args)
+    const { gallery, page, warnings } = await buildGallery(args)
     const built = gallery.films.filter((film) => film.movie).length
     console.log(relative(process.cwd(), page))
+    for (const warning of warnings) console.error(`gallery: ${warning}`)
     console.error(`gallery: ${gallery.films.length} films, ${built} with a movie. Open the page in a browser${args.copy ? ', from any place: the movies are beside it.' : '. It plays the movies where they are, so keep the folders together.'}`)
 }

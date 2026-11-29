@@ -1,6 +1,8 @@
+import type { FilmSolids, SolidsBy } from './solids'
 import { getColorTokens, isGradient, parseColor, setColorTokens, type Rgba } from './color'
 import { smooth, type Ease } from './ease'
 import { buildOps, flatOps, frameToSvg, imageOpBounds, type DrawOp, type Frame } from './display'
+import type { GpuLayer } from './gpu-picture'
 import { resolveLook, type Look, type LookName } from './look'
 import { Node, allWithMattes, mountTree, type StageImage } from './node'
 import { isImageAsset, resolveLegacyImage, validateStageImage, ImageAssetError, type ImageAsset } from './image'
@@ -9,9 +11,10 @@ import { fadeOut, stagger, Value, type Anim, type Target } from './anim'
 import { focusOn, resetCamera, type FocusOptions } from './camera'
 import { fontBytes, fontNames, fontSources, type FontFamily } from './font'
 import { encloses } from './enclose'
-import { apply, IDENTITY, invert, pathBounds, type Vec } from './geometry'
+import { apply, compose, IDENTITY, invert, pathBounds, type Vec } from './geometry'
 import { settleLights, type Light, type MorphRecord } from './light'
 import { Block, nodesFor, oneNode, type LayoutItem } from './layout'
+import { notAPlace, type MarkCall, type MarkPoint, type SoundMark } from './sound-marks'
 
 export type Aspect = '16:9' | '9:16' | '1:1' | '4:3' | '21:9'
 
@@ -117,6 +120,8 @@ export class Stage {
     readonly arrivals = new WeakMap<Node, number>()
     readonly marks = new Map<Node, Node>()
     readonly morphs: MorphRecord[] = []
+    /** The calls of `c.mark` in a narrated film. `soundMarks` of the compiled film gives them to the mix. */
+    readonly markCalls: MarkCall[] = []
     /** The color that a dim node goes toward: the background of the film, or of its look when the film has none. */
     readonly backdrop: Rgba
     /**
@@ -124,6 +129,8 @@ export class Stage {
      * asks then what was on the stage at each of its cues. A check that fails throws, and the film does not build.
      */
     readonly checks: (() => void)[] = []
+    /** The scenes of solids, and who draws them. */
+    readonly solids: FilmSolids = { by: 'auto', scenes: [], others: null, reason: null }
     time = 0
     private ending = 0
 
@@ -397,6 +404,8 @@ export interface CompileOverrides {
     fps?: number
     bloom?: number
     background?: string | null
+    /** Who draws the solids. 'auto' takes the GPU of a browser where there is one, for the whole film. */
+    solids?: SolidsBy
 }
 
 /** A film ready to sample. `frame(t)` is pure: seek to any time, in any order. */
@@ -423,6 +432,8 @@ export class CompiledFilm {
     readonly clips: readonly Clip[]
     readonly captions: readonly Caption[]
     readonly stage: Stage
+    /** A frame of it had a picture that a GPU draws. */
+    drawsOnGpu = false
 
     constructor(stage: Stage, options: FilmOptions, overrides: CompileOverrides) {
         this.allowImageNetwork = stage.network
@@ -486,6 +497,52 @@ export class CompiledFilm {
         }
     }
 
+    /**
+     * The marks of the scenes for the sound, in the order of their times. Each has its place across the picture, as the
+     * camera shows it. A thing that moves has thirty places in one second.
+     */
+    soundMarks(): SoundMark[] {
+        const { stage } = this
+        const across = (point: MarkPoint | Node | Block): number => {
+            if (Array.isArray(point)) return seen(point[0] as number, point[1] as number)
+            const nodes = point instanceof Block ? point.nodes : [point as Node]
+            const boxes = nodes.map((node) => node.bounds())
+            const x = (Math.min(...boxes.map((box) => box.x)) + Math.max(...boxes.map((box) => box.x + box.width))) / 2
+            const y = (Math.min(...boxes.map((box) => box.y)) + Math.max(...boxes.map((box) => box.y + box.height))) / 2
+            // The camera does not move a node that is pinned to the screen.
+            const pinned = (node: Node | null): boolean => node !== null && (node.get('fixed') || pinned(node.parent))
+            return nodes.every(pinned) ? x : seen(x, y)
+        }
+        const seen = (x: number, y: number): number => {
+            const { camera } = stage, zoom = camera.get('sx')
+            return apply(compose(0, 0, -camera.get('rotation'), zoom, zoom, camera.get('x'), camera.get('y')), x, y)[0]
+        }
+        return stage.markCalls.map(({ name, scene, time, seconds, at }): SoundMark => {
+            const where = `The mark "${name}" of the scene "${scene}"`
+            if (time > this.duration + 1e-6) throw new Error(`${where} is at ${Math.round(time * 100) / 100} s, after the end of the film at ${Math.round(this.duration * 100) / 100} s. Remove its offset, or mark an earlier moment`)
+            const mark: SoundMark = { name, scene, time: Math.round(time * 1e6) / 1e6 }
+            if (seconds !== undefined) mark.seconds = seconds
+            if (at === undefined) return mark
+            let last = 0
+            const place = (moment: number): number => {
+                stage.at(moment, () => {
+                    const point = typeof at === 'function' ? at(moment) : at
+                    // A thing that goes behind the camera keeps the place that it had.
+                    if (point === null && typeof at === 'function') return
+                    const wrong = notAPlace(point)
+                    if (wrong !== null) throw new Error(`${where}: the place at ${Math.round(moment * 100) / 100} s is ${wrong}. Give a node, a block of the layout, or a point such as [-600, 0]`)
+                    if (point instanceof Node && !point.mounted) throw new Error(`${where}: the node of its place is never on the stage. Give the node that the scene shows, or a point such as [-600, 0]`)
+                    last = across(point as MarkPoint | Node | Block) / (stage.width / 2)
+                })
+                // A thing that is far outside the frame is heard from its edge.
+                return Math.round(Math.max(-1.5, Math.min(1.5, last)) * 1000) / 1000
+            }
+            if (seconds === undefined) return { ...mark, x: place(time) }
+            const count = Math.max(2, Math.ceil(seconds * 30) + 1)
+            return { ...mark, x: Array.from({ length: count }, (_, index) => place(time + seconds * index / (count - 1))) }
+        }).sort((a, b) => a.time - b.time)
+    }
+
     /** The bytes of a font that the film registered, such as 'poster/400'. The GPU export gives them to its page. */
     async fontFile(file: string): Promise<ArrayBuffer> {
         const source = this.fonts.get(file)
@@ -493,13 +550,17 @@ export class CompiledFilm {
         return fontBytes(source, this.allowImageNetwork)
     }
 
-    /** The draw list at a time in seconds. May throw Suspend if a drawing needs a new asset. */
-    frame(time: number): Frame {
+    /**
+     * The draw list at a time in seconds. May throw Suspend if a drawing needs a new asset. `part` says that it is one
+     * of several frames of one moment, whose mean is the motion blur of an export.
+     */
+    frame(time: number, part: typeof clock.part = null): Frame {
         const t = Math.max(0, Math.min(this.duration, time))
         const stage = this.stage
-        const previous = { mode: clock.mode, now: clock.now, font: clock.font, canvas: clock.canvas, colors: getColorTokens() }
+        const previous = { mode: clock.mode, now: clock.now, font: clock.font, canvas: clock.canvas, part: clock.part, colors: getColorTokens() }
         setColorTokens(stage.look.colors)
         clock.mode = 'render'
+        clock.part = part
         clock.now = t
         // A drawing that is rebuilt on each frame makes its texts now, so they need the font of the film here too.
         clock.font = stage.font
@@ -514,8 +575,14 @@ export class CompiledFilm {
             const ops = buildOps(stage.root, {
                 x: camera.get('x'), y: camera.get('y'), zoom: sx, zoomY: sy !== 1 || sx === 1 ? sy : sx, rotation: camera.get('rotation'),
             }, stage.width, stage.height, stage.backdrop, stage.lights.length > 0 ? stage.marks : null)
+            let gpu = false
             const prepared = (op: DrawOp): DrawOp => {
                 if (op.kind === 'layer') return { ...op, ops: op.ops.map(prepared), matte: op.matte && { ...op.matte, ops: op.matte.ops.map(prepared) } }
+                if (op.kind === 'image' && op.image.gpu) {
+                    gpu = true
+                    const { layers } = op.image.gpu
+                    return layers ? { ...op, image: { ...op.image, gpu: { ...op.image.gpu, layers: layers.map((layer) => preparedLayer(layer, prepared)) } } } : op
+                }
                 if (op.kind !== 'image' || op.image.pixels || op.image.light) return op
                 const asset = op.image.asset ?? this.imageAssets.get(op.image.src)
                 if (!asset) throw new Suspend(this.prepareImage(op.image))
@@ -524,13 +591,15 @@ export class CompiledFilm {
                 return { ...op, image: { ...op.image, src: asset.src, asset } }
             }
             const preparedOps = ops.map(prepared)
-            return { width: stage.width, height: stage.height, background: this.background, bloom: this.ownBloom || this.bloom === 0 ? this.bloom : this.bloom * bloomBeside(preparedOps, stage.width, stage.height), dark: stage.look.dark, ops: preparedOps }
+            if (gpu) this.drawsOnGpu = true
+            return { width: stage.width, height: stage.height, background: this.background, bloom: this.ownBloom || this.bloom === 0 ? this.bloom : this.bloom * bloomBeside(preparedOps, stage.width, stage.height), dark: stage.look.dark, ops: preparedOps, ...(gpu ? { gpu } : {}) }
         } finally {
             setColorTokens(previous.colors)
             clock.mode = previous.mode
             clock.now = previous.now
             clock.font = previous.font
             clock.canvas = previous.canvas
+            clock.part = previous.part
         }
     }
 
@@ -538,6 +607,14 @@ export class CompiledFilm {
     svg(time: number, options: { transparent?: boolean; scale?: number } = {}): string {
         return frameToSvg(this.frame(time), options)
     }
+}
+
+const preparedLayers = new WeakMap<readonly DrawOp[], readonly DrawOp[]>()
+/** A drawing in a GPU picture, with its images. The marks of a drawing that does not change stay one list, so its texture stays too. */
+function preparedLayer(layer: GpuLayer, prepared: (op: DrawOp) => DrawOp): GpuLayer {
+    let ops = preparedLayers.get(layer.ops)
+    if (!ops) preparedLayers.set(layer.ops, ops = layer.ops.map(prepared))
+    return { ...layer, ops }
 }
 
 /** The part of the frame that materials fill from which the bloom of the look is off. */
@@ -658,6 +735,7 @@ export async function compileFilm(definition: FilmDefinition, overrides: Compile
     }
     for (let attempt = 0; attempt < 64; attempt++) {
         const stage = new Stage(options)
+        stage.solids.by = overrides.solids ?? 'auto'
         const build = begin(stage)
         try {
             // A callback that is not async is done when it returns. Do not await it: the clock then goes
