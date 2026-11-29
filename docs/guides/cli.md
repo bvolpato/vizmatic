@@ -143,7 +143,7 @@ npx vizmatic film intro.ts --out dist/films --look midnight,paper --quality high
 | `--look a,b` | Render in these looks. |
 | `--format mp4,webm,gif,png,svg` | The output formats. |
 | `--quality draft\|standard\|high\|master` | Encoder quality, motion blur, and the dither of the bloom. |
-| `--dither`, `--no-dither` | Turn the dither of the bloom on or off. Without them, a movie has it at `high` and `master`, and a PNG has it. |
+| `--dither`, `--no-dither` | Turn the dither of the bloom on or off. Without them, a movie has it at `high` and `master`, and a PNG has it. With `--backend gpu`, the dither also paints in [half floats](exporting.md#half-floats). |
 | `--fps <n>` | Frame rate. |
 | `--width <n>` | Output width in pixels. |
 | `--motion-blur <n>` | Sub-frames per frame. |
@@ -155,7 +155,7 @@ npx vizmatic film intro.ts --out dist/films --look midnight,paper --quality high
 | `--columns <n>` | Tiles in a row of a contact sheet. |
 | `--poster` | Also write a poster frame. |
 | `--workers <n>` | Rasterizer threads. |
-| `--backend auto\|cpu\|gpu` | Movie renderer. Auto compares local GPU speed and sampled pixels for longer, demanding HD exports; CI uses CPU. GPU requires installed Chrome, Edge, or Chromium. |
+| `--backend auto\|cpu\|gpu` | Movie renderer. Auto compares local GPU speed and sampled pixels for longer, demanding HD exports; CI uses CPU. GPU requires installed Chrome, Edge, or Chromium. With the dither, `gpu` paints in [half floats](exporting.md#half-floats), for smooth light from many halos, rays, or gradients. |
 | `--encoder auto\|libx264\|nvenc\|videotoolbox\|vaapi\|qsv\|amf` | MP4 encoder. Auto probes local hardware H.264 encoders on non-grain HD exports (`>= 720p`, `>= 60` frames) and keeps `libx264` for grain, short clips, and CI. An explicit hardware encoder must pass a real encode probe. |
 | `--audio <file>` | Add a sound track. |
 | `--name <name>` | Name the output files, in place of the name of the film file. For one film. |

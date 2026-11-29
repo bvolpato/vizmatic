@@ -43,6 +43,7 @@ describe('GPU startup settlement', () => {
                     const url = params!.url
                     const config = await (await fetch(new URL('./config', url))).json()
                     expect(config.source).toBeFalsy()
+                    expect(config.float).toBe(true)
                     await fetch(new URL('./ready', url), { method: 'POST', headers: { 'x-film-source': 'frames' } })
                 }
                 return { gpu: { auxAttributes: { glRenderer: 'Hardware GPU' }, featureStatus: { '2d_canvas': 'enabled' } } }
@@ -50,8 +51,72 @@ describe('GPU startup settlement', () => {
         } as unknown as GpuBrowser)
         const renderer = await GpuRasterizer.create(undefined, {
             file: 'local-film.ts', overrides: {}, fontFile: () => Promise.reject(new Error('no font')), expected: { width: 1, height: 1, fps: 1, duration: 1, title: '' },
-        })
+        }, true)
         try { expect(renderer.usesFilmSource).toBe(false) } finally { await renderer.close() }
+    })
+
+    it.each([
+        ['the page never answers', [], 10_000, 'the page did not answer'],
+        ['a step never ends', ['load the film', 'compile the film'], 60_000, 'the browser took more than 60 seconds to compile the film'],
+    ] as const)('says what the page did when %s', async (_, steps, limit, reason) => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        let url = ''
+        const closed = vi.fn(async () => {})
+        vi.mocked(GpuBrowser.launch).mockResolvedValue({
+            close: closed,
+            async send(method: string, params?: { url: string }) {
+                if (method === 'Target.createTarget') url = params!.url
+                return { gpu: { auxAttributes: { glRenderer: 'Hardware GPU' }, featureStatus: { '2d_canvas': 'enabled' } } }
+            },
+        } as unknown as GpuBrowser)
+        try {
+            let settled = false
+            const created = GpuRasterizer.create()
+            created.catch(() => {}).finally(() => { settled = true })
+            while (!url) await setImmediate()
+            for (let i = 0; i < 5; i++) await setImmediate()
+            for (const step of steps) {
+                // Together the steps take longer than one may.
+                vi.advanceTimersByTime(limit - 51_000)
+                await fetch(new URL('./step', url), { method: 'POST', body: step })
+                vi.advanceTimersByTime(50_000)
+            }
+            for (let i = 0; i < 5; i++) await setImmediate()
+            expect(settled).toBe(false)
+            vi.advanceTimersByTime(limit)
+            await expect(created).rejects.toThrow(`The GPU renderer did not become ready: ${reason}`)
+            expect(closed).toHaveBeenCalledTimes(1)
+        } finally { vi.useRealTimers() }
+    })
+
+    it('counts the time of a frame from the frame before it', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        let url = ''
+        vi.mocked(GpuBrowser.launch).mockResolvedValue({
+            async close() {},
+            async send(method: string, params?: { url: string }) {
+                if (method === 'Target.createTarget') { url = params!.url; await fetch(new URL('./ready', url), { method: 'POST' }) }
+                return { gpu: { auxAttributes: { glRenderer: 'Hardware GPU' }, featureStatus: { '2d_canvas': 'enabled' } } }
+            },
+        } as unknown as GpuBrowser)
+        try {
+            const renderer = await GpuRasterizer.create(), job = { frames: [], width: 1, height: 1, dither: false }
+            const [first, second] = [renderer.run(job), renderer.run({ ...job, frames: [{}, {}] as never })]
+            second.catch(() => {})
+            const deliver = async () => {
+                const next = await fetch(new URL('./next', url))
+                await next.arrayBuffer()
+                await fetch(new URL(`./result/${next.headers.get('x-frame-id')}`, url), { method: 'POST', body: Uint8Array.of(1, 2, 3, 255) })
+            }
+            vi.advanceTimersByTime(25_000)
+            await deliver()
+            await first
+            // Two shutter samples may take twice as long.
+            vi.advanceTimersByTime(55_000)
+            await deliver()
+            expect([...await second]).toEqual([1, 2, 3, 255])
+            await renderer.close()
+        } finally { vi.useRealTimers() }
     })
 
     it('serves a font of the film by its name', async () => {

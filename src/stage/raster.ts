@@ -390,21 +390,22 @@ export function defaultPoolSize(): number {
     return Math.max(1, Math.min(12, cpus().length - 2))
 }
 
-export function framesToJob(frames: readonly Frame[], width: number, parseBackground: (color: string | null) => readonly [number, number, number], height?: number, dither = true): RasterJob {
+/** The work of one picture. `view` is the part of the frame to draw, in pixels of the frame. Without it, it is all of the frame. */
+export function framesToJob(frames: readonly Frame[], width: number, parseBackground: (color: string | null) => readonly [number, number, number], height?: number, dither = true, view?: { x: number; y: number; width: number; height: number }): RasterJob {
     const first = frames[0]!
-    const scale = width / first.width
+    const scale = width / (view ?? first).width
     const textures = new Map<string, Uint8Array>()
     const texture = (pixels: PixelImage): string => {
         const { href, png } = textureOf(pixels)
         textures.set(href, png)
         return href
     }
-    const svgs = frames.map((frame) => frameToSvg(frame, { detail: scale, texture }))
+    const svgs = frames.map((frame) => frameToSvg(frame, { detail: scale, texture, view }))
     if (textures.size > 0) frameDone()
     const job: RasterJob = {
         svgs,
         width,
-        height: height ?? Math.round(first.height * scale),
+        height: height ?? Math.round((view ?? first).height * scale),
         bloom: first.dark ? first.bloom : 0,
         background: parseBackground(first.background),
         dither,

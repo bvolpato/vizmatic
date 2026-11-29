@@ -38,7 +38,7 @@ export const CATALOG_PROTOCOL = 'cpu-shards-v1'
 // Shared SVG, geometry, image, and bloom-kernel code stays in the CPU dependency closure.
 const NON_CPU_STAGE_FILES = new Set([
     'browser.ts', 'player.ts', 'display-canvas.ts', 'bloom-canvas.ts', 'bloom-webgl.ts',
-    'gpu-raster.ts', 'gpu-runtime.ts', 'gpu-wire.ts', 'gpu-browser.ts', 'gpu-source.ts', 'gpu-selection.ts',
+    'gpu-raster.ts', 'gpu-runtime.ts', 'gpu-wire.ts', 'gpu-browser.ts', 'gpu-source.ts', 'gpu-selection.ts', 'gpu-rounding.ts',
 ])
 
 // CPU seconds from Pages run 43973116878 (standard quality, four raster workers).

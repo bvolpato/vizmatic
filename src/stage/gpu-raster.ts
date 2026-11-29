@@ -7,6 +7,9 @@ import { GpuBrowser } from './gpu-browser'
 import { encodeGpuJob, TextureLedger, type GpuJob } from './gpu-wire'
 import { bundleGpuFilm, type GpuFilmSource } from './gpu-source'
 
+/** How long a page may take to answer at all, then for each step to load a film, and for each shutter sample of a frame. */
+const ANSWER_MS = 10_000, STEP_MS = 60_000, SAMPLE_MS = 30_000
+
 export class GpuUnavailableError extends Error {
     constructor(message: string) { super(message); this.name = 'GpuUnavailableError' }
 }
@@ -64,6 +67,9 @@ export class GpuRasterizer {
     private source: Buffer = Buffer.alloc(0)
     private readonly files = new Map<string, Uint8Array>()
     private starting = true
+    /** What the page does before it is ready. */
+    private step = ''
+    private waitForStep = (): void => {}
     private readonly pending = new Map<number, Pending>()
     private readonly queue: Pending[] = []
     private poll: ServerResponse | undefined
@@ -135,8 +141,17 @@ export class GpuRasterizer {
             || !String(gpu.featureStatus?.['2d_canvas']).startsWith('enabled')) {
             throw new GpuUnavailableError('The browser has no hardware-accelerated Canvas renderer')
         }
-        const timer = setTimeout(() => this.fail(new GpuUnavailableError('The GPU renderer did not become ready')), 10_000)
-        try { await this.ready } finally { clearTimeout(timer) }
+        // The page cannot answer while a film builds its meshes, so each step that it reports has a time of its own.
+        let timer: ReturnType<typeof setTimeout> | undefined
+        this.waitForStep = (): void => {
+            clearTimeout(timer)
+            const limit = this.step ? STEP_MS : ANSWER_MS
+            timer = setTimeout(() => this.fail(new GpuUnavailableError(this.step
+                ? `The GPU renderer did not become ready: the browser took more than ${STEP_MS / 1000} seconds to ${this.step}`
+                : 'The GPU renderer did not become ready: the page did not answer')), limit)
+        }
+        this.waitForStep()
+        try { await this.ready } finally { clearTimeout(timer); this.waitForStep = () => {} }
     }
 
     private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -164,6 +179,9 @@ export class GpuRasterizer {
             else response.writeHead(404).end()
         } else if (request.method === 'GET' && this.files.has(route)) {
             response.writeHead(200, { 'Content-Type': route.endsWith('.js') ? 'text/javascript' : 'font/ttf' }).end(this.files.get(route))
+        } else if (request.method === 'POST' && route === 'step') {
+            this.step = (await body(request, 256)).toString('utf8').replace(/[\x00-\x1f\x7f]/g, ' ')
+            response.end(); this.waitForStep()
         } else if (request.method === 'POST' && route === 'ready') {
             this.usesFilmSource = this.files.has('film.js') && request.headers['x-film-source'] === 'ready'
             response.end(); this.readyResolve()
@@ -191,6 +209,8 @@ export class GpuRasterizer {
                 this.lastPixelsId = id
             }
             this.pending.delete(id); clearTimeout(job.timer)
+            // The page paints one frame at a time, so the time of the frames behind this one starts now.
+            for (const behind of this.pending.values()) behind.timer.refresh()
             this.rasterMs += Number(request.headers['x-raster-ms']) || 0
             this.bloomMs += Number(request.headers['x-bloom-ms']) || 0
             this.readbackMs += Number(request.headers['x-readback-ms']) || 0
@@ -213,7 +233,7 @@ export class GpuRasterizer {
         if (this.closing) return Promise.reject(new GpuUnavailableError('The GPU renderer is closed'))
         const packet = encodeGpuJob(job, this.textures), id = this.serial++
         return new Promise((resolve, reject) => {
-            const timer = setTimeout(() => this.fail(new GpuUnavailableError('The GPU renderer timed out while painting a frame')), 30_000)
+            const timer = setTimeout(() => this.fail(new GpuUnavailableError('The GPU renderer timed out while painting a frame')), SAMPLE_MS * Math.max(1, 'times' in job ? job.times.length : job.frames.length))
             const pending = { id, packet, bytes: job.width * job.height * 4, resolve, reject, timer }
             this.pending.set(id, pending); this.queue.push(pending); this.dispatch()
         })
