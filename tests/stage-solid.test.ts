@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { circle, compileFilm, film, mesh3d, part3d, pose3d, rectPath, rig3d, solid3d, text, Value, type Frame, type ImageOp, type Mesh3D, type Part3D, type Solid3DOptions, type Stage, type Vec3 } from '../src/stage'
-import { drawSolids } from '../src/stage/three/solid'
+import { drawSolids } from '../src/stage/three/solid-picture'
 import { reverseRing, transformPath } from '../src/stage/geometry'
 
 const { ball, box, capsule, extrude, lathe, loft, merge, sheet, tube } = mesh3d

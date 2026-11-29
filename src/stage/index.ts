@@ -68,5 +68,7 @@ export {
 } from '../teaching-math'
 export { panel3d, Panel3D, type Panel3DOptions } from './three/panel'
 export { mesh3d, pose3d, type Mesh3D, type Pose3D, type Pose3DOptions } from './three/mesh'
-export { solid3d, part3d, rig3d, Part3D, Solid3D, type Material3D, type Picture3D, type Solid3DOptions } from './three/solid'
+export { part3d, rig3d, instances3d, floor3d, Part3D, Instances3D, type Floor3DOptions, type Instance3D, type Material3D } from './three/solid-part'
+export { solid3d, studio3d, Solid3D, type Light3D, type Solid3DOptions } from './three/solid'
+export type { Picture3D } from './three/solid-picture'
 export * from './three/index'
