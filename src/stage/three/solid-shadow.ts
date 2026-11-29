@@ -1,7 +1,8 @@
 /** The shadow of the sun: how far the first thing is that the sun meets, for each place of a map. */
-import { cross, unit, type Placed, type Pool } from './solid-geometry'
+import { cross, unit, type Many, type Pool } from './solid-geometry'
 import { copyOf, Levels, pointsOf, radiusOf } from './solid-many'
 import type { Lamp } from './solid-light'
+import type { Mesh3D } from './mesh'
 import type { Vec3 } from './index'
 
 /** The most texels of a side of a map, and the side of a tile of it. */
@@ -14,6 +15,12 @@ const TILE = 8
  */
 export interface Shade { right: Vec3; up: Vec3; to: Vec3; x: number; y: number; scale: number; size: number; depth: Float32Array; tiles: Float32Array; across: number; texel: number }
 
+/**
+ * What throws a shadow: points of the scene from a number on, with a turn of their own, and the triangles of a mesh. The
+ * points are those of a filled list, because a mesh can have others since.
+ */
+export interface Caster { points: Float32Array; at: number; turn: ArrayLike<number> | null; mesh: Mesh3D; many: Many | null; glow: number }
+
 /** The points of one of many, for the next one. */
 let one = new Float32Array(0)
 
@@ -22,11 +29,12 @@ let one = new Float32Array(0)
  * shadow. `seen` is points of the surfaces on the picture. Maps of things that move have names of their own, and not more
  * than `most` texels on a side.
  */
-export function shadowMaps(pool: Pool, sets: readonly (readonly Placed[])[], to: Vec3, seen: Float32Array, seenCount: number, soft: number, name = '', most = SHADOW): Shade[] | null {
+export function shadowMaps(pool: Pool, sets: readonly (readonly Caster[])[], to: Vec3, seen: Float32Array, seenCount: number, soft: number, name = '', most = SHADOW): Shade[] | null {
     const right = unit(Math.abs(to[2]) > 0.95 ? cross([1, 0, 0], to) : cross([0, 0, 1], to)), up = cross(to, right)
     const map = pool.float('shadow points', sets.reduce((all, set) => all + set.reduce((sum, part) => sum + (part.many ? 0 : part.mesh.p.length), 0), 0))
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, at = 0
-    for (const set of sets) for (const { mesh, m, many } of set) {
+    for (const set of sets) for (const caster of set) {
+        const { mesh, many } = caster
         if (many) {
             const whole = copyOf(mesh), { count, m } = many
             for (let i = 0, o = 0; i < count; i++, o += 12) {
@@ -38,13 +46,8 @@ export function shadowMaps(pool: Pool, sets: readonly (readonly Placed[])[], to:
             }
             continue
         }
-        const { p } = mesh, [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11] = m
-        for (let k = 0; k < p.length; k += 3, at += 3) {
-            const X = p[k]!, Y = p[k + 1]!, Z = p[k + 2]!, x = Math.fround(m0 * X + m1 * Y + m2 * Z + m3), y = Math.fround(m4 * X + m5 * Y + m6 * Z + m7), z = Math.fround(m8 * X + m9 * Y + m10 * Z + m11)
-            const a = x * right[0] + y * right[1] + z * right[2], b = x * up[0] + y * up[1] + z * up[2]
-            map[at] = a; map[at + 1] = b; map[at + 2] = x * to[0] + y * to[1] + z * to[2]
-            if (a < x0) x0 = a; if (a > x1) x1 = a; if (b < y0) y0 = b; if (b > y1) y1 = b
-        }
+        toMap(caster, right, up, to, map, at)
+        for (const end = at + mesh.p.length; at < end; at += 3) { const a = map[at]!, b = map[at + 1]!; if (a < x0) x0 = a; if (a > x1) x1 = a; if (b < y0) y0 = b; if (b > y1) y1 = b }
     }
     let sx0 = Infinity, sx1 = -Infinity, sy0 = Infinity, sy1 = -Infinity
     for (let k = 0; k < seenCount; k++) {
@@ -120,22 +123,63 @@ function tilesOf(pool: Pool, name: string, depth: Float32Array, side: number, te
 
 /**
  * The shadow of what moves, at each moment that the shutter is open. `cover` is how much of that time something is over
- * each texel, for a place that is behind all of it, and `least` is how near to the sun the farthest of it is.
+ * each texel, for a place that is behind all of it, and `least` is how near to the sun the farthest of it is, for each tile.
  */
-export interface MovingShadow { maps: readonly Shade[]; cover: Float32Array; some: Float32Array; least: number }
-export function movingShadow(pool: Pool, name: string, maps: readonly Shade[]): MovingShadow {
-    const { size } = maps[0]!, cover = pool.float(`shadow cover${name}`, size * size).fill(0, 0, size * size)
-    let least = Infinity
-    for (const { depth } of maps) for (let o = 0; o < size * size; o++) {
+export interface MovingShadow { maps: readonly Shade[]; cover: Float32Array; least: Float32Array }
+/**
+ * `times` has the things at many more times than there are maps, so that the shadow of a fast wheel is a smear and not
+ * spokes. Without them, the maps say how much there is.
+ */
+export function movingShadow(pool: Pool, maps: readonly Shade[], times: readonly (readonly Caster[])[] | null): MovingShadow {
+    const { size, right, up, to, x, y, scale } = maps[0]!, cover = pool.float('shadow cover', size * size).fill(0, 0, size * size)
+    const tiles = maps[0]!.across, least = pool.float('shadow least', tiles * tiles).fill(Infinity, 0, tiles * tiles)
+    if (times) {
+        const seen = pool.int('shadow cover at', size * size).fill(-1, 0, size * size), map = pool.float('shadow points', Math.max(...times.map((set) => set.reduce((sum, { mesh }) => sum + mesh.p.length, 0))))
+        times.forEach((set, time) => {
+            let at = 0
+            for (const caster of set) {
+                const { i, p } = caster.mesh, base = at / 3
+                toMap(caster, right, up, to, map, at)
+                for (let t = 0; t < i.length; t += 3) coverTriangle(map, cover, seen, least, tiles, time, 1 / times.length, size, base + i[t]!, base + i[t + 1]!, base + i[t + 2]!, x, y, scale)
+                at += p.length
+            }
+        })
+    } else for (const { depth } of maps) for (let o = 0; o < size * size; o++) {
         const d = depth[o]!
         if (d === -Infinity) continue
         cover[o]! += 1 / maps.length
-        if (d < least) least = d
+        const q = ((o / size | 0) / TILE | 0) * tiles + ((o % size) / TILE | 0)
+        if (d < least[q]!) least[q] = d
     }
-    // How much there is in a tile and around it.
-    const tiles = maps[0]!.across, some = pool.float(`shadow some${name}`, tiles * tiles).fill(0, 0, tiles * tiles)
-    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (cover[y * size + x]! > 0) some[(y / TILE | 0) * tiles + (x / TILE | 0)] = 1
-    return { maps, cover, some, least }
+    return { maps, cover, least }
+}
+
+/** The points of a thing on the map of the sun. */
+function toMap({ points, at, turn, mesh }: Caster, right: Vec3, up: Vec3, to: Vec3, map: Float32Array, into: number): void {
+    const n = mesh.p.length
+    for (let k = 0; k < n; k += 3) {
+        let x = points[at + k]!, y = points[at + k + 1]!, z = points[at + k + 2]!
+        if (turn) { const a = x, b = y, c = z; x = turn[0]! * a + turn[1]! * b + turn[2]! * c + turn[3]!; y = turn[4]! * a + turn[5]! * b + turn[6]! * c + turn[7]!; z = turn[8]! * a + turn[9]! * b + turn[10]! * c + turn[11]! }
+        map[into + k] = x * right[0] + y * right[1] + z * right[2]; map[into + k + 1] = x * up[0] + y * up[1] + z * up[2]; map[into + k + 2] = x * to[0] + y * to[1] + z * to[2]
+    }
+}
+
+/** Where something is at a time: each texel of it one time. */
+function coverTriangle(map: Float32Array, cover: Float32Array, seen: Int32Array, least: Float32Array, tiles: number, time: number, share: number, side: number, a: number, b: number, c: number, cx: number, cy: number, scale: number): void {
+    const ax = (map[a * 3]! - cx) * scale, ay = (map[a * 3 + 1]! - cy) * scale, bx = (map[b * 3]! - cx) * scale, by = (map[b * 3 + 1]! - cy) * scale, dx = (map[c * 3]! - cx) * scale, dy = (map[c * 3 + 1]! - cy) * scale
+    const area = (bx - ax) * (dy - ay) - (by - ay) * (dx - ax)
+    if (Math.abs(area) < 1e-9) return
+    const left = Math.max(0, Math.floor(Math.min(ax, bx, dx) - 0.5)), right = Math.min(side - 1, Math.ceil(Math.max(ax, bx, dx) + 0.5)), top = Math.max(0, Math.floor(Math.min(ay, by, dy) - 0.5)), bottom = Math.min(side - 1, Math.ceil(Math.max(ay, by, dy) + 0.5)), inv = 1 / area, low = Math.min(map[a * 3 + 2]!, map[b * 3 + 2]!, map[c * 3 + 2]!), high = Math.max(map[a * 3 + 2]!, map[b * 3 + 2]!, map[c * 3 + 2]!)
+    const thick = -0.5 * Math.abs(inv), lu = Math.max(-1, thick * (Math.abs(dx - bx) + Math.abs(dy - by))), lv = Math.max(-1, thick * (Math.abs(ax - dx) + Math.abs(ay - dy))), lw = Math.max(-1, thick * (Math.abs(bx - ax) + Math.abs(by - ay)))
+    for (let y = top; y <= bottom; y++) for (let x = left; x <= right; x++) {
+        const px = x + 0.5, py = y + 0.5, u = ((dx - bx) * (py - by) - (dy - by) * (px - bx)) * inv, v = ((ax - dx) * (py - dy) - (ay - dy) * (px - dx)) * inv, o = y * side + x
+        if (u < lu || v < lv || 1 - u - v < lw) continue
+        const z = Math.max(low, Math.min(high, map[a * 3 + 2]! * u + map[b * 3 + 2]! * v + map[c * 3 + 2]! * (1 - u - v))), q = (y / TILE | 0) * tiles + (x / TILE | 0)
+        if (z < least[q]!) least[q] = z
+        if (seen[o] === time) continue
+        seen[o] = time
+        cover[o]! += share
+    }
 }
 
 function shadowTriangle(map: Float32Array, depth: Float32Array, side: number, a: number, b: number, c: number, cx: number, cy: number, scale: number): void {
@@ -149,14 +193,21 @@ function shadowTriangle(map: Float32Array, depth: Float32Array, side: number, a:
     // A thin wire is thinner than a texel. A texel that is half a texel from a triangle counts, so its shadow has no gaps.
     const edge = (x0: number, y0: number, x1: number, y1: number) => -0.5 * (Math.abs(x1 - x0) + Math.abs(y1 - y0)) * Math.abs(inv)
     const lu = Math.max(-1, edge(bx, by, dx, dy)), lv = Math.max(-1, edge(dx, dy, ax, ay)), lw = Math.max(-1, edge(ax, ay, bx, by))
+    const long = Math.max((bx - ax) ** 2 + (by - ay) ** 2, (dx - bx) ** 2 + (dy - by) ** 2, (ax - dx) ** 2 + (ay - dy) ** 2), thin = long > Math.abs(area) * 4, low = Math.min(az, bz, dz), high = Math.max(az, bz, dz)
     const ux = -(dy - by) * inv, vx = -(ay - dy) * inv, px = left + 0.5
     for (let y = top; y <= bottom; y++) {
         const py = y + 0.5, u0 = ((dx - bx) * (py - by) - (dy - by) * (px - bx)) * inv, v0 = ((ax - dx) * (py - dy) - (ay - dy) * (px - dx)) * inv
         for (let x = left, o = y * side + left, i = 0; x <= right; x++, o++, i++) {
             let u = u0 + ux * i, v = v0 + vx * i
-            if (u < lu || v < lv || 1 - u - v < lw) continue
-            u = u < 0 ? 0 : u > 1 ? 1 : u; v = v < 0 ? 0 : v > 1 - u ? 1 - u : v
-            const z = az * u + bz * v + dz * (1 - u - v)
+            const w = 1 - u - v
+            if (u < lu || v < lv || w < lw) continue
+            // In a long and thin triangle, a place that is held to its edge is far along it. There the plane of the triangle counts.
+            let z: number
+            if (thin) z = Math.max(low, Math.min(high, az * u + bz * v + dz * w))
+            else {
+                u = u < 0 ? 0 : u > 1 ? 1 : u; v = v < 0 ? 0 : v > 1 - u ? 1 - u : v
+                z = az * u + bz * v + dz * (1 - u - v)
+            }
             if (z > depth[o]!) depth[o] = z
         }
     }
@@ -217,21 +268,19 @@ export function sunAt(m: Shade, reach: number, ring: number, at: Float64Array): 
 /**
  * How much of the sun comes by what moves, over all the moments. `moment` is the one of them to look at, or -1 for all.
  */
-export function sunBy({ maps, cover, some, least }: MovingShadow, moment: number, reach: number, at: Float64Array): number {
+export function sunBy({ maps, cover, least }: MovingShadow, moment: number, reach: number, at: Float64Array): number {
     const m = maps[0]!, x = at[0]!, y = at[1]!, z = at[2]!, { size, right: r, up: u, to } = m, a = ((x * r[0] + y * r[1] + z * r[2]) - m.x) * m.scale, b = ((x * u[0] + y * u[1] + z * u[2]) - m.y) * m.scale
     if (a + reach < 0 || b + reach < 0 || a - reach >= size || b - reach >= size) return 1
     const tiles = m.across, i1 = Math.min(tiles - 1, (a + reach) / TILE | 0), j1 = Math.min(tiles - 1, (b + reach) / TILE | 0)
-    let free = true
-    for (let j = Math.max(0, (b - reach) / TILE | 0); j <= j1 && free; j++) for (let i = Math.max(0, (a - reach) / TILE | 0); i <= i1; i++) if (some[j * tiles + i]! > 0) free = false
-    if (free) return 1
+    let low = Infinity
+    for (let j = Math.max(0, (b - reach) / TILE | 0); j <= j1; j++) for (let i = Math.max(0, (a - reach) / TILE | 0); i <= i1; i++) if (least[j * tiles + i]! < low) low = least[j * tiles + i]!
+    if (low === Infinity) return 1
     if (moment >= 0) return sunAt(maps[moment]!, reach, 3, at)
     let sum = 0
-    if (x * to[0] + y * to[1] + z * to[2] >= least - m.texel * 4) {
-        // A place among what moves looks at a few of the moments.
-        const step = Math.max(1, Math.round(maps.length / 6))
-        let count = 0
-        for (let i = step >> 1; i < maps.length; i += step, count++) sum += sunAt(maps[i]!, reach, maps.length > 4 ? 2 : 3, at)
-        return sum / count
+    if (x * to[0] + y * to[1] + z * to[2] >= low - m.texel * 2) {
+        // A place among what moves looks at each of the moments.
+        for (let i = 0; i < maps.length; i++) sum += sunAt(maps[i]!, reach, maps.length > 4 ? 1 : 3, at)
+        return sum / maps.length
     }
     // A place that is behind all of it needs only how much of the time something is there.
     const each = reach / 3
@@ -271,7 +320,7 @@ function faceOf(x: number, y: number, z: number): number {
 }
 
 /** The maps of a lamp, for the parts of the scene that are seen. */
-export function lampMap(pool: Pool, casters: readonly Placed[], lamp: Lamp, seen: Float32Array, seenCount: number): LampShade {
+export function lampMap(pool: Pool, casters: readonly Caster[], lamp: Lamp, seen: Float32Array, seenCount: number): LampShade {
     const { reach } = lamp, nearest = reach * 0.004, aim: Vec3 | null = lamp.outer > 0.5 ? [lamp.ax, lamp.ay, lamp.az] : null, need = AROUND.map(() => false)
     for (let k = 0; k < seenCount; k++) {
         const x = seen[k * 3]! - lamp.x, y = seen[k * 3 + 1]! - lamp.y, z = seen[k * 3 + 2]! - lamp.z, d2 = x * x + y * y + z * z
@@ -305,9 +354,9 @@ export function lampMap(pool: Pool, casters: readonly Placed[], lamp: Lamp, seen
         }
         for (const part of casters) {
             // The light comes out of a part that glows.
-            if (part.surface.glow > 0 && !part.many) continue
+            if (part.glow > 0 && !part.many) continue
             if (one.length < part.mesh.p.length) one = new Float32Array(part.mesh.p.length)
-            if (!part.many) { pointsOf(part.mesh, part.m, 0, one); cast(one, part.mesh.i); continue }
+            if (!part.many) { for (let k = 0; k < part.mesh.p.length; k++) one[k] = part.points[part.at + k]!; cast(one, part.mesh.i); continue }
             const { count, m, color } = part.many, levels = new Levels(part.mesh), whole = copyOf(part.mesh)
             for (let i = 0, o = 0; i < count; i++, o += 12) {
                 const size = radiusOf(m, o), r = size * whole.r
@@ -348,13 +397,19 @@ function lampTriangle(depth: Float32Array, span: number, p: Float64Array, a: num
     // As for the sun: a texel that is half a texel from a triangle counts.
     const inv = 1 / area, thick = -0.5 * Math.abs(inv)
     const lu = Math.max(-1, thick * (Math.abs(cx - bx) + Math.abs(cy - by))), lv = Math.max(-1, thick * (Math.abs(ax - cx) + Math.abs(ay - cy))), lw = Math.max(-1, thick * (Math.abs(bx - ax) + Math.abs(by - ay)))
+    const long = Math.max((bx - ax) ** 2 + (by - ay) ** 2, (cx - bx) ** 2 + (cy - by) ** 2, (ax - cx) ** 2 + (ay - cy) ** 2), thin = long > Math.abs(area) * 4, low = Math.min(az, bz, cz), high = Math.max(az, bz, cz)
     for (let y = top; y <= bottom; y++) for (let x = left; x <= right; x++) {
         const px = x + 0.5, py = y + 0.5
         let u = ((cx - bx) * (py - by) - (cy - by) * (px - bx)) * inv, v = ((ax - cx) * (py - cy) - (ay - cy) * (px - cx)) * inv
         const w = 1 - u - v
         if (u < lu || v < lv || w < lw) continue
-        u = u < 0 ? 0 : u > 1 ? 1 : u; v = v < 0 ? 0 : v > 1 - u ? 1 - u : v
-        const d = az * u + bz * v + cz * (1 - u - v), o = y * LAMP + x
+        let d: number
+        if (thin) d = Math.max(low, Math.min(high, az * u + bz * v + cz * w))
+        else {
+            u = u < 0 ? 0 : u > 1 ? 1 : u; v = v < 0 ? 0 : v > 1 - u ? 1 - u : v
+            d = az * u + bz * v + cz * (1 - u - v)
+        }
+        const o = y * LAMP + x
         if (d > depth[o]!) depth[o] = d
     }
 }
@@ -366,10 +421,12 @@ const SPIRAL = Float32Array.from({ length: TURNS * LOOKS * 2 }, (_, i) => { cons
 
 /**
  * How much of a lamp reaches a place, from 0 to 1. A shadow is sharp next to the thing that throws it, and soft far
- * from it. `turn` is which of the 16 turns of the looks to use.
+ * from it. `turn` is which of the 16 turns of the looks to use. `place` has the place, the side that the triangle there
+ * looks to, and room for how far the looks went.
  */
 export function lampAt(m: LampShade, turn: number, place: Float64Array): number {
     const px = place[0]! - m.x, py = place[1]! - m.y, pz = place[2]! - m.z, nx = place[3]!, ny = place[4]!, nz = place[5]!, face = m.faces.length === 1 ? m.faces[0]! : m.faces[faceOf(px, py, pz)]
+    place[6] = Infinity
     if (!face) return 1
     const { w, u, v, span, depth } = face, pw = px * w[0] + py * w[1] + pz * w[2]
     if (pw <= 1e-9) return 1
@@ -391,6 +448,8 @@ export function lampAt(m: LampShade, turn: number, place: Float64Array): number 
     let reach = Math.min(WIDEST, m.size * (high * bend - own))
     const least = 1.2 * texel * bend
     if (reach < least) reach = least
+    // How far the looks go, in units of the scene, so that a block of pixels knows what they have seen.
+    place[6] = reach * Math.sqrt(px * px + py * py + pz * pz)
     // Two ways across the light: along a circle around the axis of the map, and away from it.
     const eu = flat > 1e-6 ? -pv / flat : 1, ev = flat > 1e-6 ? pu / flat : 0, fu = ev * bend, fv = -eu * bend, fw = -flat * bend
     const first = turn * LOOKS * 2, half = LAMP / 2, du = pu * bend, dv = pv * bend
@@ -406,12 +465,15 @@ export function lampAt(m: LampShade, turn: number, place: Float64Array): number 
     if (found === 0) return 1
     const near = Math.min(reach, Math.max(least, m.size * (sum / found - own)))
     if (found === LOOKS && near > reach * 0.8) return 0
-    let lit = 0
+    let lit = 0, off = 0
     for (let q = first, end = first + LOOKS * 2; q < end; q += 2) {
         const s = SPIRAL[q]! * near, t = SPIRAL[q + 1]! * near, over = 1 / (bend + t * fw)
         const tx = ((du + s * eu + t * fu) * over * scale + half) | 0, ty = ((dv + s * ev + t * fv) * over * scale + half) | 0
-        if (tx < 0 || ty < 0 || tx >= LAMP || ty >= LAMP || depth[ty * LAMP + tx]! <= d + (tx + 0.5 - a) * ga + (ty + 0.5 - b) * gb) lit++
+        // A look that is off the map knows nothing.
+        if (tx < 0 || ty < 0 || tx >= LAMP || ty >= LAMP) { off++; continue }
+        if (depth[ty * LAMP + tx]! <= d + (tx + 0.5 - a) * ga + (ty + 0.5 - b) * gb) lit++
     }
+    const all = LOOKS - off
     // All light and no light are for a place where no look around it finds another thing, so that a block of pixels can take them.
-    return lit === LOOKS ? 0.9999 : lit === 0 && found < LOOKS ? 1e-4 : lit / LOOKS
+    return all === 0 ? 1 : lit === all ? 0.9999 : lit === 0 && found < LOOKS ? 1e-4 : lit / all
 }

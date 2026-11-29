@@ -39,13 +39,15 @@ describe('rendered numeric color legend', () => {
     })
 
     it.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('matches actual scalar field pixels in Canvas', async () => {
-        const bundled = await build({ stdin: { contents: "export * from './src/stage/index'", resolveDir: resolve('.') }, bundle: true, write: false, format: 'esm', platform: 'browser', target: 'es2022' })
+        const bundled = await build({ stdin: { contents: "export * from './src/stage/index'", resolveDir: resolve('.') }, bundle: true, write: false, minify: true, format: 'iife', globalName: 'vizmatic', platform: 'browser', target: 'es2022' })
         const browser = await chromium.launch({ headless: true })
         try {
             const page = await browser.newPage()
             const scenarios = cases.map((options) => ({ ...options, values: fractions.map((f) => scaleMapping(options.domain, options.scale).invert(f)) }))
+            // The engine goes in as a script. As a data URL in the expression it takes the page 14 to 30 seconds, or the page crashes.
+            await page.addScriptTag({ content: bundled.outputFiles[0].text })
             const actual: number[][] = await page.evaluate(`(async () => {
-                const e = await import(${JSON.stringify(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`)})
+                const e = vizmatic
                 const canvas = Object.assign(document.createElement('canvas'), { width: ${WIDTH}, height: ${HEIGHT} })
                 const ctx = canvas.getContext('2d'), frames = []
                 for (const options of ${JSON.stringify(scenarios)}) {

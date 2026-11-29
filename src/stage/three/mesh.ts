@@ -158,6 +158,7 @@ export function loft(sections: readonly (readonly Vec3[])[], options: { caps?: b
 /** A tube along points. The radius is a number, or a function of the way along it, and `flat` makes it an ellipse. */
 export function tube(points: readonly Vec3[], radius: number | ((u: number) => number), options: { sides?: number; flat?: number; caps?: boolean } = {}): Mesh3D {
     need('tube', Array.isArray(points) && points.length > 1 && points.every((q) => q.length === 3 && q.every(Number.isFinite)), 'two or more points [x, y, z]')
+    need('tube', typeof radius === 'function' || Number.isFinite(radius), 'a radius, such as 0.1, or a function of the way along the tube')
     const sides = count('tube', 'sides', options.sides ?? 12, 3), flat = options.flat ?? 1, m = points.length
     let up: Vec3 = [0, 0, 1]
     const sections = points.map((point, s) => {

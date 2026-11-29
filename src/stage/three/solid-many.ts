@@ -1,7 +1,7 @@
 /** Many things of one mesh: where each of them is, and the triangles of those that are seen. */
 import { linearInto } from './solid-color'
 import { mulPose, pose3d, simpler, type Mesh3D, type Pose3D } from './mesh'
-import { NEAR, rasterize, type Geometry, type Many, type Placed, type View } from './solid-geometry'
+import { rasterize, type Geometry, type Many, type Placed, type View } from './solid-geometry'
 import { shown, type Surface } from './solid-light'
 import type { Instances3D } from './solid-part'
 
@@ -98,7 +98,8 @@ export class Hidden {
     }
 }
 
-export interface Target { x0: number; y0: number; k: number; W: number; H: number; z: Float32Array; id: Int32Array; hidden: Hidden }
+/** Where many things are drawn. With no depths, they are only put in the list. */
+export interface Target { x0: number; y0: number; k: number; W: number; H: number; z: Float32Array | null; id: Int32Array | null; hidden: Hidden | null }
 
 let order = new Int32Array(0), depths = new Float32Array(0)
 const bins = new Int32Array(1025)
@@ -127,10 +128,10 @@ export function drawMany(g: Geometry, part: Placed, index: number, view: View, t
         const i = order[n]!, o = i * 12, d = depths[i]!
         const a0 = m[o]!, a1 = m[o + 1]!, a2 = m[o + 2]!, a4 = m[o + 4]!, a5 = m[o + 5]!, a6 = m[o + 6]!, a8 = m[o + 8]!, a9 = m[o + 9]!, a10 = m[o + 10]!
         const size = Math.sqrt(Math.max(a0 * a0 + a4 * a4 + a8 * a8, a1 * a1 + a5 * a5 + a9 * a9, a2 * a2 + a6 * a6 + a10 * a10)), r = whole.r * size
-        if (size === 0 || d + r <= NEAR) continue
+        if (size === 0 || d + r <= view.near) continue
         const x = a0 * whole.x + a1 * whole.y + a2 * whole.z + m[o + 3]! - ex, y = a4 * whole.x + a5 * whole.y + a6 * whole.z + m[o + 7]! - ey, z = a8 * whole.x + a9 * whole.y + a10 * whole.z + m[o + 11]! - ez
         // What is all on the other side of a mirror is left out, and what is on both sides is cut.
-        const high = side ? side.n[0] * (x + ex) + side.n[1] * (y + ey) + side.n[2] * (z + ez) - side.d : Infinity, close = d - r <= NEAR * 2
+        const high = side ? side.n[0] * (x + ex) + side.n[1] * (y + ey) + side.n[2] * (z + ez) - side.d : Infinity, close = d - r <= view.near * 2
         if (high + r <= 0) continue
         const cut = close || high - r <= 0
         let near = Infinity
@@ -140,14 +141,14 @@ export function drawMany(g: Geometry, part: Placed, index: number, view: View, t
             const w = view.lens / d * to.k, px = (view.cx - to.x0) * to.k + (x * rx + y * ry + z * rz) * w, py = (view.cy - to.y0) * to.k - (x * ux + y * uy + z * uz) * w, pr = r * view.lens * near * to.k * 1.05 + 1
             if (px + pr < 0 || py + pr < 0 || px - pr >= to.W || py - pr >= to.H) continue
             const left = Math.max(0, Math.floor(px - pr)), right = Math.min(to.W - 1, Math.ceil(px + pr)), top = Math.max(0, Math.floor(py - pr)), bottom = Math.min(to.H - 1, Math.ceil(py + pr))
-            if (to.hidden.has(left, top, right, bottom, near)) continue
-            if (!part.surface.clear) to.hidden.touch(left, top, right, bottom)
+            if (to.hidden?.has(left, top, right, bottom, near)) continue
+            if (!part.surface.clear) to.hidden?.touch(left, top, right, bottom)
         }
         const from = g.triangles, first = g.points
         g.addCopy(levels.at(close ? 1e6 : size * view.lens / d * to.k), m, o, color, i * 4, index, view, cut)
         each?.(i, first, g.points)
         if (part.surface.clear) for (let t = from; t < g.triangles; t++) clear.push(t)
-        else for (let t = from; t < g.triangles; t++) rasterize(g, t, to.x0, to.y0, to.k, to.W, to.H, to.z, to.id)
+        else if (to.z && to.id) for (let t = from; t < g.triangles; t++) rasterize(g, t, to.x0, to.y0, to.k, to.W, to.H, to.z, to.id)
     }
 }
 
@@ -160,8 +161,8 @@ export function spread(part: Placed, view: View): [left: number, top: number, ri
         if (r === 0) continue
         const x = m[o]! * whole.x + m[o + 1]! * whole.y + m[o + 2]! * whole.z + m[o + 3]! - ex, y = m[o + 4]! * whole.x + m[o + 5]! * whole.y + m[o + 6]! * whole.z + m[o + 7]! - ey, z = m[o + 8]! * whole.x + m[o + 9]! * whole.y + m[o + 10]! * whole.z + m[o + 11]! - ez
         const d = x * view.forward[0] + y * view.forward[1] + z * view.forward[2]
-        if (d + r <= NEAR) continue
-        if (d - r <= NEAR * 2) return [-Infinity, -Infinity, Infinity, Infinity]
+        if (d + r <= view.near) continue
+        if (d - r <= view.near * 2) return [-Infinity, -Infinity, Infinity, Infinity]
         const w = view.lens / d, px = view.cx + (x * view.right[0] + y * view.right[1] + z * view.right[2]) * w, py = view.cy - (x * view.up[0] + y * view.up[1] + z * view.up[2]) * w, pr = r * view.lens / (d - r) * 1.05
         if (px - pr < x0) x0 = px - pr; if (px + pr > x1) x1 = px + pr; if (py - pr < y0) y0 = py - pr; if (py + pr > y1) y1 = py + pr
     }

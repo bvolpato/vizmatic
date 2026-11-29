@@ -35,9 +35,16 @@ export function over(layer: Float32Array, flat: Float32Array, pixels: number): v
 /** How much of each pixel has something that moves over it, and one over its distance, for what is clear and in front of it or behind it. */
 export interface Front { sum: Float32Array; near: Float32Array; clear: Float32Array | null }
 
+/** The corners of a block are nearer to each other than the edge of a shadow is wide. */
+function within(place: Float32Array, q: number, r: number, s: number, t: number): boolean {
+    const edge = Math.min(place[q * 4 + 3]!, place[r * 4 + 3]!, place[s * 4 + 3]!, place[t * 4 + 3]!), far = (a: number, b: number) => { a *= 4; b *= 4; return (place[a]! - place[b]!) ** 2 + (place[a + 1]! - place[b + 1]!) ** 2 + (place[a + 2]! - place[b + 2]!) ** 2 }
+    return edge === Infinity || Math.max(far(q, r), far(q, s), far(q, t), far(r, s)) <= edge * edge
+}
+
 /**
  * A light that is known at one pixel of each 4 by 4. Where the four around a pixel are on one part and all of them are
- * in the light, or all out of it, so is the pixel.
+ * in the light, or all out of it, so is the pixel. This is right where the edge of a shadow is wider than the block:
+ * each shadow is then seen from a corner of it. The light gives its place and the width of that edge in `spot`.
  */
 export class Blocks {
     private readonly across: number
@@ -51,18 +58,20 @@ export class Blocks {
         const size = this.across * this.down
         this.value = pool.float(`${name} value`, size); this.part = pool.int(`${name} part`, size); this.low = pool.float(`${name} low`, size); this.high = pool.float(`${name} high`, size)
     }
-    fill(g: Geometry, z: Float32Array, id: Int32Array, W: number, smooth: number, light: (t: number, x: number, y: number) => number): this {
-        const { across, down, w, h, value, part, low, high } = this, at = this.pool.float(`${this.name} at`, across * down), of = this.pool.int(`${this.name} of`, across * down), far = this.pool.float(`${this.name} far`, across * down)
+    fill(g: Geometry, z: Float32Array, id: Int32Array, W: number, smooth: number, spot: Float64Array, light: (t: number, x: number, y: number) => number): this {
+        const { across, down, w, h, value, part, low, high } = this, place = this.pool.float(`${this.name} place`, across * down * 4), at = this.pool.float(`${this.name} at`, across * down), of = this.pool.int(`${this.name} of`, across * down), far = this.pool.float(`${this.name} far`, across * down)
         for (let j = 0; j < down; j++) for (let i = 0; i < across; i++) {
             const x = Math.min(w - 1, i * 4), y = Math.min(h - 1, j * 4), o = y * smooth * W + x * smooth, t = id[o]!, q = j * across + i
             of[q] = t < 0 ? -1 : g.part[t]!
             far[q] = z[o]!
             at[q] = t < 0 ? -1 : light(t, x, y)
+            for (let k = 0; k < 3; k++) place[q * 4 + k] = spot[k]!
+            place[q * 4 + 3] = spot[6]!
         }
         for (let j = 0; j + 1 < down; j++) for (let i = 0; i + 1 < across; i++) {
             const q = j * across + i, r = q + 1, s = q + across, t = s + 1, v = at[q]!
             part[q] = of[q]!
-            value[q] = (v === 0 || v === 1) && at[r] === v && at[s] === v && at[t] === v && of[r] === of[q] && of[s] === of[q] && of[t] === of[q] ? v : -1
+            value[q] = (v === 0 || v === 1) && at[r] === v && at[s] === v && at[t] === v && of[r] === of[q] && of[s] === of[q] && of[t] === of[q] && within(place, q, r, s, t) ? v : -1
             low[q] = Math.min(far[q]!, far[r]!, far[s]!, far[t]!) * 0.995
             high[q] = Math.max(far[q]!, far[r]!, far[s]!, far[t]!) * 1.005
         }
@@ -84,7 +93,7 @@ export class Blocks {
  */
 export function lampPicture(pool: Pool, shader: Shader, g: Geometry, z: Float32Array, id: Int32Array, W: number, w: number, h: number, smooth: number): Float32Array {
     const lit = pool.float('lamp lit', w * h), soft = pool.float('lamp soft', w * h), d = pool.float('lamp depth', w * h), bw = (w + 3) >> 2, bh = (h + 3) >> 2, mixed = pool.int('lamp mixed', bw * bh)
-    const blocks = new Blocks(pool, 'lamp', w, h).fill(g, z, id, W, smooth, (t, x, y) => shader.lampLit(t, x, y, (x & 12) + ((y >> 2) & 3)))
+    const blocks = new Blocks(pool, 'lamp', w, h).fill(g, z, id, W, smooth, shader.p, (t, x, y) => shader.lampLit(t, x, y, (x & 12) + ((y >> 2) & 3)))
     for (let j = 0; j < bh; j++) for (let i = 0; i < bw; i++) {
         let found = 0
         for (let y = j * 4, ye = Math.min(h, y + 4); y < ye; y++) for (let x = i * 4, xe = Math.min(w, x + 4); x < xe; x++) {

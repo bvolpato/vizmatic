@@ -35,13 +35,18 @@ export interface Material3D {
 /** A mesh with its material, or parts that move together. */
 export class Part3D {
     readonly parts: Part3D[] = []
+    /** The rig that it was put in last, or null in the scene itself. A rig that mirrors it or lays it flat is a picture of it, and does not count. */
+    rig: Part3D | null = null
     /** How long the shutter is open for this part and the parts in it, in seconds. Undefined takes that of what it is in. */
     shutter: number | undefined
     constructor(readonly mesh: Mesh3D | null, readonly material: Material3D | null, public pose: Moving<Pose3D> = STILL, public visible: Moving<boolean> = true) {
         if (typeof pose !== 'function' && !isPose(pose)) throw new Error(`part3d: the place is ${shown(pose)}. Give pose3d({ at: [x, y, z], turn: [a, b, c] }), or a function of the time that gives one`)
     }
     add(...parts: Part3D[]): this {
-        this.parts.push(...parts.map((part) => isPart('rig3d', part)))
+        for (const part of parts) {
+            this.parts.push(isPart('rig3d', part))
+            if (typeof this.pose === 'function' || isUpright(this.pose)) part.rig = this
+        }
         return this
     }
     protected copyTo<T extends Part3D>(copy: T): T {
@@ -53,6 +58,12 @@ export class Part3D {
     clone(): Part3D {
         return this.copyTo(new Part3D(this.mesh, this.material, this.pose, this.visible))
     }
+}
+
+/** Does a place keep the shape of what is in it, and not mirror it or lay it flat? */
+export function isUpright(m: Pose3D): boolean {
+    const size = Math.max(Math.hypot(m[0], m[4], m[8]), Math.hypot(m[1], m[5], m[9]), Math.hypot(m[2], m[6], m[10]))
+    return m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]) > 0.02 * size ** 3
 }
 
 export function isPart(what: string, value: unknown): Part3D {
@@ -137,6 +148,6 @@ export const fades = new WeakMap<Material3D, number>()
 
 /** The time that a shutter is open, checked. */
 export function checkShutter(what: string, shutter: unknown): number {
-    if (typeof shutter === 'number' && shutter >= 0 && shutter <= 1) return shutter
-    throw new Error(`${what}: the shutter is ${shown(shutter)}. Give the seconds that it is open, from 0 to 1, such as 1 / 50`)
+    if (typeof shutter === 'number' && shutter >= 0 && shutter <= 0.1) return shutter
+    throw new Error(`${what}: the shutter is ${shown(shutter)}. Give the seconds that it is open, such as 1 / 48, and not more than 0.1. The --shutter of the CLI is a share of a frame`)
 }

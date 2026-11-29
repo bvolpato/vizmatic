@@ -11,6 +11,25 @@ import type { Vec3 } from './index'
 export const read = <T>(value: Moving<T>, time: number): T => (typeof value === 'function' ? (value as (time: number) => T)(time) : value)
 export const shown = (value: unknown): string => { if (typeof value === 'number') return String(value); try { return JSON.stringify(value)?.slice(0, 60) ?? String(value) } catch { return String(value) } }
 
+/** How many letters two names are apart. */
+function apart(a: string, b: string): number {
+    let row = Array.from({ length: b.length + 1 }, (_, k) => k)
+    for (let i = 1; i <= a.length; i++) {
+        const next = [i]
+        for (let j = 1; j <= b.length; j++) next.push(Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1]!.toLowerCase() === b[j - 1]!.toLowerCase() ? 0 : 1)))
+        row = next
+    }
+    return row[b.length]!
+}
+/** Stop at an option with no such name, and say the nearest one. */
+export function checkKeys(what: string, value: object, names: readonly string[]): void {
+    for (const key of Object.keys(value)) {
+        if (names.includes(key)) continue
+        const near = [...names].sort((a, b) => apart(key, a) - apart(key, b))[0]!
+        throw new Error(`${what}: there is no option '${key}'. ${apart(key, near) <= Math.max(2, near.length / 3) ? `Did you mean '${near}'?` : `Give one of ${names.join(', ')}`}`)
+    }
+}
+
 // ── Materials ───────────────────────────────────────────────────────────────
 
 /** A material at a time, in the numbers that the light needs. */
@@ -61,7 +80,7 @@ export interface Lamp {
     /** Where it looks to, and the cosines of the cone. */
     ax: number; ay: number; az: number; inner: number; outer: number
     /** How much of its light comes back from the things around. */
-    fill: number
+    bounce: number
     shadow: boolean
 }
 
@@ -90,10 +109,11 @@ function rimOf(options: Solid3DOptions, { forward }: View, time: number): Lamp[]
     if (!isPlace(from) || Math.hypot(...from) < 1e-9) throw new Error(`solid3d: rim.from is ${shown(from)}. Give the direction that its light comes from, such as [0, 1, 0.6], or leave it out for a light behind the things`)
     if (!(Number.isFinite(strength) && strength >= 0)) throw new Error(`solid3d: rim.strength is ${shown(strength)}. Give a number of 0 or more`)
     const [x, y, z] = unit(from), [r, g, b] = scaled(color, strength * 0.07)
-    return [{ x, y, z, r, g, b, k: 1, reach: Infinity, far: Infinity, size: 0.32, soft: 0, box: null, edge: 1, ax: 0, ay: 0, az: 0, outer: -2, inner: -2, fill: 0, shadow: false }]
+    return [{ x, y, z, r, g, b, k: 1, reach: Infinity, far: Infinity, size: 0.32, soft: 0, box: null, edge: 1, ax: 0, ay: 0, az: 0, outer: -2, inner: -2, bounce: 0, shadow: false }]
 }
 
 const isPlace = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)
+const LAMP_KEYS: readonly (keyof Light3D)[] = ['at', 'reach', 'color', 'strength', 'size', 'within', 'aim', 'cone', 'bounce', 'shadow']
 function lampsOf(options: Solid3DOptions, time: number): Lamp[] {
     const list = read(options.lights ?? [], time)
     if (!Array.isArray(list)) throw new Error(`solid3d: lights is ${shown(list)}. Give a list of lamps, such as [{ at: [0, 0, 3], reach: 6 }]`)
@@ -101,7 +121,8 @@ function lampsOf(options: Solid3DOptions, time: number): Lamp[] {
     list.forEach((item: Moving<Light3D>, i) => {
         const what = `solid3d: lights[${i}]`, lamp = read(item, time)
         if (!lamp || typeof lamp !== 'object') throw new Error(`${what} is ${shown(lamp)}. Give a lamp, such as { at: [0, 0, 3], reach: 6 }`)
-        const { at, reach, color = '#ffe2b8', strength = 1, within, aim, cone = 0.9, fill = 0.1, shadow = false } = lamp, size = lamp.size ?? reach / 30
+        checkKeys(what, lamp, LAMP_KEYS)
+        const { at, reach, color = '#ffe2b8', strength = 1, within, aim, cone = 0.9, bounce = 0.1, shadow = false } = lamp, size = lamp.size ?? reach / 30
         if (!isPlace(at)) throw new Error(`${what}.at is ${shown(at)}. Give the place of the lamp, such as [0, 0, 3]`)
         if (!(Number.isFinite(reach) && reach > 0)) throw new Error(`${what}.reach is ${shown(reach)}. Give how far its light goes, in units of the scene, such as 6`)
         if (!(Number.isFinite(strength) && strength >= 0)) throw new Error(`${what}.strength is ${shown(strength)}. Give a number of 0 or more`)
@@ -109,14 +130,15 @@ function lampsOf(options: Solid3DOptions, time: number): Lamp[] {
         if (within !== undefined && !(Array.isArray(within) && within.length === 2 && within.every(isPlace))) throw new Error(`${what}.within is ${shown(within)}. Give two corners of a box, such as [[-2, 0, 0], [2, 4, 2.6]]`)
         if (aim !== undefined && !isPlace(aim)) throw new Error(`${what}.aim is ${shown(aim)}. Give the point that the lamp looks at, such as [0, 0, 0]`)
         if (!(Number.isFinite(cone) && cone > 0 && cone <= Math.PI)) throw new Error(`${what}.cone is ${shown(cone)}. Give an angle from 0 to ${Math.PI.toFixed(2)} in radians`)
-        if (!(Number.isFinite(fill) && fill >= 0 && fill <= 1)) throw new Error(`${what}.fill is ${shown(fill)}. Give how much of its light comes back from the things around, from 0 to 1`)
+        if (lamp.cone !== undefined && aim === undefined) throw new Error(`${what}.cone is ${shown(cone)}, but the lamp has no aim. Give aim: the point that it looks at, such as [0, 0, 0]`)
+        if (!(Number.isFinite(bounce) && bounce >= 0 && bounce <= 1)) throw new Error(`${what}.bounce is ${shown(bounce)}. Give how much of its light comes back from the things around, from 0 to 1`)
         if (shadow && lamps.some((other) => other.shadow)) throw new Error(`${what} is the second lamp with a shadow. One lamp of a scene can throw one, so set shadow: false for the others, or use the sun`)
         if (strength === 0) return
         const c = scaled(color, strength), k = reach * reach / 9 + size * size, to = aim ? unit([aim[0] - at[0], aim[1] - at[1], aim[2] - at[2]]) : ([0, 0, 0] as Vec3), outer = Math.cos(cone / 2)
         lamps.push({
             x: at[0], y: at[1], z: at[2], r: c[0] * k, g: c[1] * k, b: c[2] * k, k, reach, far: reach * reach, size, soft: size * size,
             box: within ? [0, 1, 2].map((j) => Math.min(within[0][j]!, within[1][j]!)).concat([0, 1, 2].map((j) => Math.max(within[0][j]!, within[1][j]!))) : null, edge: reach / 100,
-            ax: to[0], ay: to[1], az: to[2], outer: aim ? outer : -2, inner: aim ? outer + (1 - outer) * 0.4 : -2, fill, shadow,
+            ax: to[0], ay: to[1], az: to[2], outer: aim ? outer : -2, inner: aim ? outer + (1 - outer) * 0.4 : -2, bounce, shadow,
         })
     })
     return lamps
@@ -136,22 +158,21 @@ const reachOf = (shade: Shade | null, soft: number) => (shade ? Math.max(1.7, Ma
 /** All that gives light to a frame, with its shadows. */
 export class Light {
     private readonly reach: number
-    private readonly movingReach: number[]
+    private readonly movingReach: number
+    /** How wide the edge of the shadow of the sun is, from its middle, in units of the scene. */
+    readonly edge: number
     /** The lamp with a shadow. */
     readonly shadowLamp: Lamp | null
-    constructor(readonly of: FrameLight, readonly shade: Shade | null, readonly moving: readonly MovingShadow[], readonly lampShade: LampShade | null, soft: number, readonly time: number) {
+    constructor(readonly of: FrameLight, readonly shade: Shade | null, readonly moving: MovingShadow | null, readonly lampShade: LampShade | null, soft: number, readonly time: number) {
         this.reach = reachOf(shade, soft)
-        this.movingReach = moving.map(({ maps }) => reachOf(maps[0]!, soft))
+        this.movingReach = moving ? reachOf(moving.maps[0]!, soft) : 0
+        this.edge = Math.min(shade ? this.reach * shade.texel : Infinity, moving ? this.movingReach * moving.maps[0]!.texel : Infinity)
         this.shadowLamp = of.lamps.find(({ shadow }) => shadow) ?? null
     }
-    /** How much of the sun reaches a place that looks to a side, from 0 to 1, at one of a count of moments, or over all of them for -1. */
-    sun(moment: number, moments: number, at: Float64Array): number {
-        let lit = this.shade ? sunAt(this.shade, this.reach, 3, at) : 1
-        for (let k = 0; k < this.moving.length && lit > 0; k++) {
-            const shadow = this.moving[k]!
-            lit *= sunBy(shadow, moments === shadow.maps.length ? moment : -1, this.movingReach[k]!, at)
-        }
-        return lit
+    /** How much of the sun reaches a place that looks to a side, from 0 to 1, at one of the moments, or over all of them for -1. */
+    sun(moment: number, at: Float64Array): number {
+        const lit = this.shade ? sunAt(this.shade, this.reach, 3, at) : 1
+        return lit > 0 && this.moving ? lit * sunBy(this.moving, moment, this.movingReach, at) : lit
     }
 }
 
@@ -167,8 +188,8 @@ export class Shader {
     private readonly q = new Float64Array(12)
     /** One over the distance, and the normal over the distance, as planes on the picture. */
     private readonly planes = new Float64Array(12)
-    /** A place of the scene, and the side that its triangle looks to. */
-    private readonly p = new Float64Array(6)
+    /** A place of the scene, the side that its triangle looks to, and how wide the edge of a shadow is there. */
+    readonly p = new Float64Array(7)
     /** The normal there, the way to the eye, how much the two are one way, and how open it is. */
     private readonly n = new Float64Array(8)
     /** The light of the lamps at a place: what falls on it, what it mirrors straight and at a flat angle, and what comes back from around. */
@@ -183,9 +204,8 @@ export class Shader {
     turn = 0
     /** How much of the sun reaches the next place, or -1 to look for it. */
     known = -1
-    /** The moment of what moves that is drawn, of how many of them, or -1 for what is still. */
+    /** The moment of what moves that is drawn, or -1 for what is still. */
     moment = -1
-    moments = 0
     mirror: Mirror | null = null
 
     /** The middle of pixel 0 of the picture is half a step from [x0, y0]. */
@@ -237,7 +257,8 @@ export class Shader {
     /** How much of the sun reaches a pixel. */
     sunLit(t: number, x: number, y: number): number {
         this.goTo(t, x, y)
-        return this.light.sun(this.moment, this.moments, this.p)
+        this.p[6] = this.light.edge
+        return this.light.sun(this.moment, this.p)
     }
 
     /** How much of the lamp with a shadow reaches a pixel, or -1 where it does not go. */
@@ -299,7 +320,7 @@ export class Shader {
         }
         p[0] = x; p[1] = y; p[2] = z
         const lx = to[0]!, ly = to[1]!, lz = to[2]!, lambert = nx * lx + ny * ly + nz * lz
-        const reach = lambert > 0 || m.catcher !== null ? (this.known >= 0 ? this.known : this.light.sun(this.moment, this.moments, p)) : 0
+        const reach = lambert > 0 || m.catcher !== null ? (this.known >= 0 ? this.known : this.light.sun(this.moment, p)) : 0
         if (m.catcher !== null) {
             out[0] = m.r; out[1] = m.g; out[2] = m.b
             out[3] = Math.min(1, ((1 - reach) + (1 - open) * 0.6) * m.catcher)
@@ -313,11 +334,11 @@ export class Shader {
         }
         if (m.texture) {
             const tu = g.uv[a * 2]! * u + g.uv[b * 2]! * v + g.uv[c * 2]! * w, tv = g.uv[a * 2 + 1]! * u + g.uv[b * 2 + 1]! * v + g.uv[c * 2 + 1]! * w, k = m.texture(tu, tv, this.light.time)
-            if (typeof k === 'number') { r *= k; gr *= k; bl *= k } else { r *= k[0]; gr *= k[1]; bl *= k[2] }
+            if (typeof k === 'number') { r *= k; gr *= k; bl *= k } else if (k) { r *= k[0]; gr *= k[1]; bl *= k[2] } else throw new Error(`part3d: the texture gives ${shown(k)} at (${tu.toFixed(2)}, ${tv.toFixed(2)}). Give a number, or three for red, green and blue`)
         }
         // The sky from above, or the ground from below.
         const hemi = nz >= 0 ? nz : -nz, far1 = nz >= 0 ? 6 : 12, rough = m.rough, metal = m.metal
-        const front = lambert > 0 ? lambert * reach : 0, behind = m.through > 0 && lambert < 0 ? m.through * -lambert * this.light.sun(this.moment, this.moments, p) : 0
+        const front = lambert > 0 ? lambert * reach : 0, behind = m.through > 0 && lambert < 0 ? m.through * -lambert * this.light.sun(this.moment, p) : 0
         const dull = 1 - metal, day = front + behind, horR = to[9]!, horG = to[10]!, horB = to[11]!
         const dr = (to[3]! * day + (horR + (to[far1]! - horR) * hemi) * open) * dull
         const dg = (to[4]! * day + (horG + (to[far1 + 1]! - horG) * hemi) * open) * dull
@@ -390,7 +411,7 @@ export class Shader {
             const far = d2 / l.far, end = (1 - far) * (1 - far), box = l.box ? inBox(l.box, l.edge, x, y, z) : 1
             if (box <= 0) continue
             // What the things around send back comes from all sides, and more from the side of the lamp.
-            const around = l.fill * end * box * open * (0.65 + 0.35 * nl) / l.k
+            const around = l.bounce * end * box * open * (0.65 + 0.35 * nl) / l.k
             e[0]! += l.r * around; e[1]! += l.g * around; e[2]! += l.b * around
             e[9]! += l.r * around; e[10]! += l.g * around; e[11]! += l.b * around
             // A large lamp goes around the side of a thing.

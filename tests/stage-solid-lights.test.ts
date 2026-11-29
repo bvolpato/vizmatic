@@ -18,7 +18,7 @@ const draw = (parts: Part3D[], options: Solid3DOptions = DARK, time = 0) => {
 const chalk = (color: string, more: object = {}) => ({ color, rough: 1, ...more })
 /** A wall of 4 by 3 units that looks to the eye, at 100 pixels for each unit. */
 const wall = (more: object = {}, y = 0) => part3d(sheet((u, v): Vec3 => [u * 4 - 2, y, v * 3 - 1.5], 4, 4), chalk('#ffffff', more))
-const lit = (at: Vec3, more: object = {}): Solid3DOptions => ({ ...DARK, lights: [{ at, reach: 3, color: '#ffffff', fill: 0, ...more }] })
+const lit = (at: Vec3, more: object = {}): Solid3DOptions => ({ ...DARK, lights: [{ at, reach: 3, color: '#ffffff', bounce: 0, ...more }] })
 /** All of the frame. A picture can be a part of it. */
 const pixels = (parts: Part3D[], options: Solid3DOptions = DARK, time = 0) => {
     const picture = drawSolids(parts, options, 400, 300, time)!, out = new Uint8ClampedArray(400 * 300 * 4), { width, height, data } = picture.pixels
@@ -35,11 +35,15 @@ describe('lamps', () => {
         levels.slice(1).forEach((level, k) => expect(level).toBeLessThan(levels[k]!))
         expect(at(-100, 0)[0]).toBeGreaterThan(230)
         expect(draw([wall()], lit([-1, -0.5, 0], { reach: 1 }))(80, 0)[0]).toBe(0)
+        // It goes out softly before that.
+        const ends = draw([wall()], lit([0, -0.5, 0], { reach: 1 }))(80, 0)[0]!, goes = draw([wall()], lit([0, -0.5, 0], { reach: 2 }))(80, 0)[0]!
+        expect(goes).toBeGreaterThan(80)
+        expect(ends).toBeLessThan(goes * 0.2)
         // A surface at a third of the reach, that looks to the lamp, has its own color.
         const own = draw([part3d(sheet((u, v): Vec3 => [u - 0.5, 0, v - 0.5], 2, 2), chalk('#808080'))], { ...lit([0, -1, 0]) })(0, 0)
         expect(Math.abs(own[0]! - 128)).toBeLessThan(16)
         // The back of a thing is in the dark, but for what comes back from around.
-        const behind = (fill: number) => draw([part3d(ball(0.5), chalk('#ffffff'))], lit([0, 1.2, 0], { fill, size: 0.01 }))(0, 0)[0]!
+        const behind = (bounce: number) => draw([part3d(ball(0.5), chalk('#ffffff'))], lit([0, 1.2, 0], { bounce, size: 0.01 }))(0, 0)[0]!
         expect(behind(0)).toBeLessThan(3)
         expect(behind(0.5)).toBeGreaterThan(behind(0) + 30)
     })
@@ -47,8 +51,8 @@ describe('lamps', () => {
     it('have a color and move with the time, each of them and all of them', () => {
         const red = draw([wall()], lit([0, -1, 0], { color: '#ff0000', reach: 2 }))(0, 0)
         expect(red[0]! - red[1]!).toBeGreaterThan(60)
-        const lights: Solid3DOptions['lights'] = [(t) => ({ at: [t - 1, -0.4, 0], reach: 1.5, color: '#ffffff', fill: 0 })]
-        for (const option of [lights, () => [{ at: [clock.now - 1, -0.4, 0] as Vec3, reach: 1.5, color: '#ffffff', fill: 0 }]]) {
+        const lights: Solid3DOptions['lights'] = [(t) => ({ at: [t - 1, -0.4, 0], reach: 1.5, color: '#ffffff', bounce: 0 })]
+        for (const option of [lights, () => [{ at: [clock.now - 1, -0.4, 0] as Vec3, reach: 1.5, color: '#ffffff', bounce: 0 }]]) {
             const level = (time: number) => {
                 const { now } = clock
                 clock.now = time
@@ -94,8 +98,14 @@ describe('lamps', () => {
         expect(apart(alone, none)).toBeLessThan(0.2)
     })
 
+    it('have no light where the six maps of their shadow meet', () => {
+        // A wall behind a box that is around the lamp. At 45 degrees two maps meet, and a look from one goes off it.
+        const around = part3d(box(0.5, 0.5, 0.5), chalk('#ffffff'), pose3d({ at: [0, -0.6, 0] })), dark = pixels([wall(), around], lit([0, -0.6, 0], { shadow: true, reach: 5, strength: 8, size: 0.2, bounce: 0.05 })), level = (x: number, y: number) => dark[((y + 150) * 400 + x + 200) * 4]!
+        for (const [right, down] of [[1, 1], [-1, 1], [1, -1], [-1, -1]] as const) for (let d = 45; d < 130; d += 5) expect(Math.abs(level(right * d, down * d) - level(right * d, down * (d - 12)))).toBeLessThan(14)
+    })
+
     it('shine through a cloth from behind, and show in a polished thing as large as they are', () => {
-        const cloth = (through: number) => draw([wall({ through })], lit([0, 1, 0], { fill: 0 }))(0, 0)[0]!
+        const cloth = (through: number) => draw([wall({ through })], lit([0, 1, 0], { bounce: 0 }))(0, 0)[0]!
         expect(cloth(0)).toBeLessThan(3)
         expect(cloth(0.6)).toBeGreaterThan(100)
         // The bright spot of a small lamp and of a large one, on a black ball.
@@ -119,7 +129,12 @@ describe('lamps', () => {
         expect(make([{ at: [0, 0, 0], reach: 3, within: [0, 1] }])).toThrow('within is')
         expect(make([{ at: [0, 0, 0], reach: 3, aim: 1 }])).toThrow('aim is 1')
         expect(make([{ at: [0, 0, 0], reach: 3, cone: 9 }])).toThrow('cone is 9')
-        expect(make([{ at: [0, 0, 0], reach: 3, fill: 2 }])).toThrow('fill is 2')
+        expect(make([{ at: [0, 0, 0], reach: 3, bounce: 2 }])).toThrow('bounce is 2')
+        expect(make([{ at: [0, 0, 0], reach: 3, cone: 0.5 }])).toThrow('lights[0].cone is 0.5, but the lamp has no aim')
+        expect(make([{ at: [0, 0, 0], reach: 3, strenght: 2 }])).toThrow("solid3d: lights[0]: there is no option 'strenght'. Did you mean 'strength'?")
+        expect(() => solid3d({ ...DARK, light: [] } as never)).toThrow("solid3d: there is no option 'light'. Did you mean 'lights'?")
+        expect(() => mesh3d.tube([[0, 0, 0], [0, 0, 1]], undefined as never)).toThrow('mesh3d.tube: give a radius')
+        expect(() => pixels([wall({ texture: () => undefined })])).toThrow('part3d: the texture gives undefined at')
         expect(make([{ at: [0, 0, 0], reach: 3, shadow: true }, { at: [1, 0, 0], reach: 3, shadow: true }])).toThrow('lights[1] is the second lamp with a shadow')
     })
 
@@ -174,6 +189,39 @@ describe('colors of a mesh and of a time', () => {
     })
 })
 
+describe('the shadow of the sun', () => {
+    it('is whole under a thing that is thinner than a few pixels', () => {
+        // A wire over a floor, far off. Its shadow is as wide as a pixel, and goes over the picture at a slant.
+        const floor = part3d(sheet((u, v): Vec3 => [u * 8 - 4, v * 8 - 4, 0], 2, 2), chalk('#ffffff', { shadow: false })), wire = part3d(mesh3d.tube([[-3, -0.4, 0.5], [3, 0.1, 0.52]], 0.008, { sides: 8 }), chalk('#000000'))
+        const at = draw([floor, wire], { ...DARK, eye: [0, -5, 8], sun: { from: [0, 1, 1.2], color: '#ffffff', strength: 1 }, soft: 0.002, lens: 800 })
+        // For each column, the darkest of the pixels that the shadow goes over. The wire itself is above them.
+        const deep = Array.from({ length: 160 }, (_, i) => { const column = Array.from({ length: 60 }, (_, k) => at(i - 80, k + 8)[0]!); return Math.max(...column) - Math.min(...column) })
+        expect(Math.max(...deep)).toBeGreaterThan(40)
+        expect(Math.min(...deep)).toBeGreaterThan(Math.max(...deep) * 0.35)
+    })
+
+    it('has a smooth edge at a slant', () => {
+        // The edge of the shadow of a board goes over 120 pixels, and one pixel to the side for each three.
+        const floor = part3d(sheet((u, v): Vec3 => [u * 8 - 4, v * 8 - 4, 0], 2, 2), chalk('#ffffff', { shadow: false })), board = part3d(box(3, 1, 0.02), chalk('#000000'), pose3d({ at: [0, 1.4, 1], turn: [0, 0, 0.32] }))
+        for (const [soft, part] of [[0.004, 0.5], [0.06, 0.97], [0.06, 0.03]] as const) {
+            const at = draw([floor, board], { ...DARK, eye: [0, -0.001, 10], sun: { from: [0, 0.9, 1], color: '#ffffff', strength: 1 }, soft })
+            const edge = Array.from({ length: 120 }, (_, i) => Array.from({ length: 200 }, (_, k) => at(i - 60, 100 - k)[0]!).findIndex((level) => level < at(0, 100)[0]! * part)), bends = edge.slice(1).map((y, k) => Math.abs(y - edge[k]!))
+            expect(edge.every((y) => y > 2 && y < 198)).toBe(true)
+            expect(Math.max(...bends)).toBeLessThan(3)
+        }
+    })
+})
+
+describe('the ground under the camera', () => {
+    it('has no hole where it goes behind the camera, also when it is very large', () => {
+        const size = 40000, ground = part3d(sheet((u, v): Vec3 => [(u - 0.5) * size, (v - 0.5) * size, 0], 1, 1), chalk('#70a060', { shadow: false }))
+        for (let i = 20; i < 80; i++) {
+            const a = i * 0.37, x = i * 0.731, y = i * 0.317, at = draw([ground], { ...LIGHT, eye: [x, y, 1.6], target: [x + Math.cos(a) * 5, y + Math.sin(a) * 5, 1.2], smooth: 1, lens: 400 })
+            for (const down of [40, 80, 120, 148]) for (const side of [-150, 0, 150]) expect(at(side, down)[3], `frame ${i}`).toBe(255)
+        }
+    })
+})
+
 describe('instances', () => {
     const places = Array.from({ length: 60 }, (_, i) => ({ at: [(i % 10 - 4.5) * 0.35, (i % 3) * 0.3, (Math.floor(i / 10) - 2.5) * 0.35] as Vec3, turn: [i, i * 2, 0] as Vec3, scale: 0.5 + (i % 4) * 0.2 }))
     const sunny: Solid3DOptions = { ...DARK, eye: [2, -9, 4], sun: { from: [-0.5, -0.6, 0.8] }, sky: {} }
@@ -200,6 +248,10 @@ describe('instances', () => {
         expect(draw([row()], LIGHT, 2)(100, -100)[2]).toBeGreaterThan(150)
         // With no color, each has that of the material.
         expect(draw([instances3d(box(1, 1, 1), chalk('#00ff00'), 1, () => ({ at: [0, 0, 0] }))], LIGHT)(0, 0)[1]).toBeGreaterThan(200)
+    })
+
+    it('leave out what is not there, also in the middle of the scene', () => {
+        expect(Math.max(...draw([part3d(box(0.1, 0.1, 0.1), chalk('#ffffff'), pose3d({ at: [1, 0, 1] })), instances3d(box(0.5, 0.5, 0.5), chalk('#ff0000'), 4, () => null)], LIGHT)(0, 0))).toBe(0)
     })
 
     it('leave out what does not show, and cut what goes behind the camera', () => {
@@ -264,6 +316,12 @@ describe('the blur of a shutter', () => {
             const at = draw([floor, bar(shutter, (t) => pose3d({ at: [(t - 1) * 60, 0, 0.6] }))], { ...DARK, eye: [0, -8, 6], sun: { from: [0, 0, 1], color: '#ffffff', strength: 1 } }, 1), [, y] = solid3d({ ...DARK, eye: [0, -8, 6], width: 400, height: 300 }).stagePoint([0, 0, -0.8], 0)!
             return Array.from({ length: 160 }, (_, i) => at(i - 80, Math.round(y))[0]!)
         }
+        // What moves has its own shadow where it is, and a thing under a floor throws none on it.
+        const roof = draw([rig3d([part3d(sheet((u, v): Vec3 => [u * 3 - 1.5, v * 2 - 1, 0], 2, 2), chalk('#ffffff')), part3d(box(1.4, 2, 0.05), chalk('#ffffff'), pose3d({ at: [-0.8, 0, 0.6] }))], (t) => pose3d({ at: [(t - 1) * 60, 0, 0] }), { shutter: 1 / 60 })], { ...DARK, eye: [0, -8, 3], sun: { from: [0, 0, 1], color: '#ffffff', strength: 1 } }, 1)
+        expect(roof(-70, 8)[0]).toBeLessThan(20)
+        expect(roof(70, 8)[0]).toBeGreaterThan(200)
+        const slab = (shutter: number) => draw([part3d(sheet((u, v): Vec3 => [u * 4 - 2, v * 4 - 2, 0], 2, 2), chalk('#ffffff', { shadow: false })), rig3d([part3d(box(0.5, 0.5, 0.5), chalk('#ffffff'), pose3d({ at: [0, 0, -0.6] })), part3d(box(0.5, 0.5, 0.2), chalk('#ffffff'), pose3d({ at: [0, 1.4, 0.6] }))], (t) => pose3d({ at: [(t - 1) * 60, 0, 0] }), { shutter })], { ...DARK, eye: [0, -8, 6], sun: { from: [0, 0, 1], color: '#ffffff', strength: 1 } }, 1)(0, 0)[0]!
+        expect(slab(1 / 60)).toBe(slab(0))
         const sharp = shade(0), soft = shade(1 / 60)
         expect(Math.min(...sharp)).toBeLessThan(10)
         expect(Math.min(...soft)).toBeGreaterThan(60)
@@ -280,17 +338,88 @@ describe('the blur of a shutter', () => {
         expect(apart(pixels(scene(), { ...fixed, shutter: 1 / 50, eye: (t) => [(t - 1) * 0.3, -10, 0] }, 1), pixels(scene(), { ...fixed, eye: (t) => [(t - 1) * 0.3, -10, 0] }, 1))).toBe(0)
     })
 
+    it('is the mean of the pictures of the time that the shutter is open, also where things cross', () => {
+        // Two things that move at other speeds, one behind the other, and a post that stands between them. The camera can move too.
+        // The colors are not so dark or so bright that the tone bends them.
+        const times = 64, shutter = 1 / 60
+        const scene = (open: number) => [
+            part3d(sheet((u, v): Vec3 => [u * 12 - 6, 3, v * 9 - 4.5], 8, 8), chalk('#707070', { glow: 1 })),
+            part3d(box(0.2, 0.1, 3), chalk('#60a060', { glow: 1 }), pose3d({ at: [0.3, 0, 0] })),
+            rig3d([part3d(box(0.5, 0.1, 0.6), chalk('#c07060', { glow: 1 }))], (t) => pose3d({ at: [(t - 1) * 9, -1, 0.1] }), { shutter: open }),
+            rig3d([part3d(box(0.6, 0.1, 1.2), chalk('#6070c8', { glow: 1 }))], (t) => pose3d({ at: [(t - 1) * 60, 1, 0] }), { shutter: open }),
+        ]
+        const rows = () => [
+            part3d(sheet((u, v): Vec3 => [u * 80 - 40, 30, v * 60 - 30], 8, 8), chalk('#6070c8', { glow: 1 })), part3d(sheet((u, v): Vec3 => [u * 8 - 4, v * 8 - 4, -0.8], 4, 4), chalk('#909090', { glow: 1 })),
+            ...Array.from({ length: 9 }, (_, k) => part3d(box(0.4, 0.4, 0.8), chalk(k % 2 ? '#c07060' : '#60a060', { glow: 1 }), pose3d({ at: [(k % 3) * 1.4 - 1.4, Math.floor(k / 3) * 1.4 - 1.4, -0.4] }))),
+        ]
+        const low: Solid3DOptions = { ...DARK, eye: [0, -6, 1], lens: 500 }
+        for (const [name, make, options, most] of [
+            ['a camera that stands', scene, DARK, 100],
+            ['a camera that turns', scene, { ...DARK, eye: (t) => [(t - 1) * 25, -10, 0], target: (t) => [(t - 1) * 15, 0, 0] }, 100],
+            ['a camera that goes past', rows, { ...low, eye: (t) => [(t - 1) * 20, -6, 1], target: (t) => [(t - 1) * 20, 0, 0] }, 120],
+            ['a camera that goes in', rows, { ...low, eye: (t) => [0, -6 + (t - 1) * 30, 1] }, 260],
+        ] as [string, (open: number) => Part3D[], Solid3DOptions, number][]) {
+            const blurred = pixels(make(shutter), { ...options, shutter: options === DARK ? 0 : shutter }, 1), sum = new Float64Array(blurred.length)
+            for (let k = 0; k < times; k++) pixels(make(0), options, 1 + shutter * ((k + 0.5) / times - 0.5)).forEach((value, o) => { sum[o]! += Math.pow(value / 255, 2.2) / times })
+            let off = 0
+            for (let o = 0; o < sum.length; o += 4) if (Math.max(...[0, 1, 2].map((c) => Math.abs(Math.pow(sum[o + c]!, 1 / 2.2) * 255 - blurred[o + c]!))) > 16) off++
+            expect(off, name).toBeLessThan(most)
+        }
+    })
+
+    it('has clear things too, with what is in front of them at each time', () => {
+        // A bubble that rises fast behind a board, and a board that comes past a still bubble.
+        const bubble = (pose: (t: number) => ReturnType<typeof pose3d>) => rig3d([part3d(ball(0.15), chalk('#ffffff', { glow: 1, clear: () => 0.6 }))], pose), board = (pose: (t: number) => ReturnType<typeof pose3d>) => rig3d([part3d(box(1, 0.1, 1), chalk('#204080', { glow: 1 }))], pose)
+        const both = (pose: (t: number) => ReturnType<typeof pose3d>) => draw([bubble((t) => pose3d({ at: [0, 0.5, (t - 1) * 60] })), board(pose)], { ...DARK, shutter: 1 / 50 }, 1)
+        const still = both(() => pose3d({ at: [0.6, 0, 0] }))
+        // It is a smear of 1.2 units, and it shows only where the board is not.
+        expect(still(-12, -45)[3]).toBeGreaterThan(5)
+        expect(still(-12, 45)[3]).toBeGreaterThan(5)
+        expect(still(-12, 0)[3]).toBeLessThan(60)
+        expect(still(13, 0)[0]).toBeLessThan(still(13, 70)[0]! + 60)
+        expect(Math.abs(still(13, 0)[0]! - still(40, 0)[0]!)).toBeLessThan(6)
+        // A board that moves with it hides it for all of the time.
+        const hidden = both((t) => pose3d({ at: [0, 0, (t - 1) * 60] }))
+        expect(Math.abs(hidden(0, 0)[0]! - hidden(35, 0)[0]!)).toBeLessThan(6)
+    })
+
+    it('stays on its side of a cut, of a jump, and of a thing that comes', () => {
+        const ground = wall(), thing = () => part3d(box(0.5, 0.5, 0.5), chalk('#ff0000'), pose3d({ at: [0, -1, 0] }))
+        const cut = (open: number, time: number) => pixels([ground, thing()], { ...LIGHT, shutter: open, eye: (t) => (t < 1 ? [-3, -9, 1] : [3, -9, 1]) }, time)
+        const jump = (open: number, time: number) => pixels([ground, rig3d([thing()], (t) => pose3d({ at: [t < 1 ? -1 : 1, 0, 0] }), { shutter: open })], LIGHT, time)
+        const come = (open: number, time: number) => pixels([ground, rig3d([instances3d(box(0.3, 0.3, 0.3), chalk('#ff0000'), 3, (i, t) => (i === 2 && t < 1 ? null : { at: [i - 1, t < 1 ? -1 : -1 - i * 0.5, 0] }))], pose3d(), { shutter: open })], LIGHT, time)
+        for (const of of [cut, jump, come]) for (const time of [0.995, 1, 1.004]) expect(apart(of(1 / 50, time), of(0, time))).toBe(0)
+        // A thing that moves and then jumps is a smear on its side.
+        const both = (open: number) => cover(draw([bar(open, (t) => pose3d({ at: [t < 1.004 ? (t - 1) * 60 : 1.5, 0, 0] }))], DARK, 1))
+        expect(both(1 / 60).slice(330).every((a) => a === 0)).toBe(true)
+        expect(both(1 / 60).filter((a) => a > 0.02).length).toBeGreaterThan(90)
+    })
+
+    it('has the points of a mesh that changes at each moment, also when the film is at another time later', () => {
+        const mesh = box(0.4, 0.4, 0.4), own = mesh.p.slice()
+        const bend = rig3d([part3d(mesh, chalk('#ffffff', { glow: 1 }), (t) => { for (let k = 0; k < own.length; k += 3) mesh.p[k] = own[k]! + (t - 1) * 60 * (own[k + 2]! > 0 ? 1 : 0); return pose3d() })], pose3d(), { shutter: 1 / 60 })
+        const now = drawSolids([bend], DARK, 400, 300, 1)!, later = drawSolids([bend], DARK, 400, 300, 1.2)!, first = drawSolids([bend], DARK, 400, 300, 1)!
+        void later.pixels.data
+        expect(Array.from(now.pixels.data)).toEqual(Array.from(first.pixels.data))
+        const at = draw([bend], DARK, 1)
+        // The top of it goes 100 pixels, and the bottom stays.
+        expect(cover(at, -15).filter((a) => a > 0.02).length).toBeGreaterThan(90)
+        expect(cover(at, 19).filter((a) => a > 0.2).length).toBeLessThan(50)
+    })
+
     it('has few moments for a short way, and not more than 16 for a long one', () => {
-        const moments = (speed: number) => {
-            const rig = bar(1 / 50, (t) => pose3d({ at: [(t - 1) * speed, 0, 0] })), at: ReturnType<typeof pose3d>[] = [pose3d()]
+        const moments = (speed: number, turn = 0) => {
+            const rig = bar(1 / 50, (t) => pose3d({ at: [(t - 1) * speed, 0, 0], turn: [0, 0, (t - 1) * turn] })), at: ReturnType<typeof pose3d>[] = [pose3d()]
             const part = rig.parts[0]!, placed = { mesh: part.mesh!, surface: {} as never, casts: true, m: at[0]!, many: null, shutter: 1 / 50 }
-            const view = { eye: [0, -10, 0] as Vec3, right: [1, 0, 0] as Vec3, up: [0, 0, 1] as Vec3, forward: [0, 1, 0] as Vec3, lens: 1000, cx: 0, cy: 0 }
-            return motionOf({ list: [rig], shutter: 0, time: 1, view, viewAt: () => view, parts: [placed], shown: [true, true], base: () => [1, 1, 1] }, 400, 300, 1)?.groups[0]!.middle.length ?? 0
+            const view = { eye: [0, -10, 0] as Vec3, right: [1, 0, 0] as Vec3, up: [0, 0, 1] as Vec3, forward: [0, 1, 0] as Vec3, lens: 1000, cx: 0, cy: 0, near: 0.05 }
+            return motionOf({ list: [rig], shutter: 0, time: 1, view, viewAt: () => view, parts: [placed], shown: [true, true], base: () => [1, 1, 1] }, 400, 300, 1)?.most ?? 0
         }
         expect(moments(0.1)).toBe(0)
         expect(moments(5)).toBe(1)
         expect(moments(40)).toBeGreaterThan(2)
         expect(moments(4000)).toBe(16)
+        // The light of a small thing that turns changes, also where it goes only a few pixels.
+        expect(moments(0, 60)).toBeGreaterThan(2)
     })
 
     it('reads values of the film at each moment, and keeps the time and the frame', async () => {
@@ -319,6 +448,8 @@ describe('the blur of a shutter', () => {
     it('says what is wrong', () => {
         expect(() => rig3d([], pose3d(), { shutter: -1 })).toThrow('rig3d: the shutter is -1. Give the seconds that it is open')
         expect(() => drawSolids([wall()], { ...DARK, shutter: 50 }, 100, 100, 0)).toThrow('solid3d: the shutter is 50')
+        expect(() => rig3d([], pose3d(), { shutter: 0.5 })).toThrow('the shutter is 0.5')
+        expect(() => rig3d([], pose3d(), { shutter: 0.1 })).not.toThrow()
         const rig = rig3d([part3d(box(1, 1, 1), chalk('#fff'))], pose3d(), { shutter: 0.02 })
         expect(rig.clone().shutter).toBe(0.02)
     })
@@ -357,6 +488,15 @@ describe('a mirror', () => {
         expect(spread(1.5, 0.4)).toBeGreaterThan(spread(0.15, 0.4) + 4)
     })
 
+    it('does not show a light that is behind a thing in it', () => {
+        const spot = (hidden: boolean) => {
+            const at = draw([floor3d({ rough: 0.06, mirror: 0.6, radius: 8, fade: 0, color: '#000000' }), ...(hidden ? [part3d(box(1.2, 0.1, 1.2), chalk('#000000'), pose3d({ at: [0, 1, 1.6] }))] : [])], { ...view, lights: [{ at: [0, 2, 2], reach: 20, strength: 3, size: 0.2, bounce: 0 }] }), [x, y] = place(0, 2, -2)
+            return Math.max(...Array.from({ length: 21 }, (_, k) => at(x, y + k - 10)[0]!))
+        }
+        expect(spot(false)).toBeGreaterThan(150)
+        expect(spot(true)).toBeLessThan(spot(false) * 0.5)
+    })
+
     it('shows many things, and things in motion', () => {
         const many = draw([floor3d({ rough: 0, mirror: 1, radius: 6, fade: 0 }), instances3d(box(0.5, 0.5, 0.5), chalk('#00ff00', { glow: 1 }), 2, (i) => ({ at: [i ? 1 : -1, 0, 0.8] as Vec3 }))], view)
         expect(many(...place(1, 0, -0.8))[1]).toBeGreaterThan(150)
@@ -371,8 +511,11 @@ describe('a mirror', () => {
         expect(() => pixels([floor3d(), part3d(sheet((u, v): Vec3 => [u + 9, v, 0], 1, 1), { color: '#fff', mirror: 0.5 })], view)).not.toThrow()
         expect(() => floor3d({ radius: 0 })).toThrow('floor3d: the radius is 0')
         expect(() => floor3d({ fade: 2 })).toThrow('floor3d: fade is 2')
-        // From below, a floor is not a mirror, and nothing stops.
-        expect(() => pixels([floor3d(), lamp()], { ...view, eye: [0, -8, -2] })).not.toThrow()
+        // From below, a floor is not a mirror, and what is over it does not show.
+        const below: Solid3DOptions = { ...view, eye: [0, -8, -2], target: [0, 0, -0.2] }, [x, y] = solid3d({ ...below, width: 400, height: 300 }).stagePoint([0, 0, -1], 0)!
+        const under = draw([floor3d({ rough: 0, mirror: 1, radius: 20, fade: 0 }), lamp()], below)
+        expect(under(Math.round(x), Math.round(y))[3]).toBe(255)
+        expect(under(Math.round(x), Math.round(y))[0]).toBeLessThan(30)
     })
 })
 

@@ -8,11 +8,14 @@ import type { Block } from '../layout'
 import type { ColorInput } from '../color'
 import { apply, matScale, rectPath, type Vec } from '../geometry'
 import { clock } from '../track'
-import { NEAR, sub } from './solid-geometry'
-import { shown } from './solid-light'
+import { sub } from './solid-geometry'
+import { checkKeys, shown } from './solid-light'
 import { isPart, type Moving, type Part3D } from './solid-part'
 import { drawSolids, viewOf, type Picture3D } from './solid-picture'
 import type { Vec3 } from './index'
+
+export { floor3d, instances3d, Instances3D, isUpright, Part3D, part3d, rig3d, type Floor3DOptions, type Instance3D, type Material3D } from './solid-part'
+export { drawSolids, type Picture3D } from './solid-picture'
 
 /** A lamp. Each lamp, or the list of them, can be a function of the time. */
 export interface Light3D {
@@ -32,8 +35,8 @@ export interface Light3D {
     aim?: Vec3
     /** How wide the light of a lamp with an aim is, from side to side, in radians. Defaults to 0.9. */
     cone?: number
-    /** How much of its light comes back from the things around it, and is also where the lamp does not look. From 0 to 1. Defaults to 0.1. */
-    fill?: number
+    /** How much of its light comes back from the things around it, and is also where the lamp does not look. It has no shadow, so it goes through walls too: `within` keeps it. From 0 to 1. Defaults to 0.1. */
+    bounce?: number
     /** It throws a soft shadow. One lamp of a scene can. */
     shadow?: boolean
 }
@@ -89,6 +92,8 @@ export function studio3d({ size = 4 }: { size?: number } = {}): Pick<Solid3DOpti
     }
 }
 
+const KEYS: readonly (keyof Solid3DOptions)[] = ['eye', 'target', 'roll', 'lens', 'center', 'width', 'height', 'detail', 'sun', 'lights', 'rim', 'sky', 'fog', 'exposure', 'tone', 'corners', 'soft', 'shutter', 'smooth']
+
 /** A scene of solids on the stage. */
 export class Solid3D extends Node {
     readonly parts: Part3D[] = []
@@ -96,6 +101,7 @@ export class Solid3D extends Node {
     private last: { time: number; picture: Picture3D | null } | null = null
 
     constructor(readonly options: Solid3DOptions) {
+        checkKeys('solid3d', options, KEYS)
         const width = options.width ?? clock.canvas?.width ?? 1920, height = options.height ?? clock.canvas?.height ?? 1080
         super(rectPath(-width / 2, -height / 2, width, height))
         this.size = [width, height]
@@ -116,7 +122,10 @@ export class Solid3D extends Node {
     override add(...items: (Part3D | Node | Block)[]): this {
         for (const item of items) {
             if (item instanceof Node || (item && typeof item === 'object' && 'nodes' in item)) super.add(item)
-            else this.parts.push(isPart('solid3d', item))
+            else {
+                this.parts.push(isPart('solid3d', item))
+                item.rig = null
+            }
         }
         this.last = null
         return this
@@ -140,7 +149,7 @@ export class Solid3D extends Node {
     stagePoint(point: Vec3, time: number = clock.now): [x: number, y: number, scale: number] | null {
         const view = viewOf(this.options, time), q = sub(point, view.eye)
         const d = q[0] * view.forward[0] + q[1] * view.forward[1] + q[2] * view.forward[2]
-        if (d <= NEAR) return null
+        if (d <= view.near) return null
         const k = view.lens / d, m = this.worldMatrix()
         const [x, y] = apply(m, view.cx + (q[0] * view.right[0] + q[1] * view.right[1] + q[2] * view.right[2]) * k, view.cy - (q[0] * view.up[0] + q[1] * view.up[1] + q[2] * view.up[2]) * k)
         return [x, y, k * matScale(m)]

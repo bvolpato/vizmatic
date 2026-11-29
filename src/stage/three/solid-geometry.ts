@@ -1,8 +1,9 @@
 /** The points and the triangles of a frame of solids, as a camera sees them. */
-import { normalMatrix, type Mesh3D, type Pose3D } from './mesh'
+import { normalMatrix, STILL, type Mesh3D, type Pose3D } from './mesh'
 import type { Surface } from './solid-light'
 import type { Vec3 } from './index'
 
+/** What is nearer to the camera than this is cut. For a small thing that is near the camera it is less: a tenth of the way to the target. */
 export const NEAR = 0.05
 
 export const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -10,26 +11,38 @@ export const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2
 export const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 export const unit = (v: Vec3): Vec3 => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l] }
 
-/** Buffers that frames use in turn. They only grow. */
+/** Buffers that frames use in turn. */
 export class Pool {
-    private readonly kept = new Map<string, Float32Array | Int32Array>()
+    private readonly kept = new Map<string, { data: Float32Array | Int32Array; used: number }>()
+    private frame = 0
+    private of<T extends Float32Array | Int32Array>(name: string, size: number, make: (size: number) => T): T {
+        let one = this.kept.get(name)
+        // The frames of a film are not all as large. A little more than a large frame needs is enough for the next ones.
+        if (!one || one.data.length < size) this.kept.set(name, one = { data: make(Math.ceil(size * (size > 1e6 ? 1.05 : 1.2))), used: 0 })
+        one.used = this.frame
+        return one.data as T
+    }
     float(name: string, size: number): Float32Array {
-        let a = this.kept.get(name) as Float32Array | undefined
-        if (!a || a.length < size) this.kept.set(name, a = new Float32Array(Math.ceil(size * 1.2)))
-        return a
+        return this.of(name, size, (n) => new Float32Array(n))
     }
     int(name: string, size: number): Int32Array {
-        let a = this.kept.get(name) as Int32Array | undefined
-        if (!a || a.length < size) this.kept.set(name, a = new Int32Array(Math.ceil(size * 1.2)))
-        return a
+        return this.of(name, size, (n) => new Int32Array(n))
+    }
+    /** A frame is done. What the last few frames did not use goes. */
+    next(): void {
+        this.frame++
+        for (const [name, { used }] of this.kept) if (this.frame - used > 3) this.kept.delete(name)
     }
 }
 
 /** The camera at a time: where a point of the scene is on the picture. */
-export interface View { eye: Vec3; right: Vec3; up: Vec3; forward: Vec3; lens: number; cx: number; cy: number }
+export interface View { eye: Vec3; right: Vec3; up: Vec3; forward: Vec3; lens: number; cx: number; cy: number; near: number }
 
 /** Many things of one mesh at a time: twelve numbers for the place of each in the scene, and four for its color and its glow. */
 export interface Many { count: number; m: Float32Array; color: Float32Array }
+
+/** The points and the normals of a mesh that changes, at a time. */
+export interface Shape { p: Float32Array; n: Float32Array }
 
 /** A part with its place in the scene at a time. `shutter` is how long it blurs, in seconds. */
 export interface Placed { mesh: Mesh3D; surface: Surface; casts: boolean; m: Pose3D; many: Many | null; shutter: number }
@@ -75,19 +88,19 @@ export class Geometry {
         }
     }
     /** All parts that are one mesh. Parts of many things come later, one by one, while they are drawn. */
-    fill(parts: readonly Placed[], view: View, side: Side | null = null, has: (index: number) => boolean = () => true): void {
+    fill(parts: readonly Placed[], view: View): void {
         this.points = this.triangles = 0
         this.start = []
-        this.side = side
+        this.side = null
         this.colors = parts.some((part) => part.surface.painted)
-        parts.forEach((part, index) => { if (!part.many && has(index)) this.addPart(part, index, view) })
+        parts.forEach((part, index) => { if (!part.many) this.addPart(part, index, view) })
     }
     private place(k: number, view: View, least = -Infinity): void {
         const { eye, right, up, forward } = view, o = k * 3
         const x = this.x[o]! - eye[0], y = this.x[o + 1]! - eye[1], z = this.x[o + 2]! - eye[2]
         const d = Math.max(least, x * forward[0] + y * forward[1] + z * forward[2]), q = k * 4
         this.s[q + 3] = d
-        if (d <= NEAR) return
+        if (d <= view.near) return
         const w = view.lens / d
         this.s[q] = view.cx + (x * right[0] + y * right[1] + z * right[2]) * w
         this.s[q + 1] = view.cy - (x * up[0] + y * up[1] + z * up[2]) * w
@@ -125,6 +138,43 @@ export class Geometry {
             this.add(a, b, c, index, view)
         }
     }
+    /**
+     * The parts of a filled list at another time, or for another camera: each with a turn from where it is there. The list
+     * has the points as they were when it was filled. A mesh can have others since, so it is not read again. A mesh that
+     * changes has a shape and a place.
+     */
+    fillFrom(from: Geometry, parts: readonly Placed[], view: View, side: Side | null, turn: (index: number) => Float64Array | null, shape: (index: number) => Shape | null, has: (index: number) => boolean): void {
+        this.points = this.triangles = 0
+        this.start = []
+        this.side = side
+        this.colors = parts.some((part) => part.surface.painted)
+        parts.forEach((part, index) => {
+            if (part.many || !has(index)) return
+            const { mesh } = part, count = mesh.p.length / 3, base = this.points, at = from.start[index]!, t = turn(index), own = shape(index)
+            this.start[index] = base
+            this.room(base + count + 64, this.triangles + mesh.i.length / 3 * 2)
+            const m = own ? part.m : t ? (t as unknown as Pose3D) : null, P = own ? own.p : from.x, Q = own ? own.n : from.n, first = own ? 0 : at * 3
+            const [n0, n1, n2, n3, n4, n5, n6, n7, n8, mirror] = normalMatrix(m ?? STILL), [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11] = m ?? STILL
+            const { x: X, n: N } = this
+            for (let k = 0; k < count; k++) {
+                const o = first + k * 3, w = (base + k) * 3, x = P[o]!, y = P[o + 1]!, z = P[o + 2]!, a = Q[o]!, b = Q[o + 1]!, c = Q[o + 2]!
+                if (m) {
+                    X[w] = m0 * x + m1 * y + m2 * z + m3; X[w + 1] = m4 * x + m5 * y + m6 * z + m7; X[w + 2] = m8 * x + m9 * y + m10 * z + m11
+                    const nx = (n0 * a + n1 * b + n2 * c) * mirror, ny = (n3 * a + n4 * b + n5 * c) * mirror, nz = (n6 * a + n7 * b + n8 * c) * mirror, l = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1)
+                    N[w] = nx * l; N[w + 1] = ny * l; N[w + 2] = nz * l
+                } else { X[w] = x; X[w + 1] = y; X[w + 2] = z; N[w] = a; N[w + 1] = b; N[w + 2] = c }
+                this.place(base + k, view)
+            }
+            this.uv.set(from.uv.subarray(at * 2, (at + count) * 2), base * 2)
+            if (part.surface.painted) this.c.set(from.c.subarray(at * 4, (at + count) * 4), base * 4)
+            this.points += count
+            for (let k = 0; k < mesh.i.length; k += 3) {
+                const a = base + mesh.i[k]!, b = base + mesh.i[k + 1]!, c = base + mesh.i[k + 2]!
+                if (mesh.closed && this.away(a, view.eye) && this.away(b, view.eye) && this.away(c, view.eye)) continue
+                this.add(a, b, c, index, view)
+            }
+        })
+    }
     /** One of many. `m` has its place in the scene from `o` on, and `color` its color and glow from `q` on. Only what looks to the eye is added. */
     addCopy({ mesh, planes }: { mesh: Mesh3D; planes: Float32Array | null }, m: Float32Array, o: number, color: Float32Array, q: number, index: number, view: View, cut: boolean): void {
         const { p: P, n: MN, uv: MUV, c: MC, i: I } = mesh, count = P.length / 3, base = this.points
@@ -158,7 +208,7 @@ export class Geometry {
                 if (MC) { C[e]! *= MC[w]!; C[e + 1]! *= MC[w + 1]!; C[e + 2]! *= MC[w + 2]! }
                 const px = sx - ex, py = sy - ey, pz = sz - ez, d = px * fx + py * fy + pz * fz
                 S[e + 3] = d
-                if (d <= NEAR) continue
+                if (d <= view.near) continue
                 const scale = lens / d
                 S[e] = cx + (px * rx + py * ry + pz * rz) * scale
                 S[e + 1] = cy - (px * ux + py * uy + pz * uz) * scale
@@ -178,20 +228,20 @@ export class Geometry {
     /** A triangle, or what is left of it in front of the camera and on the side that stays. */
     private add(a: number, b: number, c: number, part: number, view: View): void {
         const da = this.s[a * 4 + 3]!, db = this.s[b * 4 + 3]!, dc = this.s[c * 4 + 3]!
-        const near = da > NEAR && db > NEAR && dc > NEAR
-        if (!near && da <= NEAR && db <= NEAR && dc <= NEAR) return
+        const { near } = view, front = da > near && db > near && dc > near
+        if (!front && da <= near && db <= near && dc <= near) return
         if (this.side) {
             const ha = this.height(a), hb = this.height(b), hc = this.height(c)
             if (ha <= 0 && hb <= 0 && hc <= 0) return
             if (ha <= 0 || hb <= 0 || hc <= 0) {
                 let list = this.cut([a, b, c], (k) => this.height(k), 0, view)
-                if (!near) list = this.cut(list, (k) => this.s[k * 4 + 3]!, NEAR, view)
+                if (!front) list = this.cut(list, (k) => this.s[k * 4 + 3]!, near, view)
                 this.fan(list, part)
                 return
             }
         }
-        if (near) this.push(a, b, c, part)
-        else this.fan(this.cut([a, b, c], (k) => this.s[k * 4 + 3]!, NEAR, view), part)
+        if (front) this.push(a, b, c, part)
+        else this.fan(this.cut([a, b, c], (k) => this.s[k * 4 + 3]!, near, view), part)
     }
     private height(k: number): number {
         const { n, d } = this.side!, o = k * 3
@@ -222,7 +272,7 @@ export class Geometry {
                 for (let j = 0; j < 2; j++) this.uv[made * 2 + j] = this.uv[k * 2 + j]! + (this.uv[next * 2 + j]! - this.uv[k * 2 + j]!) * t
                 if (this.colors) for (let j = 0; j < 4; j++) this.c[made * 4 + j] = this.c[k * 4 + j]! + (this.c[next * 4 + j]! - this.c[k * 4 + j]!) * t
                 // A point of the cut is in front of the camera, also when the numbers round it behind.
-                this.place(made, view, limit === NEAR ? NEAR * 1.001 : -Infinity)
+                this.place(made, view, limit > 0 ? limit * 1.001 : -Infinity)
                 out.push(made)
             }
         })
@@ -240,6 +290,11 @@ export function pointAt(g: Geometry, t: number, px: number, py: number, into: Fl
     const ua = u * s[a * 4 + 2]!, vb = v * s[b * 4 + 2]!, wc = (1 - u - v) * s[c * 4 + 2]!, sum = 1 / (ua + vb + wc)
     for (let j = 0; j < 3; j++) into[at + j] = (g.x[a * 3 + j]! * ua + g.x[b * 3 + j]! * vb + g.x[c * 3 + j]! * wc) * sum
 }
+
+/** Lists of frames that are painted, for the next frames. A few are enough for the frames to come. */
+const spare: Geometry[] = []
+export const take = (): Geometry => spare.pop() ?? new Geometry()
+export const give = (g: Geometry): void => { if (spare.length < 3) spare.push(g) }
 
 /** The near one of each sample. `k` is the samples for each stage pixel. */
 export function rasterize(g: Geometry, t: number, x0: number, y0: number, k: number, W: number, H: number, z: Float32Array, id: Int32Array): void {
