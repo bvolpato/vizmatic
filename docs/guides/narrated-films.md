@@ -40,7 +40,7 @@ build: voice is skipped: timing.json is the voice of this script, and its 4 take
 build: mix is skipped: narration.wav is the mix of this timing and of this film.json
 build: beats is skipped: the timing did not change. To print the beats: vizmatic narrated beats my-film
 build: check runs: the picture can change with any file of the film
-build: render runs: a draft of the whole film
+build: render runs: a draft of the whole film, because scenes/answer.ts changed
 build: record runs: the movie keeps the timing of its picture, for the resound and sync steps
 build: ran check, render, record. Skipped: voice, mix, beats.
 build: wrote dist/A-Cache-in-Two-Scenes-draft.mp4, a draft. There is no delivered movie yet: a build without --draft writes dist/A-Cache-in-Two-Scenes.mp4.
@@ -495,11 +495,15 @@ The build runs these steps in the folder, in this order. It skips a step that ha
 6. The render writes the movie under its name, with the title, the chapters, and the captions inside it.
 7. `record` writes `<name>.timing.json` beside the movie: the timing that its picture was rendered with.
 
-A run with no change still runs the check, the render and the record: the picture has no cache, so the build cannot know that no scene file changed. It skips the voice, the score, the mix and the beat list.
+A run with no change runs nothing. The build keeps `dist/<name>.build.json` beside a movie: the files that its picture was made from, the options of its render, the findings of its check, and the sound that it has. The files are the modules of the film, each file that the film reads while it compiles, such as an image, a font or a data file in any folder, and the library. So the build knows what changed:
+
+- When nothing of the picture changed, the check and the render are skipped. The build says so, and names the file that changed when it renders again.
+- When only the sound changed, such as the mix or the score, the build puts the new sound into the movie with the `resound` step, in a few seconds.
+- `--force` checks and renders a picture that did not change too. Use it for a film that depends on something that the build cannot see, such as the output of a program that a scene runs.
 
 The build is made so that it cannot spoil a delivered movie:
 
-- In `dist/`, a draft writes only files with "draft" in their name: the movie, its captions, its manifest, and the record of its timing. So no step of a draft writes to a file of the delivered movie there, and the last line of a build says which file it wrote and which one it left. A draft also brings `timing.json`, `audio/` and `narration.wav` up to date, which the delivered movie is made from too. An `output` in `film.json` that ends in `-draft` is refused, because the delivered movie would have the name of a draft.
+- In `dist/`, a draft writes only files with "draft" in their name: the movie, its captions, its manifest, the record of its timing, and the record of its build. So no step of a draft writes to a file of the delivered movie there, and the last line of a build says which file it wrote and which one it left. A draft also brings `timing.json`, `audio/` and `narration.wav` up to date, which the delivered movie is made from too. An `output` in `film.json` that ends in `-draft` is refused, because the delivered movie would have the name of a draft.
 - The build deletes the old record of a movie before it renders, and writes the new one after the render. So a build that stops at any point leaves a movie with no record, which `resound`, `sync` and `probe` refuse, and never a new picture beside the record of an old one.
 - One run at a time works on a folder. A second `vizmatic narrated` command on the same folder stops, and names the run that holds the folder.
 - The delivered movie always holds every scene. `--scene` is for a draft only, and a film file cannot ask for a part of the film.
@@ -514,6 +518,7 @@ Each step also runs alone: `npx vizmatic narrated <step> .`
 | `score` | The score of `score.json`, locked to the words of the voice. |
 | `mix` | The sound mix. |
 | `check` | Run the layout check. Use `--text-size 26` for small labels or `--empty-space 0.5` for unused space. Add `--empty-seconds 2` to use a two-second window. The check also accepts `--motion`, `--json`, `--content-top`, `--text-margin`, `--reading-speed` and `--stepped`. |
+| `poster` | `poster.png`, the still of a thumbnail. See [The poster](#the-poster). |
 | `stills` | One full-size still for each beat. `--scene <id,...>` builds only those scenes, which is fast. `--frame`, `--name` and `--width` choose the times, the folder and the size. |
 | `sheet` | Contact sheets. It takes `--every`, `--range`, `--frame`, `--columns`, `--width`, `--scene` and `--name`. |
 | `beats` | Where each beat starts and ends. `--words <scene>` prints the spoken words. |
@@ -740,6 +745,80 @@ Read the plan as a producer. A film needs two or three large moments, and quiet 
 The WAV has a comment that says what it was composed from. The step leaves a WAV that is the score of this timing and of this plan. The mix and `resound` refuse one of another timing or of another plan. A WAV with no such comment, or one that you edited, is music of your own: the step leaves it as it is, keeps the beat of the plan, and the mix plays it. To compose again, move it away. A score takes about one second for 5 seconds of film.
 
 All of it is synthesis. Pads, drums, plucks and bells are near to what a producer uses. Strings, horns and voices are a group of players and not a recording: they work under a voice and in a wide arrangement, and a solo line of them sounds synthetic.
+
+## Many films
+
+A course or a channel is a folder of films. Two commands work on all of them: `batch` builds, and `gallery` shows.
+
+```bash
+npx vizmatic narrated batch videos --draft             # a draft of each film under videos/
+npx vizmatic narrated batch videos                     # the delivered movies
+npx vizmatic narrated batch videos --changed           # only the films that changed since their last build
+npx vizmatic narrated batch videos --only raft paxos   # these films
+npx vizmatic narrated batch videos --check-only        # the layout check of each film, and no sound and no movie
+npx vizmatic narrated gallery videos --out review      # review/index.html: a page to watch and judge them
+```
+
+Each folder with a `film.json` is a film, at any depth. Its id is its path from the root. A `meta.json` beside `film.json` says what the film is for a reader of the list. Each key is optional:
+
+```json
+{ "title": "Raft: one log, many machines", "description": "How a cluster agrees on an order.", "category": "Systems", "order": 3, "posterAt": 42 }
+```
+
+`order` places the film in the batch and in the gallery. Films with no order come after the others, by their path. `posterAt` is the second of the movie that the gallery shows, for a film with no `poster.png`.
+
+### The batch
+
+The batch runs the [build](#the-build) of each film, some at a time, so each step runs only when it has work. It never stops at a film that fails.
+
+- `--jobs <n>` is the number of films at a time. The default is `auto`: about four cores for each film, at most six, and at most a half of the memory. The films share the cores, so each one renders in one process. With one film at a time, `"render": { "jobs": "auto" }` of `film.json` counts. One voice is made at a time, because the voice model takes the whole GPU.
+- What the steps of a film print goes to `dist/<name>.batch.log` in its folder.
+- The end is a table: the result, the length, the size, the errors and warnings of the check, and the time of each film. A film that failed has the reason, its log, and the command that runs it again.
+- `narrated-batch.json` in the root holds the same as JSON, with each finding of each check. `--report <file>` gives it another place, and `--json` prints it in place of the table.
+- The command ends with exit code 1 when a film failed. A finding of the check is a failure, as in the build. `--allow-findings` builds with them, and the table counts them.
+- `--quality`, `--force` and `--allow-findings` go to each build. A delivered build of a film with a `scenes/poster.ts` also makes its poster.
+
+| Result | What it means |
+|---|---|
+| `built` | The movie was rendered. |
+| `resounded` | Only the sound changed. The movie has it, and its picture is the one of before. |
+| `current` | Nothing changed. |
+| `checked` | With `--check-only`: the check ran. |
+| `failed` | A step stopped the build. |
+| `stopped` | You stopped the batch before this film was done. The next batch goes on. |
+
+### The gallery
+
+The gallery is one page with a player for each film, its chapters, its captions, and the findings of its check. A click on a chapter, a caption or a finding goes to that moment. Give each film a verdict and a note. They stay in the browser, and **Export verdicts** writes them to `verdicts.json`, for an agent or a colleague.
+
+| Key | What it does |
+|---|---|
+| `space` | Play or pause. |
+| `←`, `→` | Back or forward by 5 seconds. |
+| `↑`, `↓` | The film before, or the next one. |
+| `g`, `b` | The verdict: good, or bad. The same key again takes it back. |
+| `n`, `t` | Write a note, or add the time of the movie to it. `Esc` leaves the note. |
+| `c`, `f`, `/` | Captions, full screen, and the search. |
+
+A verdict is of one movie. When a later build changes the picture or the sound, the page says that the movie changed after the verdict, and the film is to review again. The filters show the films to review, the good and the bad ones, those with findings, and those that are not built.
+
+The page asks no network. It plays the movies where they are, so keep the folders together, and run the command again after a build. `--copy` puts the movies beside the page, for a page that goes to another place. The page has the delivered movie of a film, or its draft when there is no other. `--draft` takes the draft first.
+
+### The poster
+
+`npx vizmatic narrated poster my-film` writes `poster.png`. `scenes/poster.ts` draws it, in the way of an intro, with the kit of the film. The still is at two thirds of its one second:
+
+```ts
+import { sceneKit, type IntroFunction } from 'vizmatic/stage'
+
+const { display } = sceneKit()
+
+export const poster: IntroFunction = (s) => {
+    s.add(display('One log, many machines').at(0, 0))
+}
+```
+
+For another size, background or bloom, export a film in place of the function: `export default film({ background: '#07090f', poster: 0.5 }, (s) => { ... })`. A film with no such file gives the moment that `narrated({ poster })` names, or one at rest that shows much. `--frame <seconds>` takes another moment.
 
 ## Check before a full render
 

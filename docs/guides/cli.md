@@ -185,17 +185,41 @@ npx vizmatic narrated stills my-film --scene answer
 
 | Step | Meaning |
 |---|---|
-| `build` | The one command of a film. It brings the voice, the score of a film with a `score.json`, the sound mix, the beat list, the layout check with motion, and the movie up to date, runs only the steps that have work to do, and says why it runs or skips each one. `--draft` writes `<name>-draft.mp4` and no file of the delivered movie. `--draft --scene <id,...>` makes a draft of those scenes alone. `--quality`, `--workers`, `--jobs`, `--dither` and `--no-dither` set the render. A finding of the check stops the build, unless you pass `--allow-findings`. |
+| `build` | The one command of a film. It brings the voice, the score of a film with a `score.json`, the sound mix, the beat list, the layout check with motion, and the movie up to date, runs only the steps that have work to do, and says why it runs or skips each one. A picture that did not change is not rendered again, and only a new sound goes into its movie. `--force` renders it. `--draft` writes `<name>-draft.mp4` and no file of the delivered movie. `--draft --scene <id,...>` makes a draft of those scenes alone. `--quality`, `--workers`, `--jobs`, `--dither` and `--no-dither` set the render. A finding of the check stops the build, unless you pass `--allow-findings`. |
 | `voice`, `mix` | The voice of the script, made on this machine, and the sound mix. |
 | `score` | Compose the score of `score.json`, locked to the words of the voice. It puts the moments of the plan on the beat, says how far each one moved, and writes the WAV of the music. |
 | `draft` | A timing with estimated times and no sound. It never replaces a measured timing. |
 | `check` | The layout check, with `--motion`, `--json`, `--content-top`, `--text-margin`, `--reading-speed` and `--stepped`. |
+| `poster` | `poster.png`, from `scenes/poster.ts` or from the moment that the film names. `--frame` and `--width` choose another moment and size. |
 | `stills`, `sheet` | One full-size still for each beat, and contact sheets. `--scene <id,...>` builds only those scenes. |
 | `beats` | Where each beat starts and ends, and with `--words <scene>` the spoken words. |
 | `transcribe`, `sync`, `lag`, `probe` | Checks of the takes, of the picture and the voice of the movie against the timing, and of the movie file. `--draft` reads the draft. A check that does not pass ends with a failure. |
 | `resound` | A new sound track in the rendered movie, without a new render of the picture. It stops when the picture was rendered with another timing than the sound has, and it checks the new movie before one rename puts it in the place of the old one. |
 
 Every step first checks `film.json`, `script.json`, `score.json`, and the timing against them, and prints one line for each problem. An option that a step does not have is an error. `--dry-run` checks the files, prints the steps, and runs none. The lines about the steps go to the error stream, so the output of `check --json` and of `probe` is the data alone. The steps need [uv](https://docs.astral.sh/uv/) and FFmpeg.
+
+### vizmatic narrated batch and gallery
+
+Build each narrated film under a folder, and write a page to review them. See [Many films](narrated-films.md#many-films).
+
+```bash
+npx vizmatic narrated batch videos --draft --jobs 4
+npx vizmatic narrated batch videos --changed
+npx vizmatic narrated gallery videos --out review
+```
+
+| Flag of `batch` | Meaning |
+|---|---|
+| `--jobs <n>\|auto` | Films at a time. The default is `auto`, by the cores and the memory. |
+| `--only <id ...>` | These films, by their path from the root or by the name of their folder. |
+| `--changed` | Leave out the films that did not change since their last build. |
+| `--draft`, `--quality <quality>` | Drafts, or the quality of the movies, as in the build. |
+| `--check-only` | Only the layout check, with motion. |
+| `--allow-findings` | Render a film with findings of its check too. |
+| `--force` | Check and render the pictures that did not change too. |
+| `--report <file>`, `--json` | Another place for the report, and the report in place of the table. |
+
+`gallery` takes `--out <folder>`, `--draft` for the drafts first, `--copy` to put the movies beside the page, and `--title <text>`.
 
 ### vizmatic looks and vizmatic objects
 

@@ -4,6 +4,7 @@ import { cp, mkdir, rename, rm, stat, writeFile } from 'fs/promises'
 import { cpus } from 'os'
 import { basename, dirname, extname, join, relative, resolve } from 'path'
 import { fileURLToPath } from 'url'
+import type { FilmInputs } from './film-inputs'
 import type { FilmCompileOptions, FilmJobsOptions, JobsProgress } from './film-jobs'
 import { captionsToVtt, posterTime, renderFilmFrame, renderFilmGif, renderFilmSheet, renderFilmSvg, renderFilmVideo, type FilmRenderOptions, type FilmVideoOutput, type Quality, type RenderBackend, type H264EncoderRequest } from './stage/export'
 import { checkFilm, type FilmCheckOptions, type FilmCheckReport } from './stage/check'
@@ -98,6 +99,8 @@ export interface FilmManifestEntry {
     height: number
     chapters: readonly { title: string; time: number }[]
     captions?: string
+    /** What the film was made from, for a build that asks for it with VIZMATIC_RECORD_INPUTS. */
+    inputs?: FilmInputs
     outputs: FilmOutputRecord[]
 }
 
@@ -466,15 +469,17 @@ export async function runFilmCommand(args: FilmArgs, files: readonly string[], s
     try {
         await mkdir(args.outDir, { recursive: true })
         for (const file of files) {
-            // The parts of an earlier run are of use only when no file of the film changed.
+            // The parts of an earlier run, and the movie of an earlier build, are of use only when no file of the film changed.
+            const recorded = process.env.VIZMATIC_RECORD_INPUTS === '1'
             const reads = new Set<string>()
-            const watched = args.jobs === undefined ? <T>(run: () => Promise<T>) => run() : (await import('./film-inputs')).watcher(reads)
+            const watched = args.jobs === undefined && !recorded ? <T>(run: () => Promise<T>) => run() : (await import('./film-inputs')).watcher(reads)
             const definition = await watched(() => loadFilmDefinition(file, load))
             const name = args.name ?? stems.get(file) ?? basename(file, extname(file))
             const looks: (LookName | undefined)[] = args.looks.length > 0 ? args.looks : [undefined]
             const outputs: FilmOutputRecord[] = []
             let first: CompiledFilm | undefined
             let captionsPath: string | undefined
+            let inputs: FilmInputs | undefined
             for (const look of looks) {
                 const compile: FilmCompileOptions = {
                     ...(look ? { look } : {}),
@@ -484,6 +489,8 @@ export async function runFilmCommand(args: FilmArgs, files: readonly string[], s
                 const compiled = await watched(() => definition.compile({ ...compile }))
                 rememberGpuSource(compiled, file)
                 first ??= compiled
+                // The files as they are before the render: one that changes while it runs is then a change for the next build.
+                if (recorded) inputs = await (await import('./film-inputs')).readFilmInputs(file, reads)
                 const rendered = await renderOneLook(compiled, name, args.looks.length > 1 ? look! : '', args, controller.signal, say, { file, compile, reads })
                 outputs.push(...rendered)
                 const movie = rendered.find(({ format }) => format === 'mp4' || format === 'webm')
@@ -505,6 +512,7 @@ export async function runFilmCommand(args: FilmArgs, files: readonly string[], s
                 height: first!.height,
                 chapters: first!.chapters,
                 ...(captionsPath ? { captions: relative(process.cwd(), captionsPath) } : {}),
+                ...(inputs ? { inputs } : {}),
                 outputs,
             })
         }

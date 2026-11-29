@@ -268,7 +268,7 @@ describe('the steps of vizmatic narrated', () => {
     })
 
     it('refuses an option that the step does not have, and names the options that it has', () => {
-        expect(() => parseNarratedArgs(['build', '.', '--drfat'])).toThrow('Unknown option --drfat for vizmatic narrated build. Its options are: --draft, --scene <id,...>, --quality <draft|standard|high|master>, --dither, --no-dither, --workers <n>, --jobs <n|auto>, --allow-findings, --dry-run')
+        expect(() => parseNarratedArgs(['build', '.', '--drfat'])).toThrow('Unknown option --drfat for vizmatic narrated build. Its options are: --draft, --scene <id,...>, --quality <draft|standard|high|master>, --dither, --no-dither, --workers <n>, --jobs <n|auto>, --allow-findings, --force, --dry-run')
         expect(() => parseNarratedArgs(['build', '.', '--qualty', 'draft'])).toThrow('Unknown option --qualty for vizmatic narrated build')
         // The film name comes from film.json, and not from an option of the build.
         expect(() => parseNarratedArgs(['build', '.', '--name', 'My-Film'])).toThrow('Unknown option --name for vizmatic narrated build')
@@ -645,20 +645,56 @@ export default narrated({
         expect(first.stderr).toContain('check: no finding')
         expect(first.stdout.trim().split('\n').at(-1)).toBe(join('film', 'dist', 'Two-draft.mp4'))
         // A draft writes only files with "draft" in their name: its movie, its captions, its manifest, and the timing of its picture.
-        expect((await readdir(join(folder, 'dist'))).sort()).toEqual(['Two-draft.manifest.json', 'Two-draft.mp4', 'Two-draft.timing.json', 'Two-draft.vtt'])
-        // A second build makes no voice and no mix again, and says why.
+        expect((await readdir(join(folder, 'dist'))).sort()).toEqual(['Two-draft.build.json', 'Two-draft.manifest.json', 'Two-draft.mp4', 'Two-draft.timing.json', 'Two-draft.vtt'])
+        // A second build makes nothing again, and says why. The movie is the file of the first build.
+        const picture = async () => spawnSync('ffmpeg', ['-v', 'error', '-i', join(folder, 'dist', 'Two-draft.mp4'), '-map', '0:v', '-c', 'copy', '-f', 'md5', '-'], { encoding: 'utf8' }).stdout
+        const draftOf = async () => (await readFile(join(folder, 'dist', 'Two-draft.mp4'))).toString('base64')
+        const [madePicture, madeMovie] = [await picture(), await draftOf()]
         const second = cli(['narrated', 'build', 'film', '--draft'], directory)
         expect(second.status, second.stderr).toBe(0)
-        expect(built(second.stderr).slice(0, 3)).toEqual([
+        expect(built(second.stderr)).toEqual([
             'build: voice is skipped: timing.json is the voice of this script, and its 2 takes are on the disk',
             'build: mix is skipped: narration.wav is the mix of this timing and of this film.json',
             'build: beats is skipped: the timing did not change. To print the beats: vizmatic narrated beats film',
+            'build: check is skipped: no file of the picture changed, and its check had no finding',
+            'build: render is skipped: the picture of dist/Two-draft.mp4 is the picture of this film: no file of the picture changed',
+            'build: record is skipped: the movie has the record of its timing',
+            'build: ran none. Skipped: voice, mix, beats, check, render, record.',
+            'build: kept dist/Two-draft.mp4, a draft. There is no delivered movie yet: a build without --draft writes dist/Two.mp4.',
         ])
-        expect(built(second.stderr).at(-2)).toBe('build: ran check, render, record. Skipped: voice, mix, beats.')
-        // A change of the mix in film.json: the mix has work again.
+        expect(await draftOf()).toBe(madeMovie)
+        // A change of the mix in film.json: the new sound goes into the movie, and the picture is not rendered again.
         await writeFile(join(folder, 'film.json'), JSON.stringify({ output: 'Two', render: { workers: 2, draftWorkers: 2 }, mix: { seed: 5 } }))
         const dry = cli(['narrated', 'build', 'film', '--draft', '--dry-run'], directory)
         expect(built(dry.stderr)[1]).toBe('build: mix runs: the timing or the mix of film.json changed after the last mix')
+        const remixed = cli(['narrated', 'build', 'film', '--draft'], directory)
+        expect(remixed.status, remixed.stderr).toBe(0)
+        expect(built(remixed.stderr).slice(3)).toEqual([
+            'build: check is skipped: no file of the picture changed, and its check had no finding',
+            'build: render is skipped: the picture of dist/Two-draft.mp4 is the picture of this film: no file of the picture changed',
+            'build: resound runs: only the sound changed, and the picture stays as it is',
+            'build: record is skipped: the movie has the record of its timing',
+            'build: ran mix, resound. Skipped: voice, beats, check, render, record.',
+            'build: wrote dist/Two-draft.mp4, a draft. There is no delivered movie yet: a build without --draft writes dist/Two.mp4.',
+        ])
+        expect(await picture()).toBe(madePicture)
+        expect(await draftOf()).not.toBe(madeMovie)
+        expect(built(cli(['narrated', 'build', 'film', '--draft'], directory).stderr).at(-2)).toBe('build: ran none. Skipped: voice, mix, beats, check, render, record.')
+        // Other options of the check run the check alone, one time.
+        await writeFile(join(folder, 'film.json'), JSON.stringify({ output: 'Two', render: { workers: 2, draftWorkers: 2 }, mix: { seed: 5 }, check: ['--text-margin', '10'] }))
+        expect(built(cli(['narrated', 'build', 'film', '--draft'], directory).stderr).at(-2)).toBe('build: ran check. Skipped: voice, mix, beats, render, record.')
+        expect(built(cli(['narrated', 'build', 'film', '--draft'], directory).stderr).at(-2)).toBe('build: ran none. Skipped: voice, mix, beats, check, render, record.')
+        // A file that a scene imports, another quality, and a movie that is not the one of the record: each one renders, and the build says why.
+        await writeFile(join(folder, 'film.ts'), `// A change of the file alone.\n${filmFile()}`)
+        const reason = (...more: string[]) => built(cli(['narrated', 'build', 'film', '--draft', ...more], directory).stderr).find((line) => line.startsWith('build: render'))
+        expect(reason()).toBe('build: render runs: a draft of the whole film, because film.ts changed')
+        expect(reason('--quality', 'standard', '--dry-run')).toBe('build: render runs: a draft of the whole film, because the options of the render changed')
+        expect(reason('--workers', '1', '--dry-run')).toContain('render is skipped')
+        expect(reason('--force', '--dry-run')).toBe('build: render runs: a draft of the whole film')
+        await writeFile(join(folder, 'dist', 'Two-draft.mp4'), 'a movie that is not whole')
+        expect(reason('--dry-run')).toBe('build: render runs: a draft of the whole film, because the movie is missing, or it is not whole')
+        await writeFile(join(folder, 'film.ts'), filmFile())
+        expect(reason()).toContain('film.ts changed')
 
         // The delivered movie. The draft and its files stay as they are.
         const draft = await readFile(join(folder, 'dist', 'Two-draft.mp4'))
@@ -666,7 +702,7 @@ export default narrated({
         expect(final.status, final.stderr).toBe(0)
         expect(built(final.stderr).at(-1)).toBe('build: wrote dist/Two.mp4, the delivered movie.')
         expect((await readdir(join(folder, 'dist'))).sort()).toEqual([
-            'Two-draft.manifest.json', 'Two-draft.mp4', 'Two-draft.timing.json', 'Two-draft.vtt', 'Two.manifest.json', 'Two.mp4', 'Two.timing.json', 'Two.vtt',
+            'Two-draft.build.json', 'Two-draft.manifest.json', 'Two-draft.mp4', 'Two-draft.timing.json', 'Two-draft.vtt', 'Two.build.json', 'Two.manifest.json', 'Two.mp4', 'Two.timing.json', 'Two.vtt',
         ])
         expect((await readFile(join(folder, 'dist', 'Two-draft.mp4'))).equals(draft)).toBe(true)
         // The movie keeps the timing that its picture was rendered with, and the sync and resound steps find it there.
@@ -682,7 +718,7 @@ export default narrated({
         await mkdir(bin)
         await writeFile(join(bin, 'ffmpeg'), '#!/bin/bash\necho "this ffmpeg fails" >&2\nexit 1\n', { mode: 0o755 })
         expect(existsSync(join(folder, 'dist', 'Two.timing.json'))).toBe(true)
-        const stopped = cli(['narrated', 'build', 'film'], directory, { PATH: `${bin}:${process.env['PATH']}` })
+        const stopped = cli(['narrated', 'build', 'film', '--force'], directory, { PATH: `${bin}:${process.env['PATH']}` })
         expect(stopped.status).not.toBe(0)
         expect(stopped.stderr).toContain('the step "render" failed')
         expect(existsSync(join(folder, 'dist', 'Two.timing.json'))).toBe(false)

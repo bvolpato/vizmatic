@@ -67,6 +67,7 @@ STEPS = {
     "score": {"timing": True, "offBeat": True, "compose": True},
     "mix": {"takes": True, "programs": ["ffmpeg"]},
     "check": {"timing": True},
+    "poster": {},
     "stills": {"timing": True},
     "sheet": {"timing": True},
     # These two help an author to correct a plan, so they work beside one that cannot be where it wants.

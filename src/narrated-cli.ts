@@ -7,16 +7,19 @@
  * the folder, in order, and stop at the first failure.
  *
  * `build` is the one command of a film: it brings the voice, the score, the mix, the check and the movie up to date,
- * runs only the steps that have work to do, and says why it ran or skipped each one.
+ * runs only the steps that have work to do, and says why it ran or skipped each one. `batch` builds each film of a
+ * folder of films, and `gallery` writes a page to review them.
  *
  * The files of the film are checked in one place, the `verify` tool, before any step runs.
  */
-import { spawnSync } from 'child_process'
+import { spawn, spawnSync, type ChildProcess } from 'child_process'
 import { createHash } from 'crypto'
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs'
 import { readFile } from 'fs/promises'
 import { join, relative, resolve } from 'path'
 import { fileURLToPath } from 'url'
+import type { FilmInputs } from './film-inputs'
+import { fileHash, pictureHash, pictureState, removeBuildRecord, soundSources, writeBuildRecord, readBuildRecord, type CheckFinding, type CheckRecord, type PictureState } from './narrated-record'
 import type { Quality } from './stage/export'
 import { LOOKS, type LookName } from './stage/look'
 import { narration, type NarrationTiming } from './stage/narration'
@@ -65,7 +68,7 @@ const DRY_RUN = { '--dry-run': '' }
 const MOVIE = { '--draft': '', ...DRY_RUN }
 
 export const NARRATED_STEPS = {
-    build: { note: 'Bring the film up to date, from the script to the movie: the voice of each beat that changed, the score of score.json, the mix, the beat list, the check, and the render. It says why it runs or skips each step. With --draft, the movie is <name>-draft.mp4.', options: { '--draft': '', '--scene': 'id,...', '--quality': 'draft|standard|high|master', '--dither': '', '--no-dither': '', '--workers': 'n', '--jobs': 'n|auto', '--allow-findings': '', ...DRY_RUN } },
+    build: { note: 'Bring the film up to date, from the script to the movie: the voice of each beat that changed, the score of score.json, the mix, the beat list, the check, and the render. It says why it runs or skips each step. With --draft, the movie is <name>-draft.mp4. With --force, it checks and renders a picture that did not change too.', options: { '--draft': '', '--scene': 'id,...', '--quality': 'draft|standard|high|master', '--dither': '', '--no-dither': '', '--workers': 'n', '--jobs': 'n|auto', '--allow-findings': '', '--force': '', ...DRY_RUN } },
     voice: { note: 'Speak script.json on this machine. Writes audio/ and timing.json.', options: DRY_RUN },
     draft: { note: 'Write a timing with estimated times and no sound, for a first look at the scenes.', options: DRY_RUN },
     score: { note: 'Compose the score of score.json, locked to the words of timing.json. Puts its moments on the beat, and writes audio/score.wav, or the WAV that mix.music of film.json names.', options: DRY_RUN },
@@ -79,6 +82,7 @@ export const NARRATED_STEPS = {
     },
     stills: { note: 'One full-size still for each beat, or for the times of --frame.', options: { '--scene': 'id,...', '--frame': 't,...', '--name': 'name', '--width': 'n', ...DRY_RUN } },
     sheet: { note: 'Contact sheets of the film.', options: { '--scene': 'id,...', '--name': 'name', '--every': 'seconds', '--range': 'a:b', '--frame': 't,...', '--columns': 'n', '--width': 'n', ...DRY_RUN } },
+    poster: { note: 'Write poster.png, the still of a thumbnail: from scenes/poster.ts, or from the moment that the film names.', options: { '--frame': 't', '--width': 'n', ...DRY_RUN } },
     beats: { note: 'Print where each beat starts and ends. With --words, the spoken words of a scene, to choose a cue.', options: { '--words': '', ...DRY_RUN }, words: 'scene ...' },
     transcribe: { note: 'Transcribe each take, and show the words that differ from the script.', options: DRY_RUN, words: 'scene or scene/beat ...' },
     sync: { note: 'Transcribe the rendered movie, and compare the voice with the timeline.', options: MOVIE, words: 'movie.mp4' },
@@ -88,6 +92,9 @@ export const NARRATED_STEPS = {
 } as const satisfies Record<string, StepSpec>
 
 export type NarratedCommand = keyof typeof NARRATED_STEPS
+
+/** Why a movie is rendered the first time. The line of the build then says only which movie it is. */
+const NO_RECORD = 'no build of it is on record'
 
 export interface NarratedRequest {
     command: NarratedCommand
@@ -130,13 +137,18 @@ export function runSoundsCommand(args: string[]): void {
     process.exitCode = result.status ?? 1
 }
 
+const BATCH_NOTE = 'Build each film under a folder, some at a time, each step only when it has work. It goes on after a failure, prints a table, and writes a report.'
+const BATCH_USAGE = '--jobs <n|auto>, --only <id ...>, --changed, --draft, --check-only, --quality <draft|standard|high|master>, --allow-findings, --force, --report <file>, --json'
+const GALLERY_NOTE = 'Write one page to review the films under a folder: a player, the chapters, the captions and the check of each film, with a place for a verdict and a note.'
+const GALLERY_USAGE = '--out <folder>, --draft, --copy, --title <text>'
+
 function optionList(command: NarratedCommand): string {
     return Object.entries(NARRATED_STEPS[command].options).map(([name, takes]) => (takes ? `${name} <${takes}>` : name)).join(', ')
 }
 
 function usageText(): string {
     const steps = Object.entries(NARRATED_STEPS).map(([name, step]) => `  ${name.padEnd(12)}${step.note}\n${' '.repeat(14)}${optionList(name as NarratedCommand)}`).join('\n')
-    return `vizmatic narrated <step> <folder> [options]\n\nSteps, each with its options:\n${steps}\n\n--dry-run checks the files of the film, prints the steps, and runs none.`
+    return `vizmatic narrated <step> <folder> [options]\n\nSteps, each with its options:\n${steps}\n\nFor a folder of films:\n  batch       ${BATCH_NOTE}\n${' '.repeat(14)}${BATCH_USAGE}\n  gallery     ${GALLERY_NOTE}\n${' '.repeat(14)}${GALLERY_USAGE}\n\n--dry-run checks the files of the film, prints the steps, and runs none.`
 }
 
 /** Read a command line. An option that the step does not have is an error, so a mistyped option never runs the step with its defaults. */
@@ -279,8 +291,10 @@ interface ScoreWork {
  * for one, the mix, the beat list, the check with motion, the render, and the record of the timing of the
  * picture. A step with `skip` has no work to do, and says why. `voiceRan` is true when the voice step ran, or
  * runs: the score, the mix and the beat list follow it. `score` is the work of the score step, when it is known.
+ * `picture` is what the build knows of the movie that it made before. With a picture that did not change, the build
+ * puts only a new sound into it.
  */
-export function buildSteps(request: NarratedRequest, film: NarratedParticulars, self: readonly string[], voiceRan = !film.voice.current, score?: ScoreWork): NarratedStep[] {
+export function buildSteps(request: NarratedRequest, film: NarratedParticulars, self: readonly string[], voiceRan = !film.voice.current, score?: ScoreWork, picture?: PictureState): NarratedStep[] {
     const target = buildTarget(request, film)
     const jobs = value(request, '--jobs') ?? String(film.render.jobs ?? 1)
     const own = value(request, '--workers')
@@ -295,10 +309,16 @@ export function buildSteps(request: NarratedRequest, film: NarratedParticulars, 
         'film', film.entry, '--name', target.name, '--quality', target.quality, '--out', 'dist', '--look', film.look, '--format', 'mp4', ...workers, '--audio', 'narration.wav',
         ...(range ? ['--range', `${range[0]}:${range[1]}`] : []),
         // The render takes the dither options as they are, in the order given: its last one decides.
-        ...[...request.options.keys()].filter((name) => name === '--dither' || name === '--no-dither'),
+        ...ditherWords(request),
     ], partial ? { VIZMATIC_SCENES: target.scenes.join(',') } : undefined)
     const again = `vizmatic narrated beats ${request.shown}`
     const composed = score ?? { ran: film.score?.current === false, moved: film.score?.moves ?? false }
+    const same = picture?.current === true
+    // A movie that a person made with findings stays as it is only when the person allows them again.
+    const checked = same && picture.check && (picture.check.findings.length === 0 || request.options.has('--allow-findings')) ? picture.check : undefined
+    const checkStep = { kind: 'check' as const, label: 'check', command: node!, args: [...script, ...check], words: ['vizmatic', ...check], allowFindings: request.options.has('--allow-findings') }
+    const what = partial ? `a draft of ${target.scenes.join(', ')} alone` : target.draft ? 'a draft of the whole film' : 'the delivered movie'
+    const keeps = `the picture of ${movie} is the picture of this film: ${picture?.why}`
     return [
         ...film.before.map(([command, ...args]): NarratedStep => ({ kind: 'run', label: 'before', command: command!, args, words: [command!, ...args], why: 'film.json lists it under "before"' })),
         { ...tool('voice', request.folder), ...(film.voice.current ? { skip: film.voice.why } : { why: film.voice.why }) },
@@ -306,12 +326,21 @@ export function buildSteps(request: NarratedRequest, film: NarratedParticulars, 
         { ...tool('mix', request.folder), ...(voiceRan ? { why: 'the voice was made again' } : composed.ran ? { why: 'the score was composed again' } : film.mix.current ? { skip: film.mix.why } : { why: film.mix.why }) },
         { ...tool('beats', request.folder), ...(voiceRan || composed.moved ? { why: 'the times of the beats are new' } : { skip: `the timing did not change. To print the beats: ${again}` }) },
         partial
-            ? { kind: 'check', label: 'check', command: node!, args: [...script, ...check], words: ['vizmatic', ...check], allowFindings: true, skip: `a check of some scenes would report the other scenes as empty frames. To check the film: vizmatic narrated check ${request.shown} --motion` }
-            : { kind: 'check', label: 'check', command: node!, args: [...script, ...check], words: ['vizmatic', ...check], allowFindings: request.options.has('--allow-findings'), why: 'the picture can change with any file of the film' },
+            ? { ...checkStep, allowFindings: true, skip: `a check of some scenes would report the other scenes as empty frames. To check the film: vizmatic narrated check ${request.shown} --motion` }
+            : { ...checkStep, ...(checked ? { skip: `no file of the picture changed, and its check had ${checked.findings.length === 0 ? 'no finding' : `${checked.findings.length} finding(s), allowed by --allow-findings`}` } : { why: 'the picture can change with any file of the film' }) },
         // The render writes the movie under its own name. No step writes to the path of another movie.
-        { ...render, why: partial ? `a draft of ${target.scenes.join(', ')} alone` : target.draft ? 'a draft of the whole film' : 'the delivered movie' },
-        { ...tool('record', request.folder, [movie]), ...(partial ? { skip: 'a movie of some scenes has no timing of its own' } : { why: 'the movie keeps the timing of its picture, for the resound and sync steps' }) },
+        { ...render, ...(same ? { skip: keeps } : { why: picture && picture.why !== NO_RECORD ? `${what}, because ${picture.why}` : what }) },
+        ...(same && !picture.sound ? [{ ...tool('resound', request.folder, target.draft ? ['--draft'] : []), why: 'only the sound changed, and the picture stays as it is' }] : []),
+        { ...tool('record', request.folder, [movie]), ...(partial ? { skip: 'a movie of some scenes has no timing of its own' } : same ? { skip: 'the movie has the record of its timing' } : { why: 'the movie keeps the timing of its picture, for the resound and sync steps' }) },
     ]
+}
+
+const ditherWords = (request: NarratedRequest): string[] => [...request.options.keys()].filter((name) => name === '--dither' || name === '--no-dither')
+
+/** What shapes the picture of a movie, beside its files. The threads and the jobs do not. */
+function renderWords(request: NarratedRequest, film: NarratedParticulars): string {
+    const target = buildTarget(request, film)
+    return ['film', film.entry, '--quality', target.quality, '--look', film.look, ...ditherWords(request)].join(' ')
 }
 
 /** The folder under stills/ for the stills of a command. Without a name, it says what they are. */
@@ -355,8 +384,8 @@ export function planNarrated(request: NarratedRequest, film: NarratedParticulars
     }
 }
 
-/** What a build writes, and which movie it leaves alone. `verb` is "wrote" after a build, and "writes" for a dry run. */
-export function buildReport(film: NarratedParticulars, draft: boolean, deliveredExists: boolean, verb: 'wrote' | 'writes' = 'wrote', scenes: readonly string[] = []): string {
+/** What a build writes, and which movie it leaves alone. `verb` is "wrote" after a build, "writes" for a dry run, and "kept" when the movie was up to date. */
+export function buildReport(film: NarratedParticulars, draft: boolean, deliveredExists: boolean, verb: 'wrote' | 'writes' | 'kept' = 'wrote', scenes: readonly string[] = []): string {
     const written = join('dist', `${movieName(film, draft, scenes)}.mp4`), delivered = join('dist', `${film.output}.mp4`)
     if (!draft) return `build: ${verb} ${written}, the delivered movie.`
     const left = deliveredExists ? `The delivered movie ${delivered} is left as it is.` : `There is no delivered movie yet: a build without --draft writes ${delivered}.`
@@ -384,11 +413,60 @@ function stepEnvironment(request: NarratedRequest, own: Record<string, string> =
         VIZMATIC_LOOKS: Object.keys(LOOKS).join(','),
         // A list of scenes that was left in the environment must not make a partial movie. A step that wants scenes sets them.
         VIZMATIC_SCENES: '',
+        // The render writes what the picture was made from, for the next build.
+        VIZMATIC_RECORD_INPUTS: '1',
         ...own,
     }
 }
 
-function failure(step: NarratedStep, result: ReturnType<typeof spawnSync>): Error | undefined {
+/** Where the lines of the steps go, and what stops them. A build in a terminal and one of a batch differ in this only. */
+export interface StepRunner {
+    line(text: string): void
+    /** A file for what the steps print. Without it, they print to the terminal. */
+    log?: number
+    signal?: AbortSignal
+    /** Wait for a turn before a step that only one build at a time may run, and give the turn back. */
+    turn?(label: string): Promise<() => void>
+}
+
+const terminal = (signal?: AbortSignal): StepRunner => ({ line: (text) => console.error(text), signal })
+
+interface StepResult {
+    status: number | null
+    error?: Error
+    stdout: string
+}
+
+/** Run one command in the folder of the film. With `keep`, its output is data for this program. */
+function runCommand(command: string, args: readonly string[], request: NarratedRequest, runner: StepRunner, env: NodeJS.ProcessEnv, keep = false): Promise<StepResult> {
+    return new Promise((done) => {
+        const shown = runner.log ?? 'inherit'
+        let child: ChildProcess
+        try {
+            child = spawn(command, args, { cwd: request.folder, env, stdio: [runner.log === undefined ? 'inherit' : 'ignore', keep ? 'pipe' : shown, shown] })
+        } catch (error) {
+            done({ status: null, error: error as Error, stdout: '' })
+            return
+        }
+        const chunks: Buffer[] = []
+        child.stdout?.on('data', (chunk: Buffer) => chunks.push(chunk))
+        const stop = () => { child.kill('SIGTERM') }
+        runner.signal?.addEventListener('abort', stop, { once: true })
+        if (runner.signal?.aborted) stop()
+        let error: Error | undefined
+        child.once('error', (problem) => { error = problem; end(null) })
+        child.once('close', (status) => end(status))
+        let ended = false
+        const end = (status: number | null) => {
+            if (ended) return
+            ended = true
+            runner.signal?.removeEventListener('abort', stop)
+            done({ status, ...(error ? { error } : {}), stdout: Buffer.concat(chunks).toString('utf8') })
+        }
+    })
+}
+
+function failure(step: NarratedStep, result: StepResult): Error | undefined {
     if (result.error) {
         const missing = (result.error as NodeJS.ErrnoException).code === 'ENOENT'
         const hint = step.command === 'uv' ? ' The sound tools and the check of the files run with uv: https://docs.astral.sh/uv/' : ''
@@ -398,8 +476,14 @@ function failure(step: NarratedStep, result: ReturnType<typeof spawnSync>): Erro
     return undefined
 }
 
+function stopped(): Error {
+    const error = new Error('The build was stopped.')
+    error.name = 'AbortError'
+    return error
+}
+
 export interface CheckReport {
-    files: { source: string; diagnostics: { severity: string; code: string; message: string; time?: number; until?: number }[] }[]
+    files: { source: string; diagnostics: CheckFinding[] }[]
 }
 
 /** The findings of a check, one line each, for the error stream. */
@@ -421,11 +505,11 @@ export function checkOutcome(report: CheckReport, allowFindings: boolean): { lin
     return { lines, stop: `the check has ${lines.length} finding(s), so the build stops before the render. Fix them, or build with them: add --allow-findings` }
 }
 
-/** Run the layout check of a build, and stop the build on a finding. */
-function runCheck(step: Extract<NarratedStep, { kind: 'check' }>, request: NarratedRequest): void {
-    const result = spawnSync(step.command, [...step.args, '--json'], { cwd: request.folder, stdio: ['inherit', 'pipe', 'inherit'], encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, env: stepEnvironment(request) })
+/** Run the layout check of a build. The findings are in what it returns, and so is the reason to stop the build. */
+async function runCheck(step: Extract<NarratedStep, { kind: 'check' }>, request: NarratedRequest, runner: StepRunner): Promise<{ findings: CheckFinding[]; stop?: string }> {
+    const result = await runCommand(step.command, [...step.args, '--json'], request, runner, stepEnvironment(request), true)
     let report: CheckReport | undefined
-    const stdout = result.stdout ?? ''
+    const stdout = result.stdout
     for (let start = stdout.indexOf('{'); start >= 0; start = stdout.indexOf('{', start + 1)) {
         try {
             const parsed = JSON.parse(stdout.slice(start)) as CheckReport
@@ -434,70 +518,220 @@ function runCheck(step: Extract<NarratedStep, { kind: 'check' }>, request: Narra
             // Skip earlier braces printed by user code before the JSON report.
         }
     }
-    if (!report) throw failure(step, result) ?? new Error('the check printed no report')
+    if (!report) {
+        // The check prints its reason as the report. A log of a batch must hold it.
+        if (runner.log !== undefined && stdout) runner.line(stdout.trim())
+        throw failure(step, result) ?? new Error('the check printed no report')
+    }
     const outcome = checkOutcome(report, step.allowFindings)
-    for (const line of outcome.lines) console.error(line)
-    if (outcome.stop) throw new Error(outcome.stop)
+    for (const line of outcome.lines) runner.line(line)
+    return { findings: report.files.flatMap((file) => file.diagnostics.map(({ severity, code, message, time, until }) => ({ severity, code, message, time, until }))), ...(outcome.stop ? { stop: outcome.stop } : {}) }
 }
 
-function runStep(step: NarratedStep, request: NarratedRequest): void {
-    if (step.kind === 'check') return runCheck(step, request)
-    const result = spawnSync(step.command, step.args, { cwd: request.folder, stdio: 'inherit', env: stepEnvironment(request, step.env) })
-    const failed = failure(step, result)
-    if (failed) throw failed
+async function runStep(step: NarratedStep, request: NarratedRequest, runner: StepRunner): Promise<void> {
+    const release = await runner.turn?.(step.label)
+    try {
+        const result = await runCommand(step.command, step.args, request, runner, stepEnvironment(request, step.kind === 'run' ? step.env : {}))
+        if (runner.signal?.aborted) throw stopped()
+        const failed = failure(step, result)
+        if (failed) throw failed
+    } finally {
+        release?.()
+    }
 }
 
 /** Check the files of the film with the `verify` tool, and read the particulars that it prints. Its problems go to the error stream. */
-function readParticulars(request: NarratedRequest, step: string = request.command): NarratedParticulars {
+export async function readParticulars(request: NarratedRequest, runner: StepRunner, step: string = request.command): Promise<NarratedParticulars> {
     const verify = tool('verify', request.folder, ['--step', step, '--json'])
-    if (verify.kind !== 'run') throw new Error('verify is a tool')
-    const result = spawnSync(verify.command, verify.args, { cwd: request.folder, stdio: ['inherit', 'pipe', 'inherit'], encoding: 'utf8', env: stepEnvironment(request) })
+    const result = await runCommand(verify.command, verify.args, request, runner, stepEnvironment(request), true)
     if (result.error) throw failure(verify, result)!
+    if (runner.signal?.aborted) throw stopped()
     if (result.status !== 0) throw new Error(`vizmatic narrated ${request.command} did not start: the lines above say what to correct in ${request.shown}.`)
     return JSON.parse(result.stdout) as NarratedParticulars
 }
 
+/** A build that stopped: the step, and what the check found when the check is the reason. */
+export class BuildError extends Error {
+    constructor(message: string, readonly step: string, readonly findings?: CheckFinding[]) {
+        super(message)
+        this.name = 'BuildError'
+    }
+}
+
+export interface BuildResult {
+    film: NarratedParticulars
+    ran: string[]
+    skipped: string[]
+    /** What the check found, in this build or in the one that made the picture. Undefined when no check ran. */
+    findings?: CheckFinding[]
+}
+
 /**
  * Run a build: each step that has work to do, in order. The voice step and the score step can change the timing, so
- * the steps after them are planned again. Returns the names of the steps that ran and of those that did not.
+ * the steps after them are planned again. The check and the render are planned when the sound is done, because only
+ * then is it known if a picture that is there can stay.
  */
-function runBuild(request: NarratedRequest, self: readonly string[], dryRun: boolean): { film: NarratedParticulars; ran: string[]; skipped: string[] } {
-    let film = readParticulars(request)
+export async function runBuild(request: NarratedRequest, self: readonly string[], dryRun: boolean, runner: StepRunner, onStep?: (label: string) => void): Promise<BuildResult> {
+    let film = await readParticulars(request, runner)
     let steps = buildSteps(request, film, self)
     const ran: string[] = [], skipped: string[] = []
-    let timingHash: string | undefined
-    let voiceRan = false
+    let timingHash: string | undefined, soundHash: string | undefined
+    let voiceRan = false, work: ScoreWork | undefined
+    let findings: CheckFinding[] | undefined
+    let planned = false
+    const target = () => buildTarget(request, film)
+    /** The movie of the last build can stay when nothing of its picture changed. A movie of some scenes is always made again. */
+    const plan = async (dry: boolean) => {
+        planned = true
+        if (request.options.has('--force') || target().scenes.length > 0) return
+        // A dry run makes no voice and no score, so the timing that the picture will have is not there yet.
+        if (dry && (!film.voice.current || film.score?.current === false)) return
+        const picture = await pictureState(request.folder, film.entry, target().name, renderWords(request, film), checkWords(film))
+        // A dry run makes no mix either. The movie will get the one that a build makes.
+        steps = buildSteps(request, film, self, dry ? undefined : voiceRan, dry ? undefined : work, dry && !film.mix.current ? { ...picture, sound: false } : picture)
+        if (picture.check) findings = picture.check.findings
+    }
     for (let index = 0; index < steps.length; index++) {
+        if (steps[index]!.kind === 'check' && !planned) await plan(dryRun)
         let step = steps[index]!
-        console.error(stepLine(step))
+        runner.line(stepLine(step))
+        onStep?.(step.label)
         if (step.skip !== undefined) {
             skipped.push(step.label)
         } else {
+            const name = target().name
             if (step.label === 'render' && !dryRun) {
                 // The record gets the timing as it was before the render, so a timing that changed in between is not taken for the timing of the picture.
                 timingHash = createHash('sha256').update(readFileSync(join(request.folder, 'timing.json'))).digest('hex')
+                soundHash = await fileHash(join(request.folder, 'narration.wav'))
                 // The old record goes before the render starts. A build that stops at any point then leaves a movie
                 // with no record, which the resound and sync steps refuse, and never a new picture beside an old record.
-                rmSync(join(request.folder, 'dist', `${step.args[step.args.indexOf('--name') + 1]}.timing.json`), { force: true })
+                rmSync(join(request.folder, 'dist', `${name}.timing.json`), { force: true })
+                await removeBuildRecord(request.folder, name)
             }
             if (step.label === 'record' && timingHash) step = { ...step, args: [...step.args, '--timing', timingHash] }
-            console.error(`> ${shown(step)}`)
-            if (!dryRun) runStep(step, request)
+            runner.line(`> ${shown(step)}`)
+            if (!dryRun) {
+                try {
+                    if (step.kind === 'check') {
+                        const outcome = await runCheck(step, request, runner)
+                        findings = outcome.findings
+                        if (runner.signal?.aborted) throw stopped()
+                        if (outcome.stop) throw new BuildError(outcome.stop, step.label, outcome.findings)
+                    } else {
+                        await runStep(step, request, runner)
+                    }
+                } catch (error) {
+                    if (error instanceof BuildError || (error as Error).name === 'AbortError') throw error
+                    throw new BuildError((error as Error).message, step.label, findings)
+                }
+                if (step.label === 'record' || step.label === 'resound') await keepRecord(request, film, name, step.label === 'record' ? soundHash : undefined, findings)
+            }
             ran.push(step.label)
         }
         // After the voice, the timing and its takes are current, and after the score, the timing is on its beat: read what the next steps need.
         if (step.label === 'voice' && !dryRun) {
             voiceRan = step.skip === undefined
-            film = readParticulars(request, film.score ? 'score' : 'render')
+            film = await readParticulars(request, runner, film.score ? 'score' : 'render')
             steps = buildSteps(request, film, self, voiceRan)
         }
         if (step.label === 'score' && !dryRun) {
-            const work = { ran: step.skip === undefined, moved: film.score?.moves ?? false }
-            film = readParticulars(request, 'render')
+            work = { ran: step.skip === undefined, moved: film.score?.moves ?? false }
+            film = await readParticulars(request, runner, 'render')
             steps = buildSteps(request, film, self, voiceRan, work)
         }
     }
-    return { film, ran, skipped }
+    // A check with other options ran on a picture that stayed. The next build need not run it again.
+    if (!dryRun && findings && ran.includes('check') && !ran.includes('render')) {
+        const record = await readBuildRecord(request.folder, target().name)
+        if (record) await writeBuildRecord(request.folder, target().name, { ...record, check: { words: checkWords(film), findings } })
+    }
+    return { film, ran, skipped, ...(findings ? { findings } : {}) }
+}
+
+/** The check of a film alone, with motion. Its findings do not stop anything. */
+export async function runCheckOnly(request: NarratedRequest, self: readonly string[], runner: StepRunner, onStep?: (label: string) => void): Promise<{ film: NarratedParticulars; findings: CheckFinding[] }> {
+    const film = await readParticulars(request, runner)
+    const [node, ...script] = self, check = checkArgs(film, ['--motion'])
+    const step = { kind: 'check' as const, label: 'check', command: node!, args: [...script, ...check], words: ['vizmatic', ...check], allowFindings: true }
+    onStep?.(step.label)
+    runner.line(`> ${shown(step)}`)
+    const { findings } = await runCheck(step, request, runner)
+    if (runner.signal?.aborted) throw stopped()
+    return { film, findings }
+}
+
+const checkWords = (film: NarratedParticulars): string => checkArgs(film, ['--motion']).join(' ')
+
+/** Write what the next build must know of the movie. Without a hash of the sound, the picture of the record has a new sound. */
+async function keepRecord(request: NarratedRequest, film: NarratedParticulars, name: string, rendered: string | undefined, findings: CheckFinding[] | undefined): Promise<void> {
+    const before = await readBuildRecord(request.folder, name)
+    const check: CheckRecord | undefined = findings ? { words: checkWords(film), findings } : before?.check
+    const common = { version: 1 as const, ...(check ? { check } : {}), sources: await soundSources(request.folder) }
+    if (rendered === undefined) {
+        const sound = await fileHash(join(request.folder, 'narration.wav'))
+        if (before && sound) await writeBuildRecord(request.folder, name, { ...before, ...common, sound })
+        return
+    }
+    const picture = await pictureHash(join(request.folder, 'dist', `${name}.mp4`))
+    if (!picture) return
+    let inputs: FilmInputs | undefined
+    try {
+        const manifest = JSON.parse(await readFile(join(request.folder, 'dist', `${name}.manifest.json`), 'utf8')) as { films: { inputs?: FilmInputs }[] }
+        inputs = manifest.films[0]?.inputs
+    } catch {
+        // A render that writes no manifest leaves a movie that the next build makes again.
+    }
+    await writeBuildRecord(request.folder, name, { ...common, ...(inputs ? { inputs } : {}), render: renderWords(request, film), picture, sound: rendered })
+}
+
+/** The file of a film that draws its poster, as a scene does. */
+export const POSTER_SOURCE = join('scenes', 'poster.ts')
+const POSTER_FILM = '.poster-film.ts'
+/** How long the poster of a film has to arrive, in seconds, and the moment of the still. */
+const POSTER_INTRO = 1, POSTER_STILL = 0.65
+
+/**
+ * Write poster.png. `scenes/poster.ts` draws it, as an intro does, or it is a film of its own with a default export.
+ * A film with no such file gives the moment that it names, or one at rest that shows much.
+ */
+export async function makePoster(request: NarratedRequest, film: NarratedParticulars, self: readonly string[], runner: StepRunner, dryRun = false): Promise<{ entry: string; inputs?: FilmInputs } | undefined> {
+    const source = join(request.folder, POSTER_SOURCE), made = join('dist', '.poster')
+    const text = existsSync(source) ? readFileSync(source, 'utf8') : ''
+    const whole = /export\s+default\b/.test(text)
+    const wrapper = !whole && /export\s+(?:const|let|function)\s+poster\b|export\s*\{[^}]*\bposter\b/.test(text)
+    if (text && !whole && !wrapper) throw new Error(`${POSTER_SOURCE} draws no poster. Export a function from it, as for an intro: export const poster: IntroFunction = (s, film) => { ... }. Or export a film: export default film({ ... }, (s) => { ... })`)
+    const entry = wrapper ? POSTER_FILM : text ? POSTER_SOURCE : film.entry
+    const frame = value(request, '--frame')
+    const step = vizmatic(self, 'poster', [
+        'film', entry, '--name', 'poster', ...(frame === undefined ? ['--format', 'png'] : ['--frame', frame]),
+        '--width', value(request, '--width') ?? '1920', '--look', film.look, '--out', made,
+    ])
+    runner.line(`> ${shown(step)}`)
+    if (dryRun) return undefined
+    try {
+        if (wrapper) {
+            writeFileSync(join(request.folder, entry), `import { film } from 'vizmatic/stage'
+import { poster } from './scenes/poster'
+export default film({ width: 1920, height: 1080, bleed: true, poster: ${POSTER_STILL} }, (s) => {
+    poster(s, { intro: ${POSTER_INTRO}, gap: 0, tail: 0, end: ${POSTER_INTRO} })
+    s.wait(Math.max(0, ${POSTER_INTRO} - s.time))
+})
+`)
+        }
+        await runStep(step, request, runner)
+        const files = readdirSync(join(request.folder, made)), still = files.find((name) => name.endsWith('.png'))
+        if (!still) throw new Error('the step "poster" wrote no picture')
+        renameSync(join(request.folder, made, still), join(request.folder, 'poster.png'))
+        runner.line('poster: poster.png is written.')
+        const { inputs } = (JSON.parse(readFileSync(join(request.folder, made, 'poster.manifest.json'), 'utf8')) as { films: { inputs?: FilmInputs }[] }).films[0]!
+        // The file that this function wrote is gone after it.
+        if (inputs) delete inputs.files[POSTER_FILM]
+        return { entry, ...(inputs ? { inputs } : {}) }
+    } finally {
+        if (wrapper) rmSync(join(request.folder, entry), { force: true })
+        rmSync(join(request.folder, made), { recursive: true, force: true })
+    }
 }
 
 /**
@@ -551,34 +785,51 @@ export async function runNarratedCommand(argv: readonly string[]): Promise<void>
         console.log(usageText())
         return
     }
+    if (argv[0] === 'batch') return (await import('./narrated-batch')).runBatchCommand(argv.slice(1), commandLine())
+    if (argv[0] === 'gallery') return (await import('./narrated-gallery')).runGalleryCommand(argv.slice(1))
     const request = parseNarratedArgs(argv)
     if (!existsSync(request.folder)) throw new Error(`${relative(process.cwd(), request.folder) || request.folder} is not a folder. Give the folder of the film.`)
     const dryRun = request.options.has('--dry-run')
     const unlock = dryRun ? () => {} : lockFolder(request)
+    // A step stops in its own time: the render ends its encoder, and removes the file that it did not finish.
+    const controller = new AbortController()
+    const stop = () => controller.abort()
+    process.once('SIGINT', stop)
+    process.once('SIGTERM', stop)
     try {
-        await runLocked(request, dryRun)
+        await runLocked(request, dryRun, terminal(controller.signal))
     } finally {
+        process.removeListener('SIGINT', stop)
+        process.removeListener('SIGTERM', stop)
         unlock()
     }
 }
 
-async function runLocked(request: NarratedRequest, dryRun: boolean): Promise<void> {
-    const self = [process.execPath, ...process.execArgv, process.argv[1]!]
+/** How to run this command line again, for the check and the render. */
+const commandLine = (): string[] => [process.execPath, ...process.execArgv, process.argv[1]!]
+
+async function runLocked(request: NarratedRequest, dryRun: boolean, runner: StepRunner): Promise<void> {
+    const self = commandLine()
     if (request.command === 'build') {
-        const { film, ran, skipped } = runBuild(request, self, dryRun)
+        const { film, ran, skipped } = await runBuild(request, self, dryRun, runner)
         const draft = request.options.has('--draft') || value(request, '--quality') === 'draft'
         const scenes = film.scenes.map((scene) => scene.id).filter((id) => scenesOf(request).includes(id))
         const list = (names: readonly string[]) => (names.length > 0 ? [...new Set(names)].join(', ') : 'none')
-        console.error(`build: ${dryRun ? 'runs' : 'ran'} ${list(ran)}. Skipped: ${list(skipped)}.`)
-        console.error(buildReport(film, draft, existsSync(join(request.folder, 'dist', `${film.output}.mp4`)), dryRun ? 'writes' : 'wrote', scenes))
+        runner.line(`build: ${dryRun ? 'runs' : 'ran'} ${list(ran)}. Skipped: ${list(skipped)}.`)
+        const wrote = ran.includes('render') || ran.includes('resound')
+        runner.line(buildReport(film, draft, existsSync(join(request.folder, 'dist', `${film.output}.mp4`)), !wrote ? 'kept' : dryRun ? 'writes' : 'wrote', scenes))
         if (!dryRun) console.log(join(relative(process.cwd(), request.folder), 'dist', `${movieName(film, draft, scenes)}.mp4`))
         return
     }
-    const film = readParticulars(request)
+    const film = await readParticulars(request, runner)
+    if (request.command === 'poster') {
+        await makePoster(request, film, self, runner, dryRun)
+        return
+    }
     const needsTiming = request.command === 'stills' && !request.options.has('--frame')
     const timing = needsTiming ? JSON.parse(await readFile(join(request.folder, 'timing.json'), 'utf8')) as NarrationTiming : undefined
     for (const step of planNarrated(request, film, self, timing)) {
-        console.error(`> ${shown(step)}`)
-        if (!dryRun) runStep(step, request)
+        runner.line(`> ${shown(step)}`)
+        if (!dryRun) await runStep(step, request, runner)
     }
 }

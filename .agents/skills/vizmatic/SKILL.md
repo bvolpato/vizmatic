@@ -76,6 +76,10 @@ npx vizmatic narrated build <folder>           # full delivery render
 
 `narrated({ title, timing, scenes })` renders the title card, manages scene entry and exit fades, attaches chapters and captions, and exposes phrase cues (`c.show`, `c.showWords`, `c.hide`, `c.swap`, `c.on`) that fail the build if a spoken phrase is missing or ambiguous. Put `{ after: true }` on computed results so numbers appear as the voice finishes saying them rather than spoiling the prediction.
 
+`build` renders a picture only when a file of it changed, and it puts only a new sound into a movie whose picture did not change (`--force` renders anyway). Run it again after a failure: it goes on with the steps that have work.
+
+For a folder of films, build all of them with one command and never loop over the folders yourself: `npx vizmatic narrated batch <root> --draft` (`--changed`, `--only <id ...>`, `--check-only`, `--jobs <n>`, `--json`). It goes on after a failure and ends with a table and `<root>/narrated-batch.json`: read each `failed` film there, fix it, and run its `again` command. Then `npx vizmatic narrated gallery <root> --out <folder>` writes one page for a person to watch the films and to export verdicts as JSON. `meta.json` beside `film.json` gives the page a `title`, `description`, `category` and `order`, and `scenes/poster.ts` draws a poster.
+
 Other `vizmatic narrated <step> <folder>` commands (`--dry-run` previews any step):
 - `draft`: estimate `timing.json` without audio for early visual layout.
 - `voice` / `score` / `mix` / `resound`: synthesize speech, compose the score of `score.json`, mix `narration.wav`, or remux updated audio into an existing MP4 without re-rendering frames.
