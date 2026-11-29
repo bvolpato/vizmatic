@@ -545,9 +545,10 @@ SHUT, TAIL = 60.0, 30.0   # Decibels that a stop takes from the music, and from 
 
 def gates(sections, samples):
     """What the stops leave, as a gain for each sample: of the music, which is shut in a twentieth of a second, and of its
-    echoes, which die in some tenths. The blow opens both. None for a score with no stop."""
+    echoes, which die in some tenths. The blow opens both. None for a score with no stop and no blow."""
     rows = sorted(stop for section in sections for stop in section.form.stops)
-    if not rows:
+    hushes = [row for section in sections for row in section.form.hushes]
+    if not rows and not hushes:
         return None
     music, echo = np.zeros(samples, dtype=np.float32), np.zeros(samples, dtype=np.float32)
     back = int(0.003 * RATE)
@@ -558,6 +559,14 @@ def gates(sections, samples):
             line[i:j] = np.minimum(line[i:j], -depth * np.clip(t / quick, 0, 1) ** 0.8)
             if j - back > i:
                 line[j - back:j] *= np.linspace(1, 0, back)
+    # Before a blow all of it steps back, also what leads to the blow, and comes back with it.
+    for a, b, until, depth in hushes:
+        i, j = max(0, int(a * RATE)), min(int(until * RATE), samples)
+        t = np.clip((np.arange(max(0, j - i)) / RATE + i / RATE - a) / (b - a), 0, 1)
+        step = -depth * t * t * (3 - 2 * t)
+        step[max(0, len(step) - back):] *= np.linspace(1, 0, min(back, len(step)))
+        for line in (music, echo):
+            line[i:j] = np.minimum(line[i:j], step)
     return 10 ** (music / 20), 10 ** (echo / 20)
 
 

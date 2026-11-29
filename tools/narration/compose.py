@@ -1181,7 +1181,7 @@ def arc(k, count, mood):
 SOFT = ("heart", "night")
 
 
-def arrange(plan, score, line, seed, speech, marks=None, accents=()):
+def arrange(plan, score, line, seed, speech, marks=None, moments=()):
     """The sections of a score: their chords, their parts, and how one leads into the next."""
     key = harmony.key_of(plan["key"])
     beat, meter = 60.0 / plan["tempo"], plan["meter"]
@@ -1240,8 +1240,28 @@ def arrange(plan, score, line, seed, speech, marks=None, accents=()):
     for k, section in enumerate(sections):
         following = sections[k + 1] if k + 1 < len(sections) else None
         section.form = forms.shape(section, following, speech, beat, random.Random(f"{seed}/{k}/form"))
-    places_in(sections, beat, meter, line, marks, accents)
+    places_in(sections, beat, meter, line, marks, [time for time, _ in moments])
+    hush(sections, moments, speech, beat)
     return sections
+
+
+def hush(sections, moments, speech, beat):
+    """The room before each impact: of a section that comes in with one, and of a moment that names one. All the music
+    steps back, also what leads to the blow."""
+    found = []
+    # What it leaves before it: a blow of the plan, and no bell.
+    blows = [*blows_of(sections, beat), *(time for time, given in moments if given.get("accent") in ("impact", "hit", "taiko", "drop"))]
+    for before, section in zip(sections, sections[1:]):
+        if "impact" in section.lead_in and before.given.get("arc") is not False:
+            found.append((section.start * beat, section))
+    for time, given in moments:
+        own = [section for section in sections if section.start * beat <= time + 0.05 < section.end * beat]
+        if given.get("accent") == "impact" and own and own[0].given.get("arc") is not False:
+            found.append((time, own[0]))
+    for time, section in found:
+        row = forms.hush(time, max((blow for blow in blows if blow < time - 0.05), default=-9.0), speech)
+        if row is not None:
+            section.form.hushes.append(row)
 
 
 def places(entry, section, line, marks):
@@ -1270,6 +1290,11 @@ def inside(section, name, beat, line, marks):
     return sorted(out, key=lambda row: row[0])
 
 
+def blows_of(sections, beat):
+    """The blows of the sections: their hits, those of their stops, and the start of one that comes in with a blow."""
+    return [*(time for section in sections for time in section.form.hits), *(section.start * beat for section in sections if section.blow > 0.3)]
+
+
 def places_in(sections, beat, meter, line, marks, accents):
     """The rests, the stops and the hits that a plan names. They are at their own time: the voice and the picture do not wait."""
     stops = [(time, entry, section) for section in sections for time, entry in inside(section, "stops", beat, line, marks)]
@@ -1278,7 +1303,7 @@ def places_in(sections, beat, meter, line, marks, accents):
     for time, _, section in stops:
         section.form.hits.append(time)
     # Every blow that the plan asks for: those, its moments, and the start of a section that comes in with one.
-    blows = sorted([*(time for section in sections for time in section.form.hits), *accents, *(section.start * beat for section in sections if section.blow > 0.3)])
+    blows = [*blows_of(sections, beat), *accents]
     for time, entry, section in sorted(stops, key=lambda row: row[0]):
         # A stop leaves the blow before it: the silence starts when that blow has spoken.
         last = max((blow for blow in blows if blow < time - 0.02), default=-9.0)
@@ -1315,6 +1340,6 @@ def compose(plan, score, line, seed, marks=None):
             if mark["name"] == given["mark"] and given.get("scene", mark["scene"]) == mark["scene"]:
                 moments.append(tempo.Place(f"moments[{index}]", f'mark "{given["mark"]}"', mark["time"], round(mark["time"] * plan["tempo"] / 60), 0.0, given, False))
     beat = 60.0 / plan["tempo"]
-    sections = arrange(plan, score, line, seed, speech, marks, [moment.beat * beat if moment.exact else moment.spoken for moment in moments])
+    sections = arrange(plan, score, line, seed, speech, marks, [(moment.beat * beat if moment.exact else moment.spoken, moment.given) for moment in moments])
     notes = Composer(plan, sections, moments, speech, line.total, seed).compose()
     return sections, notes, speech

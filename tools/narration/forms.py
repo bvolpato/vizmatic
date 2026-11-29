@@ -14,6 +14,7 @@ LEAST = 6.0          # Seconds. A section that is shorter is one gesture, and ha
 BACK = 0.8           # Seconds that a breath takes to come back, at least.
 REST = 12.0          # Decibels under which the music comes back after a rest that the plan names.
 EASY = 1.1           # Seconds in which it does.
+HUSH = 10.0          # Decibels that all the music steps back before a blow, so that the blow lands in room.
 
 
 @dataclass
@@ -22,6 +23,7 @@ class Form:
     drives: list = field(default_factory=list)   # (beat, what is added to the energy)
     breaths: list = field(default_factory=list)  # (from, down, up, back, decibels) in seconds: a step back, and the way out of it
     rests: list = field(default_factory=list)    # (from beat, to beat, True when it comes back hard) with nothing played: the plan names them
+    hushes: list = field(default_factory=list)   # (from, down, until, decibels) in seconds: all the music steps back before a blow
     stops: list = field(default_factory=list)    # (from, to) in seconds: silence, and the echoes are cut too
     hits: list = field(default_factory=list)     # Seconds at which all the players hit
 
@@ -115,6 +117,15 @@ def shape(section, following, speech, beat, rng):
     if not loud:
         form.breaths = breaths(section, speech, beat, rng, at(top) * beat, quiet)
     return form
+
+
+def hush(blow, last, speech):
+    """Where the music steps back before a blow: from the end of the last sentence that is about two seconds before it, and
+    from there at the latest. `last` is the blow before. None where two blows are too near for that."""
+    ends = [stop + 0.1 for stop, _ in speech.sentences if blow - 3.6 <= stop <= blow - 2.1]
+    start = max(ends, default=blow - 2.3)
+    start = max(start, last + 0.9)
+    return (start, start + 0.6, blow, HUSH) if blow - start >= 1.1 else None
 
 
 def breaths(section, speech, beat, rng, top, quiet):

@@ -380,8 +380,8 @@ except compose.Misplaced as error:
     sys.exit()
 beat = 60 / plan["tempo"]
 print(json.dumps([{"start": s.start * beat, "end": s.end * beat, "lead": list(s.lead_in), "levels": [forms.line(s.form.levels, s.start + u / 20 * (s.end - s.start)) for u in range(21)], "breaths": s.form.breaths,
-    "fall": [s.form.level(b[1] / beat, b[1]) - forms.line(s.form.levels, b[1] / beat) for b in s.form.breaths], "rests": [[a * beat, b * beat] for a, b, _ in s.form.rests], "stops": s.form.stops, "hits": s.form.hits,
-    "notes": [[n.part, n.at, n.seconds, n.note] for n in own]} for s, own in zip(sections, notes)]))`, JSON.stringify(base), JSON.stringify(plan), JSON.stringify(marks)) as { start: number; end: number; lead: string[]; levels: number[]; breaths: [number, number, number, number, number][]; fall: number[]; rests: [number, number][]; stops: [number, number][]; hits: number[]; notes: [string, number, number, number][] }[]
+    "fall": [s.form.level(b[1] / beat, b[1]) - forms.line(s.form.levels, b[1] / beat) for b in s.form.breaths], "rests": [[a * beat, b * beat] for a, b, _ in s.form.rests], "stops": s.form.stops, "hushes": s.form.hushes, "hits": s.form.hits,
+    "notes": [[n.part, n.at, n.seconds, n.note] for n in own]} for s, own in zip(sections, notes)]))`, JSON.stringify(base), JSON.stringify(plan), JSON.stringify(marks)) as { start: number; end: number; lead: string[]; levels: number[]; breaths: [number, number, number, number, number][]; fall: number[]; rests: [number, number][]; stops: [number, number][]; hushes: [number, number, number, number][]; hits: number[]; notes: [string, number, number, number][] }[]
 
     it('gives a section a quiet start, a build and a peak, and lets it breathe at the ends of sentences, also in a plan of three lines', () => {
         // A voice with no gap between its words: where a sentence ends, only its text says.
@@ -457,6 +457,36 @@ print(json.dumps([{"start": s.start * beat, "end": s.end * beat, "lead": list(s.
         expect(shaped(two, plan({ hits: [{ beat: 0, word: 'go' }] }))).toMatch(/^sections\[1\]\.hits\[0\]: the word "go" is at 1\.00 s, and the section is from \d\.\d\d to \d+\.\d\d s\. Name it in the section where it is$/)
         expect(shaped(two, plan({ stops: [{ mark: 'lands' }] }), marks)).toMatch(/^sections\[1\]\.stops\[0\]: the mark "lands" is at 2\.00 s, and the section is from/)
         expect(shaped(two, plan({ rests: [{ mark: 'lands', scene: 'two' }] }), marks)).toMatch(/^sections\[1\]\.rests\[0\]: the mark "lands" is not in the scene "two", and the section/)
+    })
+
+    it('makes room before a blow, from the end of the last sentence, and leaves the blow before it', () => {
+        // The words of the first take end at 6.2, and those of the second start at 10.
+        const talk = takes([7, 0.5, { one: 0, two: 3, three: 5 }], [6, 2, { now: 0.5, go: 4 }])
+        const plan = (more: object, first: object = {}) => ({ tempo: 120, sections: [{ scene: 'one', mood: 'drive', energy: 0.3, ...first }, { scene: 'one', beat: 1, mood: 'triumph', energy: 0.9, ...more }] })
+        const [, strong] = shaped(talk, plan({}))
+        expect(strong!.lead).toContain('impact')
+        const [[from, down, until, depth]] = strong!.hushes as [[number, number, number, number]]
+        expect(until).toBeCloseTo(strong!.start, 5)
+        expect(until - from).toBeGreaterThan(2)
+        expect(until - from).toBeLessThan(3.7)
+        expect(from).toBeCloseTo(6.3, 1)
+        expect(down - from).toBeCloseTo(0.6, 5)
+        expect(depth).toBeGreaterThanOrEqual(8)
+        // A section that comes in with no blow, or after one that keeps its level, has none.
+        expect(shaped(talk, plan({ into: 'bell' }))[1]!.hushes).toEqual([])
+        expect(shaped(talk, plan({}, { arc: false }))[1]!.hushes).toEqual([])
+        // A blow that is near the one before it has what is between them, and not more.
+        const [, hit] = shaped(talk, plan({ hits: [] }, { hits: [{ beat: 0, word: 'three' }] }))
+        expect(hit!.hushes[0]![0]).toBeGreaterThan(6.85)
+        // A bell is no blow: the room is there too.
+        const [, bell] = shaped(talk, { ...plan({}), moments: [{ scene: 'one', beat: 0, word: 'three', grid: 'none', accent: 'bell' }] })
+        expect(bell!.hushes).toEqual(strong!.hushes)
+        // A moment that names an impact has it too.
+        const [, accent] = shaped(talk, { tempo: 120, sections: [{ scene: 'one', mood: 'drive', energy: 0.6 }, { scene: 'one', beat: 1, mood: 'drive', energy: 0.6 }], moments: [{ scene: 'one', beat: 1, word: 'go', grid: 'none', accent: 'impact' }] })
+        expect(accent!.hushes).toEqual([[expect.any(Number), expect.any(Number), expect.closeTo(12.5, 0), expect.any(Number)]])
+        // The name of a scene is no part of the music: the plan asks for a blow, or there is none.
+        const named = { ...talk, scenes: [talk.scenes[0]!, { id: 'turn', beats: talk.scenes[0]!.beats }] }
+        expect(shaped(named, { tempo: 80, sections: [{ scene: 'one', mood: 'heart', energy: 0.2 }, { scene: 'turn', mood: 'heart', energy: 0.6 }] })[1]!.hushes).toEqual([])
     })
 
     it('has no blows of its own in a heart or a night', () => {
@@ -677,6 +707,18 @@ power = np.abs(np.fft.rfft(part * np.hanning(len(part)), 1 << 16)) ** 2; f = np.
 at = lambda note: power[(f > hz(note) / 1.03) & (f < hz(note) * 1.03)].max()
 print(json.dumps(float(10 * np.log10(at(74) / at(69)))))`) as unknown as number
         expect(solo).toBeGreaterThan(30)
+    }, 240_000)
+
+    it('lands a blow in room: it is far over the two seconds before it, also after a section that is loud', async () => {
+        const folder = await film({ tempo: 120, sections: [{ scene: 'hook', mood: 'tense', energy: 0.62 }, { scene: 'close', mood: 'triumph', energy: 0.95 }] })
+        const result = tool('score', folder)
+        expect(result.status, result.stderr).toBe(0)
+        const [, minutes, seconds] = /^ +(\d+):([\d.]+) +close.*into: .*impact/m.exec(result.stdout)!
+        const blow = 60 * Number(minutes) + Number(seconds), samples = audioSamples(join(folder, existsSync(join(folder, 'assets', 'score.wav')) ? 'assets' : 'audio', 'score.wav'))
+        const level = (at: number) => { let sum = 1e-9; for (let k = 2 * Math.round((at - 0.2) * 48000); k < 2 * Math.round((at + 0.2) * 48000); k++) sum += samples[k]! ** 2; return 10 * Math.log10(sum / 19200) }
+        const row = (from: number, to: number) => Array.from({ length: Math.round((to - from) / 0.05) + 1 }, (_, at) => level(blow + from + 0.05 * at)).sort((a, b) => a - b)
+        const before = row(-2.3, -0.6), after = row(0.05, 0.7)
+        expect(after.at(-1)! - before[before.length >> 1]!).toBeGreaterThan(10)
     }, 240_000)
 
     it('composes to the marks of the picture, and again when one of them moves', async () => {
