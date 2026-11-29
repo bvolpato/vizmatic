@@ -21,13 +21,14 @@ export interface FilmRenderOptions extends CompileOverrides {
     width?: number
     quality?: Quality
     h264Encoder?: H264EncoderRequest
-    /** Auto measures local hardware before choosing. CI always defaults to CPU rendering. */
+    /** Auto measures local hardware before choosing. CI always defaults to CPU rendering. `gpu` with the dither paints in half floats. */
     backend?: RenderBackend
     requireH264Encoder?: boolean
     /**
      * Dither the bloom, so that soft light on a dark look has no contour lines. Without this option, a movie
      * has the dither at `high` and `master` and not at `draft` and `standard`, and a PNG has it. A GIF never
-     * has it. An MP4 with the dither also gets the encoder settings that keep the grain.
+     * has it. An MP4 with the dither also gets the encoder settings that keep the grain. With the backend `gpu`,
+     * the dither paints in half floats, and then it is over the whole picture, in each look.
      */
     dither?: boolean
     /** Sub-frames averaged per frame for real motion blur. 1 turns it off. */
@@ -59,6 +60,8 @@ export interface FilmVideoOutput extends RgbaVideoOutput {
     backend: 'cpu' | 'gpu'
     backendReason: string
     gpuDevice?: string
+    /** How the GPU painted. Soft light of many layers is smooth in half floats, and can have contour lines in bytes. */
+    gpuPrecision?: 'half-float' | 'byte'
 }
 
 export interface FilmGifOutput {
@@ -74,7 +77,7 @@ export interface FilmGifOutput {
 
 /**
  * `dither` says if a movie at this quality has a dithered bloom when the export does not say. `grain` is what
- * the H.264 encoder gets in addition when the film has a dithered bloom, as x264 settings.
+ * the H.264 encoder gets in addition when the film has a dithered bloom or a picture in half floats, as x264 settings.
  *
  * A dithered bloom is fine grain of one level, in place of contour lines in soft light. It costs time, in the
  * bloom pass and in the encoder. So `draft` and `standard`, the qualities for work on a film, have none unless
@@ -267,8 +270,6 @@ export async function renderFilmVideo(
     const count = Math.max(1, Math.round((to - from) * fps))
     const dither = options.dither ?? quality.dither
     const request = options.backend ?? 'auto'
-    // A picture in half floats is dithered everywhere, also in a light look and with no bloom.
-    const grain = dither && (request === 'gpu' || (compiled.bloom > 0 && compiled.look?.dark === true))
     const ci = !!(process.env.CI || process.env.GITHUB_ACTIONS)
     const isHardware = (value: H264EncoderRequest | undefined): value is HardwareH264Encoder =>
         value !== undefined && value !== 'auto' && value !== 'libx264' && HARDWARE_H264_ENCODERS.includes(value)
@@ -276,24 +277,19 @@ export async function renderFilmVideo(
     // - explicit hardware requests always probe (even in CI)
     // - explicit 'auto' or default HD+ non-grain local exports probe automatically
     // - grain-dithered high/master, CI, and tiny/short clips stay on libx264 unless overridden
-    const autoHardwareEligible = !ci && (options.h264Encoder === 'auto'
-        || (options.h264Encoder === undefined && !grain && size.width * size.height >= 1280 * 720 && count >= 60))
+    const probeEncoder = (target: HardwareH264Encoder | 'auto') => resolveH264Encoder(target, options.ffmpegPath, { ...size, fps }, {
+        ...(target === 'videotoolbox' ? { videoToolboxQuality: quality.videoToolboxQuality }
+            : target === 'auto' ? (process.platform === 'darwin' ? {} : { preset: quality.preset })
+            : { crf: quality.crf, preset: quality.preset }),
+        signal: options.signal, requireH264Encoder: options.requireH264Encoder,
+    })
     let encoder: H264Encoder | H264EncoderRequest | undefined = options.h264Encoder
-    if (codec === 'h264' && (isHardware(options.h264Encoder) || autoHardwareEligible)) {
-        const probeTarget = isHardware(options.h264Encoder) ? options.h264Encoder : 'auto'
-        encoder = await resolveH264Encoder(probeTarget, options.ffmpegPath, { ...size, fps }, {
-            ...(probeTarget === 'videotoolbox' ? { videoToolboxQuality: quality.videoToolboxQuality }
-                : probeTarget === 'auto' ? (process.platform === 'darwin' ? {} : { preset: quality.preset })
-                : { crf: quality.crf, preset: quality.preset }),
-            signal: options.signal, requireH264Encoder: options.requireH264Encoder,
-        })
-    }
-    const hardware = isHardware(encoder)
+    if (codec === 'h264' && (isHardware(encoder) || (encoder === 'auto' && !ci))) encoder = await probeEncoder(encoder)
     if (!['auto', 'cpu', 'gpu'].includes(request)) throw new Error('backend must be auto, cpu or gpu')
     if (ci && request === 'gpu') throw new Error('GPU rendering is disabled in CI. Use backend: cpu or auto.')
     let gpu: GpuRasterizer | undefined
     let keptPool: RasterPool | undefined
-    let source = false
+    let source = false, float = false
     const demanding = motionBlur > 1 || size.width * size.height >= 3840 * 2160 || plan.workers < 8
         || (compiled.bloom > 0 && compiled.look?.dark === true)
     let backendReason = ci ? 'CI uses CPU rendering' : request === 'cpu' ? 'CPU requested' : 'CPU avoids GPU probing for a short, small, or inexpensive export'
@@ -303,10 +299,15 @@ export async function renderFilmVideo(
             request, ...size, from, to, count, subframes: motionBlur, shutterSpan: shutter / fps, dither,
             workers: plan.workers, memoryBudget: options.memoryBudget, keepPool: true, signal: options.signal,
         })
-        gpu = selection.gpu; keptPool = selection.pool; source = selection.source; backendReason = selection.reason
+        gpu = selection.gpu; keptPool = selection.pool; source = selection.source; float = selection.float; backendReason = selection.reason
     }
+    // A picture in half floats is dithered everywhere, also in a light look and with no bloom. The grain chooses the
+    // default encoder, so that choice comes after the choice of the renderer.
+    const grain = dither && (float || (compiled.bloom > 0 && compiled.look?.dark === true))
     const pool = gpu ? undefined : (keptPool ?? new RasterPool(plan.workers))
     try {
+        if (codec === 'h264' && encoder === undefined && !ci && !grain && size.width * size.height >= 1280 * 720 && count >= 60) encoder = await probeEncoder('auto')
+        const hardware = isHardware(encoder)
         const stats: ExportStats = pool?.stats ?? {
             workers: 0, computed: 0, reused: 0, mainMs: 0, rasterMs: 0, averageMs: 0, bloomMs: 0,
             frameWaitMs: 0, encoderWaitMs: 0, encoderFinishMs: 0,
@@ -352,7 +353,7 @@ export async function renderFilmVideo(
         if (gpu) { stats.rasterMs = gpu.rasterMs; stats.bloomMs = gpu.bloomMs; stats.readbackMs = gpu.readbackMs }
         reportExportStats(stats)
         return { ...output, title: compiled.title, workers: pool?.size ?? 0, motionBlur, codec,
-            backend: gpu ? 'gpu' : 'cpu', backendReason, ...(gpu ? { gpuDevice: gpu.device } : {}) }
+            backend: gpu ? 'gpu' : 'cpu', backendReason, ...(gpu ? { gpuDevice: gpu.device, gpuPrecision: float ? 'half-float' as const : 'byte' as const } : {}) }
     } finally {
         await pool?.close()
         await gpu?.close()
