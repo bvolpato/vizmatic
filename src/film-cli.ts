@@ -6,11 +6,13 @@ import { basename, dirname, extname, join, relative, resolve } from 'path'
 import { fileURLToPath } from 'url'
 import type { FilmCompileOptions, FilmJobsOptions, JobsProgress } from './film-jobs'
 import { captionsToVtt, posterTime, renderFilmFrame, renderFilmGif, renderFilmSheet, renderFilmSvg, renderFilmVideo, type FilmRenderOptions, type FilmVideoOutput, type Quality, type RenderBackend, type H264EncoderRequest } from './stage/export'
-import { checkFilm, type FilmCheckOptions, type FilmCheckReport } from './stage/check'
+import { checkFilm, type FilmCheckOptions, type FilmCheckReport, type FilmDiagnostic } from './stage/check'
+import { GpuPictures } from './stage/gpu-pictures'
+import { chooseSolids } from './stage/solids'
 import { LOOKS, type LookName } from './stage/look'
 import { FILM_TEMPLATES } from './stage/templates'
 import { FILM_OBJECTS } from './stage/catalog'
-import { isFilm, type CompiledFilm, type FilmDefinition } from './stage/stage'
+import { isFilm, isSuspend, type CompiledFilm, type FilmDefinition } from './stage/stage'
 import * as stageApi from './stage/index'
 import { HARDWARE_H264_ENCODERS, probeAvailableH264Encoders, resolveH264Encoder, type VideoFrameInfo } from './video'
 import { rememberGpuSource } from './stage/gpu-source'
@@ -49,6 +51,8 @@ export interface FilmArgs {
     /** Render an MP4 in parts, in this many processes at a time. */
     jobs?: number | 'auto'
     backend?: RenderBackend
+    /** Who draws the solids. */
+    solids?: 'cpu' | 'gpu'
     encoder?: H264EncoderRequest
     /** The name of the output files and of the manifest, in place of the name of the film file. For one film only. */
     name?: string
@@ -86,6 +90,9 @@ export interface FilmOutputRecord {
     backendReason?: string
     gpuDevice?: string
     gpuPrecision?: 'half-float' | 'byte'
+    /** Who drew the solids, for a film that has some, and why. */
+    solids?: 'cpu' | 'gpu'
+    solidsReason?: string
     encoder?: string
 }
 
@@ -135,6 +142,12 @@ function parseLooks(value: string): LookName[] {
     return looks as LookName[]
 }
 
+/** Who draws the solids. */
+export function parseSolids(value: string): 'cpu' | 'gpu' {
+    if (value !== 'cpu' && value !== 'gpu') throw new Error(`--solids must be cpu or gpu, but received ${value}. Without it, the GPU of a browser draws the solids where there is one`)
+    return value
+}
+
 function parseRange(value: string): { from?: number; to?: number } {
     const match = /^([\d.]*):([\d.]*)$/.exec(value)
     if (!match || (!match[1] && !match[2])) throw new Error(`--range needs start:end in seconds, such as 3:8 or 3: or :8, but received ${value}`)
@@ -173,6 +186,7 @@ export function parseFilmArgs(argv: readonly string[]): FilmArgs {
                 args.backend = value
                 break
             }
+            case '--solids': args.solids = parseSolids(requireValue(argv, i++, arg)); break
             case '--encoder': {
                 const value = requireValue(argv, i++, arg) as H264EncoderRequest
                 const valid = ['auto', 'libx264', ...HARDWARE_H264_ENCODERS]
@@ -383,7 +397,7 @@ async function renderOneLook(
         const pages = Math.ceil(times.length / perSheet)
         for (let page = 0; page < pages; page++) {
             const suffix = pages > 1 ? `_sheet_${String(page + 1).padStart(String(pages).length, '0')}` : '_sheet'
-            const written = await renderFilmSheet(compiled, times.slice(page * perSheet, (page + 1) * perSheet), join(args.outDir, `${stem}${suffix}.png`), { width: args.width, columns, workers: args.workers, dither: args.dither })
+            const written = await renderFilmSheet(compiled, times.slice(page * perSheet, (page + 1) * perSheet), join(args.outDir, `${stem}${suffix}.png`), { width: args.width, columns, workers: args.workers, dither: args.dither, quality: args.quality })
             const bytes = (await stat(written.outputPath)).size
             outputs.push({ format: 'png', path: shown(written.outputPath), look, width: written.width, height: written.height, bytes, times: written.times, columns: written.columns, rows: written.rows })
             say(`rendered ${shown(written.outputPath)} (${written.times.length} frames from ${written.times[0]!.toFixed(2)}s to ${written.times[written.times.length - 1]!.toFixed(2)}s, ${written.width}x${written.height}, ${formatBytes(bytes)})`)
@@ -400,7 +414,7 @@ async function renderOneLook(
         for (const format of still.formats) {
             const path = join(args.outDir, `${stem}${still.suffix}.${format}`)
             const written = format === 'png'
-                ? await renderFilmFrame(compiled, still.time, path, { width: args.width, dither: args.dither })
+                ? await renderFilmFrame(compiled, still.time, path, { width: args.width, dither: args.dither, quality: args.quality })
                 : await renderFilmSvg(compiled, still.time, path, { width: args.width })
             const bytes = (await stat(written.outputPath)).size
             outputs.push({ format, path: shown(written.outputPath), look, width: written.width, height: written.height, bytes, time: Math.round(still.time * 1000) / 1000 })
@@ -474,6 +488,8 @@ export async function runFilmCommand(args: FilmArgs, files: readonly string[], s
     process.once('SIGTERM', abort)
     const manifest: FilmManifestEntry[] = []
     const started = performance.now()
+    // The page for GPU pictures stays open from one output to the next one.
+    const pictures = new GpuPictures()
     try {
         await mkdir(args.outDir, { recursive: true })
         for (const file of files) {
@@ -490,14 +506,21 @@ export async function runFilmCommand(args: FilmArgs, files: readonly string[], s
                     ...(look ? { look } : {}),
                     ...(args.fps ? { fps: args.fps } : {}),
                     ...(args.background !== undefined ? { background: args.background } : {}),
+                    ...(args.solids ? { solids: args.solids } : {}),
                 }
                 const compiling = performance.now()
                 const compiled = await definition.compile({ ...compile })
                 const compileMs = loadMs + performance.now() - compiling
                 rememberGpuSource(compiled, file)
+                const solids = await chooseSolids(compiled)
+                if (solids) {
+                    say(`solids: ${solids.reason}`)
+                    // The processes of a movie in parts do not choose again.
+                    compile.solids = solids.by
+                }
                 first ??= compiled
                 const rendered = await renderOneLook(compiled, name, args.looks.length > 1 ? look! : '', args, controller.signal, say, { file, compile, compileMs })
-                outputs.push(...rendered)
+                outputs.push(...rendered.map((output) => (solids ? { ...output, solids: solids.by, solidsReason: solids.reason } : output)))
                 const movie = rendered.find(({ format }) => format === 'mp4' || format === 'webm')
                 if (compiled.captions.length > 0 && !captionsPath && movie?.duration !== undefined) {
                     const from = args.from ?? 0
@@ -528,12 +551,15 @@ export async function runFilmCommand(args: FilmArgs, files: readonly string[], s
     } finally {
         process.removeListener('SIGINT', abort)
         process.removeListener('SIGTERM', abort)
+        await pictures.close()
     }
 }
 
 export interface FilmCheckFileReport extends FilmCheckReport {
     source: string
     title: string
+    /** Who draws the solids, and why. */
+    solids?: string
 }
 
 /** Check a loaded film and return a report in the shape agents read. */
@@ -541,16 +567,65 @@ export async function checkFilmFile(
     file: string,
     load: FilmLoader,
     looks: readonly LookName[],
-    options: Pick<FilmCheckOptions, 'motion' | 'contentTop' | 'textMargin' | 'textGap' | 'textSize' | 'emptySpace' | 'emptySeconds' | 'readingSpeed' | 'stepped'> = {},
+    options: Pick<FilmCheckOptions, 'motion' | 'contentTop' | 'textMargin' | 'textGap' | 'textSize' | 'emptySpace' | 'emptySeconds' | 'readingSpeed' | 'stepped'> & { solids?: 'cpu' | 'gpu' } = {},
 ): Promise<FilmCheckFileReport[]> {
     const definition = await loadFilmDefinition(file, load)
     const source = relative(process.cwd(), file)
     const reports: FilmCheckFileReport[] = []
     for (const look of looks.length > 0 ? looks : [undefined]) {
-        const compiled = await definition.compile(look ? { look } : {})
-        reports.push({ source, title: compiled.title, ...await checkFilm(compiled, options) })
+        const compiled = await definition.compile({ ...(look ? { look } : {}), ...(options.solids ? { solids: options.solids } : {}) })
+        reports.push({ source, title: compiled.title, ...await withGpuPictures(compiled, await checkFilm(compiled, options)) })
     }
     return reports
+}
+
+/** The width at which a check draws a GPU picture, and the most moments at which it does. */
+const GPU_CHECK_WIDTH = 320, GPU_CHECK_MOMENTS = 8
+
+/** Draw the GPU pictures of a film, small and at a few moments, so that a check finds GLSL that does not compile, and solids that nothing can draw. */
+async function withGpuPictures(compiled: CompiledFilm, report: FilmCheckReport): Promise<FilmCheckReport & { solids?: string }> {
+    const step = Math.max(1, Math.ceil(report.sampled.length / GPU_CHECK_MOMENTS)), found = new Map<string, FilmDiagnostic>()
+    const add = (time: number, code: 'film.gpu_picture' | 'film.gpu_missing', severity: FilmDiagnostic['severity'], message: string) => {
+        const known = found.get(message)
+        if (known) known.until = time
+        else found.set(message, { code, severity, message, time, until: time, box: { x: 0, y: 0, width: compiled.width, height: compiled.height }, stage: { x: 0, y: 0 } })
+    }
+    // A film can have another copy of the engine, so the name counts.
+    const missing = (name: string) => name === 'GpuMissingError' || name === 'GpuUnavailableError'
+    const pictures = new GpuPictures()
+    let solids: string | undefined
+    try {
+        // Solids that nothing can draw are a fault of the film on this machine, as a render would say.
+        try { solids = (await chooseSolids(compiled))?.reason } catch (error) {
+            const { name, message } = error as Error
+            if (name !== 'GpuPictureError' && !missing(name)) throw error
+            add(0, 'film.gpu_picture', 'error', message)
+        }
+        if (compiled.drawsOnGpu && found.size === 0) for (const time of report.sampled.filter((_, index) => index % step === 0)) {
+            let frame
+            try { frame = compiled.frame(time) } catch (error) {
+                if (!isSuspend(error)) throw error
+                await error.promise
+                continue
+            }
+            try { await pictures.frame(frame, GPU_CHECK_WIDTH, 'live') } catch (error) {
+                const { name, message } = error as Error
+                if (missing(name)) {
+                    // The film can be right. A machine with no browser checks the rest of it.
+                    add(time, 'film.gpu_missing', 'warning', `The GLSL of the film was not checked. ${message}`)
+                    break
+                }
+                if (name !== 'GpuPictureError') throw error
+                add(time, 'film.gpu_picture', 'error', message)
+            }
+        }
+    } finally {
+        await pictures.close()
+    }
+    const said = solids === undefined ? {} : { solids }
+    if (found.size === 0) return { ...report, ...said }
+    const errors = [...found.values()].filter(({ severity }) => severity === 'error').length
+    return { ...report, ...said, ok: report.ok && errors === 0, diagnostics: [...report.diagnostics, ...found.values()], summary: { errors: report.summary.errors + errors, warnings: report.summary.warnings + found.size - errors } }
 }
 
 /** Print a film check the way a person reads it. */
@@ -558,6 +633,7 @@ export function printFilmCheck(report: FilmCheckFileReport): void {
     const status = report.ok ? 'ok' : 'failed'
     const frames = report.frames === undefined ? '' : ` and ${report.frames} frames`
     console.log(`${report.source}: ${status}, ${report.diagnostics.length} finding(s) in ${report.sampled.length} sampled moments${frames} over ${report.duration.toFixed(1)}s`)
+    if (report.solids) console.log(`  solids: ${report.solids}`)
     for (const entry of report.diagnostics) {
         const span = entry.time === entry.until ? `${entry.time.toFixed(2)}s` : `${entry.time.toFixed(2)}s to ${entry.until.toFixed(2)}s`
         const repeats = entry.motion && entry.motion.spans > 1 ? `, ${entry.motion.spans} times, ${entry.motion.seconds}s in total` : ''

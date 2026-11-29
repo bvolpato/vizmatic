@@ -6,8 +6,57 @@ import { delimiter, join } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import type { Readable, Writable } from 'node:stream'
 
-/** Control only browser lifetime and GPU discovery. Network tracing would copy every raw frame into CDP. */
+/** How long a browser may take to start. A machine with much to do is slow. */
+const START_MS = 45_000
+
+/** One browser for this process, with a page for each of its users. It closes with its last user. */
+let shared: Promise<Chrome> | null = null
+
+/** One user of the browser of this process. */
 export class GpuBrowser {
+    private closing: Promise<void> | undefined
+
+    private constructor(private readonly chrome: Chrome, private readonly onFailure: (error: Error) => void) {}
+
+    static async launch(onFailure: (error: Error) => void, signal?: AbortSignal): Promise<GpuBrowser> {
+        for (;;) {
+            if (signal?.aborted) throw new DOMException('The export was aborted', 'AbortError')
+            const starting = shared ??= Chrome.start()
+            let chrome: Chrome
+            try { chrome = await starting } catch (error) {
+                if (shared === starting) shared = null
+                throw error
+            }
+            // It can close while this user waits for it.
+            if (shared !== starting || !chrome.open) {
+                if (shared === starting) shared = null
+                continue
+            }
+            const browser = new GpuBrowser(chrome, onFailure)
+            chrome.users.add(browser.onFailure)
+            if (!signal?.aborted) return browser
+            await browser.close()
+        }
+    }
+
+    send<T = unknown>(method: string, params: object = {}, ms?: number): Promise<T> {
+        if (this.closing) return Promise.reject(new Error('The GPU browser is closed'))
+        return this.chrome.send<T>(method, params, ms)
+    }
+
+    close(): Promise<void> {
+        return this.closing ??= (async () => {
+            this.chrome.users.delete(this.onFailure)
+            if (this.chrome.users.size > 0) return
+            if (await shared?.catch(() => null) === this.chrome && this.chrome.users.size === 0) shared = null
+            if (this.chrome.users.size === 0) await this.chrome.close()
+        })()
+    }
+}
+
+/** Control only browser lifetime and GPU discovery. Network tracing would copy every raw frame into CDP. */
+class Chrome {
+    readonly users = new Set<(error: Error) => void>()
     private serial = 0
     private readonly calls = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>()
     private readonly input: Writable
@@ -17,7 +66,7 @@ export class GpuBrowser {
     private closing: Promise<void> | undefined
     private stderr = ''
 
-    private constructor(private readonly child: ChildProcess, private readonly directory: string, private readonly onFailure: (error: Error) => void) {
+    private constructor(private readonly child: ChildProcess, private readonly directory: string) {
         this.input = child.stdio[3] as Writable
         const output = child.stdio[4] as Readable
         const decoder = new StringDecoder('utf8')
@@ -39,8 +88,8 @@ export class GpuBrowser {
                 } catch { this.fail(new Error('Invalid GPU browser control message')) }
             }
         })
-        this.input.on('error', error => this.fail(error))
-        output.on('error', error => this.fail(error))
+        this.input.on('error', error => this.broke(error))
+        output.on('error', error => this.broke(error))
         child.stderr?.on('data', chunk => { this.stderr = (this.stderr + chunk).slice(-4096) })
         this.exited = new Promise(resolve => {
             child.once('error', error => { this.fail(error); resolve() })
@@ -51,53 +100,60 @@ export class GpuBrowser {
         })
     }
 
-    static async launch(onFailure: (error: Error) => void, signal?: AbortSignal): Promise<GpuBrowser> {
+    get open(): boolean {
+        return !this.closed && !this.failure
+    }
+
+    static async start(): Promise<Chrome> {
         const executable = await findBrowser()
-        if (signal?.aborted) throw new DOMException('The export was aborted', 'AbortError')
         const directory = await mkdtemp(join(tmpdir(), 'vizmatic-gpu-'))
-        let browser: GpuBrowser | undefined
+        let browser: Chrome | undefined
         try {
-            if (signal?.aborted) throw new DOMException('The export was aborted', 'AbortError')
             const child = spawn(executable, [
                 '--headless', '--enable-gpu', '--remote-debugging-pipe', `--user-data-dir=${directory}`,
                 '--no-first-run', '--no-default-browser-check', '--no-startup-window', '--disable-extensions',
                 '--disable-background-networking', '--disable-component-update', '--disable-dev-shm-usage',
                 '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
+                // A machine with no GPU draws with its processor, which can take long for one picture.
+                '--enable-unsafe-swiftshader', '--disable-gpu-watchdog',
+                // A GPU that stopped, also by the fault of another program, may draw again.
+                '--disable-domain-blocking-for-3d-apis', '--disable-gpu-process-crash-limit',
+                ...(process.env.VIZMATIC_BROWSER_ARGS ?? '').split(' ').filter(Boolean),
             ], { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'], windowsHide: true })
-            browser = new GpuBrowser(child, directory, onFailure)
-            const abort = () => { void browser!.close() }
-            signal?.addEventListener('abort', abort, { once: true })
-            try {
-                await browser.send('Browser.getVersion')
-                if (signal?.aborted) throw new DOMException('The export was aborted', 'AbortError')
-            } finally { signal?.removeEventListener('abort', abort) }
+            browser = new Chrome(child, directory)
+            await browser.send('Browser.getVersion', {}, START_MS)
             return browser
         } catch (error) {
             if (browser) await browser.close()
             else await rm(directory, { recursive: true, force: true })
-            if (signal?.aborted) throw new DOMException('The export was aborted', 'AbortError')
             throw error
         }
     }
 
-    send<T = unknown>(method: string, params: object = {}): Promise<T> {
+    send<T = unknown>(method: string, params: object = {}, ms = 10_000): Promise<T> {
         if (this.failure) return Promise.reject(this.failure)
         if (this.closed) return Promise.reject(new Error('The GPU browser is closed'))
         const id = ++this.serial
         return new Promise<T>((resolve, reject) => {
-            const timer = setTimeout(() => { this.calls.delete(id); reject(new Error(`GPU browser command timed out: ${method}`)) }, 10_000)
+            const timer = setTimeout(() => { this.calls.delete(id); reject(new Error(`GPU browser command timed out: ${method}`)) }, ms)
             this.calls.set(id, { resolve: value => resolve(value as T), reject, timer })
             this.input.write(`${JSON.stringify({ id, method, params })}\0`, error => {
-                if (error) { clearTimeout(timer); this.calls.delete(id); reject(error) }
+                if (error) this.broke(error)
             })
         })
+    }
+
+    /** The pipe broke. A browser that ends says why, which is more than the pipe knows. */
+    private broke(error: Error): void {
+        const timer = setTimeout(() => this.fail(error), 1000)
+        void this.exited.then(() => clearTimeout(timer))
     }
 
     private fail(error: Error): void {
         this.failure ??= error
         for (const call of this.calls.values()) { clearTimeout(call.timer); call.reject(error) }
         this.calls.clear()
-        if (!this.closed) this.onFailure(error)
+        if (!this.closed) for (const onFailure of [...this.users]) onFailure(error)
     }
 
     close(): Promise<void> {

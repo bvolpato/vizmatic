@@ -18,7 +18,8 @@ export function rememberGpuSource(film: CompiledFilm, file: string): void {
         file: resolve(file),
         // A film of an older engine has no such method. The page then does not draw the film.
         fontFile: async (font) => film.fontFile(font),
-        overrides: { look: film.look, fps: film.fps, ...(film.ownBloom ? { bloom: film.bloom } : {}), background: film.background, imageNetwork: 'deny' },
+        // Who draws the solids is known before the page gets this.
+        get overrides() { return { look: film.look, fps: film.fps, ...(film.ownBloom ? { bloom: film.bloom } : {}), background: film.background, imageNetwork: 'deny' as const, ...(film.stage?.solids ? { solids: film.stage.solids.by } : {}) } },
         expected: { width: film.width, height: film.height, fps: film.fps, duration: film.duration, title: film.title },
     })
 }

@@ -1,5 +1,7 @@
 import { findBrowser } from './gpu-browser'
 import { GpuRasterizer, GpuUnavailableError } from './gpu-raster'
+import { GpuPictures } from './gpu-pictures'
+import type { GpuQuality } from './gpu-picture'
 export { findBrowser, GpuRasterizer }
 import { gpuSourceOf } from './gpu-source'
 import { RasterPool, framesToJob, sameRasterJob } from './raster'
@@ -26,6 +28,10 @@ export interface GpuExportOptions {
     /** When true and CPU is selected, return the warmed CPU RasterPool instead of closing it. */
     keepPool?: boolean
     signal?: AbortSignal
+    /** The work that a GPU picture may be. */
+    quality?: GpuQuality
+    /** The colors of a GPU picture are rounded with no noise. */
+    plain?: boolean
 }
 
 export interface GpuSelection {
@@ -57,11 +63,11 @@ function withAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
     })
 }
 
-export async function sampleGpuFrames(film: CompiledFilm, times: readonly number[], signal?: AbortSignal): Promise<Frame[]> {
+export async function sampleGpuFrames(film: CompiledFilm, times: readonly number[], signal?: AbortSignal, open = 0): Promise<Frame[]> {
     const frames: Frame[] = []
-    for (const time of times) for (;;) {
+    for (const [index, time] of times.entries()) for (;;) {
         if (signal?.aborted) throw new DOMException('The export was aborted', 'AbortError')
-        try { frames.push(film.frame(time)); break } catch (error) {
+        try { frames.push(film.frame(time, times.length > 1 ? { index, of: times.length, open: open / times.length } : null)); break } catch (error) {
             if (!isSuspend(error)) throw error
             await withAbort(error.promise, signal)
         }
@@ -145,7 +151,7 @@ export async function openGpuRenderer(film: CompiledFilm, float: boolean, signal
 
 export async function selectGpuRenderer(film: CompiledFilm, options: GpuExportOptions): Promise<GpuSelection> {
     if (options.signal?.aborted) throw new DOMException('The export was aborted', 'AbortError')
-    const { width, height, dither, subframes, shutterSpan, workers } = options
+    const { width, height, dither, subframes, shutterSpan, workers, quality, plain } = options
     let count = 3
     if (options.request === 'auto') {
         // Time one whole CPU worker batch (capped at 12 frames) to measure sustained throughput without bloated probes.
@@ -156,6 +162,8 @@ export async function selectGpuRenderer(film: CompiledFilm, options: GpuExportOp
     }
     let gpu: GpuRasterizer | undefined
     let keep = false
+    // The page of the GPU export draws the GPU pictures of the CPU frames too.
+    const pictures = new GpuPictures(ask => gpu!.picture(ask), !plain)
     const started = performance.now()
     try {
         // A dithered export that asked for the GPU paints in half floats. A choice by speed compares like with like.
@@ -185,11 +193,11 @@ export async function selectGpuRenderer(film: CompiledFilm, options: GpuExportOp
             const moments = indices.map(frameTime)
             if (options.request === 'auto') {
                 const warmTimes = timesAt(moments[0])
-                const warm = await sampleGpuFrames(film, warmTimes, options.signal)
-                const warmJob = framesToJob(warm, width, background, height, dither)
+                const warm = await sampleGpuFrames(film, warmTimes, options.signal, shutterSpan)
+                const warmJob = framesToJob(await pictures.frames(warm, width, quality), width, background, height, dither)
                 // Start every CPU worker before measuring; otherwise worker startup makes GPU look faster.
                 await withAbort(Promise.all(Array.from({ length: probeWorkers }, () => pool.run(warmJob))), options.signal)
-                await gpu.run(source ? { times: warmTimes, width, height, dither } : { frames: warm, width, height, dither })
+                await gpu.run(source ? { times: warmTimes, width, height, dither, quality, plain, open: shutterSpan } : { frames: warm, width, height, dither, quality, plain })
             }
             // The check of half floats starts from pictures with no bloom.
             const plainCpu = float, bloomOf = createBloom()
@@ -200,17 +208,18 @@ export async function selectGpuRenderer(film: CompiledFilm, options: GpuExportOp
                 bloomMs += performance.now() - before
                 return pixels
             }
-            const frames: Frame[][] = []
+            const frames: Frame[][] = [], drawn: Frame[][] = []
             const jobs: ReturnType<typeof framesToJob>[] = []
             const cpuStart = performance.now()
             const cpuPromises: Promise<Uint8Array>[] = []
             for (const moment of moments) {
                 if (options.signal?.aborted) throw new DOMException('The export was aborted', 'AbortError')
                 const before = performance.now()
-                const frame = await sampleGpuFrames(film, timesAt(moment), options.signal)
+                const frame = await sampleGpuFrames(film, timesAt(moment), options.signal, shutterSpan)
                 buildMs += performance.now() - before
                 frames.push(frame)
-                const job = framesToJob(frame, width, background, height, dither)
+                drawn.push(await pictures.frames(frame, width, quality))
+                const job = framesToJob(drawn[drawn.length - 1], width, background, height, dither)
                 prepareCpuMs += performance.now() - before
                 jobs.push(job)
                 const rendered = pool.run(plainCpu ? { ...job, bloom: 0 } : job)
@@ -223,8 +232,8 @@ export async function selectGpuRenderer(film: CompiledFilm, options: GpuExportOp
             const sample = async () => {
                 const gpuStart = performance.now()
                 const pictures = await Promise.all(moments.map((moment, index) => gpu!.run(source
-                    ? { times: timesAt(moment), width, height, dither }
-                    : { frames: frames[index], width, height, dither })))
+                    ? { times: timesAt(moment), width, height, dither, quality, plain, open: shutterSpan }
+                    : { frames: frames[index], width, height, dither, quality, plain })))
                 gpuMs = performance.now() - gpuStart + (source ? 0 : buildMs)
                 return pictures
             }
@@ -235,11 +244,11 @@ export async function selectGpuRenderer(film: CompiledFilm, options: GpuExportOp
             //    bloom, and a film that the browser compiles to other frames.
             const checkHalf = async (half: readonly Uint8Array[]) => {
                 const plain = frames.map(of => of.map(frame => ({ ...frame, bloom: 0 })))
-                const painted = await Promise.all(plain.map((of, i) => jobs[i].bloom > 0 || source ? gpu!.run({ frames: of, width, height, dither }) : half[i]))
+                const painted = await Promise.all(plain.map((of, i) => jobs[i].bloom > 0 || source ? gpu!.run({ frames: of, width, height, dither, quality }) : half[i]))
                 for (const [i, job] of jobs.entries()) {
                     const near = (want: Uint8Array) => matchingGpuPixels(want, painted[i], width, HALF_LIMIT, true)
                     if (!near(cpu[i])) {
-                        const rounding = await measureRounding(plain[i][plain[i].length >> 1], width, height, (frame, part, w, h) => pool.run(framesToJob([frame], w, background, h, dither, part)))
+                        const rounding = await measureRounding({ ...drawn[i][drawn[i].length >> 1], bloom: 0 }, width, height, (frame, part, w, h) => pool.run(framesToJob([frame], w, background, h, dither, part)))
                             .catch(error => { throw new GpuUnavailableError(`the picture without rounding failed: ${(error as Error).message}`) })
                         if (!near(withoutRounding(cpu[i], painted[i], width, rounding))) throw new GpuUnavailableError('the sample pixels in half floats differ materially')
                     }
@@ -274,8 +283,8 @@ export async function selectGpuRenderer(film: CompiledFilm, options: GpuExportOp
                 // centers can differ even when each belongs to a long hold.
                 for (const [i, index] of indices.entries()) {
                     if (!index) continue
-                    const previous = await sampleGpuFrames(film, timesAt(frameTime(index - 1)), options.signal)
-                    if (sameRasterJob(jobs[i], framesToJob(previous, width, background, height, dither))) reuse++
+                    const previous = await sampleGpuFrames(film, timesAt(frameTime(index - 1)), options.signal, shutterSpan)
+                    if (sameRasterJob(jobs[i], framesToJob(await pictures.frames(previous, width, quality), width, background, height, dither))) reuse++
                 }
             }
             // The CPU still builds a raster job on a hold, but skips the worker's raster work.

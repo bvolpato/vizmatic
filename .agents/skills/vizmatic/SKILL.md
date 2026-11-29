@@ -143,5 +143,6 @@ If any answer fails, revise the layout and inspect fresh renders. Return generat
 - `assets/starter-frame.tsx`: dense static TSX figure.
 - `assets/animated-frame.tsx`: TSX timeline animation (`defineAnimation`) for `vizmatic gif` or `vizmatic video`.
 - `references/films.md`: stage engine rules, relational layout, worked `examples/films/` index, domain object patterns, and check codes.
+- `references/shaders.md`: `shader`, pictures from GLSL that a GPU draws, with the library of GLSL.
 - `references/lessons.md`: planning, checked teaching helpers, phrase-synced narration, motion scanning, and delivery verification.
 - `references/patterns.md`: TSX figure component selection, bare vs module frames, Mermaid/D2 import, and timeline animations.

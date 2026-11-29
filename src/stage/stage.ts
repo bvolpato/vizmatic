@@ -1,6 +1,8 @@
+import type { FilmSolids, SolidsBy } from './solids'
 import { getColorTokens, isGradient, parseColor, setColorTokens, type Rgba } from './color'
 import { smooth, type Ease } from './ease'
 import { buildOps, flatOps, frameToSvg, imageOpBounds, type DrawOp, type Frame } from './display'
+import type { GpuLayer } from './gpu-picture'
 import { resolveLook, type Look, type LookName } from './look'
 import { Node, allWithMattes, mountTree, type StageImage } from './node'
 import { isImageAsset, resolveLegacyImage, validateStageImage, ImageAssetError, type ImageAsset } from './image'
@@ -127,6 +129,8 @@ export class Stage {
      * asks then what was on the stage at each of its cues. A check that fails throws, and the film does not build.
      */
     readonly checks: (() => void)[] = []
+    /** The scenes of solids, and who draws them. */
+    readonly solids: FilmSolids = { by: 'auto', scenes: [], others: null, reason: null }
     time = 0
     private ending = 0
 
@@ -400,6 +404,8 @@ export interface CompileOverrides {
     fps?: number
     bloom?: number
     background?: string | null
+    /** Who draws the solids. 'auto' takes the GPU of a browser where there is one, for the whole film. */
+    solids?: SolidsBy
 }
 
 /** A film ready to sample. `frame(t)` is pure: seek to any time, in any order. */
@@ -426,6 +432,8 @@ export class CompiledFilm {
     readonly clips: readonly Clip[]
     readonly captions: readonly Caption[]
     readonly stage: Stage
+    /** A frame of it had a picture that a GPU draws. */
+    drawsOnGpu = false
 
     constructor(stage: Stage, options: FilmOptions, overrides: CompileOverrides) {
         this.allowImageNetwork = stage.network
@@ -542,13 +550,17 @@ export class CompiledFilm {
         return fontBytes(source, this.allowImageNetwork)
     }
 
-    /** The draw list at a time in seconds. May throw Suspend if a drawing needs a new asset. */
-    frame(time: number): Frame {
+    /**
+     * The draw list at a time in seconds. May throw Suspend if a drawing needs a new asset. `part` says that it is one
+     * of several frames of one moment, whose mean is the motion blur of an export.
+     */
+    frame(time: number, part: typeof clock.part = null): Frame {
         const t = Math.max(0, Math.min(this.duration, time))
         const stage = this.stage
-        const previous = { mode: clock.mode, now: clock.now, font: clock.font, canvas: clock.canvas, colors: getColorTokens() }
+        const previous = { mode: clock.mode, now: clock.now, font: clock.font, canvas: clock.canvas, part: clock.part, colors: getColorTokens() }
         setColorTokens(stage.look.colors)
         clock.mode = 'render'
+        clock.part = part
         clock.now = t
         // A drawing that is rebuilt on each frame makes its texts now, so they need the font of the film here too.
         clock.font = stage.font
@@ -563,8 +575,14 @@ export class CompiledFilm {
             const ops = buildOps(stage.root, {
                 x: camera.get('x'), y: camera.get('y'), zoom: sx, zoomY: sy !== 1 || sx === 1 ? sy : sx, rotation: camera.get('rotation'),
             }, stage.width, stage.height, stage.backdrop, stage.lights.length > 0 ? stage.marks : null)
+            let gpu = false
             const prepared = (op: DrawOp): DrawOp => {
                 if (op.kind === 'layer') return { ...op, ops: op.ops.map(prepared), matte: op.matte && { ...op.matte, ops: op.matte.ops.map(prepared) } }
+                if (op.kind === 'image' && op.image.gpu) {
+                    gpu = true
+                    const { layers } = op.image.gpu
+                    return layers ? { ...op, image: { ...op.image, gpu: { ...op.image.gpu, layers: layers.map((layer) => preparedLayer(layer, prepared)) } } } : op
+                }
                 if (op.kind !== 'image' || op.image.pixels || op.image.light) return op
                 const asset = op.image.asset ?? this.imageAssets.get(op.image.src)
                 if (!asset) throw new Suspend(this.prepareImage(op.image))
@@ -573,13 +591,15 @@ export class CompiledFilm {
                 return { ...op, image: { ...op.image, src: asset.src, asset } }
             }
             const preparedOps = ops.map(prepared)
-            return { width: stage.width, height: stage.height, background: this.background, bloom: this.ownBloom || this.bloom === 0 ? this.bloom : this.bloom * bloomBeside(preparedOps, stage.width, stage.height), dark: stage.look.dark, ops: preparedOps }
+            if (gpu) this.drawsOnGpu = true
+            return { width: stage.width, height: stage.height, background: this.background, bloom: this.ownBloom || this.bloom === 0 ? this.bloom : this.bloom * bloomBeside(preparedOps, stage.width, stage.height), dark: stage.look.dark, ops: preparedOps, ...(gpu ? { gpu } : {}) }
         } finally {
             setColorTokens(previous.colors)
             clock.mode = previous.mode
             clock.now = previous.now
             clock.font = previous.font
             clock.canvas = previous.canvas
+            clock.part = previous.part
         }
     }
 
@@ -587,6 +607,14 @@ export class CompiledFilm {
     svg(time: number, options: { transparent?: boolean; scale?: number } = {}): string {
         return frameToSvg(this.frame(time), options)
     }
+}
+
+const preparedLayers = new WeakMap<readonly DrawOp[], readonly DrawOp[]>()
+/** A drawing in a GPU picture, with its images. The marks of a drawing that does not change stay one list, so its texture stays too. */
+function preparedLayer(layer: GpuLayer, prepared: (op: DrawOp) => DrawOp): GpuLayer {
+    let ops = preparedLayers.get(layer.ops)
+    if (!ops) preparedLayers.set(layer.ops, ops = layer.ops.map(prepared))
+    return { ...layer, ops }
 }
 
 /** The part of the frame that materials fill from which the bloom of the look is off. */
@@ -707,6 +735,7 @@ export async function compileFilm(definition: FilmDefinition, overrides: Compile
     }
     for (let attempt = 0; attempt < 64; attempt++) {
         const stage = new Stage(options)
+        stage.solids.by = overrides.solids ?? 'auto'
         const build = begin(stage)
         try {
             // A callback that is not async is done when it returns. Do not await it: the clock then goes

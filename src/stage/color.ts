@@ -102,6 +102,13 @@ function srgbToLinear(v: number): number {
     return srgbChannelLuminance(v)
 }
 
+/** The light of a color: red, green and blue from 0 to 1, in proportion to the light that a screen gives. */
+export function linear(input: ColorInput): [number, number, number] {
+    const paint = toPaint(input)
+    if (isGradient(paint)) throw new Error('A gradient is not one color. Give a color, such as "#ffd75e"')
+    return [srgbToLinear((paint as Rgba)[0]), srgbToLinear((paint as Rgba)[1]), srgbToLinear((paint as Rgba)[2])]
+}
+
 function linearToSrgb(v: number): number {
     const x = v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055
     return Math.max(0, Math.min(255, x * 255))

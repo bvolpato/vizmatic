@@ -20,7 +20,7 @@ import { chooseFilmMovie, filmMovieTracks, openFilmMovie, paintOf, planRender, r
 import { GpuUnavailableError } from './stage/gpu-raster'
 import { sampleGpuFrames } from './stage/gpu-selection'
 import { rememberGpuSource } from './stage/gpu-source'
-import { encodeGpuJob } from './stage/gpu-wire'
+import { frameContent } from './stage/gpu-wire'
 import type { LookName } from './stage/look'
 import type { CompiledFilm } from './stage/stage'
 import { RasterPool, defaultPoolSize } from './stage/raster'
@@ -31,6 +31,8 @@ export interface FilmCompileOptions {
     look?: LookName
     fps?: number
     background?: string | null
+    /** Who draws the solids. The parent chose. */
+    solids?: 'cpu' | 'gpu'
 }
 
 export interface FilmPart {
@@ -170,7 +172,7 @@ const sha256 = (bytes: Uint8Array | string): string => createHash('sha256').upda
 /** One name for the marks and the pictures of a frame. */
 async function drawList(compiled: CompiledFilm, seconds: number, signal?: AbortSignal): Promise<string> {
     const frames = await sampleGpuFrames(compiled, [seconds], signal)
-    return sha256(encodeGpuJob({ frames, width: compiled.width, height: compiled.height, dither: false }))
+    return sha256(frameContent({ frames, width: compiled.width, height: compiled.height, dither: false }))
 }
 
 /** What a film is: one name for what does not change in time, and one for each compared draw list. */

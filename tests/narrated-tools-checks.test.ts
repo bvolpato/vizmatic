@@ -146,8 +146,8 @@ describe.skipIf(!ready)('the checks of the files of a film', () => {
         await twoTakes(folder, {})
         expect(JSON.parse(tool('verify', folder, '--step', 'check', '--json').stdout)).toMatchObject({ entry: 'film.ts', output: 'film', look: 'midnight', check: [], render: { workers: 6, draftWorkers: 3 }, before: [] })
         await writeFile(join(folder, 'toto.ts'), '')
-        await writeFile(join(folder, 'film.json'), JSON.stringify({ entry: 'toto.ts', look: 'paper', check: ['--text-margin', '30'], render: { workers: 10 }, before: [['uv', 'run', 'x.py']] }))
-        expect(JSON.parse(tool('verify', folder, '--step', 'check', '--json').stdout)).toMatchObject({ entry: 'toto.ts', output: 'toto', look: 'paper', check: ['--text-margin', '30'], render: { workers: 10, draftWorkers: 3 }, before: [['uv', 'run', 'x.py']] })
+        await writeFile(join(folder, 'film.json'), JSON.stringify({ entry: 'toto.ts', look: 'paper', check: ['--text-margin', '30'], render: { workers: 10, solids: 'gpu' }, before: [['uv', 'run', 'x.py']] }))
+        expect(JSON.parse(tool('verify', folder, '--step', 'check', '--json').stdout)).toMatchObject({ entry: 'toto.ts', output: 'toto', look: 'paper', check: ['--text-margin', '30'], render: { workers: 10, draftWorkers: 3, solids: 'gpu' }, before: [['uv', 'run', 'x.py']] })
         // A film can ask for a render in parts, and says auto or how many.
         for (const jobs of ['auto', 4]) {
             await writeFile(join(folder, 'film.json'), JSON.stringify({ render: { jobs } }))

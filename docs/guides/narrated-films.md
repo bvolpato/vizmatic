@@ -546,7 +546,7 @@ Each step also runs alone: `npx vizmatic narrated <step> .`
 }
 ```
 
-Every key has a default. `output` is the name of the movie, and without it the movie has the name of the film file. `check` adds options to the check. `before` lists commands that run before the voice, such as one that computes the data of the film. `mix` is described below.
+Every key has a default. `render` has the threads, and `"solids": "cpu"` or `"gpu"` says who [draws the solids](three-d.md#who-draws-it). `output` is the name of the movie, and without it the movie has the name of the film file. `check` adds options to the check. `before` lists commands that run before the voice, such as one that computes the data of the film. `mix` is described below.
 
 `"render": { "jobs": "auto" }` renders the movie in [parts](exporting.html#a-movie-in-parts), in some processes at a time, and a number in place of `"auto"` sets how many. Use it for a film with heavy frames. `--jobs` of the build replaces it, and `--jobs 1` is one process. `workers` and `draftWorkers` are the raster threads of all processes together.
 

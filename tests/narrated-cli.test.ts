@@ -191,6 +191,11 @@ describe('the steps of vizmatic narrated', () => {
         expect(movieName(film({ output: 'My-Film' }), true, ['hook', 'the-answer'])).toBe('My-Film-draft-hook-the-answer')
         expect(words(plan(['build', '.', '--draft', '--workers', '2']))[4]).toContain('--workers 2')
         expect(words(plan(['build', '.'], { render: { workers: 10, draftWorkers: 3 } }))[4]).toContain('--workers 10')
+        // Who draws the solids is the same for the check, the render and the stills. The option of a command comes first.
+        const given = { render: { workers: 6, draftWorkers: 3, solids: 'cpu' as const } }
+        for (const step of [words(plan(['build', '.'], given))[3], words(plan(['build', '.'], given))[4], words(plan(['stills', '.', '--frame', '1'], given))[0], words(plan(['check', '.'], given))[0]]) expect(step).toContain('--solids cpu')
+        expect(words(plan(['build', '.', '--solids', 'gpu'], given))[4]).toContain('--solids gpu')
+        expect(words(plan(['check', '.', '--solids', 'gpu'], given))[0]!.match(/--solids/g)).toHaveLength(1)
         // A movie in parts has the threads of film.json for all processes. One job is one process.
         const inParts = (argv: string[], jobs?: number | 'auto') => words(plan(['build', '.', ...argv], { render: { workers: 10, draftWorkers: 3, ...(jobs === undefined ? {} : { jobs }) } }))[4]
         expect(inParts(['--jobs', '4'])).toContain('--format mp4 --workers 10 --jobs 4 --audio')
@@ -287,7 +292,7 @@ describe('the steps of vizmatic narrated', () => {
     })
 
     it('refuses an option that the step does not have, and names the options that it has', () => {
-        expect(() => parseNarratedArgs(['build', '.', '--drfat'])).toThrow('Unknown option --drfat for vizmatic narrated build. Its options are: --draft, --scene <id,...>, --quality <draft|standard|high|master>, --dither, --no-dither, --workers <n>, --jobs <n|auto>, --allow-findings, --dry-run')
+        expect(() => parseNarratedArgs(['build', '.', '--drfat'])).toThrow('Unknown option --drfat for vizmatic narrated build. Its options are: --draft, --scene <id,...>, --quality <draft|standard|high|master>, --dither, --no-dither, --workers <n>, --jobs <n|auto>, --solids <cpu|gpu>, --allow-findings, --dry-run')
         expect(() => parseNarratedArgs(['build', '.', '--qualty', 'draft'])).toThrow('Unknown option --qualty for vizmatic narrated build')
         // The film name comes from film.json, and not from an option of the build.
         expect(() => parseNarratedArgs(['build', '.', '--name', 'My-Film'])).toThrow('Unknown option --name for vizmatic narrated build')

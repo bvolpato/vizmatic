@@ -32,8 +32,8 @@ export interface NarratedParticulars {
     look: LookName
     /** More options for the check, such as ["--text-margin", "30"]. */
     check: string[]
-    /** Render threads: for a build, and for a draft. Defaults to 6 and 3. With jobs, the render makes the movie in parts, in that many processes. */
-    render: { workers: number; draftWorkers: number; jobs?: number | 'auto' }
+    /** Render threads: for a build, and for a draft. Defaults to 6 and 3. With jobs, the render makes the movie in parts, in that many processes. `solids` says who draws the solids, in each step. */
+    render: { workers: number; draftWorkers: number; jobs?: number | 'auto'; solids?: 'cpu' | 'gpu' }
     /** Commands that run in the folder before the voice, such as one that computes the data of the film. */
     before: string[][]
     /** For a build: is timing.json the voice of this script, with its takes on the disk, and why. */
@@ -69,7 +69,7 @@ const DRY_RUN = { '--dry-run': '' }
 const MOVIE = { '--draft': '', ...DRY_RUN }
 
 export const NARRATED_STEPS = {
-    build: { note: 'Bring the film up to date, from the script to the movie: the voice of each beat that changed, the score of score.json, the mix, the beat list, the check, and the render. It says why it runs or skips each step. With --draft, the movie is <name>-draft.mp4.', options: { '--draft': '', '--scene': 'id,...', '--quality': 'draft|standard|high|master', '--dither': '', '--no-dither': '', '--workers': 'n', '--jobs': 'n|auto', '--allow-findings': '', ...DRY_RUN } },
+    build: { note: 'Bring the film up to date, from the script to the movie: the voice of each beat that changed, the score of score.json, the mix, the beat list, the check, and the render. It says why it runs or skips each step. With --draft, the movie is <name>-draft.mp4.', options: { '--draft': '', '--scene': 'id,...', '--quality': 'draft|standard|high|master', '--dither': '', '--no-dither': '', '--workers': 'n', '--jobs': 'n|auto', '--solids': 'cpu|gpu', '--allow-findings': '', ...DRY_RUN } },
     voice: { note: 'Speak script.json on this machine. Writes audio/ and timing.json.', options: DRY_RUN },
     draft: { note: 'Write a timing with estimated times and no sound, for a first look at the scenes.', options: DRY_RUN },
     score: { note: 'Compose the score of score.json, locked to the words of timing.json. Puts its moments on the beat, and writes audio/score.wav, or the WAV that mix.music of film.json names.', options: DRY_RUN },
@@ -79,11 +79,11 @@ export const NARRATED_STEPS = {
         note: 'Check the layout of the film, at rest and with --motion in every frame.',
         options: {
             '--motion': '', '--json': '', '--content-top': 'px', '--text-margin': 'px', '--text-gap': 'part',
-            '--text-size': 'px', '--empty-space': 'part', '--empty-seconds': 's', '--reading-speed': 'n', '--stepped': '', ...DRY_RUN,
+            '--text-size': 'px', '--empty-space': 'part', '--empty-seconds': 's', '--reading-speed': 'n', '--stepped': '', '--solids': 'cpu|gpu', ...DRY_RUN,
         },
     },
-    stills: { note: 'One full-size still for each beat, or for the times of --frame.', options: { '--scene': 'id,...', '--frame': 't,...', '--name': 'name', '--width': 'n', ...DRY_RUN } },
-    sheet: { note: 'Contact sheets of the film.', options: { '--scene': 'id,...', '--name': 'name', '--every': 'seconds', '--range': 'a:b', '--frame': 't,...', '--columns': 'n', '--width': 'n', ...DRY_RUN } },
+    stills: { note: 'One full-size still for each beat, or for the times of --frame.', options: { '--scene': 'id,...', '--frame': 't,...', '--name': 'name', '--width': 'n', '--solids': 'cpu|gpu', ...DRY_RUN } },
+    sheet: { note: 'Contact sheets of the film.', options: { '--scene': 'id,...', '--name': 'name', '--every': 'seconds', '--range': 'a:b', '--frame': 't,...', '--columns': 'n', '--width': 'n', '--solids': 'cpu|gpu', ...DRY_RUN } },
     beats: { note: 'Print where each beat starts and ends. With --words, the spoken words of a scene, to choose a cue.', options: { '--words': '', ...DRY_RUN }, words: 'scene ...' },
     transcribe: { note: 'Transcribe each take, and show the words that differ from the script.', options: DRY_RUN, words: 'scene or scene/beat ...' },
     sync: { note: 'Transcribe the rendered movie, and compare the voice with the timeline.', options: MOVIE, words: 'movie.mp4' },
@@ -190,6 +190,8 @@ function checkValues(request: NarratedRequest): void {
     }
     const jobs = value(request, '--jobs')
     if (jobs !== undefined && jobs !== 'auto' && !/^[1-9]\d*$/.test(jobs)) throw new Error(`--jobs is auto, or a whole number over 0, but received ${jobs}`)
+    const solids = value(request, '--solids')
+    if (solids !== undefined && solids !== 'cpu' && solids !== 'gpu') throw new Error(`--solids must be cpu or gpu, but received ${solids}`)
     const name = value(request, '--name')
     if (name !== undefined && !FILE_NAME.test(name)) throw new Error(`--name is the name of a folder under stills/, with letters, digits, dots, hyphens and underscores, but received ${JSON.stringify(name)}`)
     for (const id of scenesOf(request)) {
@@ -237,8 +239,14 @@ function beatStep(folder: string): NarratedStep {
     return { ...tool('score', folder, ['--beat']), label: 'beat' }
 }
 
-function checkArgs(film: NarratedParticulars, more: readonly string[] = []): string[] {
-    return ['check', film.entry, '--look', film.look, ...film.check, ...more]
+/** Who draws the solids: what the command asks for, or what film.json says. */
+function solidsArgs(request: NarratedRequest, film: NarratedParticulars): string[] {
+    const solids = value(request, '--solids') ?? film.render.solids
+    return solids ? ['--solids', solids] : []
+}
+
+function checkArgs(request: NarratedRequest, film: NarratedParticulars, more: readonly string[] = []): string[] {
+    return ['check', film.entry, '--look', film.look, ...film.check, ...solidsArgs(request, film), ...more]
 }
 
 /** What a build makes: the delivered movie, a draft of the whole film, or a draft of some scenes. */
@@ -301,11 +309,11 @@ export function buildSteps(request: NarratedRequest, film: NarratedParticulars, 
     const jobs = value(request, '--jobs') ?? String(film.render.jobs ?? 1)
     const [node, ...script] = self
     const partial = target.scenes.length > 0
-    const check = checkArgs(film, ['--motion'])
+    const check = checkArgs(request, film, ['--motion'])
     const range = partial ? sceneRange(film, target.scenes) : undefined
     const movie = join('dist', `${target.name}.mp4`)
     const render = vizmatic(self, 'render', [
-        'film', film.entry, '--name', target.name, '--quality', target.quality, '--out', 'dist', '--look', film.look, '--format', 'mp4', '--workers', workers, ...(jobs === '1' ? [] : ['--jobs', jobs]), '--audio', 'narration.wav',
+        'film', film.entry, '--name', target.name, '--quality', target.quality, '--out', 'dist', '--look', film.look, '--format', 'mp4', '--workers', workers, ...(jobs === '1' ? [] : ['--jobs', jobs]), '--audio', 'narration.wav', ...solidsArgs(request, film),
         ...(range ? ['--range', `${range[0]}:${range[1]}`] : []),
         // The render takes the dither options as they are, in the order given: its last one decides.
         ...[...request.options.keys()].filter((name) => name === '--dither' || name === '--no-dither'),
@@ -346,7 +354,7 @@ function stillsFolder(request: NarratedRequest): string {
 /** Stills or contact sheets of the film. With scenes, `narrated()` builds only those, at their times in the whole film. */
 function picturesStep(request: NarratedRequest, film: NarratedParticulars, self: readonly string[], which: readonly string[]): NarratedStep {
     const scenes = scenesOf(request)
-    return vizmatic(self, request.command, ['film', film.entry, ...which, '--out', stillsFolder(request), '--look', film.look], scenes.length > 0 ? { VIZMATIC_SCENES: scenes.join(',') } : undefined)
+    return vizmatic(self, request.command, ['film', film.entry, ...which, '--out', stillsFolder(request), '--look', film.look, ...solidsArgs(request, film)], scenes.length > 0 ? { VIZMATIC_SCENES: scenes.join(',') } : undefined)
 }
 
 /** The steps of one command, in order. `self` is how to run this command line again, for the check and the render. */
@@ -366,7 +374,7 @@ export function planNarrated(request: NarratedRequest, film: NarratedParticulars
             // An effect on a mark needs the marks of the picture as it is now.
             return [...(film.marks ? [marksStep(film, self)] : []), tool('mix', request.folder, optionWords(request))]
         case 'check':
-            return [vizmatic(self, 'check', checkArgs(film, optionWords(request)))]
+            return [vizmatic(self, 'check', checkArgs(request, film, optionWords(request, [...request.options.keys()].filter((name) => name !== '--solids'))))]
         case 'stills': {
             const times = value(request, '--frame') ?? stillTimes(timing ?? { scenes: [] }, scenesOf(request)).join(',')
             if (times === '') throw new Error('vizmatic narrated stills found no beat. Give the times with --frame.')

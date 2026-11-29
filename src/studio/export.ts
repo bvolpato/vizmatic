@@ -7,8 +7,9 @@ import * as gifenc from 'gifenc'
 import { paintCanvasBloom, type CanvasBloom } from '../stage/bloom-canvas'
 import { createWebGLBloomPresenter, supportsWebGLBloom, WebGLSubframeAccumulator, type WebGLBloomPresenter } from '../stage/bloom-webgl'
 import { parseColor } from '../stage/color'
+import { gpuPixelsInPage } from '../stage/gpu-page'
 import { FilmPlayer } from '../stage/player'
-import { isSuspend, type CompiledFilm, type Frame } from '../stage/index'
+import { frameToSvg, isSuspend, type CompiledFilm, type Frame } from '../stage/index'
 import { muxMp4, muxWebm, vp9Config, type Mp4Sample, type VideoCodec } from './mp4'
 
 export type ExportFormat = 'mp4' | 'webm' | 'gif' | 'png' | 'svg'
@@ -102,7 +103,7 @@ export class FramePainter {
 
     constructor(private readonly film: CompiledFilm, readonly width: number, readonly height: number, private readonly blur: number) {
         const useDirectBloom = film.look.dark && film.bloom > 0 && supportsWebGLBloom(this.canvas)
-        this.player = new FilmPlayer(this.canvas, film, { pixelRatio: width / film.width, bloom: blur <= 1 && !useDirectBloom })
+        this.player = new FilmPlayer(this.canvas, film, { pixelRatio: width / film.width, bloom: blur <= 1 && !useDirectBloom, gpuQuality: 'film' })
         if (this.canvas.height !== height) this.canvas.height = height
         this.bloomCanvas = useDirectBloom ? document.createElement('canvas') : null
         if (blur > 1) {
@@ -438,14 +439,14 @@ export async function exportFilm(film: CompiledFilm, settings: ExportSettings, c
             let markup: string | null = null
             for (let attempt = 0; attempt < 8; attempt++) {
                 try {
-                    markup = film.svg(settings.time)
+                    markup = frameToSvg(await gpuPixelsInPage(film.frame(settings.time)))
                     break
                 } catch (error) {
                     if (!isSuspend(error)) throw error
                     await error.promise
                 }
             }
-            if (markup === null) markup = film.svg(settings.time)
+            if (markup === null) markup = frameToSvg(await gpuPixelsInPage(film.frame(settings.time)))
             return {
                 bytes: new TextEncoder().encode(markup),
                 type: 'image/svg+xml', extension: 'svg',

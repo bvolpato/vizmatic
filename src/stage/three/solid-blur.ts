@@ -46,7 +46,7 @@ const moment = (time: number, shutter: number, f: number) => Math.max(0, time + 
 // The middle is one of them: a cut at the time of the frame is on one side of it.
 const PROBES = [0, 0.13, 0.25, 0.37, 0.5, 0.63, 0.75, 0.87, 1]
 /** The share of the time that the shutter is open in which a thing does not jump, for each part of the tree and for the camera. */
-interface Spans { low: number[]; high: number[]; camera: readonly [number, number] }
+export interface Spans { low: number[]; high: number[]; camera: readonly [number, number] }
 
 const apart = (a: readonly number[], b: readonly number[]) => Math.hypot(...a.map((v, k) => v - b[k]!))
 /**
@@ -70,7 +70,7 @@ function spanOf(at: (f: number) => readonly number[]): [number, number] {
     return [low, high]
 }
 
-function spansOf(of: Base): Spans {
+export function spansOf(of: Pick<Base, 'list' | 'shutter' | 'time' | 'viewAt' | 'shown'>): Spans {
     const low: number[] = [], high: number[] = [], { now } = clock
     const viewed = (view: View): number[] => [...view.eye, ...view.forward, ...view.right, view.lens, view.cx, view.cy]
     let at = 0
@@ -129,7 +129,7 @@ function placesAt(of: Base, spans: Spans, f: number, locals: (index: number, par
 }
 
 /** Many things of a rig, at the place of the rig. */
-function placed(many: Many, rig: Pose3D): Many {
+export function placed(many: Many, rig: Pose3D): Many {
     const { count, m, color } = many, out = new Float32Array(m.length)
     for (let o = 0; o < m.length; o += 12) for (let r = 0; r < 12; r += 4) for (let c = 0; c < 4; c++) out[o + r + c] = rig[r]! * m[o + c]! + rig[r + 1]! * m[o + 4 + c]! + rig[r + 2]! * m[o + 8 + c]! + (c === 3 ? rig[r + 3]! : 0)
     return { count, m: out, color }
@@ -143,7 +143,7 @@ function between(a: Many, b: Many, f: number): Many {
     return { count: a.count, m, color: b.color }
 }
 /** One of many that comes, goes, or is at another place at once, is where it is in the middle for the whole time. */
-function steady(start: Many, middle: Many, end: Many, radius: number): void {
+export function steady(start: Many, middle: Many, end: Many, radius: number): void {
     const { m } = middle
     for (let o = 0; o < m.length; o += 12) {
         const size = radiusOf(m, o) * radius, way = (other: Many) => (radiusOf(other.m, o) === 0 ? Infinity : Math.hypot(other.m[o + 3]! - m[o + 3]!, other.m[o + 7]! - m[o + 7]!, other.m[o + 11]! - m[o + 11]!))
