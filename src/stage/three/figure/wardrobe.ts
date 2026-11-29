@@ -6,7 +6,7 @@ import { clamp, lerp } from '../../numbers'
 import { add3, along, cross3, dot3, egg, fieldMesh, hill, join, limb, meet, noise3, ramp, slope, unit3, type Field } from '../field'
 import { lathe, loft, merge, pose3d, sheet, tube, type Mesh3D } from '../mesh'
 import type { Vec3 } from '../index'
-import { ARM, CHEST, FOOT, FORE_LONG, HEAD, J, LEFT, NECK, RIGHT, TOE, UPPER_LONG, mirror } from './skeleton'
+import { ARM, CHEST, EACH, FINGERS, FOOT, FORE_LONG, HEAD, J, LEFT, NECK, RIGHT, TOE, UPPER, UPPER_LONG, mirror } from './skeleton'
 import { ARM_WIDE, LEG_WIDE, LEG_X, LEG_Y, TRUNK, armField, between, follow, legField, onArm, onLeg, trunkField, weighLegs, weighTop, type Trunk, type Weigh } from './body'
 import { beardMesh, browsMesh, eyesMesh, glassesMesh, hairMesh, hatMeshes, headMesh, lidsMesh, type BeardName, type Face, type FaceName, type HairName, type HatName } from './head'
 import { handMeshes } from './hand'
@@ -19,7 +19,9 @@ export interface Look { wear: WearName; woman: boolean; child: boolean; hair: Ha
 
 /** How far a fold of a joint lifts each point of a piece, and how it leans the normal there. */
 export interface Crease { readonly joint: number; readonly points: Int32Array; readonly lift: Float32Array; readonly lean: Float32Array }
-export interface Piece { slot: Slot; mesh: Mesh3D; bones: Int32Array; weights: Float32Array; creases: Crease[] }
+/** The points between an arm and the trunk, where a bend folds the cloth so far that its light must come from its triangles: the points, how much of it, the triangles around them, and which of the points each corner is, or -1. */
+export interface Mend { readonly points: Int32Array; readonly amount: Float32Array; readonly triangles: Int32Array; readonly corners: Int32Array }
+export interface Piece { slot: Slot; mesh: Mesh3D; bones: Int32Array; weights: Float32Array; creases: Crease[]; mend: Mend | null }
 
 type Fold = (x: number, y: number, z: number) => number
 /** Folds that a joint makes: the joint of the left side, of elbow, knee, hip and arm. */
@@ -46,7 +48,18 @@ function bind(slot: Slot, mesh: Mesh3D, weigh: Weigh, folds: readonly JointFold[
         }
         if (points.length > 0) creases.push({ joint: joint + side * 4, points: Int32Array.from(points), lift: Float32Array.from(lift), lean: Float32Array.from(lean) })
     }
-    return { slot, mesh, bones, weights, creases }
+    return { slot, mesh, bones, weights, creases, mend: null }
+}
+function mendOf({ mesh, bones, weights }: Piece): Mend | null {
+    const points: number[] = [], amount: number[] = [], triangles: number[] = [], mixed = new Int32Array(mesh.p.length / 3).fill(-1), arm = (bone: number) => bone >= LEFT && (bone - LEFT) % EACH >= UPPER && (bone - LEFT) % EACH < FINGERS
+    for (let k = 0; k < mixed.length; k++) {
+        let sum = 0
+        for (let i = 0; i < 4; i++) if (arm(bones[k * 4 + i]!)) sum += weights[k * 4 + i]!
+        const a = ramp(sum * (1 - sum), 0.01, 0.12)
+        if (a > 0.01) { mixed[k] = points.length; points.push(k); amount.push(a) }
+    }
+    for (let t = 0; t < mesh.i.length; t += 3) if (mixed[mesh.i[t]!]! >= 0 || mixed[mesh.i[t + 1]!]! >= 0 || mixed[mesh.i[t + 2]!]! >= 0) triangles.push(mesh.i[t]!, mesh.i[t + 1]!, mesh.i[t + 2]!)
+    return points.length === 0 ? null : { points: Int32Array.from(points), amount: Float32Array.from(amount), triangles: Int32Array.from(triangles), corners: Int32Array.from(triangles, (k) => mixed[k]!) }
 }
 
 // ── Folds ───────────────────────────────────────────────────────────────────
@@ -106,7 +119,8 @@ function cloth(slot: Slot, f: Field, o: Cloth): Piece {
     const g: Field = (x, y, z) => { let d = f(x, y, z); if (o.fold && Math.abs(d) < 0.07) d -= o.fold(x, y, z); return o.cut ? meet(d, o.cut(x, y, z), 0.006) : d }, reach = o.reach ?? [0.009, 0.02, 0.042]
     const open = (p: Vec3, n: Vec3): number => { let sum = 0; for (const far of reach) sum += clamp(g(p[0] + n[0] * far, p[1] + n[1] * far, p[2] + n[2] * far) / far, 0, 1.15); return sum / reach.length }
     const mesh = fieldMesh(g, { low: o.low, high: o.high, cell: (o.cell ?? 0.0115) / Math.pow(o.detail, o.detail > 1 ? 0.35 : 0.5), even: 2.5, triangles: Math.round(o.triangles * o.detail), uv: (p, n) => [o.stripe ? o.stripe(p) : p[0] + p[2], open(p, n)], ...(o.hidden ? { hidden: o.hidden } : {}), ...(o.worth ? { worth: o.worth } : o.cut ? { worth: (x, y, z) => 1 + 2.4 * hill(o.cut!(x, y, z), 0.016) + (z > 1.3 ? 1.1 * ramp(Math.abs(x), 0.06, 0.12) : 0) } : {}) })
-    return bind(slot, mesh, o.weigh, o.folds)
+    const made = bind(slot, mesh, o.weigh, o.folds)
+    return { ...made, mend: mendOf(made) }
 }
 
 /** Where a line along y, from the front or from the back, meets a field. */
@@ -184,8 +198,15 @@ const low = (a: number) => -0.5 - 0.5 * Math.cos(a)
 const frontOf = (a: number) => Math.min(a, TAU - a)
 /** A collar that stands, and whose leaf falls over to the outside and lies on the cloth. `from` is how far its two ends are apart, `wide` how far the leaf goes from the neck, and `point` how much farther it goes at the front. */
 function collar(cloth: Field, o: { from: number; stand: number; high: number; wide: number; point: number; lift?: number; nu?: number }): Mesh3D {
-    const { from, stand, high, wide, point, lift = 0.006, nu = 36 } = o, z0 = (a: number) => high + 0.03 * low(a), r3 = (a: number) => stand + wide + point * hill(frontOf(a) - from, 0.8)
-    const edge = Array.from({ length: nu + 1 }, (_, k) => { const a = lerp(from, TAU - from, k / nu); return Math.min(highAt(cloth, a, r3(a)) + lift, z0(a) - 0.016) }), z3 = (a: number) => edge[Math.round((a - from) / (TAU - 2 * from) * nu)]!
+    const { from, stand, high, wide, point, lift = 0.006, nu = 36 } = o, z0 = (a: number) => high + 0.03 * low(a)
+    // Where the leaf ends. Behind, where the back is steep, it is as long as it is wide, and it lies on the cloth there.
+    const ends = Array.from({ length: nu + 1 }, (_, k): readonly [r: number, z: number] => {
+        const a = lerp(from, TAU - from, k / nu), far = stand + wide + point * hill(frontOf(a) - from, 0.8), z = highAt(cloth, a, far), least = z0(a) - wide * 1.2 - 0.012
+        if (z >= least) return [far, Math.min(z + lift, z0(a) - 0.016)]
+        let lo = stand, hi = far
+        for (let q = 0; q < 14; q++) { const r = (lo + hi) / 2; if (cloth(Math.sin(a) * r, neckMiddle(least) - Math.cos(a) * r * 1.04, least) < 0) lo = r; else hi = r }
+        return [lo + lift, Math.min(least + lift, z0(a) - 0.016)]
+    }), end = (a: number) => ends[Math.round((a - from) / (TAU - 2 * from) * nu)]!, r3 = (a: number) => end(a)[0], z3 = (a: number) => end(a)[1]
     return collarSheet(from, nu, [
         (a) => [stand, z0(a) - 0.04], (a) => [stand + 0.0005, z0(a) - 0.003], (a) => [stand + 0.0035, z0(a)], (a) => [stand + 0.009, z0(a) - 0.004],
         (a) => { const r = lerp(stand + 0.009, r3(a), 0.55); return [r, Math.min(z0(a) - 0.005, Math.max(lerp(z0(a) - 0.004, z3(a), 0.5), highAt(cloth, a, r) + lift))] }, (a) => [r3(a), z3(a)], (a) => [r3(a) + 0.0005, z3(a) - lift],
@@ -474,12 +495,13 @@ function joined(list: readonly Piece[]): Piece[] {
     return [...bySlot].map(([slot, pieces]) => {
         if (pieces.length === 1) return pieces[0]!
         const mesh = merge(...pieces.map((p) => p.mesh)), bones = new Int32Array(mesh.p.length / 3 * 4), weights = new Float32Array(bones.length), creases: Crease[] = []
-        let at = 0
+        let at = 0, mend: Mend | null = null
         for (const p of pieces) {
+            if (p.mend) { const shift = (list: Int32Array) => list.map((k) => k + at); mend = { ...p.mend, points: shift(p.mend.points), triangles: shift(p.mend.triangles) } }
             bones.set(p.bones, at * 4); weights.set(p.weights, at * 4)
             for (const c of p.creases) creases.push({ ...c, points: c.points.map((k) => k + at) })
             at += p.mesh.p.length / 3
         }
-        return { slot, mesh, bones, weights, creases }
+        return { slot, mesh, bones, weights, creases, mend }
     })
 }

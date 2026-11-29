@@ -226,11 +226,11 @@ export function card(options?: CardOptions): Prop3D {
         const frac = (q: number) => q - Math.floor(q), a = frac((x + y) * 190), b = frac((x - y) * 190), line = Math.min(a, 1 - a, b, 1 - b)
         return (line < 0.09 || Math.hypot(a - 0.5, b - 0.5) < 0.17 ? pale : own) as unknown as readonly [number, number, number]
     }
-    // More points at the corners, so that they are round.
-    const stops = (long: number) => { const q = [0, 0.08, 0.2, 0.36, 0.6, 1].map((k) => k * r); return [...q, ...[0.3, 0.5, 0.7].map((k) => k * long), ...q.map((k) => long - k).reverse()] }, xs = stops(W), ys = stops(H), N = xs.length - 1
+    // More points at the corners, so that they are round, and along the card, which bends.
+    const stops = (long: number, between: number) => { const q = [0, 0.08, 0.2, 0.36, 0.6, 1].map((k) => k * r); return [...q, ...Array.from({ length: between }, (_, k) => r + (k + 1) / (between + 1) * (long - 2 * r)), ...q.map((k) => long - k).reverse()] }, xs = stops(W, 1), ys = stops(H, 19), N = xs.length - 1, M = ys.length - 1
     const flatSheet = (z: number): Mesh3D => {
-        const mesh = sheet((u, v): Vec3 => [u, v, 0], N, N), p = mesh.p.slice(), uv = mesh.uv.slice()
-        for (let j = 0; j <= N; j++) for (let k = 0; k <= N; k++) {
+        const mesh = sheet((u, v): Vec3 => [u, v, 0], N, M), p = mesh.p.slice(), uv = mesh.uv.slice()
+        for (let j = 0; j <= M; j++) for (let k = 0; k <= N; k++) {
             const x = xs[k]! - W / 2, y = ys[j]! - H / 2, cx = Math.max(Math.abs(x) - (W / 2 - r), 0), cy = Math.max(Math.abs(y) - (H / 2 - r), 0), d = Math.hypot(cx, cy), s = d > r ? r / d : 1, o3 = j * (N + 1) + k
             p[o3 * 3] = Math.sign(x) * (Math.min(Math.abs(x), W / 2 - r) + cx * s); p[o3 * 3 + 1] = Math.sign(y) * (Math.min(Math.abs(y), H / 2 - r) + cy * s); p[o3 * 3 + 2] = z
             uv[o3 * 2] = p[o3 * 3]! / W + 0.5; uv[o3 * 2 + 1] = p[o3 * 3 + 1]! / H + 0.5

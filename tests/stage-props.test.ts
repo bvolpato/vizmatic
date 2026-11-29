@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { circle, compileFilm, figure3d, film, group, linear, pose3d, prop3d, rect, rig3d, text, to, type Node, type Part3D, type Prop3D, type Pose3D, type Prop3DName, type Vec3 } from '../src/stage'
+import { circle, compileFilm, figure3d, film, group, linear, pose3d, prop3d, propSizes3d, rect, rig3d, text, to, type Node, type Part3D, type Prop3D, type Pose3D, type Prop3DName, type Vec3 } from '../src/stage'
 import { drawSolids } from '../src/stage/three/solid'
 
 type Any = Record<string, unknown>
-const NAMES = Object.keys(prop3d.sizes) as Prop3DName[]
+const NAMES = Object.keys(prop3d) as Prop3DName[]
 const make = (name: Prop3DName, options: Any = {}) => (prop3d[name] as (o: Any) => ReturnType<typeof prop3d.book>)(options)
 const placeAt = (part: Part3D, time: number): Pose3D => (typeof part.pose === 'function' ? part.pose(time) : part.pose)
 const mul = (a: Pose3D, b: Pose3D): Pose3D => Array.from({ length: 12 }, (_, k) => { const r = Math.floor(k / 4) * 4, c = k % 4; return a[r]! * b[c]! + a[r + 1]! * b[c + 4]! + a[r + 2]! * b[c + 8]! + (c === 3 ? a[r + 3]! : 0) }) as unknown as Pose3D
@@ -24,7 +24,7 @@ const near = (a: readonly number[], b: readonly number[]) => Math.hypot(...a.map
 describe('props', () => {
     it('are as large as they say, stand on the ground, and have sensible meshes', () => {
         for (const name of NAMES) {
-            const prop = make(name), { low, high } = boxOf(seen(prop)), size = [0, 1, 2].map((k) => high[k]! - low[k]!), most = Math.max(...prop.size), table = prop3d.sizes[name]
+            const prop = make(name), { low, high } = boxOf(seen(prop)), size = [0, 1, 2].map((k) => high[k]! - low[k]!), most = Math.max(...prop.size), table = propSizes3d[name]
             expect(size.every(Number.isFinite), name).toBe(true)
             expect(triangles(prop), name).toBeLessThan(90_000)
             for (let k = 0; k < 3; k++) expect(Math.abs(size[k]! - prop.size[k]!), `${name} ${'xyz'[k]}`).toBeLessThan(prop.size[k]! * 0.06 + most * 0.02)
@@ -69,6 +69,13 @@ describe('props', () => {
         const desk = prop3d.desk({ at: [1, 0, 0] })
         rig3d([desk], (t) => pose3d({ at: [0, 3, t] }))
         expect(desk.spot('top', 2)).toEqual([1, 3, 2.74])
+        // A rig that was thrown away does not count, and many rigs around one part are not kept.
+        for (let k = 0; k < 5; k++) rig3d([desk], pose3d({ at: [0, k, 0] }))
+        expect(desk.spot('top', 2)).toEqual([1, 4, 0.74])
+        const arm = prop3d.robotArm({ reach: [0.4, -0.4, 0.4] })
+        rig3d([arm], pose3d({ scale: [1, 1, -1] }))
+        rig3d([arm], pose3d({ at: [1, 0, 0] }))
+        expect(drawSolids([arm], { eye: [0, -3, 1], target: [0, 0, 0.4] }, 200, 100, 0)).not.toBeNull()
     })
 
     it('have copies that are of their own', () => {

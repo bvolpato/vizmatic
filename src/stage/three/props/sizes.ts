@@ -7,7 +7,8 @@ export interface PropSize {
     /** The names for `spot(name, time)`. */
     readonly spots: readonly string[]
 }
-export const SIZES = {
+/** The sizes and the spots by the name of the prop: `propSizes3d.desk.size`. */
+export const propSizes3d = {
     chip: { size: [0.06, 0.055, 0.004], spots: ['die'] },
     gpu: { size: [0.258, 0.043, 0.126], spots: ['front', 'connector', 'top'] },
     serverRack: { size: [0.6, 1, 2], spots: ['front', 'top', 'server 1', 'server 2', 'server 3', 'server 4', 'server 5', 'server 6', 'server 7', 'server 8', 'server 9', 'server 10', 'server 11', 'server 12', 'server 13', 'server 14', 'server 15', 'server 16'] },

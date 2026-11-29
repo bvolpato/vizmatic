@@ -38,15 +38,15 @@ const read = <T>(value: Moving<T>, time: number): T => (typeof value === 'functi
 /** A mesh with its material, or parts that move together. */
 export class Part3D {
     readonly parts: Part3D[] = []
-    /** The rigs that it is in. */
-    readonly rigs: Part3D[] = []
+    /** The rig that it was put in last, or null in the scene itself. A rig that mirrors it or lays it flat is a picture of it, and does not count. */
+    rig: Part3D | null = null
     constructor(readonly mesh: Mesh3D | null, readonly material: Material3D | null, public pose: Moving<Pose3D> = STILL, public visible: Moving<boolean> = true) {
         if (typeof pose !== 'function' && !isPose(pose)) throw new Error(`part3d: the place is ${shown(pose)}. Give pose3d({ at: [x, y, z], turn: [a, b, c] }), or a function of the time that gives one`)
     }
     add(...parts: Part3D[]): this {
         for (const part of parts) {
             this.parts.push(isPart('rig3d', part))
-            if (!part.rigs.includes(this)) part.rigs.push(this)
+            if (typeof this.pose === 'function' || isUpright(this.pose)) part.rig = this
         }
         return this
     }
@@ -56,6 +56,11 @@ export class Part3D {
     }
 }
 
+/** Does a place keep the shape of what is in it, and not mirror it or lay it flat? */
+export function isUpright(m: Pose3D): boolean {
+    const size = Math.max(Math.hypot(m[0], m[4], m[8]), Math.hypot(m[1], m[5], m[9]), Math.hypot(m[2], m[6], m[10]))
+    return m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]) > 0.02 * size ** 3
+}
 const shown = (value: unknown) => { try { return JSON.stringify(value)?.slice(0, 60) ?? String(value) } catch { return String(value) } }
 function isPart(what: string, value: unknown): Part3D {
     if (value instanceof Part3D) return value
@@ -802,7 +807,10 @@ export class Solid3D extends Node {
     override add(...items: (Part3D | Node | Block)[]): this {
         for (const item of items) {
             if (item instanceof Node || (item && typeof item === 'object' && 'nodes' in item)) super.add(item)
-            else this.parts.push(isPart('solid3d', item))
+            else {
+                this.parts.push(isPart('solid3d', item))
+                item.rig = null
+            }
         }
         this.last = null
         return this

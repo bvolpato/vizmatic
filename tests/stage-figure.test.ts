@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { blendPoses, figure3d, figurePoses, mesh3d, part3d, pose3d, prop3d, rig3d, walk3d, type Figure3D, type Figure3DOptions, type Part3D, type Pose3D, type PoseLike, type Vec3 } from '../src/stage'
+import { blendPoses, figure3d, figurePoses, mesh3d, part3d, pose3d, prop3d, rig3d, solid3d, walk3d, type Figure3D, type Figure3DOptions, type Part3D, type Pose3D, type PoseLike, type Vec3 } from '../src/stage'
 import { WEARS } from '../src/stage/three/figure/wardrobe'
 import { POSES } from '../src/stage/three/figure/poses'
 
@@ -190,8 +190,25 @@ describe('a person', () => {
         expect(jump(copy, 0.3, 0.45)).toBeGreaterThan(0.05)
         expect(copy.parts.length).toBe(who.parts.length)
         expect(() => figure3d().hold('left', phone)).toThrow('in a hand or in a rig already')
-        rig3d([who], pose3d())
-        expect(() => who.spot('head', 0)).toThrow('it is in 2 rigs')
+        // A reflection and a laid shadow do not count, and the place that it was put in last does.
+        const there = who.spot('right hand', 0.3)
+        rig3d([who], pose3d({ scale: [1, 1, -1] }))
+        rig3d([who], pose3d({ scale: [1, 1, 0] }))
+        rig3d([who], () => pose3d({ scale: [1, 1, -1] }))
+        expect(who.spot('right hand', 0.3)).toEqual(alone)
+        rig3d([who], (t) => pose3d({ at: [0, 5, t] }))
+        expect(who.spot('right hand', 0.3)).toEqual(there)
+        solid3d({ eye: [0, -5, 1], target: [0, 0, 1] }).add(who)
+        expect(who.spot('right hand', 0.3)).toEqual(alone)
+    })
+
+    it('has its hand at its target in the scene, also with a reflection and a laid shadow of it', () => {
+        const target: Vec3 = [-0.3, -0.4, 1.25], make = () => figure3d({ ...DRAFT, hands: { right: target }, look: [2, -2, 1.4] }), plain = points(make())
+        const who = make()
+        rig3d([who], pose3d({ scale: [1, 1, -1] }))
+        rig3d([who], pose3d({ scale: [1, 1, 0] }))
+        expect(points(who)).toEqual(plain)
+        expect(far(who.spot('right hand', 0), target)).toBeLessThan(0.006)
     })
 
     it('has a sculpted face, or a drawn one with eyes and brows', () => {
@@ -232,6 +249,7 @@ describe('a person', () => {
         const ask = (o: Figure3DOptions) => () => figure3d({ detail: 0.2, ...o }).spot('head', 0)
         expect(ask({ hands: { left: { at: [0, 0, 1], weight: Number.NaN } } })).toThrow('hands.left.weight is NaN')
         expect(ask({ hands: { left: { at: [0, 0, 1], fingers: [0, 0] as never } } })).toThrow('hands.left.fingers is [0,0]. Give a direction')
+        expect(ask({ pose: { from: 'stand', to: 'sit', u: Number.NaN } })).toThrow('u of a blend is NaN')
         expect(ask({ pose: { base: 'walk', phase: Number.NaN } })).toThrow('phase of a pose is NaN')
         expect(ask({ pose: { leftHand: { at: [0, 0] as never } } })).toThrow('pose.leftHand.at is [0,0]. Give a place')
         expect(() => figure3d().spot('head', undefined as never)).toThrow('the time of spot("head") is missing')
@@ -306,12 +324,33 @@ describe('a walk', () => {
         }
     })
 
+    it('stands on both feet before its first step and after its last one, and does not jump between two parts of a way', () => {
+        for (const run of [false, true]) {
+            const way = walk3d([[0, 0, 0], [4, 0, 0]], { from: 1, run }), alone = figure3d({ ...DRAFT, walk: way }), end = way.to
+            for (const t of [0, 1, end, end + 1]) for (const side of ['left', 'right'] as const) {
+                expect(Math.abs(alone.spot(`${side} foot`, t)[2]), `${run} ${t}`).toBeLessThan(0.002)
+                // Its knee is not bent.
+                expect(alone.spot(`${side} knee`, t)[2], `${run} ${t}`).toBeGreaterThan(0.48)
+            }
+            for (const t of [1, end]) expect(jump(alone, t - 1e-6, t + 1e-6), `${run} ${t}`).toBeLessThan(0.001)
+            expect(jump(alone, 1, 1.004), String(run)).toBeLessThan(0.02)
+            const walk = walk3d([[0, 0, 0], [2, 0, 0], [0, 0, 0]], { run }), who = figure3d({ ...DRAFT, height: 1.75, walk }), beat = run ? 0.36 : 0.52
+            for (let k = 0; k * beat < walk.to; k++) expect(jump(who, k * beat - 1e-6, k * beat + 1e-6), `${run} beat ${k}`).toBeLessThan(0.002)
+        }
+    })
+
     it('turns on the spot at a sharp corner, and takes a point that comes two times as one', () => {
         for (const points3 of [[[0, 0, 0], [2, 0, 0], [0, 0, 0]], [[0, 0, 0], [2, 0, 0], [2, 0, 0], [4, 0, 0]], [[0, 0, 0], [2, 0, 0], [0.4, 0.5, 0], [2, 1, 0]]] as Vec3[][]) {
             const walk = walk3d(points3), who = figure3d({ ...DRAFT, walk }), end = walk.place(walk.to), last = points3[points3.length - 1]!
             expect(far([end[3], end[7], end[11]], last)).toBeLessThan(1e-6)
             for (let t = 0; t < walk.to; t += 1 / 60) expect(jump(who, t, t + 1 / 60), `${JSON.stringify(points3)} ${t}`).toBeLessThan(0.13)
         }
+        // It turns slowly where the way is short, and a last piece with no room for a step is the end of the way.
+        const walk = walk3d([[0, 0, 0], [2, 0, 0], [2, 0.3, 0], [0, 0.3, 0]]), angle = (t: number) => { const m = walk.place(t); return Math.atan2(m[4], m[0]) }
+        for (let t = 0; t < walk.to; t += 0.02) { const d = angle(t + 0.02) - angle(t); expect(Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) / 0.02, String(t)).toBeLessThan(4.5) }
+        const short = walk3d([[0, 0, 0], [2, 0, 0], [1.97, 0, 0]])
+        expect(short.place(short.to)[3]).toBeCloseTo(1.97, 6)
+        expect(short.to).toBe(walk3d([[0, 0, 0], [1.97, 0, 0]]).to)
         const there = walk3d([[0, 0, 0], [2, 0, 0], [0, 0, 0]]), straight = walk3d([[0, 0, 0], [2, 0, 0]])
         expect(there.length).toBeCloseTo(2 * straight.length, 6)
         expect(there.place(there.to)[1]).toBeCloseTo(1, 3)

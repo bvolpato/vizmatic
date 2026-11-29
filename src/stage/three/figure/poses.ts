@@ -205,7 +205,10 @@ export function resolvePose(pose: PoseLike, p: Person = ANYONE): BodyPose {
     if (typeof pose === 'string') pose = { base: pose }
     if (!pose || typeof pose !== 'object' || Array.isArray(pose)) throw new Error(`figure3d: the pose is ${shown(pose)}. Give a name, such as 'stand', 'walk' or 'type', joints, such as { base: 'sit', head: [0.2, 0, 0] }, or a function of the time that gives one`)
     if (isBody(pose)) return pose
-    if ('from' in pose) return mixPoses(resolvePose(pose.from, p), resolvePose(pose.to, p), pose.u, p)
+    if ('from' in pose) {
+        if (!Number.isFinite(pose.u)) say('u of a blend', pose.u, 'how far it is from the first pose to the second, from 0 to 1')
+        return mixPoses(resolvePose(pose.from, p), resolvePose(pose.to, p), pose.u, p)
+    }
     known('a pose', pose, PARTS)
     const base = pose.base ?? 'stand'
     if (!POSES.includes(base)) throw new Error(`figure3d: there is no pose ${shown(base)}. Give one of ${POSES.join(', ')}`)
@@ -255,7 +258,7 @@ export interface Walk3D {
 const WALK_KEYS = ['from', 'to', 'run', 'scale', 'arms']
 
 /** A part of a walk that has no sharp corner: beats of steps, with the two feet together at its start and at its end. */
-interface Leg { readonly beats: number; readonly steps: number; readonly length: number; spot(b: number): { p: Vec3; turn: number }; feet(b: number, spot: { p: Vec3; turn: number }): readonly [FootPose, FootPose]; readonly still: boolean }
+interface Leg { readonly beats: number; readonly steps: number; readonly length: number; spot(b: number): { p: Vec3; turn: number }; feet(b: number, spot: { p: Vec3; turn: number }): readonly [FootPose, FootPose]; readonly still: boolean; /** The beat at each point of a path. */ readonly reaches: readonly number[] }
 
 /** A walk along points of the floor. Each foot stays where it is put until it leaves the floor. */
 export function makeWalk(points: readonly Vec3[], o: WalkOptions = {}): Walk3D {
@@ -272,11 +275,14 @@ export function makeWalk(points: readonly Vec3[], o: WalkOptions = {}): Walk3D {
         parts[parts.length - 1]!.push(way[k]!)
         if (k + 1 < way.length && sharp(way[k - 1]!, way[k]!, way[k + 1]!)) parts.push([way[k]!])
     }
-    if (way.length < 2) throw new Error('walk3d: the path has no length. Give points that are apart')
+    // A part that is too short for a step is the end of the part before it, or the start of the one after it.
+    for (let k = parts.length - 1; k > 0; k--) if (lengthOf(parts[k]!) < LEAST) { const last = parts[k]![parts[k]!.length - 1]!; parts.splice(k, 1); parts[k - 1]!.splice(-1, 1, last); if (k < parts.length) parts[k]![0] = last }
+    if (parts.length > 1 && lengthOf(parts[0]!) < LEAST) { parts[1]![0] = parts[0]![0]!; parts.shift() }
+    if (way.length < 2 || lengthOf(parts[0]!) < LEAST) throw new Error('walk3d: the path has no length. Give points that are apart')
     const legs: Leg[] = []
-    for (const part of parts) {
-        const leg = straightLeg(part, g, size), before = legs[legs.length - 1]
-        if (before) legs.push(turnLeg(before.spot(before.beats).p, before.spot(before.beats).turn, leg.spot(0).turn))
+    for (const leg of parts.flatMap((part) => legsOf(part, g, size))) {
+        const before = legs[legs.length - 1], from = before?.spot(before.beats), turn = leg.spot(0).turn
+        if (from && Math.abs(Math.sin((turn - from.turn) / 2)) > 0.01) legs.push(turnLeg(from.p, from.turn, turn))
         legs.push(leg)
     }
     const total = legs.reduce((sum, leg) => sum + leg.beats, 0), from = o.from ?? 0, beat = o.to !== undefined ? (o.to - from) / total : o.run ? 0.36 : 0.52, to = from + total * beat
@@ -308,18 +314,31 @@ function sharp(a: Vec3, b: Vec3, c: Vec3): boolean {
     const p = [b[0] - a[0], b[1] - a[1]], q = [c[0] - b[0], c[1] - b[1]]
     return p[0]! * q[0]! + p[1]! * q[1]! < -0.35 * Math.hypot(p[0]!, p[1]!) * Math.hypot(q[0]!, q[1]!)
 }
+/** The least length of a part of a path, in meters. */
+const LEAST = 0.05
+const lengthOf = (points: readonly Vec3[]): number => points.reduce((sum, q, k) => (k === 0 ? 0 : sum + len3(sub3(q, points[k - 1]!))), 0)
+/** A part of a path as one leg. Where it bends faster than a person can turn, there is a stop. */
+function legsOf(points: readonly Vec3[], g: Gait, size: number): Leg[] {
+    const leg = straightLeg(points, g, size), limit = (g.run ? 360 : 250) / 180 * Math.PI * (g.run ? 0.36 : 0.52)
+    let worst = limit, at = -1
+    for (let k = 1; k + 1 < points.length; k++) {
+        if (lengthOf(points.slice(0, k + 1)) < LEAST || lengthOf(points.slice(k)) < LEAST) continue
+        for (let j = -20; j < 20; j++) { const b = leg.reaches[k]! + j * 0.05; if (b > 0 && b + 0.05 < leg.beats) { const d = leg.spot(b + 0.05).turn - leg.spot(b).turn, rate = Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) / 0.05; if (rate > worst * 1.0001) { worst = rate; at = k } } }
+    }
+    return at < 0 ? [leg] : [...legsOf(points.slice(0, at + 1), g, size), ...legsOf(points.slice(at), g, size)]
+}
 const heading = (way: Vec3) => Math.atan2(way[0], -way[1])
 /** How far a foot stands from the middle, in meters of a person of 1.75 m, where the person stands still. */
 const STAND = [0.098, 0.112] as const
 
 /** A turn on the spot: the feet go around one after the other. */
 function turnLeg(p: Vec3, from: number, to: number): Leg {
-    const angle = Math.atan2(Math.sin(to - from), Math.cos(to - from)) || Math.PI, beats = 1 + Math.max(1, Math.ceil(Math.abs(angle) / (Math.PI / 3) - 1e-6))
+    const angle = Math.atan2(Math.sin(to - from), Math.cos(to - from)), beats = 1 + Math.max(1, Math.ceil(Math.abs(angle) / (Math.PI / 3) - 1e-6))
     // The foot on the side of the turn goes first. The last two steps bring the two feet together.
     const landed = (side: 0 | 1, n: number): number => { let done = 0; for (let k = 0; k < n; k++) if (footOf(k) === side) done = Math.min(1, (k + 1) / (beats - 1)); return done }, footOf = (k: number): 0 | 1 => ((k + (angle > 0 ? 0 : 1)) % 2) as 0 | 1
     const spot = (b: number) => ({ p, turn: from + angle * smooth(b / beats) })
     return {
-        beats, steps: beats, length: 0, still: true, spot,
+        beats, steps: beats, length: 0, still: true, spot, reaches: [],
         feet: (b, { turn }) => ([0, 1] as const).map((side): FootPose => {
             const k = Math.min(beats - 1, Math.floor(b)), u = footOf(k) === side ? smooth(clamp((b - k) / 0.85)) : 0, a = landed(side, k), z = footOf(k) === side ? landed(side, k + 1) : a, h = from + angle * lerp(a, z, u) - turn, sideways = side === 0 ? 1 : -1, wide = STAND[side] * sideways, up = Math.sin(Math.PI * u)
             return foot([Math.cos(h) * wide, Math.sin(h) * wide, Math.max(0.05 * up, clear(0.25 * up, 0.2 * up))], h + sideways * 0.1, { pitch: 0.25 * up, toes: 0.2 * up })
@@ -328,6 +347,8 @@ function turnLeg(p: Vec3, from: number, to: number): Leg {
 }
 const smooth = (u: number): number => { const t = clamp(u); return t * t * (3 - 2 * t) }
 
+/** How long a foot takes to lie flat after it landed, in beats. */
+const FLAT = 0.2
 /** A way with no sharp corner. The path is smooth, and it has an even scale of its length. */
 function straightLeg(points: readonly Vec3[], g: Gait, size: number): Leg {
     const line: Vec3[] = [], cut = 24
@@ -341,7 +362,6 @@ function straightLeg(points: readonly Vec3[], g: Gait, size: number): Leg {
     const at = [0]
     for (let k = 1; k < line.length; k++) at.push(at[k - 1]! + len3(sub3(line[k]!, line[k - 1]!)))
     const total = at[at.length - 1]!
-    if (!(total > 0.05)) throw new Error('walk3d: the path has no length. Give points that are apart')
     const onPath = (s: number): { p: Vec3; way: Vec3 } => {
         let k = 0, end = at.length - 2
         while (k < end) { const mid = (k + end + 1) >> 1; if (at[mid]! < s) k = mid; else end = mid - 1 }
@@ -355,8 +375,9 @@ function straightLeg(points: readonly Vec3[], g: Gait, size: number): Leg {
     interface Swing { leave: number; land: number; from: number; to: number }
     const swings: [Swing[], Swing[]] = [[], []], air = 2 * (1 - g.duty), spots = [0, 0]
     for (let k = 0; k < beats; k++) {
-        const side = k % 2 === 0 ? 1 : 0, next = k === beats - 1 ? total : (k + 1) * step, land = k + 1, long = Math.min(air, g.run ? air : 0.92)
-        swings[side]!.push({ leave: land - long, land, from: spots[side]!, to: next })
+        // A foot rolls before its first step, and after its last one it comes to lie flat.
+        const side = k % 2 === 0 ? 1 : 0, next = k === beats - 1 ? total : (k + 1) * step, land = k === beats - 1 ? k + 1 - FLAT : k + 1, long = Math.min(air, g.run ? air : 0.92)
+        swings[side]!.push({ leave: Math.max(0.34, land - long), land, from: spots[side]!, to: next })
         spots[side] = next
     }
     /** How far the body is after a count of steps: half a step in the first and in the last, with no corner between them. */
@@ -368,7 +389,7 @@ function straightLeg(points: readonly Vec3[], g: Gait, size: number): Leg {
     // The body looks a little ahead, along the mean of the way around it, so that it turns over more than one step in a tight bend.
     const spot = (b: number) => { const s = gone(b), q = clamp(s + 0.12 * size, 0, total), h = Math.min(0.3 * size, q, total - q), chord = h > 1e-3 ? sub3(onPath(q + h).p, onPath(q - h).p) : null; return { p: onPath(s).p, turn: heading(chord && len3(chord) > 1e-3 ? chord : onPath(q).way) } }
     return {
-        beats, steps, length: total, still: false, spot,
+        beats, steps, length: total, still: false, spot, reaches: points.map((_, k) => at[Math.min(k * cut, at.length - 1)]! / step + 0.5),
         feet: (b, { p, turn }) => {
             const c = Math.cos(turn), s = Math.sin(turn), local = (q: Vec3): Vec3 => { const x = q[0] - p[0], y = q[1] - p[1]; return [(c * x + s * y) / size, (-s * x + c * y) / size, (q[2] - p[2]) / size] }
             return ([0, 1] as const).map((side): FootPose => {
@@ -379,12 +400,12 @@ function straightLeg(points: readonly Vec3[], g: Gait, size: number): Leg {
                 const off = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a))
                 if (swing) {
                     const u = (b - swing.leave) / (swing.land - swing.leave), r = rolls(1 + u, g.run), a = stand(swing.from), z = stand(swing.to), e = r.way, at2 = mix3(a.at, z.at, e), first = swing.from <= 0, final = swing.to >= total
-                    const pitch = r.pitch * (r.pitch > 0 ? (first ? 0.55 : 1) : final ? 0.3 : 1), [f0] = rolled(r.pitch > 0 ? pitch : 0), way = onPath(lerp(swing.from, swing.to, e)).way, base = add3(at2, way, f0 * size * (1 - u))
-                    const toes = r.toes * (first ? 0.6 : 1)
-                    return foot(add3(local(base), [0, 0, Math.max(r.lift * (first || final ? 0.75 : 1), clear(pitch, toes))]), off(a.turn + off(z.turn - a.turn) * e - turn) + sideways * 0.1, { pitch, toes })
+                    const pitch = r.pitch * (r.pitch > 0 ? (first ? 0.55 : 1) : final ? 0.3 : 1), [f0] = rolled(pitch), way = onPath(lerp(swing.from, swing.to, e)).way, base = add3(at2, way, f0 * size * (pitch > 0 ? 1 - u : u))
+                    const toes = r.toes * (first ? 0.55 : 1)
+                    return foot(add3(local(base), [0, 0, Math.max(r.lift * (first || final ? lerp(0.75, 0.5, g.run) : 1), clear(pitch, toes))]), off(a.turn + off(z.turn - a.turn) * e - turn) + sideways * 0.1, { pitch, toes })
                 }
                 // On the floor: it rolls from the heel to the toes, around a point that does not move.
-                const a = stand(on), since = last ? b - last.land : 9, until = next ? next.leave - b : 9, strike = last && last.to < total ? (1 - ramp(since, 0, 0.2)) * lerp(0.32, 0.08, g.run) : last ? (1 - ramp(since, 0, 0.2)) * 0.3 * lerp(0.32, 0.08, g.run) : 0, lifts = (1 - ramp(until, 0, g.run ? 0.28 : 0.46)) * lerp(0.72, 0.85, g.run) * (last ? 1 : 0.55), pitch = lifts - strike, [f, up] = rolled(pitch)
+                const a = stand(on), since = last ? b - last.land : 9, until = next ? next.leave - b : 9, strike = last && last.to < total ? (1 - ramp(since, 0, FLAT)) * lerp(0.32, 0.08, g.run) : last ? (1 - ramp(since, 0, FLAT)) * 0.3 * lerp(0.32, 0.08, g.run) : 0, lifts = (1 - ramp(until, 0, Math.min(g.run ? 0.28 : 0.46, last || !next ? 9 : next.leave))) * lerp(0.72, 0.85, g.run) * (last ? 1 : 0.55), pitch = lifts - strike, [f, up] = rolled(pitch)
                 return foot(add3(local(add3(a.at, onPath(on).way, f * size)), [0, 0, up]), off(a.turn - turn) + sideways * 0.1, { pitch, toes: lifts })
             }) as unknown as readonly [FootPose, FootPose]
         },

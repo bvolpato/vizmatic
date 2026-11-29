@@ -11,7 +11,7 @@ import { atTime, inScene, isPose3D } from './place'
 import { Part3D, part3d, rig3d, type Material3D } from './solid'
 import type { Vec3 } from './index'
 import { BEARDS, FACES, HAIRS, HATS, eyeColor, type BeardName, type FaceName, type HairName, type HatName } from './figure/head'
-import { WEARS, dress, type Look, type Piece, type Slot, type WearName } from './figure/wardrobe'
+import { WEARS, dress, type Look, type Mend, type Piece, type Slot, type WearName } from './figure/wardrobe'
 import { handChange, isVec, known, makeWalk, mixPoses, resolvePose, shown, withHand, type FigureHand, type Person, type PoseBlend, type PoseLike, type Walk3D, type WalkOptions } from './figure/poses'
 import { BONES, CHEST, CLAVICLE, EACH, FOOT, FORE, HAND, HEAD, LEFT, NECK, PALM, PELVIS, REST, SHIN, SPINE, THIGH, THUMB, TOE, TWIST, UPPER, bend, frameOf, mirror, placed, poseOfTurn, sideBone, turned, unplaced, unplacedWay, type Bent, type BodyPose, type BoneShape, type Frame3D, type HandPose } from './figure/skeleton'
 
@@ -153,6 +153,19 @@ function dualOf(bent: Bent, f: Frame3D, into: Float64Array): void {
     }
 }
 
+/** The light of the cloth between an arm and the trunk: where it folds far, the mean of its bones does not look where its triangles look. */
+function mend(P: Float32Array, N: Float32Array, { points, amount, triangles, corners }: Mend): void {
+    const sum = new Float32Array(points.length * 3)
+    for (let t = 0; t < triangles.length; t += 3) {
+        const a = triangles[t]! * 3, b = triangles[t + 1]! * 3, c = triangles[t + 2]! * 3, ux = P[b]! - P[a]!, uy = P[b + 1]! - P[a + 1]!, uz = P[b + 2]! - P[a + 2]!, vx = P[c]! - P[a]!, vy = P[c + 1]! - P[a + 1]!, vz = P[c + 2]! - P[a + 2]!, x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx
+        for (let j = 0; j < 3; j++) { const o = corners[t + j]! * 3; if (o >= 0) { sum[o]! += x; sum[o + 1]! += y; sum[o + 2]! += z } }
+    }
+    for (let k = 0; k < points.length; k++) {
+        const o = points[k]! * 3, x = sum[k * 3]!, y = sum[k * 3 + 1]!, z = sum[k * 3 + 2]!, w = amount[k]!, l = w / (Math.sqrt(x * x + y * y + z * z) || 1), nx = N[o]! * (1 - w) + x * l, ny = N[o + 1]! * (1 - w) + y * l, nz = N[o + 2]! * (1 - w) + z * l, q = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1)
+        N[o] = nx * q; N[o + 1] = ny * q; N[o + 2] = nz * q
+    }
+}
+
 interface Skin { piece: Piece; p: Float32Array; n: Float32Array; mesh: Mesh3D }
 
 /** A person in a scene of solids. `figure3d` makes one. */
@@ -197,7 +210,7 @@ export class Figure3D extends Part3D {
     }
 
     /** Where the person is in the scene at a time: the floor point that it stands on, and its turn. */
-    place(time: number): Pose3D { return inScene('figure3d', this, this.ground(time), time) }
+    place(time: number): Pose3D { return inScene(this, this.ground(time), time) }
     private ground(time: number): Pose3D {
         if (this.moved !== null) {
             const m = read(this.moved, time)
@@ -215,10 +228,13 @@ export class Figure3D extends Part3D {
         const m = this.ground(time), k = this.frame.scale
         return [m[0] * k, m[1] * k, m[2] * k, m[3], m[4] * k, m[5] * k, m[6] * k, m[7], m[8] * k, m[9] * k, m[10] * k, m[11]]
     }
-    private scaled(time: number): Pose3D { return this.rigs.length === 0 ? this.placeIn(time) : inScene('figure3d', this, this.placeIn(time), time) }
+    private scaled(time: number): Pose3D { return this.rig ? inScene(this, this.placeIn(time), time) : this.placeIn(time) }
 
     /** All joints at a time. */
-    private bodyAt(time: number, place: Pose3D): BodyPose {
+    private bodyAt(time: number): BodyPose {
+        // Points of the scene need the place of the person in it. A person with none of them does not ask.
+        let found: Pose3D | null = null
+        const place = (): Pose3D => (found ??= this.scaled(time))
         const { options: o, person } = this, given = typeof o.pose === 'function' ? o.pose(time) : o.pose ?? 'stand'
         let body = resolvePose(given, person)
         if (this.walk) {
@@ -238,20 +254,20 @@ export class Figure3D extends Part3D {
             handChange(`hands.${side}`, target, ['weight'])
             const { weight = 1, at, ...rest } = target
             if (!Number.isFinite(weight)) say(`hands.${side}.weight`, weight, 'a number from 0, where the pose has the hand, to 1, at the point')
-            const way = (v: Vec3 | undefined) => v && unplacedWay(place, v), full = withHand(own, { ...rest, at: unplaced(place, at), ...(rest.fingers ? { fingers: way(rest.fingers)! } : {}), ...(rest.palm ? { palm: way(rest.palm)! } : {}), ...(rest.elbow ? { elbow: way(rest.elbow)! } : {}) })
+            const way = (v: Vec3 | undefined) => v && unplacedWay(place(), v), full = withHand(own, { ...rest, at: unplaced(place(), at), ...(rest.fingers ? { fingers: way(rest.fingers)! } : {}), ...(rest.palm ? { palm: way(rest.palm)! } : {}), ...(rest.elbow ? { elbow: way(rest.elbow)! } : {}) })
             return mixPoses(body, { ...body, hands: k === 0 ? [full, body.hands[1]] : [body.hands[0], full] }, clamp(weight), person).hands[k]!
         }) as unknown as BodyPose['hands']
         const feet = (['left', 'right'] as const).map((side, k) => {
             const value = o.feet?.[side] === undefined ? null : read(o.feet[side]!, time)
             if (value === null) return body.feet[k]!
             if (!isVec(value)) say(`feet.${side}`, value, POINT)
-            return { ...body.feet[k]!, at: unplaced(place, value) }
+            return { ...body.feet[k]!, at: unplaced(place(), value) }
         }) as unknown as BodyPose['feet']
         body = { ...body, hands, feet }
         const look = o.look === undefined ? null : read(o.look, time)
         if (look !== null) {
             if (!isVec(look)) say('look', look, POINT)
-            const eyes = this.headOf(bend(body, this.frame)), d = sub3(unplaced(place, look), eyes), flat = Math.hypot(d[0], d[1])
+            const eyes = this.headOf(bend(body, this.frame)), d = sub3(unplaced(place(), look), eyes), flat = Math.hypot(d[0], d[1])
             // A point behind the person is not seen, so its head comes back to the front before it goes to the other side.
             const chest = body.chest[2], yaw = flat < 1e-4 ? 0 : Math.atan2(d[0], -d[1]), raw = Math.atan2(Math.sin(yaw - chest), Math.cos(yaw - chest)), off = clamp(raw, -1.5, 1.5) * ramp(Math.abs(raw), Math.PI, 2.4), help = this.walk ? 0 : 0.3 * Math.sign(off) * Math.max(0, Math.abs(off) - 0.35)
             body = { ...body, chest: [body.chest[0], body.chest[1], chest + help], head: [clamp(-Math.atan2(d[2], flat), -0.85, 0.75), body.head[1] * 0.5, chest + help + clamp(off - help, -1.15, 1.15)] }
@@ -262,7 +278,7 @@ export class Figure3D extends Part3D {
 
     private bend(time: number): Bent {
         if (this.last !== time || !this.bent) {
-            this.bent = bend(this.bodyAt(time, this.scaled(time)), this.frame)
+            this.bent = bend(this.bodyAt(time), this.frame)
             this.last = time
             this.fresh = true
         }
@@ -270,7 +286,7 @@ export class Figure3D extends Part3D {
         return this.bent
     }
     /** The bones of a time, with no work on the skin. */
-    private bonesAt(time: number): Bent { return this.last === time && this.bent ? this.bent : bend(this.bodyAt(time, this.scaled(time)), this.frame) }
+    private bonesAt(time: number): Bent { return this.last === time && this.bent ? this.bent : bend(this.bodyAt(time), this.frame) }
 
     private skin(bent: Bent): void {
         const { dual: d } = this
@@ -307,6 +323,7 @@ export class Figure3D extends Part3D {
                 const mx = (1 - yy - zz) * nx + (xy - wz) * ny + (xz + wy) * nz, my = (xy + wz) * nx + (1 - xx - zz) * ny + (yz - wx) * nz, mz = (xz - wy) * nx + (yz + wx) * ny + (1 - xx - yy) * nz, q = 1 / (Math.sqrt(mx * mx + my * my + mz * mz) || 1)
                 N[o] = mx * q; N[o + 1] = my * q; N[o + 2] = mz * q
             }
+            if (piece.mend) mend(P, N, piece.mend)
         }
     }
 
@@ -331,12 +348,13 @@ export class Figure3D extends Part3D {
         if (side !== 'left' && side !== 'right') throw new Error(`figure3d: grip is ${shown(side)}. Give 'left' or 'right'`)
         return (time) => unscaled(mulPose(this.scaled(time), this.palm(side, time).rows))
     }
+    private both(time: number): Pose3D {
+        const a = this.palm('right', time).at, b = this.palm('left', time).at, bent = this.bonesAt(time), chest = bent.bones[CHEST]!.m, x = unit3(sub3(b, a)), up = turned(chest, [0, 0, 1]), y = unit3(cross3(up, x)), z = cross3(x, y), at = mix3(a, b, 0.5)
+        return [x[0], y[0], z[0], at[0], x[1], y[1], z[1], at[1], x[2], y[2], z[2], at[2]]
+    }
     /** The place between the two palms, for a thing that both hands hold: its x goes from the right palm to the left one, and it looks, -y, away from the person. */
     between(): (time: number) => Pose3D {
-        return (time) => {
-            const a = this.palm('right', time).at, b = this.palm('left', time).at, bent = this.bonesAt(time), chest = bent.bones[CHEST]!.m, x = unit3(sub3(b, a)), up = turned(chest, [0, 0, 1]), y = unit3(cross3(up, x)), z = cross3(x, y), at = mix3(a, b, 0.5)
-            return unscaled(mulPose(this.scaled(time), [x[0], y[0], z[0], at[0], x[1], y[1], z[1], at[1], x[2], y[2], z[2], at[2]]))
-        }
+        return (time) => unscaled(mulPose(this.scaled(time), this.both(time)))
     }
     /** The place of the head, for a thing that it wears. Its origin is the middle of the head. */
     head(): (time: number) => Pose3D {
@@ -347,10 +365,10 @@ export class Figure3D extends Part3D {
         if (hand !== 'both' && hand !== 'left' && hand !== 'right') throw new Error(`figure3d: the hand of hold is ${shown(hand)}. Give 'left', 'right' or 'both'`)
         if (!(thing instanceof Part3D)) throw new Error(`figure3d: the thing of hold is ${shown(thing)}. Give a part, such as prop3d.phone()`)
         if (!isPose3D(offset)) throw new Error(`figure3d: the offset of hold is ${shown(offset)}. Give pose3d({ at: [0, 0, -0.06] })`)
-        if (thing.rigs.length > 0) throw new Error('figure3d: the thing of hold is in a hand or in a rig already. Give one of its own, such as a clone()')
-        const at = hand === 'both' ? this.between() : this.grip(hand), inner = rig3d([thing], offset)
+        if (thing.rig) throw new Error('figure3d: the thing of hold is in a hand or in a rig already. Give one of its own, such as a clone()')
+        const at = (time: number): Pose3D => (hand === 'both' ? this.both(time) : this.palm(hand, time).rows), inner = rig3d([thing], offset)
         // The parts of a person have its scale. The thing keeps its own size.
-        const held = rig3d([inner], (t) => mulPose(inverseOf(this.scaled(t)), at(t)))
+        const held = rig3d([inner], (t) => { const m = this.placeIn(t); return mulPose(inverseOf(m), unscaled(mulPose(m, at(t)))) })
         this.add(held)
         this.held.push({ hand, rig: held, thing, offset })
         return held

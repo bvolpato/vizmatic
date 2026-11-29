@@ -1,19 +1,19 @@
 /** Where things of a scene of solids are, when they are in rigs. */
 import { mulPose, type Pose3D } from './mesh'
-import type { Part3D } from './solid'
+import { isUpright, type Part3D } from './solid'
 import type { Vec3 } from './index'
 
 /** A part that can say where it is with no work on its meshes. */
 export interface Placed { placeIn(time: number): Pose3D }
 const placed = (part: Part3D): part is Part3D & Placed => 'placeIn' in part
 
-/** A place in a part, as a place in the scene: the rigs that the part is in count too. `what` names the part. */
-export function inScene(what: string, part: Part3D, own: Pose3D, time: number): Pose3D {
-    let m = own, at = part
-    while (at.rigs.length > 0) {
-        if (at.rigs.length > 1) throw new Error(`${what}: it is in ${at.rigs.length} rigs, so it is at ${at.rigs.length} places. Give each rig one of its own, such as a clone()`)
-        at = at.rigs[0]!
-        m = mulPose(placed(at) ? at.placeIn(time) : typeof at.pose === 'function' ? at.pose(time) : at.pose, m)
+/** A place in a part, as a place in the scene: the rigs that the part is in count too, but for those that mirror or lay flat. */
+export function inScene(part: Part3D, own: Pose3D, time: number): Pose3D {
+    let m = own
+    for (let rig = part.rig, k = 0; rig; rig = rig.rig, k++) {
+        if (k > 1000) throw new Error('rig3d: a rig is in itself, so its parts have no place. Give each rig its own parts')
+        const at = placed(rig) ? rig.placeIn(time) : typeof rig.pose === 'function' ? rig.pose(time) : rig.pose
+        if (isUpright(at)) m = mulPose(at, m)
     }
     return m
 }

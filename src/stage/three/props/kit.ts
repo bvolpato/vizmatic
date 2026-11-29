@@ -48,7 +48,7 @@ export class Prop3D extends Part3D {
         return q === undefined ? own ?? pose3d() : own ? mulPose(q, own) : q
     }
     /** Where it is in the scene at a time, also in a rig or in a hand. */
-    place(time: number): Pose3D { return inScene(`prop3d.${this.name}`, this, read(this.pose, time), time) }
+    place(time: number): Pose3D { return inScene(this, read(this.pose, time), time) }
     /** Its place in the rig that it is in. */
     placeIn(time: number): Pose3D { return read(this.pose, time) }
     /** A named place on it, as a point of the scene at a time: where a hand takes it, or where a light shines. */
