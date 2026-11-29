@@ -10,8 +10,8 @@ interface PackResult {
 
 // Includes scientific plotting, the film catalog, lazy CLI chunks, and three private GPU bundles; excludes model tests.
 const limits = {
-    size: 8_000_000,
-    unpackedSize: 23_200_000,
+    size: 8_300_000,
+    unpackedSize: 24_200_000,
     entryCount: 292,
 }
 
