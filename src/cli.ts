@@ -233,7 +233,9 @@ const framesNeedingGlobalReact = new WeakSet<object>()
 function usageText() {
     return `Films:
   vizmatic new <name> [--template explainer|equation|architecture|chart|deck|story|narrated] [--force]
-  vizmatic narrated <build|voice|score|marks|mix|check|stills|sheet|beats|transcribe|sync|lag|probe|resound|draft> <folder> [options of the step] [--dry-run]
+  vizmatic narrated <build|voice|score|marks|mix|check|poster|stills|sheet|beats|transcribe|sync|lag|probe|resound|draft> <folder> [options of the step] [--dry-run]
+  vizmatic narrated batch <folder of films> [--films <n>|auto] [--jobs <n>|auto] [--only <id ...>] [--changed] [--draft] [--check-only] [--json]
+  vizmatic narrated gallery <folder of films> --out <folder> [--draft] [--copy] [--title <text>]
   vizmatic preview <file> [--port <n>] [--open]
   vizmatic check <file> [--look midnight,paper] [--motion] [--content-top <px>] [--text-margin <px>] [--text-gap <part>] [--text-size <px>] [--empty-space <part>] [--empty-seconds <s>] [--reading-speed <n>] [--stepped] [--solids cpu|gpu] [--json]
   vizmatic film <file...> [--out <dir>] [--look midnight,paper] [--format mp4,webm,gif,png,svg] [--quality draft|standard|high|master]

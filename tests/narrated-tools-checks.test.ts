@@ -104,13 +104,13 @@ describe.skipIf(!ready)('the checks of the files of a film', () => {
     it('prints one line for each mistake in film.json, and no step writes outside the folder', async () => {
         const folder = await filmFolder()
         await twoTakes(folder, {
-            entry: '../film.ts', output: 'dist/My Film', look: 'sepia', outptu: 'x', voice: { name: 'nobody', speed: 9, pitch: 1 }, check: '--motion', render: { workers: 0 }, before: ['uv run x'],
+            entry: '../film.ts', output: 'dist/My Film', look: 'sepia', outptu: 'x', voice: { name: 'nobody', speed: 9, pitch: 1 }, check: '--motion', render: { workers: 0 }, before: ['uv run x'], inputs: ['data', '/tmp/x'], env: ['NIGHT=1'],
             mix: { seed: 'seven', levels: { under: 3 }, swells: [{ width: -1 }], chimes: [{ at: 1, scene: 'hook', gain: 'loud', gian: 1 }, 'bell'] },
         })
         const result = spawnSync('uv', ['run', join(TOOLS, 'verify.py'), folder], { encoding: 'utf8', env: { ...process.env, ...QUIET, VIZMATIC_LOOKS: 'midnight,paper' } })
         expect(result.status).not.toBe(0)
         expect(saidBy('verify', result.stderr)).toEqual([
-            'verify: film.json: outptu: unknown key. The keys are: before, check, entry, look, mix, output, render, voice',
+            'verify: film.json: outptu: unknown key. The keys are: before, check, entry, env, inputs, look, mix, output, render, voice',
             'verify: film.json: entry: "../film.ts" is not a file of the folder. Give the film file, such as "film.ts"',
             'verify: film.json: output: "dist/My Film" is not a name for a movie. Give letters, digits, hyphens, dots and underscores, without a folder and without .mp4, such as "My-Film"',
             'verify: film.json: look: "sepia" is not a look. The looks are: midnight, paper',
@@ -120,6 +120,8 @@ describe.skipIf(!ready)('the checks of the files of a film', () => {
             'verify: film.json: check: is not a list of words. Give options of the check, such as ["--text-margin", "30"]',
             'verify: film.json: render.workers: 0 is not a number of threads. Give a whole number over 0',
             'verify: film.json: before: is not a list of commands. Give each command as a list of words, such as [["uv", "run", "data/make_numbers.py"]]',
+            'verify: film.json: inputs: is not a list of paths. Give paths from this folder, such as ["data", "../shared/logo.png"]',
+            'verify: film.json: env: is not a list of names. Give names of variables, such as ["NIGHT_SIZE"]',
             'verify: film.json: mix.seed: "seven" is not a seed. Give a whole number, 0 or more, such as 7',
             'verify: film.json: mix.levels.under: 3 is not a level. Give decibels under the voice, 0 or less, such as -22',
             'verify: film.json: mix.swells[0]: has no time. Give one of "at", "intro" and "scene"',
@@ -155,6 +157,9 @@ describe.skipIf(!ready)('the checks of the files of a film', () => {
         }
         await writeFile(join(folder, 'film.json'), JSON.stringify({ render: { jobs: 'all' } }))
         expect(tool('verify', folder, '--step', 'check').said).toEqual(['verify: film.json: render.jobs: "all" is not a number of processes. Give "auto", or a whole number over 0, such as 4'])
+        // A declared input that is not there would never change, so it is a mistake.
+        await writeFile(join(folder, 'film.json'), JSON.stringify({ inputs: ['toto.ts', '.', '../dta'] }))
+        expect(tool('verify', folder, '--step', 'check').said).toEqual(['verify: film.json: inputs: "../dta" is not there. Give paths from this folder, such as ["data", "../shared/logo.png"]'])
         // A folder with no film.json is a film with every default.
         await rm(join(folder, 'film.json'))
         expect(JSON.parse(tool('verify', folder, '--step', 'check', '--json').stdout).output).toBe('film')
