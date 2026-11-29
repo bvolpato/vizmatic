@@ -58,7 +58,7 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('a shader in a browse
         // Its left edge is at a whole pixel, so it is sharp.
         near(still.at(79, 45), [255, 0, 0])
         near(still.at(80, 45), [51, 102, 153])
-    })
+    }, 60_000)
 
     it('has y down in paint, an alpha, and the same bytes in any order', async () => {
         const put = paint('vec4 paint(vec2 at) { return vec4(1.0, 1.0, 1.0, at.y > 0.0 ? 0.5 + 0.0 * time : fract(time)); }')
@@ -85,7 +85,7 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('a shader in a browse
             s.add(shader({
                 samples: 1, width: 160, height: 90,
                 textures: {
-                    ring: letters(circle(20, { stroke: 'ink', width: 10 }), { size: 50 }), colors: [[1, 0, 0], [0, 1, 0]], grid: numbers([0, 1, 2, 3], { size: [2, 2], smooth: false }),
+                    ring: letters(circle(20, { stroke: 'ink', width: 10 }), { size: 50, detail: 256 }), colors: [[1, 0, 0], [0, 1, 0]], grid: numbers([0, 1, 2, 3], { size: [2, 2], smooth: false }),
                     sheet: picture(group(rect(20, 20, { fill: '#ffffff', stroke: null }))),
                 },
                 glsl: `vec3 paint(vec2 at) {
@@ -99,7 +99,7 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('a shader in a browse
         near(still.at(30, 45), [0, 0, 0])
         near(still.at(110, 45), [0, 0, 255])
         near(still.at(150, 45), [255, 255, 255])
-    })
+    }, 60_000)
 
     it('marches a scene with the camera of spot, and hides a light behind it', async () => {
         const camera = { eye: [0, -10, 0], target: [0, 0, 0], lens: 400 } as const
@@ -159,6 +159,14 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('a shader in a browse
             for (const { wide } of [sharp, closed]) expect(wide).toBeLessThan(2)
             for (const { x, y } of [open, sharp, closed]) expect(Math.hypot(x - 80, y - 45)).toBeLessThan(0.4)
         }
+    })
+
+    it('shows nothing of the picture before where its GLSL leaves a pixel out', async () => {
+        const put = (glsl: string) => (s: Stage) => { s.add(shader({ samples: 2, shutter: 0, tone: 'plain', glare: 0, camera: { eye: [0, -8, 1], target: [0, 0, 0], lens: 400 }, points: { p: { at: [[0, 0, 0.5]], size: 0.05 } }, glsl })) }
+        await stillOf(put('vec3 light(Ray ray) { return vec3(0.9, 0.0, 0.9); }'))
+        const still = await stillOf(put('vec3 light(Ray ray) { if (ray.direction.x < 0.0) discard; return vec3(0.2); }'))
+        near(still.at(20, 80), [0, 0, 0])
+        near(still.at(140, 80), [124, 124, 124], 2)
     })
 
     it('lights what is near its points', async () => {
@@ -221,9 +229,9 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('a shader in a browse
             #endif
             float map(vec3 p) { return p.z; } float land(vec2 p) { return 0.0; } float air(vec3 p) { return 0.0; } vec3 airLight(vec3 p) { return vec3(0.0); }
             vec3 light(Ray ray) { return vec3(0.5); }`, { up, camera: { eye: [0, -5, 1], target: [0, 0, 0] } }))
-    })
+    }, 60_000)
 
-    it('has a library whose numbers are right', async () => {
+    it.each([0, 1, 2])('has a library whose numbers are right: part %i', async (part) => {
         // Each value is a cell of 8 by 8 pixels, as the color of a screen.
         const values: [glsl: string, want: number, by?: number][] = [
             ['sdCone(vec3(0.0, 0.0, 2.0), 1.0, 0.5, 1.0)', 1], ['sdCone(vec3(2.0, 0.0, 0.0), 1.0, 0.5, 1.0) / 2.0', 2.5 / Math.hypot(0.5, 2) / 2], ['sdTorus(vec3(1.5, 0.0, 0.4), 1.0, 0.2)', Math.hypot(0.5, 0.4) - 0.2],
@@ -244,8 +252,10 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('a shader in a browse
             ['0.5 * furnace(1.0, 0.5)', 0.457, 0.015], ['0.5 * furnace(0.0, 0.5)', 0.49, 0.02], ['0.5 * shade(surface(vec3(1.0), 1.0), UP, UP, UP, vec3(1.0)).x', 0.485, 0.01],
             ['ground(Ray(vec3(0.0, 0.0, 3.0), normalize(vec3(1.0, 0.0, -1.0))), 1.0).t / 4.0', Math.SQRT2 * 2 / 4], ['0.5 + spot(vec3(0.0)).x / 100.0', 0.5], ['height(vec3(0.0, 0.0, 0.7))', 0.7], ['0.1 * word(vec2(5.5, 0.0))', 0.5], ['0.5 + word(vec2(0.0))', 0, 0.01], ['ring(vec2(0.0, 0.0))', 0.5 * 48.5 / 51.5],
         ]
+        // All of them in one program take a processor half a minute.
+        const own = values.filter((_, k) => k % 3 === part)
         const still = await stillOf((s) => { s.add(shader({
-            samples: 1, shutter: 0, tone: 'plain', glare: 0, camera: { eye: [8, -20, 3], target: [0, 0, 0], lens: 1000 }, textures: { word: letters(circle(50, { fill: '#ffffff', stroke: null }), { size: 1 }), ring: letters(circle(50, { stroke: '#ffffff', width: 3 }), { size: 1 }) },
+            samples: 1, shutter: 0, tone: 'plain', glare: 0, camera: { eye: [8, -20, 3], target: [0, 0, 0], lens: 1000 }, textures: { word: letters(circle(50, { fill: '#ffffff', stroke: null }), { size: 1, detail: 512 }), ring: letters(circle(50, { stroke: '#ffffff', width: 3 }), { size: 1, detail: 512 }) },
             glsl: `float map(vec3 p) {
                     float d = min(sdBox(p - vec3(30.0, 0.0, 7.0), vec3(10.0, 40.0, 2.0)), sdBox(p - vec3(-10.0, 0.0, 1.5), vec3(3.0, 3.0, 0.01)));
                     return min(min(d, length(vec2(max(abs(p.x + 30.0) - 3.0, 0.0), p.z - 1.5))), min(p.z, sdSphere(p - vec3(5.0, 0.0, 1.0), 0.5)));
@@ -253,11 +263,11 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('a shader in a browse
                 float fogs(float from, float up) { float z = normalize(vec3(1.0, 0.0, up)).z, sum = 0.0; for (int i = 0; i < 400; i++) sum += 0.1 * exp(-0.5 * (from + z * 8.0 * (float(i) + 0.5) / 400.0)) * 8.0 / 400.0; return 1.0 - exp(-sum); }
                 float noises(int k) { float s = 0.0, q = 0.0; for (int i = 0; i < 1024; i++) { float v = k < 2 ? noise(vec3(float(i) * 0.37, float(i) * 0.11, 0.5)) : k < 4 ? noise(vec2(float(i) * 0.37, float(i) * 0.13)) : 2.0 * hash(float(i)) - 1.0; s += v; q += v * v; } return k % 2 == 0 ? 0.5 + 0.5 * s / 1024.0 : sqrt(q / 1024.0) * (k == 5 ? 0.5 : 1.0); }
                 float furnace(float metal, float rough) { float s = 0.0; for (int j = 0; j < 64; j++) for (int i = 0; i < 64; i++) { float z = (float(j) + 0.5) / 64.0, a = 6.2831853 * (float(i) + 0.5) / 64.0, r = sqrt(1.0 - z * z); s += shade(surface(vec3(1.0), rough, metal), UP, UP, vec3(r * cos(a), r * sin(a), z), vec3(1.0)).x; } return 2.0 * s / 4096.0; }
-                float value(int k) { ${values.map(([glsl], k) => `if (k == ${k}) return ${glsl};`).join('\n')} return 0.0; }
+                float value(int k) { ${own.map(([glsl], k) => `if (k == ${k}) return ${glsl};`).join('\n')} return 0.0; }
                 vec3 light(Ray ray) { ivec2 c = ivec2(pixel) / 8; return fromScreen(vec3(value(c.y * 20 + c.x))); }`,
         })) })
-        for (const [k, [glsl, want, by = 0.006]] of values.entries()) expect.soft(Math.abs(still.at((k % 20) * 8 + 4, Math.floor(k / 20) * 8 + 4)[0]! / 255 - want), `${glsl} is ${still.at((k % 20) * 8 + 4, Math.floor(k / 20) * 8 + 4)[0]! / 255} and not ${want}`).toBeLessThanOrEqual(by)
-    })
+        for (const [k, [glsl, want, by = 0.006]] of own.entries()) expect.soft(Math.abs(still.at((k % 20) * 8 + 4, Math.floor(k / 20) * 8 + 4)[0]! / 255 - want), `${glsl} is ${still.at((k % 20) * 8 + 4, Math.floor(k / 20) * 8 + 4)[0]! / 255} and not ${want}`).toBeLessThanOrEqual(by)
+    }, 60_000)
 
     it('stops with the line of the GLSL that does not compile', async () => {
         await expect(stillOf(paint('vec3 paint(vec2 at) {\n    return vec3(fmb(at));\n}', { name: 'sea' }))).rejects.toThrow(/shader 'sea': the GLSL does not compile[\s\S]*line 2: fmb[\s\S]*Is it fbm\?[\s\S]*> +2 \|/)
@@ -274,7 +284,7 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('a shader in a browse
         let browser: Browser, page: Page
         beforeAll(async () => {
             const bundled = await build({ stdin: { contents: "export * from './src/stage/index'; export * from './src/stage/gpu-paint'; export { PAINTERS } from './src/stage/gpu-painters'; export { placeOf } from './src/stage/gpu-place'", resolveDir: resolve('.') }, bundle: true, write: false, format: 'esm', platform: 'browser', target: 'es2022' })
-            browser = await chromium.launch({ headless: true, executablePath: process.env.VIZMATIC_BROWSER_EXECUTABLE_PATH, args: ['--enable-unsafe-swiftshader'] })
+            browser = await chromium.launch({ headless: true, executablePath: process.env.VIZMATIC_BROWSER_EXECUTABLE_PATH, args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] })
             page = await browser.newPage()
             await page.route('http://shader.test/**', (route) => route.request().url().endsWith('/engine.js')
                 ? route.fulfill({ contentType: 'text/javascript', body: bundled.outputFiles[0]!.text })
@@ -292,9 +302,9 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('a shader in a browse
             const bytesOf = (compiled, time = 1) => { const frame = compiled.frame(time), op = frame.ops.find((one) => one.image?.gpu), picture = op.image.gpu; return engine.readGpuPicture(picture, engine.placeOf(op, picture, frame, 1, 0, 'film').shot, {}) }
             const lose = () => engine.gpuOfPage().gl.getExtension('WEBGL_lose_context').loseContext()
             /** As a GPU that hangs does: work goes away, and nothing says so. */
-            const gl = WebGL2RenderingContext.prototype, whole = { drawArrays: gl.drawArrays, readPixels: gl.readPixels, clear: gl.clear }
+            const gl = WebGL2RenderingContext.prototype, whole = { drawArrays: gl.drawArrays, readPixels: gl.readPixels, clear: gl.clear }, work = ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'clear', 'clearBufferfv', 'generateMipmap', 'blitFramebuffer', 'texImage2D', 'texSubImage2D', 'bufferData', 'bufferSubData'], all = Object.fromEntries(work.map((name) => [name, gl[name]]))
             const drop = (when) => { let calls = 0; for (const name in whole) gl[name] = function (...args) { if (!when(name === 'drawArrays' ? ++calls : calls)) whole[name].apply(this, args) } }
-            const mend = () => Object.assign(gl, whole)
+            const mend = () => Object.assign(gl, whole, all)
             ${code}
         })()`) as Promise<T>
 
@@ -376,6 +386,48 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('a shader in a browse
                 return { bytes, wrong: !same(wrong, canvas), found, mended, message, last: same([...await bytesOf(compiled)], right) }`)
             expect(result).toMatchObject({ bytes: [true, true, true, true], wrong: true, found: 'GpuLostError', mended: true, last: true, message: expect.stringMatching(/^GpuPictureError: shader: the GPU stopped while it drew this picture, 3 times/) })
         }, 60_000)
+
+        it.each(['shader', 'solids'])('finds each call that the GPU did not do: %s', async (kind) => {
+            const { calls, tried, wrong } = await run<{ calls: number; tried: number; wrong: string[] }>(`
+                const put = {
+                    shader: (s) => s.add(shader({
+                        samples: 2, glare: 0.3, camera: { eye: [0, -8, 1], target: [0, 0, 0], lens: 300 }, textures: { disc: engine.letters(engine.circle(20), { size: 2, detail: 64 }), grid: engine.numbers(Float32Array.from({ length: 256 }, (_, i) => i / 256), { size: [16, 16] }) },
+                        points: { p: { at: [[0, 0, 0.5], [1, 0, 0.4]], size: 0.06, reach: 1.5 } },
+                        glsl: 'vec3 light(Ray ray) { Hit h = ground(ray, 0.0); seen(h, surface(vec3(0.6), 0.5)); return h.found ? vec3(0.1) + 0.2 * step(disc(h.p.xy), 0.0) + 0.1 * grid(h.p.xy * 0.1) + p(spot(h.p), 4.0) : vec3(0.02, 0.03, 0.06); }',
+                    })),
+                    solids: (s) => s.add(engine.solid3d({ eye: [0, -6, 3], target: [0, 0, 1], sun: { from: [1, -1, 1] }, lights: [{ at: [1, -1, 3], reach: 9, size: 0.2, shadow: true }] }).add(
+                        engine.part3d(engine.mesh3d.ball(1), { color: '#aaaaaa', rough: 0.3, metal: 1 }, engine.pose3d({ at: [0, 0, 1] })), engine.part3d(engine.mesh3d.box(6, 6, 0.1), { color: '#888888', rough: 0.8 }, engine.pose3d({ at: [0, 0, -0.1] })))),
+                }[${JSON.stringify(kind)}]
+                const compiled = await filmOf(put), frame = compiled.frame(1), op = frame.ops.find((one) => one.image?.gpu), picture = { ...op.image.gpu, samples: { film: 2, draft: 2 } }, shot = engine.placeOf(op, picture, frame, 0.5, 0, 'film').shot
+                const read = () => engine.readGpuPicture(picture, shot, {}), { setTimeout: later } = window
+                window.setTimeout = (f, ms) => later(f, Math.min(ms, 20))
+                const fresh = () => { engine.gpuOfPage().broken = true }
+                const right = await read()
+                let calls = 0, target = -1, lost = ''
+                const own = (name) => function (...args) { if (args[0] !== this.PIXEL_PACK_BUFFER && calls++ === target) { lost = name; return } return all[name].apply(this, args) }
+                for (const name of work) gl[name] = own(name)
+                fresh()
+                await read()
+                const count = calls, wrong = []
+                let tried = 0
+                const many = ${kind === 'solids' ? 8 : 16}
+                for (let k = 0; k < many; k++) {
+                    // Half of the pictures start in a new context, where all is made.
+                    if (k % 2 === 0) fresh()
+                    calls = 0; lost = ''; target = Math.floor((k + 0.5) * count / many)
+                    const bytes = await read().catch((error) => error.message)
+                    target = -1
+                    if (lost === '') continue
+                    tried++
+                    if (typeof bytes === 'string' || bytes.some((v, i) => Math.abs(v - right[i]) > 1)) wrong.push(lost + ' ' + k + ' ' + (typeof bytes === 'string' ? bytes : ''))
+                }
+                mend()
+                window.setTimeout = later
+                return { calls: count, tried, wrong }`)
+            expect(wrong).toEqual([])
+            expect(calls).toBeGreaterThan(20)
+            expect(tried).toBeGreaterThan(3)
+        }, 120_000)
 
         it('draws a slow program in parts, and frees what it does not need any more', async () => {
             const { slow, quick, alive } = await run<{ slow: number[]; quick: number[]; alive: number }>(`

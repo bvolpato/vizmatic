@@ -6,15 +6,20 @@ import { fileURLToPath } from 'node:url'
 import { GpuBrowser } from './gpu-browser'
 import { GpuPictureError } from './gpu-picture'
 import type { GpuAsk } from './gpu-place'
+import { gpuRestarts, knownRestarts } from './gpu-restarts'
 import { encodeGpuJob, TextureLedger, type GpuJob } from './gpu-wire'
 import { bundleGpuFilm, type GpuFilmSource } from './gpu-source'
 
 /** How long a page may take to answer at all, then for each step to load a film, and for each shutter sample of a frame. */
-const ANSWER_MS = 10_000, STEP_MS = 60_000, SAMPLE_MS = 120_000
+const ANSWER_MS = 10_000, STEP_MS = 60_000, SAMPLE_MS = 30_000
 /** How long a page for GPU pictures may take to start. A machine with much to do is slow. */
 const START_MS = 45_000
+/** How long a frame may take at least, on a GPU that other programs use too, and after how long a line says what is waited for. */
+const FRAME_MS = 240_000, WAITS_MS = 15_000
 /** How long one GPU picture may take on a machine with no GPU, where the processor draws it. */
 const SOFTWARE_MS = 900_000
+/** How often a frame is drawn again when the GPU was started again. */
+const RESTARTS = 5
 /** A GPU picture that takes longer than this gets a warning, one time. */
 const SLOW_MS = 4_000
 
@@ -25,6 +30,9 @@ export class GpuUnavailableError extends Error {
 interface Pending {
     id: number
     packet: Uint8Array
+    /** What a message calls it, and how long it may take. */
+    asked: string
+    limit: number
     bytes: number
     resolve: (pixels: Uint8Array) => void
     reject: (error: Error) => void
@@ -87,7 +95,10 @@ export class GpuRasterizer {
     private readonly queue: Pending[] = []
     private poll: ServerResponse | undefined
     private serial = 0
-    private readonly textures = new TextureLedger()
+    private textures = new TextureLedger()
+    /** The count of restarts of the GPU for which the page forgot what it keeps. */
+    private freshFor: number | null = null
+    private fresh = false
     private lastPixels: Uint8Array | undefined
     private lastPixelsId = -1
     private failure: Error | undefined
@@ -128,7 +139,7 @@ export class GpuRasterizer {
 
     private async start(): Promise<void> {
         if (this.signal?.aborted) throw new DOMException('The export was aborted', 'AbortError')
-        const path = await runtimePath()
+        const path = await runtimePath(), restarts = gpuRestarts()
         this.source = await readFile(path)
         const filmBundle = this.filmSource && await bundleGpuFilm(this.filmSource).catch(() => undefined)
         if (filmBundle) {
@@ -170,6 +181,7 @@ export class GpuRasterizer {
         }
         this.waitForStep()
         try { await this.ready } finally { clearTimeout(timer); this.waitForStep = () => {} }
+        await restarts
     }
 
     private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -235,6 +247,7 @@ export class GpuRasterizer {
             this.pending.delete(id); clearTimeout(job.timer)
             // The page paints one frame at a time, so the time of the frames behind this one starts now.
             for (const behind of this.pending.values()) behind.timer.refresh()
+            this.progress = performance.now()
             this.rasterMs += Number(request.headers['x-raster-ms']) || 0
             this.bloomMs += Number(request.headers['x-bloom-ms']) || 0
             this.readbackMs += Number(request.headers['x-readback-ms']) || 0
@@ -252,16 +265,45 @@ export class GpuRasterizer {
         response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'x-frame-id': String(job.id) }).end(job.packet)
     }
 
+    /** The pixels of a job. One with a GPU picture is drawn again when the GPU was started again in that time. */
     run(job: GpuJob): Promise<Uint8Array> {
+        return 'picture' in job || job.pictures ? this.sure(job) : this.send(job)
+    }
+
+    private async sure(job: GpuJob): Promise<Uint8Array> {
+        for (let tries = 0; ; tries++) {
+            const before = knownRestarts(), pixels = await this.send(job), now = await gpuRestarts()
+            if (before === null || now === null || now === before) return pixels
+            if (tries === RESTARTS) throw new GpuPictureError(`${'picture' in job ? `${job.picture.name}: ` : ''}another program makes the GPU hang again and again, and each time the picture lost a part. It was drawn ${tries + 1} times. Render again when that program is done`)
+            if (this.freshFor === now) continue
+            // What the page keeps on the GPU can be wrong too.
+            this.freshFor = now
+            this.fresh = true
+            this.textures = new TextureLedger()
+            process.stderr.write('A program made the GPU hang, and the GPU was started again. What it drew then is drawn again\n')
+        }
+    }
+
+    private send(job: GpuJob): Promise<Uint8Array> {
         if (this.failure) return Promise.reject(this.failure)
         if (this.closing) return Promise.reject(new GpuUnavailableError('The GPU renderer is closed'))
-        const packet = encodeGpuJob(job, this.textures), id = this.serial++
+        const packet = encodeGpuJob(this.fresh ? { ...job, fresh: true } : job, this.textures), id = this.serial++
+        this.fresh = false
         return new Promise((resolve, reject) => {
-            const asked = 'picture' in job ? job.picture.name : '', limit = 'picture' in job ? (this.software ? SOFTWARE_MS : SAMPLE_MS) : SAMPLE_MS * Math.max(1, 'times' in job ? job.times.length : job.frames.length)
+            const asked = 'picture' in job ? job.picture.name : ''
+            const limit = 'picture' in job ? (this.software ? SOFTWARE_MS : FRAME_MS) : Math.max(FRAME_MS, SAMPLE_MS * ('times' in job ? job.times.length : job.frames.length))
+            if (this.pending.size === 0) this.progress = performance.now()
+            this.notice ??= setInterval(() => {
+                const waited = performance.now() - this.progress, [next] = this.pending.values()
+                if (!next || waited < WAITS_MS || this.noticed === next.id) return
+                this.noticed = next.id
+                process.stderr.write(`The GPU has not drawn ${next.asked || `frame ${next.id + 1} of this renderer`} for ${Math.round(waited / 1000)} seconds. Another program can keep it busy. It goes on, or stops after ${next.limit / 1000} seconds\n`)
+            }, WAITS_MS / 3)
+            this.notice.unref()
             const timer = setTimeout(() => this.fail(asked
                 ? new GpuPictureError(`${asked}: the picture of one frame took more than ${limit / 1000} seconds. Give it fewer samples, or fewer steps in its loops`)
                 : new GpuUnavailableError('The GPU renderer timed out while painting a frame')), limit)
-            const pending = { id, packet, bytes: job.width * job.height * 4, resolve, reject, timer }
+            const pending = { id, packet, asked, limit, bytes: job.width * job.height * 4, resolve, reject, timer }
             this.pending.set(id, pending); this.queue.push(pending); this.dispatch()
         })
     }
@@ -279,6 +321,10 @@ export class GpuRasterizer {
     }
 
     private readonly slow = new Set<string>()
+    /** When the last frame came, and what says that the next one takes long. */
+    private progress = 0
+    private notice: ReturnType<typeof setInterval> | undefined
+    private noticed = -1
 
     private fail(error: Error): void {
         this.failure ??= error
@@ -295,6 +341,7 @@ export class GpuRasterizer {
             this.fail(new GpuUnavailableError('The GPU renderer is closed'))
             // The browser can have another page that is in use.
             if (this.target) await this.browser?.send('Target.closeTarget', { targetId: this.target }).catch(() => {})
+            clearInterval(this.notice)
             await this.browser?.close().catch(() => {})
             this.server.closeAllConnections()
             if (this.server.listening) await new Promise<void>(resolve => this.server.close(() => resolve()))

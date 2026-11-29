@@ -1,5 +1,5 @@
 import { gpuLayer, paintFrame } from './display-canvas'
-import { gpuPainted, readGpuPicture, withRetries } from './gpu-paint'
+import { forgetGpu, gpuPainted, readGpuPicture, withRetries } from './gpu-paint'
 import { GpuPictureError, type GpuQuality } from './gpu-picture'
 import { paintCanvasBloom, type CanvasBloom } from './bloom-canvas'
 import { createWebGLBloomPresenter, supportsWebGLBloom, WebGLSubframeAccumulator, type WebGLBloomPresenter } from './bloom-webgl'
@@ -261,6 +261,12 @@ async function run(): Promise<void> {
             if (!response.ok) throw new Error(`GPU frame transport returned HTTP ${response.status}`)
             const id = response.headers.get('x-frame-id')!
             const decoded = decodeGpuJob(await response.arrayBuffer(), textures)
+            if (decoded.fresh) {
+                forgetGpu()
+                for (const bitmap of images.values()) bitmap.close()
+                images.clear()
+                lastRenderedJob = null
+            }
             next = fetch('./next', { signal })
             next.catch(() => {})
             // An error in a picture of the film stops its frame with a message, and not the page.

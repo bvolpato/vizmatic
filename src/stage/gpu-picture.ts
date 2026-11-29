@@ -17,6 +17,7 @@
 import type { DrawOp } from './display'
 import type { Rgba } from './color'
 import { invert, mul, type Bounds, type Mat } from './geometry'
+import { Proofs, Watch, type ReadAs } from './gpu-proof'
 import { grain } from './light-picture'
 
 // ── What a picture is ───────────────────────────────────────────────────────
@@ -478,73 +479,12 @@ const LONG = 600, SHORT = 12
 const DRAW_MS = 30
 /** A picture has no more than this many parts, or it would take too long in all. */
 const PARTS = 48
+/** How long the GPU may take for one picture, in ms. */
+const WAIT_MS = 200_000
+/** How long the answers of the draws may take after the GPU is done, in ms. */
+const ANSWER_MS = 10_000
 /** A program is measured again after this many pictures. */
 const AGAIN = 30
-
-/**
- * What shows that the GPU did its work. A GPU that hangs, also by the fault of another program, drops work without an
- * error, and the pixels stay as they were. So one pixel of each draw is read two times, into two places of a buffer that
- * do not have the same bytes. They have the same bytes only when both reads were done, after the draw.
- */
-class Proofs {
-    private static readonly MANY = 256
-    private static readonly START = (() => {
-        const start = new Uint8Array(Proofs.MANY * 32)
-        for (let i = 0; i < Proofs.MANY; i++) start.fill(0xa5, i * 32, i * 32 + 16)
-        return start
-    })()
-    private readonly buffers: WebGLBuffer[] = []
-    private count = 0
-    /** How long the GPU had for it, to know if a draw takes too long. */
-    readonly started = performance.now()
-    fence: WebGLSync | null = null
-
-    constructor(private readonly gl: WebGL2RenderingContext, readonly name: string) {}
-
-    get draws(): number {
-        return this.count
-    }
-
-    /** Read a pixel of what is bound. */
-    take({ format, type }: ReadAs): void {
-        const { gl } = this, at = this.count++ % Proofs.MANY
-        if (at === 0) {
-            const buffer = gl.createBuffer()!
-            this.buffers.push(buffer)
-            gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer)
-            gl.bufferData(gl.PIXEL_PACK_BUFFER, Proofs.START, gl.STREAM_READ)
-        } else gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.buffers[this.buffers.length - 1]!)
-        for (const place of [0, 16]) gl.readPixels(0, 0, 1, 1, format, type, at * 32 + place)
-        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
-    }
-
-    /** Wait in place for the last draw, and say if it was done. */
-    last(): boolean {
-        return this.same(this.buffers.length - 1, (this.count - 1) % Proofs.MANY, 1)
-    }
-
-    /** Every draw was done. Ask when the GPU is done, or it waits in place. */
-    good(): boolean {
-        return this.buffers.every((_, i) => this.same(i, 0, Math.min(Proofs.MANY, this.count - i * Proofs.MANY)))
-    }
-
-    private same(buffer: number, from: number, count: number): boolean {
-        const { gl } = this, bytes = Uint8Array.from(Proofs.START.subarray(0, count * 32))
-        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.buffers[buffer]!)
-        gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, from * 32, bytes)
-        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
-        // How many bytes a read writes depends on the format. It writes one or more.
-        for (let i = 0; i < count; i++) if (bytes[i * 32] !== bytes[i * 32 + 16]) return false
-        return true
-    }
-
-    free(): void {
-        for (const buffer of this.buffers) this.gl.deleteBuffer(buffer)
-        if (this.fence) this.gl.deleteSync(this.fence)
-    }
-}
-
-interface ReadAs { readonly format: number; readonly type: number }
 
 /** Wait for the next task. The page knows only then what the GPU said. */
 const nextTask = () => new Promise<void>((resolve) => {
@@ -569,8 +509,9 @@ export class Gpu {
     private pace = new WeakMap<WebGLProgram, { ms: number; until: number }>()
     /** What was bound by `into`. */
     private bound: GpuSurface | null = null
-    /** The proofs of the picture that is drawn now, and of the pictures on the canvas that nobody asked about yet. */
-    private proofs: Proofs | null = null
+    /** It sees each draw. */
+    private readonly watch: Watch
+    /** The proofs of the pictures on the canvas that nobody asked about yet. */
     private painted: Proofs[] = []
     /** Work was dropped, so what is kept can be wrong too. The page opens a new context. */
     broken = false
@@ -581,6 +522,7 @@ export class Gpu {
         const debug = gl.getExtension('WEBGL_debug_renderer_info')
         this.device = String(gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER))
         this.software = /SwiftShader|llvmpipe|softpipe|software|Microsoft Basic Render/i.test(this.device)
+        this.watch = new Watch(gl, this.software || !/Metal/.test(this.device))
         if (!gl.getExtension('EXT_color_buffer_float')) throw new GpuMissingError('This browser cannot draw light in floats (EXT_color_buffer_float).')
         this.adds = gl.getExtension('EXT_float_blend') !== null
         this.halves = gl.getExtension('EXT_color_buffer_half_float') !== null
@@ -617,7 +559,9 @@ export class Gpu {
             known.used = this.serial
             return known.value as T
         }
+        const { proofs } = this.watch, draws = proofs?.asked.length ?? 0
         const value = make(), size = typeof bytes === 'number' ? bytes : bytes(value)
+        if (proofs && proofs.asked.length > draws) proofs.made.push({ key, name })
         // Making it can need other things, so the list can be new.
         list = this.items.get(key)
         if (!list) this.items.set(key, list = new Map())
@@ -635,12 +579,16 @@ export class Gpu {
         all.sort((a, b) => a.used - b.used)
         for (const kept of all) {
             if (this.held < ROOM && kept.used > this.serial - (typeof kept.key === 'string' && kept.key.startsWith('surface ') ? SHORT : LONG)) continue
-            kept.free(kept.value as never)
-            this.held -= kept.bytes
-            const list = this.items.get(kept.key)!
-            list.delete(kept.name)
-            if (list.size === 0) this.items.delete(kept.key)
+            this.drop(kept)
         }
+    }
+
+    private drop(kept: Kept): void {
+        kept.free(kept.value as never)
+        this.held -= kept.bytes
+        const list = this.items.get(kept.key)!
+        list.delete(kept.name)
+        if (list.size === 0) this.items.delete(kept.key)
     }
 
     /** Free everything, with the context. */
@@ -824,7 +772,7 @@ export class Gpu {
 
     /** Run the program in use, first for a few pixels and then for more, and see how long it takes. */
     private measure(program: WebGLProgram, width: number, height: number): void {
-        const own = this.proofs === null, proofs = this.proofs ??= new Proofs(this.gl, ''), limit = DRAW_MS / this.care, fewest = width * height / PARTS / this.care
+        const own = this.watch.proofs === null, proofs = this.watch.proofs ??= this.watch.open(''), limit = DRAW_MS / this.care, fewest = width * height / PARTS / this.care
         const wait = () => {
             if (!proofs.last() || this.lost) {
                 this.broken = true
@@ -852,14 +800,14 @@ export class Gpu {
         })
         if (own) {
             proofs.free()
-            this.proofs = null
+            this.watch.proofs = null
         }
         this.pace.set(program, { ms, until: parts.length > 0 ? this.serial + AGAIN : this.serial })
     }
 
     /** Take a proof that what was drawn into what is bound is done. */
     private prove(): void {
-        this.proofs?.take(this.readAs())
+        this.watch.proofs?.take(this.readAs())
     }
 
     /** How to read what is bound. */
@@ -871,28 +819,56 @@ export class Gpu {
         return format === 'rgba8' ? { format: gl.RGBA, type: gl.UNSIGNED_BYTE } : format!.endsWith('ui') ? { format: gl.RGBA_INTEGER, type: gl.UNSIGNED_INT } : { format: gl.RGBA, type: gl.FLOAT }
     }
 
+    private async done(fence: WebGLSync | null, name: string): Promise<void> {
+        const { gl } = this
+        for (const since = performance.now(); ;) {
+            if (!fence || this.lost) throw new GpuLostError(name)
+            const state = gl.clientWaitSync(fence, 0, 0)
+            if (state === gl.ALREADY_SIGNALED || state === gl.CONDITION_SATISFIED) return
+            if (state === gl.WAIT_FAILED) throw new GpuLostError(name)
+            // A processor that draws in place of a GPU can take long, and it does not hang.
+            if (!this.software && performance.now() - since > WAIT_MS) throw new GpuLostError(name, `the GPU did not draw this picture in ${WAIT_MS / 1000} seconds`)
+            await new Promise((resolve) => setTimeout(resolve, 1))
+        }
+    }
+
     /** Wait until the GPU is done, and see that it did all. */
     private async sure(proofs: Proofs, done: () => void = () => {}): Promise<void> {
-        const { gl } = this
+        const { gl, watch } = this, { name } = proofs
+        let after: WebGLSync | null = null
         try {
-            for (;;) {
-                if (!proofs.fence || this.lost) throw new GpuLostError(proofs.name)
-                const state = gl.clientWaitSync(proofs.fence, 0, 0)
-                if (state === gl.ALREADY_SIGNALED || state === gl.CONDITION_SATISFIED) break
-                if (state === gl.WAIT_FAILED) throw new GpuLostError(proofs.name)
-                await new Promise((resolve) => setTimeout(resolve, 1))
-            }
+            await this.done(proofs.fence, name)
             // A draw that took too long is measured again.
             if ((performance.now() - proofs.started) / proofs.draws > DRAW_MS * 3) this.pace = new WeakMap()
             done()
-            const good = proofs.good(), error = gl.getError()
+            // A GPU that stopped says so with the next work that it gets, which is this.
+            this.into(this.surface('after', 1, 1, ['rgba8']))
+            gl.clear(gl.COLOR_BUFFER_BIT)
+            after = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+            gl.flush()
+            await this.done(after, name)
+            gl.flush()
+            for (const since = performance.now(); !watch.ready(proofs.asked);) {
+                if (this.lost || performance.now() - since > ANSWER_MS) throw new GpuLostError(name)
+                await new Promise((resolve) => setTimeout(resolve, 1))
+            }
+            const verdict = watch.verdict(proofs.asked), read = proofs.read(), error = gl.getError()
             await nextTask()
-            if (!good || this.lost || error === gl.OUT_OF_MEMORY || error === gl.CONTEXT_LOST_WEBGL) throw new GpuLostError(proofs.name)
-            if (error !== gl.NO_ERROR) throw new GpuPictureError(`${proofs.name}: the GPU refused to draw (WebGL error ${error})`)
+            if (error !== gl.NO_ERROR || this.lost) throw new GpuLostError(name, error === gl.NO_ERROR ? '' : `the GPU refused to draw (WebGL error ${error})`)
+            if (!read || verdict === 'lost') throw new GpuLostError(name)
+            if (verdict === 'again') {
+                // What this picture made for the next ones is made again too.
+                for (const { key, name: part } of proofs.made) {
+                    const kept = this.items.get(key)?.get(part)
+                    if (kept) this.drop(kept)
+                }
+                throw new GpuLostError(name, '', true)
+            }
         } catch (error) {
-            if (error instanceof GpuLostError) this.broken = true
+            if (error instanceof GpuLostError && !error.again) this.broken = true
             throw error
         } finally {
+            if (after) gl.deleteSync(after)
             proofs.free()
         }
     }
@@ -928,7 +904,6 @@ export class Gpu {
         const { gl } = this, { width, height } = shot, count = sampleCount(picture, shot.quality, width * height)
         // A drawing can have a GPU picture in it, so it is drawn before this picture starts.
         for (const layer of picture.layers ?? []) this.layerTexture(layer, sources)
-        this.proofs = proofs
         const sum = this.surface('sum', width, height, [this.adds ? 'rgba32f' : 'rgba16f'])
         this.plain()
         this.into(sum)
@@ -950,6 +925,7 @@ export class Gpu {
         const noise: [number, number] = [Math.floor(64 * fract(picture.seed * 0.7548776662466927)), Math.floor(64 * fract(picture.seed * 0.5698402909980532))]
         for (let index = 0; index < count; index++) {
             const { jitter, lens, shutter, random } = sampleAt(index, count, picture.part)
+            proofs.sample()
             this.plain()
             painter.draw(this, target, {
                 width, height, matrix: mul(still, [1, 0, 0, 1, jitter[0], jitter[1]]), toPixels: mul([1, 0, 0, 1, -jitter[0], -jitter[1]], shot.matrix), scale, size: [picture.width, picture.height],
@@ -961,7 +937,7 @@ export class Gpu {
             // The machine starts with this sample while the next one is prepared.
             gl.flush()
         }
-        this.proofs = null
+        proofs.sample()
         this.plain()
         return { sum, count: this.adds ? count : 1 }
     }
@@ -1023,19 +999,27 @@ export class Gpu {
      * the page is done with its task. `float`: in half floats, with no dither.
      */
     paint(picture: GpuPicture, painter: GpuPainter, shot: GpuShot, sources: GpuSources, float: boolean): void {
-        const { gl, canvas } = this, proofs = new Proofs(gl, picture.name)
-        if (canvas.width < shot.width || canvas.height < shot.height) {
-            canvas.width = Math.max(canvas.width, shot.width)
-            canvas.height = Math.max(canvas.height, shot.height)
+        const { gl, canvas, watch } = this, proofs = watch.open(picture.name), { proofs: outer } = watch
+        // A drawing of this picture can have a picture too, which uses the canvas.
+        watch.proofs = proofs
+        try {
+            const { sum, count } = this.expose(picture, painter, shot, sources, proofs)
+            if (canvas.width < shot.width || canvas.height < shot.height) {
+                canvas.width = Math.max(canvas.width, shot.width)
+                canvas.height = Math.max(canvas.height, shot.height)
+            }
+            const storage = gl as WebGL2RenderingContext & { drawingBufferStorage?: (format: number, width: number, height: number) => void; drawingBufferFormat?: number }
+            const wide = this.wide = float && this.halves && storage.drawingBufferStorage !== undefined, format = wide ? gl.RGBA16F : gl.RGBA8
+            if (storage.drawingBufferStorage && storage.drawingBufferFormat !== format) storage.drawingBufferStorage(format, canvas.width, canvas.height)
+            if (gl.drawingBufferWidth < shot.width || gl.drawingBufferHeight < shot.height) throw new GpuMissingError(`This browser has no canvas of ${shot.width} by ${shot.height} pixels.`)
+            this.develop(picture, shot, sum, 1 / count, { flip: false, straight: false, rounded: !wide, bind: () => gl.bindFramebuffer(gl.FRAMEBUFFER, null) })
+            proofs.take(this.readAs())
+        } finally {
+            watch.proofs = outer
         }
-        const storage = gl as WebGL2RenderingContext & { drawingBufferStorage?: (format: number, width: number, height: number) => void; drawingBufferFormat?: number }
-        const wide = this.wide = float && this.halves && storage.drawingBufferStorage !== undefined, format = wide ? gl.RGBA16F : gl.RGBA8
-        if (storage.drawingBufferStorage && storage.drawingBufferFormat !== format) storage.drawingBufferStorage(format, canvas.width, canvas.height)
-        if (gl.drawingBufferWidth < shot.width || gl.drawingBufferHeight < shot.height) throw new GpuMissingError(`This browser has no canvas of ${shot.width} by ${shot.height} pixels.`)
-        const { sum, count } = this.expose(picture, painter, shot, sources, proofs)
-        this.develop(picture, shot, sum, 1 / count, { flip: false, straight: false, rounded: !wide, bind: () => gl.bindFramebuffer(gl.FRAMEBUFFER, null) })
-        proofs.take(this.readAs())
         proofs.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+        // Without it, the fence can stay in a list of the page for ever.
+        gl.flush()
         this.painted.push(proofs)
         // A page that never asks keeps a few of them.
         if (this.painted.length > 64) this.painted.shift()!.free()
@@ -1055,10 +1039,14 @@ export class Gpu {
 
     /** The bytes of a picture: red, green, blue, alpha, row by row from the top. The alpha is not multiplied in. */
     async read(picture: GpuPicture, painter: GpuPainter, shot: GpuShot, sources: GpuSources): Promise<Uint8Array<ArrayBuffer>> {
-        const { gl } = this, { width, height } = shot, proofs = new Proofs(gl, picture.name), before = this.painted.length
-        const { sum, count } = this.expose(picture, painter, shot, sources, proofs)
-        const bytes = this.surface('bytes', width, height, ['rgba8'])
-        this.develop(picture, shot, sum, 1 / count, { flip: true, straight: true, rounded: true, bind: () => this.into(bytes) })
+        const { gl, watch } = this, { width, height } = shot, proofs = watch.open(picture.name), before = this.painted.length
+        watch.proofs = proofs
+        try {
+            const { sum, count } = this.expose(picture, painter, shot, sources, proofs), bytes = this.surface('bytes', width, height, ['rgba8'])
+            this.develop(picture, shot, sum, 1 / count, { flip: true, straight: true, rounded: true, bind: () => this.into(bytes) })
+        } finally {
+            watch.proofs = null
+        }
         const pack = gl.createBuffer()!
         gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pack)
         gl.bufferData(gl.PIXEL_PACK_BUFFER, width * height * 4, gl.STREAM_READ)
@@ -1127,7 +1115,8 @@ export interface GpuSources {
 
 /** The GPU stopped while it drew. The picture is drawn one more time, in a new context. */
 export class GpuLostError extends Error {
-    constructor(readonly picture: string) {
+    /** `again`: nobody knows if it stopped, and the picture that comes next says so. */
+    constructor(readonly picture: string, readonly why = '', readonly again = false) {
         super('The GPU stopped while it drew a picture')
         this.name = 'GpuLostError'
     }

@@ -30,6 +30,12 @@ export function gpuOfPage(): Gpu {
     return gpu
 }
 
+/** Forget all that is kept on the GPU. */
+export function forgetGpu(): void {
+    gpu?.close()
+    gpu = null
+}
+
 function painterOf(picture: GpuPicture): GpuPainter {
     const painter = PAINTERS[picture.painter]
     if (!painter) throw new GpuPictureError(`${picture.name}: this copy of Vizmatic has no painter ${JSON.stringify(picture.painter)}. Two copies of Vizmatic are in use. Build or install it again`)
@@ -82,18 +88,24 @@ export async function readGpuPicture(picture: GpuPicture, shot: GpuShot, sources
 
 /** The pauses before the next try, in ms. A GPU that hangs takes some seconds to start again. */
 const PAUSES = [300, 1500]
+/** How often a picture is drawn again to know if a draw with no samples is right. Each time, more of them are known. */
+const AGAIN = 6
 /** How long a page may be without a context after it had one. */
 const BACK_MS = 15_000
 
 /** Do work on the GPU, and do it again when the GPU stopped. */
 export async function withRetries<T>(work: () => Promise<T>): Promise<T> {
-    for (let tries = 0; ; tries++) {
+    for (let tries = 0, again = 0; ; tries++) {
         try {
             return await work()
         } catch (error) {
             if (!(error instanceof GpuLostError)) throw error
             failed = null
-            if (tries === PAUSES.length) throw new GpuPictureError(`${error.picture ? `${error.picture}: ` : ''}the GPU stopped while it drew this picture, ${tries + 1} times. The picture takes too long or needs too much memory, or another program keeps the GPU busy. Give it fewer samples or fewer steps of its loops, or draw it at a smaller width`)
+            if (error.again && again++ < AGAIN) {
+                tries--
+                continue
+            }
+            if (tries === PAUSES.length) throw new GpuPictureError(`${error.picture ? `${error.picture}: ` : ''}${error.why || 'the GPU stopped while it drew this picture'}, ${tries + 1} times. The picture takes too long or needs too much memory, or another program keeps the GPU busy. Give it fewer samples or fewer steps of its loops, or draw it at a smaller width`)
             await pause(PAUSES[tries]!)
             for (const since = performance.now(); performance.now() - since < BACK_MS; await pause(250)) if (isBack()) break
         }

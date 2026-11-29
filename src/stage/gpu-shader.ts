@@ -1,7 +1,7 @@
 /** The painter of a `shader`: the GLSL of an author for each sample of each pixel, and many small lights. */
 import { authorError, glslFor, SHADER_HEAD } from './gpu-glsl'
 import { drawPoints, padded, pointReader, pointTexture, SEEN_GLSL, type ShaderPoints } from './gpu-points'
-import { GpuPictureError, type Gpu, type GpuPainter, type GpuTarget, type GpuView } from './gpu-picture'
+import type { Gpu, GpuPainter, GpuTarget, GpuView } from './gpu-picture'
 
 /** The types of the uniforms of an author. */
 export type ShaderType = 'float' | 'bool' | 'vec2' | 'vec3' | 'vec4' | 'mat2' | 'mat3' | 'mat4'
@@ -186,8 +186,11 @@ export const shaderPainter: GpuPainter<ShaderData> = {
         const pictures = data.points.map((points, i) => points.read ? pointTexture(gpu, points, i, view, common) : null)
         // What a ray sees goes to textures of its own, so that the lights behind it are hidden and the ones before it light it.
         const seen = data.points.length > 0 ? gpu.surface('seen', view.width, view.height, ['rgba16f', 'rgba32f', 'rgba16f']) : null
-        if (seen) gpu.into(seen)
-        else target.begin()
+        if (seen) {
+            // GLSL of an author can leave a pixel out, and then nothing is seen there.
+            gpu.into(seen)
+            for (const [k, value] of [[0, 0, 0, 0], [-1, 0, 0, 0], [0, 0, 0, 0]].entries()) gl.clearBufferfv(gl.COLOR, k, value)
+        } else target.begin()
         program.use().set(common).textures({ vz_grain: gpu.noise })
         data.points.forEach(({ name }, i) => { if (pictures[i]) program.textures({ [`vz_points_${name}`]: pictures[i]! }) })
         for (const { name, values, moments: own, counts } of data.uniforms) {
@@ -197,11 +200,5 @@ export const shaderPainter: GpuPainter<ShaderData> = {
         data.textures.forEach(({ name, ...texture }, i) => program.textures({ [name]: textures[i]! }, texture.kind === 'numbers' && texture.size.length === 3 ? gl.TEXTURE_3D : gl.TEXTURE_2D))
         gpu.fill(view.width, view.height)
         if (seen) drawPoints(gpu, data.points, seen, target, view, common)
-        // To ask for an error is to wait for the GPU, so it is asked one time for each program.
-        gpu.keep(key, 'checked', () => {
-            const error = gl.getError()
-            if (error !== gl.NO_ERROR && !gl.isContextLost()) throw new GpuPictureError(`${view.name}: the GPU refused to draw (WebGL error ${error})`)
-            return true
-        }, 0, () => {})
     },
 }

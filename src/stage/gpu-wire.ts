@@ -14,6 +14,10 @@ export interface GpuFrameJob {
     plain?: boolean
     /** The time in seconds that the shutter is open, over all samples of the frame. */
     open?: number
+    /** The film has GPU pictures. */
+    pictures?: boolean
+    /** The GPU was started again, so the page forgets what it keeps there. */
+    fresh?: boolean
 }
 
 /** A job for the bytes of one GPU picture. */
@@ -22,6 +26,7 @@ export interface GpuPictureJob {
     shot: GpuShot
     width: number
     height: number
+    fresh?: boolean
 }
 
 export interface GpuFilmJob extends Omit<GpuFrameJob, 'frames'> { times: readonly number[] }

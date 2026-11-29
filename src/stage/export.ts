@@ -546,7 +546,7 @@ function gpuFrameStream(
                 stats.reused++
                 return last
             }
-            const pixels = gpu.run(source ? { ...size, times, dither, quality, plain, open: shutterSpan } : { ...size, frames, dither, quality, plain })
+            const pixels = gpu.run(source ? { ...size, times, dither, quality, plain, open: shutterSpan, pictures: film.drawsOnGpu } : { ...size, frames, dither, quality, plain, pictures: film.drawsOnGpu })
             stats.mainMs += performance.now() - started
             stats.computed++
             return { job, pixels }

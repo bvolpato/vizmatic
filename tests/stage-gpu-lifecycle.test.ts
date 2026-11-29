@@ -2,11 +2,17 @@ import { setImmediate } from 'node:timers/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GpuBrowser } from '../src/stage/gpu-browser'
 import { GpuRasterizer } from '../src/stage/gpu-raster'
-import { encodeGpuJob } from '../src/stage/gpu-wire'
+import { decodeGpuJob, encodeGpuJob } from '../src/stage/gpu-wire'
 import * as sourceBundle from '../src/stage/gpu-source'
 import type { Frame } from '../src/stage/index'
 
 vi.mock('../src/stage/gpu-browser', () => ({ GpuBrowser: { launch: vi.fn() } }))
+/** How often the GPU was started again, for each question. */
+const restarts = vi.hoisted(() => ({ counts: [0], known: 0 }))
+vi.mock('../src/stage/gpu-restarts', () => ({
+    knownRestarts: () => restarts.known,
+    gpuRestarts: async () => (restarts.known = restarts.counts.length > 1 ? restarts.counts.shift()! : restarts.counts[0]!),
+}))
 vi.mock('../src/stage/display-canvas', () => ({ paintFrame: vi.fn() }))
 vi.mock('../src/stage/bloom-canvas', () => ({ paintCanvasBloom: vi.fn() }))
 vi.mock('../src/stage/bloom-webgl', () => ({
@@ -119,7 +125,7 @@ describe('GPU startup settlement', () => {
         } finally { vi.useRealTimers() }
     })
 
-    it.each([['Hardware GPU', 121_000, '120 seconds'], ['SwiftShader', 901_000, '900 seconds']])('stops a picture that takes too long on %s', async (glRenderer, limit, said) => {
+    it.each([['Hardware GPU', 241_000, '240 seconds'], ['SwiftShader', 901_000, '900 seconds']])('stops a picture that takes too long on %s', async (glRenderer, limit, said) => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
         vi.mocked(GpuBrowser.launch).mockResolvedValue({
             async close() {},
@@ -140,6 +146,38 @@ describe('GPU startup settlement', () => {
             await expect(asked).rejects.toThrow(`shader 'sea': the picture of one frame took more than ${said}. Give it fewer samples`)
             await renderer.close()
         } finally { vi.useRealTimers() }
+    })
+
+    it('draws a picture again when the GPU was started again in that time, with nothing that the page kept', async () => {
+        let url = ''
+        vi.mocked(GpuBrowser.launch).mockResolvedValue({
+            async close() {},
+            async send(method: string, params?: { url: string }) {
+                if (method === 'Target.createTarget') { url = params!.url; await fetch(new URL('./ready', url), { method: 'POST' }) }
+                return { gpu: { auxAttributes: { glRenderer: 'Hardware GPU' }, featureStatus: { '2d_canvas': 'enabled' } } }
+            },
+        } as unknown as GpuBrowser)
+        const said = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+        restarts.counts = [3, 4, 4]
+        try {
+            const renderer = await GpuRasterizer.create(undefined, undefined, false, true), list = new Float32Array(5000)
+            const asked = renderer.picture({ picture: { painter: 'shader', key: '', name: 'shader', width: 1, height: 1, data: { list }, develop: { tone: 'plain' }, samples: { film: 1, draft: 1 }, seed: 0 }, shot: { width: 1, height: 1, matrix: [1, 0, 0, 1, 0, 0], quality: 'film' } })
+            const deliver = async (value: number) => {
+                const next = await fetch(new URL('./next', url)), job = decodeGpuJob(await next.arrayBuffer())
+                await fetch(new URL(`./result/${next.headers.get('x-frame-id')}`, url), { method: 'POST', body: Uint8Array.of(value, value, value, 255) })
+                return job
+            }
+            expect((await deliver(1)).fresh).toBeUndefined()
+            // The large list goes again, because the page forgets the one that it has.
+            expect(await deliver(2)).toMatchObject({ fresh: true, picture: { data: { list } } })
+            expect([...await asked]).toEqual([2, 2, 2, 255])
+            expect(String(said.mock.calls[0]![0])).toMatch(/the GPU was started again/)
+            await renderer.close()
+        } finally {
+            restarts.counts = [0]
+            restarts.known = 0
+            said.mockRestore()
+        }
     })
 
     it('serves a font of the film by its name', async () => {

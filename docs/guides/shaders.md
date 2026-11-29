@@ -264,7 +264,7 @@ A GPU draws the picture at the size of the output, so a zoom of the camera of th
 - A movie with the CPU, a still, a contact sheet, a GIF, `vizmatic check` and the SVG export start one headless Chrome, Edge or Chromium for the process, ask it for the pixels of these pictures only, and close it. resvg draws the rest. Set `VIZMATIC_BROWSER_EXECUTABLE_PATH` to use another browser, and `VIZMATIC_BROWSER_ARGS` for arguments of its command line.
 - `vizmatic film --jobs 2` draws a movie in parts. All parts use the one GPU, so it helps a film whose marks take the time, and not its GLSL.
 - The colors have a fine noise in place of steps. With `--no-dither`, and in a GIF, they have none. With `--quality draft`, a picture has the samples of a draft, in stills too.
-- A GPU can stop and drop work, also by the fault of another program. Each picture is checked when it is done, and one that has a part missing is drawn again. After three tries, the film stops with a message. A slow program is drawn in parts, so that no other program waits long.
+- A GPU can drop work, also by the fault of another program. Each draw is asked if it was done, and on macOS the restarts of the GPU are counted. A picture that lost a part is drawn again. After some tries, the film stops with a message. The preview does not count restarts. A slow program is drawn in parts, so that no other program waits long, and a line says when the GPU takes long for a frame.
 - A machine with no GPU, such as a CI runner, draws with its processor. The picture is the same to one level, and it can take a minute. Give such a run a small width or few samples.
 
 The same machine gives the same bytes for a frame, in any order. Another GPU can differ in a level here and there, as two GPUs round differently.
