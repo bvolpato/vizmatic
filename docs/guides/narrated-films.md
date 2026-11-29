@@ -277,7 +277,7 @@ What the film makes of it:
 - A beat starts when the hold of the beat before it ends. A scene ends when the hold of its last beat ends.
 - A scene with a `start` cannot start before the scene before it ends. The time between the two is the lead of the scene: the picture of the scene opens when the scene before it is gone, so it is up before the first word.
 - The hold of the last beat of a scene is the time of the scene after its last word. The picture leaves in the last quarter of a second of it. In the example, the question ends at 3.25, and the answer has its picture from then to its first word at 3.95.
-- `c.keep` and `c.take` change the two copies 0.3 seconds before the first word of the next scene, with or without a `start`.
+- `c.keep` and `c.take` change the two copies 0.3 seconds before the first word of the next scene, with or without a `start`. With `sceneFade: 'cut'`, they change at the cut.
 - The film ends one gap and one tail after the last hold. With `gap: 0`, the tail is the time after the last hold.
 - An explicit first scene start overrides `lead`. Allow enough time for the title card before that start.
 

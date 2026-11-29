@@ -306,6 +306,28 @@ describe('sceneFade', () => {
         expect(at(compiled.duration - 0.2)(100, 50)[0]).toBeGreaterThan(20)
     })
 
+    it('puts a cut on a frame for both scenes, hands a kept picture over there, and stops a node that comes after it', async () => {
+        const wall = (fill: string) => rect(W, H, { fill, stroke: null }), mark = () => circle(8, { fill: '#00ff00', stroke: null }).at(-90, 0)
+        // Lengths that put the end of scene a on, beside and between the frames.
+        for (const duration of [1, 1.0167, 1.02, 1.0333, 1.051, 1.0667]) {
+            const own = { ...timing, gap: 0.2, scenes: timing.scenes.map((scene) => ({ ...scene, beats: scene.beats.map((beat) => ({ ...beat, duration })) })) }
+            const compiled = await compileFilm(narrated({
+                width: W, height: H, fps: 30, background: '#e0c080', bloom: 0, intro: false, timing: own, sceneFade: 'cut', firstSceneTransition: 'cut',
+                scenes: { a: (s, c) => { const kept = mark(); s.add(wall('#ff0000'), kept); c.keep(kept) }, b: (s, c) => { s.add(wall('#0000ff')); const taken = mark(); c.take(taken) } },
+            }))
+            const end = 0.5 + duration + 0.5
+            for (let frame = Math.floor((end - 0.2) * 30); frame < (end + 0.4) * 30; frame++) {
+                const color = draw(compiled, frame / 30)(150, 50)
+                expect([color[0]! > 250 && color[2]! < 5, color[0]! < 5 && color[2]! > 250].filter(Boolean)).toHaveLength(1)
+                near(draw(compiled, frame / 30)(10, 50), [0, 255, 0])
+            }
+        }
+        await expect(async () => compileFilm(narrated({
+            width: W, height: H, fps: 30, background: '#e0c080', bloom: 0, intro: false, timing, sceneFade: 'cut',
+            scenes: { a: (s) => { const late = red(); s.add(late); s.at(1.98, () => late.show()) }, b: (s) => { s.add(blue()) } },
+        }))).rejects.toThrow('It would stay over the next scene')
+    })
+
     it('fades the title card as one picture', async () => {
         const compiled = await compileFilm(narrated({
             width: W, height: H, fps: 20, background: '#000000', bloom: 0, timing: { ...timing, intro: 1, lead: 1.5 }, sceneFade: 'picture',
