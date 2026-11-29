@@ -222,6 +222,22 @@ describe('what the shell does for every film', () => {
         expect(opacityAt(next, 5.05)).toBeLessThan(1)
     })
 
+    it.each(['marks', 'picture'] as const)('cuts at the authored last frame, also for a play that ends with the film: %s', async (sceneFade) => {
+        const stays = circle(40).opacity(0.7), leaves = circle(20)
+        const build = (more: object) => compile({ title: 'Capacity', sceneFade, ...more, scenes: {
+            ...scenes,
+            close: (s, _c, film) => { s.add(stays, leaves); s.at(film.end - 0.3, () => s.play(fadeOut(leaves, { duration: 0.3 }))) },
+        } })
+        const cut = await build({ lastSceneTransition: 'cut' }), frame = 1 / cut.fps
+        expect(visiblePaths(cut, cut.duration - 0.31)).toBe(2)
+        expect(visiblePaths(cut, cut.duration - frame)).toBe(2)
+        expect(opacityAt(stays, cut.duration - frame)).toBeCloseTo(0.7)
+        expect(opacityAt(leaves, cut.duration - frame)).toBeLessThan(0.3)
+        const faded = await build({})
+        expect(visiblePaths(faded, faded.duration - frame)).toBe(0)
+        await expect(async () => build({ lastSceneTransition: 'dissolve' })).rejects.toThrow('narrated: lastSceneTransition must be fade or cut')
+    })
+
     it('leaves alone a node that the scene fades in itself, and a node that comes on a later word', async () => {
         const own = circle(40), later = circle(40)
         await compile({ scenes: { ...scenes, answer: (s, c) => {
