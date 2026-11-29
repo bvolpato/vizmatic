@@ -207,7 +207,8 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('solids on the GPU', 
     })
 
     it('leaves the solids to the CPU where the browser has no GPU, but for what only a GPU draws', async () => {
-        vi.stubEnv('VIZMATIC_BROWSER_ARGS', '--use-gl=angle --use-angle=swiftshader')
+        // The machine can have options of its own, such as no sandbox.
+        vi.stubEnv('VIZMATIC_BROWSER_ARGS', `${process.env.VIZMATIC_BROWSER_ARGS ?? ''} --use-gl=angle --use-angle=swiftshader`)
         // The page with the GPU is open. This one is another process of the browser.
         await held.close()
         vi.resetModules()

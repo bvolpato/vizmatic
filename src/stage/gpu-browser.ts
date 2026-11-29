@@ -88,8 +88,8 @@ class Chrome {
                 } catch { this.fail(new Error('Invalid GPU browser control message')) }
             }
         })
-        this.input.on('error', error => this.fail(error))
-        output.on('error', error => this.fail(error))
+        this.input.on('error', error => this.broke(error))
+        output.on('error', error => this.broke(error))
         child.stderr?.on('data', chunk => { this.stderr = (this.stderr + chunk).slice(-4096) })
         this.exited = new Promise(resolve => {
             child.once('error', error => { this.fail(error); resolve() })
@@ -138,9 +138,15 @@ class Chrome {
             const timer = setTimeout(() => { this.calls.delete(id); reject(new Error(`GPU browser command timed out: ${method}`)) }, ms)
             this.calls.set(id, { resolve: value => resolve(value as T), reject, timer })
             this.input.write(`${JSON.stringify({ id, method, params })}\0`, error => {
-                if (error) { clearTimeout(timer); this.calls.delete(id); reject(error) }
+                if (error) this.broke(error)
             })
         })
+    }
+
+    /** The pipe broke. A browser that ends says why, which is more than the pipe knows. */
+    private broke(error: Error): void {
+        const timer = setTimeout(() => this.fail(error), 1000)
+        void this.exited.then(() => clearTimeout(timer))
     }
 
     private fail(error: Error): void {

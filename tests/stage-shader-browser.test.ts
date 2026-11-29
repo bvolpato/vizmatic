@@ -283,7 +283,7 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('a shader in a browse
     describe('in a page', () => {
         let browser: Browser, page: Page
         beforeAll(async () => {
-            const bundled = await build({ stdin: { contents: "export * from './src/stage/index'; export * from './src/stage/gpu-paint'; export { PAINTERS } from './src/stage/gpu-painters'; export { placeOf } from './src/stage/gpu-place'", resolveDir: resolve('.') }, bundle: true, write: false, format: 'esm', platform: 'browser', target: 'es2022' })
+            const bundled = await build({ stdin: { contents: "export * from './src/stage/index'; export * from './src/stage/gpu-paint'; export { PAINTERS } from './src/stage/gpu-painters'; export { placeOf } from './src/stage/gpu-place'; export { gpuLayer } from './src/stage/display-canvas'", resolveDir: resolve('.') }, bundle: true, write: false, format: 'esm', platform: 'browser', target: 'es2022' })
             browser = await chromium.launch({ headless: true, executablePath: process.env.VIZMATIC_BROWSER_EXECUTABLE_PATH, args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] })
             page = await browser.newPage()
             await page.route('http://shader.test/**', (route) => route.request().url().endsWith('/engine.js')
@@ -387,7 +387,7 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('a shader in a browse
             expect(result).toMatchObject({ bytes: [true, true, true, true], wrong: true, found: 'GpuLostError', mended: true, last: true, message: expect.stringMatching(/^GpuPictureError: shader: the GPU stopped while it drew this picture, 3 times/) })
         }, 60_000)
 
-        it.each(['shader', 'solids'])('finds each call that the GPU did not do: %s', async (kind) => {
+        it.each(['shader', 'solids', 'a shader in a picture'])('finds each call that the GPU did not do: %s', async (kind) => {
             const { calls, tried, wrong } = await run<{ calls: number; tried: number; wrong: string[] }>(`
                 const put = {
                     shader: (s) => s.add(shader({
@@ -395,11 +395,12 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('a shader in a browse
                         points: { p: { at: [[0, 0, 0.5], [1, 0, 0.4]], size: 0.06, reach: 1.5 } },
                         glsl: 'vec3 light(Ray ray) { Hit h = ground(ray, 0.0); seen(h, surface(vec3(0.6), 0.5)); return h.found ? vec3(0.1) + 0.2 * step(disc(h.p.xy), 0.0) + 0.1 * grid(h.p.xy * 0.1) + p(spot(h.p), 4.0) : vec3(0.02, 0.03, 0.06); }',
                     })),
+                    'a shader in a picture': (s) => s.add(shader({ samples: 2, textures: { page: engine.picture(shader({ width: 200, height: 100, samples: 2, glsl: 'vec3 paint(vec2 at) { return vec3(0.5, 0.2, 0.1); }' })) }, glsl: 'vec4 paint(vec2 at) { return page(at); }' })),
                     solids: (s) => s.add(engine.solid3d({ eye: [0, -6, 3], target: [0, 0, 1], sun: { from: [1, -1, 1] }, lights: [{ at: [1, -1, 3], reach: 9, size: 0.2, shadow: true }] }).add(
                         engine.part3d(engine.mesh3d.ball(1), { color: '#aaaaaa', rough: 0.3, metal: 1 }, engine.pose3d({ at: [0, 0, 1] })), engine.part3d(engine.mesh3d.box(6, 6, 0.1), { color: '#888888', rough: 0.8 }, engine.pose3d({ at: [0, 0, -0.1] })))),
                 }[${JSON.stringify(kind)}]
                 const compiled = await filmOf(put), frame = compiled.frame(1), op = frame.ops.find((one) => one.image?.gpu), picture = { ...op.image.gpu, samples: { film: 2, draft: 2 } }, shot = engine.placeOf(op, picture, frame, 0.5, 0, 'film').shot
-                const read = () => engine.readGpuPicture(picture, shot, {}), { setTimeout: later } = window
+                const read = () => engine.readGpuPicture(picture, shot, { layer: (layer) => engine.gpuLayer(layer) }), { setTimeout: later } = window
                 window.setTimeout = (f, ms) => later(f, Math.min(ms, 20))
                 const fresh = () => { engine.gpuOfPage().broken = true }
                 const right = await read()
@@ -408,13 +409,16 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('a shader in a browse
                 for (const name of work) gl[name] = own(name)
                 fresh()
                 await read()
-                const count = calls, wrong = []
+                const made = calls, wrong = []
+                calls = 0
+                await read()
+                const kept = calls
                 let tried = 0
                 const many = ${kind === 'solids' ? 8 : 16}
                 for (let k = 0; k < many; k++) {
                     // Half of the pictures start in a new context, where all is made.
                     if (k % 2 === 0) fresh()
-                    calls = 0; lost = ''; target = Math.floor((k + 0.5) * count / many)
+                    calls = 0; lost = ''; target = Math.floor((k + 0.5) * (k % 2 === 0 ? made : kept) / many)
                     const bytes = await read().catch((error) => error.message)
                     target = -1
                     if (lost === '') continue
@@ -423,7 +427,7 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('a shader in a browse
                 }
                 mend()
                 window.setTimeout = later
-                return { calls: count, tried, wrong }`)
+                return { calls: made, tried, wrong }`)
             expect(wrong).toEqual([])
             expect(calls).toBeGreaterThan(20)
             expect(tried).toBeGreaterThan(3)
@@ -441,6 +445,8 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('a shader in a browse
                     try { await bytesOf(compiled) } finally { mend(); Object.assign(gl, { scissor }); performance.now = now }
                     return times.slice(0, -1)
                 }
+                // A draw that the test before this one took away is drawn two times, in its context.
+                engine.gpuOfPage().broken = true
                 const quick = await draws(0.00001), slow = await draws(0.02)
                 let alive = 0
                 const { createTexture, deleteTexture } = gl

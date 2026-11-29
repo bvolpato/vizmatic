@@ -559,9 +559,11 @@ export class Gpu {
             known.used = this.serial
             return known.value as T
         }
-        const { proofs } = this.watch, draws = proofs?.asked.length ?? 0
+        const { proofs } = this.watch, draws = proofs?.asked.length ?? 0, last = this.painted[this.painted.length - 1]
         const value = make(), size = typeof bytes === 'number' ? bytes : bytes(value)
         if (proofs && proofs.asked.length > draws) proofs.made.push({ key, name })
+        // A drawing can have pictures in it. It is wrong when one of them is.
+        for (const inside of this.painted.slice(last ? this.painted.indexOf(last) + 1 : 0)) inside.made.push({ key, name })
         // Making it can need other things, so the list can be new.
         list = this.items.get(key)
         if (!list) this.items.set(key, list = new Map())
