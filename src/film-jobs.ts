@@ -167,8 +167,9 @@ const COMPARED = [0.11, 0.5, 0.89]
 
 const sha256 = (bytes: Uint8Array | string): string => createHash('sha256').update(bytes).digest('hex')
 
-async function drawList(compiled: CompiledFilm, share: number, signal?: AbortSignal): Promise<string> {
-    const frames = await sampleGpuFrames(compiled, [compiled.duration * share], signal)
+/** One name for the marks and the pictures of a frame. */
+async function drawList(compiled: CompiledFilm, seconds: number, signal?: AbortSignal): Promise<string> {
+    const frames = await sampleGpuFrames(compiled, [seconds], signal)
     return sha256(encodeGpuJob({ frames, width: compiled.width, height: compiled.height, dither: false }))
 }
 
@@ -176,13 +177,15 @@ async function drawList(compiled: CompiledFilm, share: number, signal?: AbortSig
 async function filmMarks(compiled: CompiledFilm, signal?: AbortSignal): Promise<string[]> {
     const { width, height, fps, duration, title, chapters, captions, background, bloom } = compiled
     const marks = [sha256(JSON.stringify([width, height, fps, duration, title, chapters, captions, background, bloom, compiled.look.name]))]
-    for (const share of COMPARED) marks.push(await drawList(compiled, share, signal))
+    for (const share of COMPARED) marks.push(await drawList(compiled, compiled.duration * share, signal))
     return marks
 }
 
 const CAUSES = 'The likely causes are a file of the film that changed during the render, a random number with no seed, the clock, and a variable of the environment.'
 const OTHER_FILM = `A process of the render compiled another film than the command did, so its parts do not fit. ${CAUSES} Run the command again. A film with random numbers takes them from seededRandom(seed). Without --jobs, one process makes the movie.`
-const otherFrame = (seconds: number) => `A frame of the film, at ${seconds.toFixed(2)} s, is not what it was at the start of the render. ${CAUSES} A frame that depends on the frames before it is another one. Run the command again. Without --jobs, one process makes the movie.`
+const changedFrame = (seconds: number) => `A frame of the film, at ${seconds.toFixed(2)} s, is not what it was at the start of the render. ${CAUSES} Run the command again. Without --jobs, or with --jobs 1, one process makes the movie.`
+const otherFrame = (seconds: number) => `Two parts of the movie do not fit: the frame at ${seconds.toFixed(2)} s is not the same in the part before it and in its own part. ${CAUSES} Run the command again. Without --jobs, or with --jobs 1, one process makes the movie.`
+const dependentFrame = (seconds: number) => `This film cannot render in parts: the picture of its frame at ${seconds.toFixed(2)} s depends on the frames that were drawn before it, and a part does not draw the frames before it. Render the film in one process: leave out --jobs, or pass --jobs 1.`
 
 export interface JobsProgress {
     /** Frames that are done, of the frames of the movie. */
@@ -215,13 +218,18 @@ type ToWorker =
     | { kind: 'start'; file: string; compile: FilmCompileOptions; plan: FilmMoviePlan; workers: number; ffmpegPath?: string }
     | { kind: 'probe'; id: number; first: number; count: number }
     | { kind: 'part'; id: number; first: number; count: number; path: string }
+    /** Does the frame at a time depend on the frames before it? */
+    | { kind: 'question'; file: string; compile: FilmCompileOptions; seconds: number; before: number[] }
 
 type FromWorker =
     | { kind: 'ready'; marks: string[]; page?: string }
     | { kind: 'probed'; id: number; ms: number }
     | { kind: 'frames'; id: number; done: number }
-    /** `changed` is the moment of a frame that is not what it was, in seconds. */
-    | { kind: 'made'; id: number; changed?: number }
+    /** The first frame of a part. */
+    | { kind: 'begun'; id: number; first: string }
+    /** The first frame of the next part, drawn after this one. `changed` is the moment of a compared frame that is not what it was, in seconds. */
+    | { kind: 'made'; id: number; after?: string; changed?: number }
+    | { kind: 'answer'; depends: boolean }
     /** `again`: another try can go well. `leaves`: the worker ends, because its browser is of no use. */
     | { kind: 'failed'; message: string; again: boolean; leaves: boolean }
 
@@ -229,15 +237,21 @@ const partName = (part: FilmPart): string => `${String(part.index).padStart(4, '
 
 const isHardware = (value: unknown): value is HardwareH264Encoder => HARDWARE_H264_ENCODERS.includes(value as HardwareH264Encoder)
 
-/** The folder of the parts of this run. A run that was killed leaves its folder, and the next run of the movie removes it. */
+const partsName = (outputPath: string): string => `.${basename(outputPath)}.parts-`
+
+/** The folder of the parts of this run. */
 async function partsFolder(outputPath: string): Promise<string> {
-    const directory = dirname(outputPath), name = `.${basename(outputPath)}.parts-`
-    await mkdir(directory, { recursive: true })
-    for (const entry of await readdir(directory)) {
+    await mkdir(dirname(outputPath), { recursive: true })
+    return mkdtemp(join(dirname(outputPath), `${partsName(outputPath)}${process.pid}-`))
+}
+
+/** Remove the parts that a killed run of a movie left. The next run of the movie does it, in one process or in some. */
+export async function removeDeadParts(outputPath: string): Promise<void> {
+    const directory = dirname(resolve(outputPath)), name = partsName(outputPath)
+    for (const entry of await readdir(directory).catch(() => [])) {
         const owner = entry.startsWith(name) ? Number(/^(\d+)-/.exec(entry.slice(name.length))?.[1]) : NaN
         if (owner > 0 && owner !== process.pid && !isAlive(owner)) await rm(join(directory, entry), { recursive: true, force: true })
     }
-    return mkdtemp(join(directory, `${name}${process.pid}-`))
 }
 
 function isAlive(pid: number): boolean {
@@ -312,6 +326,7 @@ interface Worker {
 
 /** A part is tried again this many times, and a render starts this many workers in place of lost ones for each job. */
 const PART_RETRIES = 2, RESTARTS = 3
+const QUESTION_FRAMES = 48
 
 /** Why a worker ended, in words that say what to do. */
 function endOf(code: number | null, signal: string | null, worker: Worker): string {
@@ -331,9 +346,13 @@ async function makeParts(compiled: CompiledFilm, plan: FilmMoviePlan, parts: rea
     const tries = new Map<number, number>()
     /** Frames of the parts that are in work. */
     const partial = new Map<number, number>()
+    /** The first frame of each part, as its own worker draws it and as the worker of the part before it does. */
+    const firsts = new Map<number, string>(), afters = new Map<number, string>()
     const workers = new Set<Worker>(), all = new Set<Worker>()
     let restarts = RESTARTS * jobs
     let ended = false, failure: Error | undefined
+    /** The frame that two processes draw in two ways, in seconds, and what to say of it. */
+    let other: { seconds: number; message: string } | undefined
 
     const mean = () => (costs.size > 0 ? [...costs.values()].reduce((sum, cost) => sum + cost, 0) / costs.size : 1)
     const costOf = (part: FilmPart) => (costs.get(part.index) ?? mean())
@@ -373,6 +392,13 @@ async function makeParts(compiled: CompiledFilm, plan: FilmMoviePlan, parts: rea
             worker.task = { kind: 'part', part: next }
             send(worker, { kind: 'part', id: next.index, first: next.first, count: next.count, path: join(folder, partName(next)) })
         }
+        /** Do a part and the one before it fit? All parts of one film do. */
+        const compare = (part: FilmPart | undefined) => {
+            if (!part || ended || !firsts.has(part.index) || !afters.has(part.index - 1) || firsts.get(part.index) === afters.get(part.index - 1)) return
+            const seconds = plan.from + part.first / plan.fps
+            other = { seconds, message: otherFrame(seconds) }
+            end()
+        }
         const giveAll = () => { for (const worker of workers) give(worker) }
         /** Put a task back. A part that failed too often ends the run. */
         const again = ({ kind, part }: NonNullable<Worker['task']>, message: string, retry: boolean) => {
@@ -410,7 +436,12 @@ async function makeParts(compiled: CompiledFilm, plan: FilmMoviePlan, parts: rea
                 if (ended || !workers.has(worker)) return
                 const task = worker.task
                 if (message.kind === 'ready') {
-                    if (message.marks.join() !== marks.join() || message.page !== plan.page) return fail(new Error(OTHER_FILM))
+                    const differs = message.page !== plan.page ? 0 : marks.findIndex((mark, index) => message.marks[index] !== mark)
+                    if (differs === 0) return fail(new Error(OTHER_FILM))
+                    if (differs > 0) {
+                        other = { seconds: compiled.duration * COMPARED[differs - 1]!, message: OTHER_FILM }
+                        return end()
+                    }
                     worker.ready = true
                 } else if (message.kind === 'failed') {
                     worker.task = undefined
@@ -423,12 +454,21 @@ async function makeParts(compiled: CompiledFilm, plan: FilmMoviePlan, parts: rea
                     worker.task = undefined
                 } else if (message.kind === 'frames' && task) {
                     partial.set(task.part.index, message.done)
+                } else if (message.kind === 'begun' && task) {
+                    firsts.set(task.part.index, message.first)
+                    compare(task.part)
                 } else if (message.kind === 'made' && task) {
-                    if (message.changed !== undefined) return fail(new Error(otherFrame(message.changed)))
+                    if (message.changed !== undefined) {
+                        other = { seconds: message.changed, message: changedFrame(message.changed) }
+                        return end()
+                    }
+                    if (message.after !== undefined) afters.set(task.part.index, message.after)
+                    compare(parts[task.part.index + 1])
                     partial.delete(task.part.index)
                     done.add(task.part.index)
                     worker.task = undefined
                 }
+                if (ended) return
                 report()
                 if (done.size === parts.length) return end()
                 giveAll()
@@ -444,11 +484,31 @@ async function makeParts(compiled: CompiledFilm, plan: FilmMoviePlan, parts: rea
     })
     await stopWorkers(all)
     if (failure) throw failure
+    if (other) throw new Error(await dependsOnBefore(other.seconds, options) ? dependentFrame(other.seconds) : other.message)
     if (options.signal?.aborted) {
         const error = new Error('Video export was aborted.')
         error.name = 'AbortError'
         throw error
     }
+}
+
+/** A new process has drawn nothing, so it knows if a frame is another one after the frames before it. It draws some of those. */
+async function dependsOnBefore(seconds: number, options: FilmJobsOptions): Promise<boolean> {
+    const before = Array.from({ length: QUESTION_FRAMES }, (_, index) => index / QUESTION_FRAMES * seconds)
+    const child = fork(process.argv[1]!, ['film-worker'], { execArgv: process.execArgv, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] })
+    const stop = () => { child.kill('SIGTERM') }
+    options.signal?.addEventListener('abort', stop, { once: true })
+    const exited = new Promise<void>((left) => { child.once('close', () => left()) })
+    let depends = false
+    child.on('message', (message: FromWorker) => {
+        depends = message.kind === 'answer' && message.depends
+        stop()
+    })
+    child.once('error', stop)
+    child.send({ kind: 'question', file: options.file, compile: options.compile, seconds, before } as ToWorker, () => {})
+    await exited
+    options.signal?.removeEventListener('abort', stop)
+    return depends
 }
 
 function send(worker: Worker, message: ToWorker): void {
@@ -485,12 +545,13 @@ export async function runFilmWorker(load: FilmLoader): Promise<void> {
         while (inbox.length === 0 && !controller.signal.aborted) await new Promise<void>((resume) => { wake = resume })
         return controller.signal.aborted ? undefined : inbox.shift()
     }
-    let open: { movie: OpenFilmMovie; compiled: CompiledFilm; marks: string[] } | undefined
+    let open: { movie: OpenFilmMovie; compiled: CompiledFilm; marks: string[]; plan: FilmMoviePlan } | undefined
+    const frameAt = (frame: number) => drawList(open!.compiled, open!.plan.from + frame / open!.plan.fps, controller.signal)
     let compared = 0
-    /** Is a frame still what it was at the start? One of the compared frames after each part, in turn. */
+    /** Is a compared frame still what it was before this process drew the others? One of them after each part, in turn. */
     const changed = async (): Promise<number | undefined> => {
-        const { compiled, marks } = open!, index = compared++ % COMPARED.length, share = COMPARED[index]!
-        return await drawList(compiled, share, controller.signal) === marks[index + 1] ? undefined : compiled.duration * share
+        const { compiled, marks } = open!, index = compared++ % COMPARED.length, seconds = compiled.duration * COMPARED[index]!
+        return await drawList(compiled, seconds, controller.signal) === marks[index + 1] ? undefined : seconds
     }
     try {
         for (let message = await next(); message; message = await next()) {
@@ -500,8 +561,17 @@ export async function runFilmWorker(load: FilmLoader): Promise<void> {
                     reply({ kind: 'ready', marks: open.marks, page: open.movie.page })
                 } else if (message.kind === 'probe') {
                     reply({ kind: 'probed', id: message.id, ms: await open!.movie.probe(message.first, message.count) / message.count })
+                } else if (message.kind === 'question') {
+                    const { seconds, before } = message
+                    const compiled = await compileFilm(message.file, message.compile, load), drawn = () => drawList(compiled, seconds, controller.signal)
+                    await drawn()
+                    const alone = await drawn(), again = await drawn()
+                    for (const time of before) await drawList(compiled, time, controller.signal)
+                    // A frame that is another one each time takes a random number or the clock.
+                    reply({ kind: 'answer', depends: alone === again && await drawn() !== alone })
                 } else {
-                    const { id } = message
+                    const { id } = message, end = message.first + message.count
+                    reply({ kind: 'begun', id, first: await frameAt(message.first) })
                     let told = 0
                     await open!.movie.encode({
                         first: message.first, count: message.count, outputPath: message.path,
@@ -512,7 +582,9 @@ export async function runFilmWorker(load: FilmLoader): Promise<void> {
                             reply({ kind: 'frames', id, done: index + 1 })
                         },
                     })
-                    reply({ kind: 'made', id, changed: await changed() })
+                    // It is drawn now, so it is the frame that one process has here.
+                    const after = end < open!.plan.count ? await frameAt(end) : undefined
+                    reply({ kind: 'made', id, after, changed: await changed() })
                 }
             } catch (error) {
                 if (controller.signal.aborted) return
@@ -530,9 +602,12 @@ export async function runFilmWorker(load: FilmLoader): Promise<void> {
     }
 }
 
-async function openWorkerMovie(start: Extract<ToWorker, { kind: 'start' }>, load: FilmLoader, signal: AbortSignal): Promise<{ movie: OpenFilmMovie; compiled: CompiledFilm; marks: string[] }> {
-    const definition = await loadFilmDefinition(start.file, load)
-    const compiled = await definition.compile({ ...start.compile })
+async function compileFilm(file: string, compile: FilmCompileOptions, load: FilmLoader): Promise<CompiledFilm> {
+    return (await loadFilmDefinition(file, load)).compile({ ...compile })
+}
+
+async function openWorkerMovie(start: Extract<ToWorker, { kind: 'start' }>, load: FilmLoader, signal: AbortSignal): Promise<{ movie: OpenFilmMovie; compiled: CompiledFilm; marks: string[]; plan: FilmMoviePlan }> {
+    const compiled = await compileFilm(start.file, start.compile, load)
     const { plan } = start
     rememberGpuSource(compiled, start.file)
     const marks = await filmMarks(compiled, signal)
@@ -541,5 +616,5 @@ async function openWorkerMovie(start: Extract<ToWorker, { kind: 'start' }>, load
         // All parts have one encoder, so a device that is busy is an error, and never another encoder.
         requireH264Encoder: isHardware(plan.encoder),
     })
-    return { movie, compiled, marks }
+    return { movie, compiled, marks, plan }
 }

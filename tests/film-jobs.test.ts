@@ -219,12 +219,18 @@ describe.skipIf(!hasFfmpeg || process.platform === 'win32')('a movie in parts', 
             const code = await closed
             return { code, stderr, workers }
         }
-        // A run that is killed cannot clean up. Its workers end with it, and its folder stays.
+        // A run that is killed cannot clean up. Its workers end with it, and its folder stays. The next run removes it, also in one process.
         const killed = await run('SIGKILL')
         for (let i = 0; i < 300 && killed.workers.some((pid) => spawnSync('ps', ['-p', pid]).status === 0); i++) await wait(50)
         for (const pid of killed.workers) expect(spawnSync('ps', ['-p', pid]).status, pid).not.toBe(0)
         const left = await parts()
         expect(left).toHaveLength(1)
+        if (signal === 'SIGINT') {
+            const one = cli(['film', 'moving.ts', '--out', 'out', '--name', 'stopped', '--quality', 'draft', '--backend', 'cpu', '--encoder', 'libx264', '--range', '0:0.3', '--json'], folder)
+            expect(one.status, one.stderr).toBe(0)
+            expect(await parts()).toEqual([])
+            await rm(join(out, 'stopped.mp4'))
+        }
         // The folder of a run that is still there is not touched.
         await mkdir(join(out, `.stopped.mp4.parts-${process.pid}-other`))
         const stopped = await run(signal)
@@ -251,7 +257,7 @@ describe.skipIf(!hasFfmpeg || process.platform === 'win32')('a movie in parts', 
     it.each([
         ['a random number with no seed', `const color2 = Math.random() < 2 ? '#' + Math.floor(Math.random() * 0xffffff).toString(16).padStart(6, '0') : ''\n`, 'color2'],
         ['a chapter that a process names itself', '', '`${process.pid}`'],
-        ['a file that changes before a worker loads it', `import { writeFileSync } from 'node:fs'\nif (process.argv[2] === 'film-worker') writeFileSync(new URL('../color.json', import.meta.url), '{ "color": "green" }')\nconst again = JSON.parse(readFileSync(new URL('../color.json', import.meta.url), 'utf8')).color\n`, 'again'],
+        ['a file that changes before a worker loads it', `import { renameSync, writeFileSync } from 'node:fs'\nif (process.argv[2] === 'film-worker') { writeFileSync('../color.json.' + process.pid, '{ "color": "green" }'); renameSync('../color.json.' + process.pid, '../color.json') }\nconst again = JSON.parse(readFileSync(new URL('../color.json', import.meta.url), 'utf8')).color\n`, 'again'],
     ])('stops when a worker has another film: %s', async (what, more, value) => {
         const { folder } = await project(`${more}const each = () => {}\n`)
         const source = await readFile(join(folder, 'moving.ts'), 'utf8')
@@ -265,23 +271,68 @@ describe.skipIf(!hasFfmpeg || process.platform === 'win32')('a movie in parts', 
         expect(cli(base, folder).status).toBe(0)
     }, 120_000)
 
-    it('stops early when a frame is not what it was, and not for a comment that changes nothing', async () => {
-        const body = (write: string) => `import { appendFileSync, writeFileSync } from 'node:fs'
+    /** A save of an editor: another process reads the file of before or the new one, and never a half of it. */
+    const save = (path: string, content: string) => `writeFileSync(${path} + process.pid, ${content}); renameSync(${path} + process.pid, ${path})`
+    const OWN = `import { readFileSync as read, existsSync, renameSync, writeFileSync } from 'node:fs'
+const own = 'moving.ts', color2 = '../color.json'
+const worker = process.argv[2] === 'film-worker'
+// The three frames that each process compares have nothing of it.
+const compared = (time) => [0.726, 3.3, 5.874].some((moment) => Math.abs(time - moment) < 0.04)
 let frames = 0
-const each = () => { if (process.argv[2] === 'film-worker' && ++frames === 30) ${write} }
 `
-        const comment = await project(body("appendFileSync(new URL(import.meta.url), '// a comment that the author adds in the render\\n')"))
-        const kept = cli([...base, '--jobs', '2'], comment.folder)
+    it('is not stopped by a comment that changes nothing', async () => {
+        const { folder } = await project(`${OWN}const each = () => { if (worker && ++frames === 30) { ${save('own', "read(own, 'utf8') + '// a comment that the author adds in the render\\n'")} } }
+`)
+        const kept = cli([...base, '--jobs', '2'], folder)
         expect(kept.status, kept.stderr).toBe(0)
-        expect(await readFile(join(comment.folder, 'moving.ts'), 'utf8')).toContain('// a comment that the author adds')
-        // The film reads a file in each frame, and a save changes it.
-        const { directory, folder } = await project(body(`writeFileSync('../color.json', '{ "color": "green" }')`))
-        await writeFile(join(folder, 'moving.ts'), (await readFile(join(folder, 'moving.ts'), 'utf8'))
-            .replace('node.at(-120', "node.at((JSON.parse(readFileSync(new URL('../color.json', import.meta.url), 'utf8')).color === 'green' ? 20 : -120)"))
-        const late = cli([...base, '--jobs', '2'], folder)
-        expect(late.status).toBe(1)
-        expect(late.stderr).toMatch(/A frame of the film, at \d\.\d\d s, is not what it was at the start of the render\./)
-        expect(await readFile(join(directory, 'color.json'), 'utf8')).toContain('green')
+        expect(await readFile(join(folder, 'moving.ts'), 'utf8')).toMatch(/\}\)\n(?:\/\/ a comment that the author adds in the render\n)+$/)
+    }, 120_000)
+
+    const PLACE = '10 * Math.sin(time * 3)', CAUSE = 'The likely causes are a file of the film that changed during the render, a random number with no seed, the clock, and a variable of the environment.'
+    const REST = /Two parts of the movie do not fit: the frame at \d\.\d\d s is not the same in the part before it and in its own part\./
+    it.each([
+        ['a random number in frames that no process compares', `const shift = Math.random() * 60
+const each = () => {}
+`, `(compared(time) ? 0 : shift)`, REST, CAUSE],
+        ['a random number for each frame', `const each = () => {}
+`, `(compared(time) ? 0 : Math.random() * 60)`, REST, CAUSE],
+        // The worker that is left waits for the new one, which has another film.
+        ['a save, and a worker that is lost and loads it', `const SHIFT = 0
+const each = () => {
+    if (!worker || ++frames <= 40) return
+    if (SHIFT > 0) writeFileSync('loaded', '')
+    else if (!existsSync('ended')) { ${save('own', "read(own, 'utf8').replace('SHIFT = 0', 'SHIFT = 40')")}; writeFileSync('ended', ''); process.kill(process.pid, 'SIGKILL') }
+    else for (let i = 0; i < 100 && !existsSync('loaded'); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100)
+}
+`, '(compared(time) ? 0 : SHIFT)', REST, CAUSE],
+        ['a file that the frames read', `const each = () => { if (worker && ++frames === 30) { ${save('color2', `'{ "color": "green" }'`)} } }
+`, `(read(color2, 'utf8').includes('green') ? 20 : 0)`, /A frame of the film, at \d\.\d\d s, is not what it was at the start of the render\.|Two parts of the movie do not fit/, CAUSE],
+        ['a file that only frames inside the parts read', `const each = () => { if (worker && ++frames === 30) { ${save('color2', `'{ "color": "green" }'`)} } }
+`, `(compared(time) && read(color2, 'utf8').includes('green') ? 20 : 0)`, /A frame of the film, at \d\.\d\d s, is not what it was at the start of the render\./, CAUSE],
+        ['a frame that depends on the frames before it', `let last = 0, step = 0\nconst each = (time) => { step = Math.min(1, Math.abs(time - last)); last = time }\n`, `(step * 20)`, /This film cannot render in parts: the picture of its frame at \d\.\d\d s depends on the frames that were drawn before it/, 'leave out --jobs, or pass --jobs 1.'],
+    ])('stops when the parts do not fit: %s', async (_what, more, place, said, cause) => {
+        const { folder } = await project(`${OWN}${more}`)
+        await writeFile(join(folder, 'moving.ts'), (await readFile(join(folder, 'moving.ts'), 'utf8')).replace(PLACE, place))
+        const result = cli([...base, '--jobs', '2'], folder)
+        expect(result.status).toBe(1)
+        expect(result.stderr).toMatch(said)
+        expect(result.stderr).toContain(cause)
+        expect(await readdir(join(folder, 'out'))).toEqual([])
+    }, 120_000)
+
+    it('compares two parts that were rendered at the same time', async () => {
+        // Each worker waits until both have the film, and then each one takes its time for its part.
+        const { folder } = await project(`${OWN}import { readdirSync } from 'node:fs'
+const sleep = (time) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, time)
+if (worker) writeFileSync('loaded.' + process.pid, '')
+for (let i = 0; worker && i < 200 && readdirSync('.').filter((name) => name.startsWith('loaded.')).length < 2; i++) sleep(50)
+const shift = Math.random() * 60
+const each = () => { if (worker && ++frames > 12) sleep(100) }
+`)
+        await writeFile(join(folder, 'moving.ts'), (await readFile(join(folder, 'moving.ts'), 'utf8')).replace(PLACE, '(compared(time) ? 0 : shift)'))
+        const result = cli([...base, '--range', '0:1', '--jobs', '2'], folder)
+        expect(result.status).toBe(1)
+        expect(result.stderr).toContain('Two parts of the movie do not fit: the frame at 0.50 s')
     }, 120_000)
 
     it('replaces a worker that is lost, and renders its part again two times at most', async () => {
@@ -338,10 +389,18 @@ const each = (time) => { if (process.argv[2] === 'film-worker' && time > 4.02 &&
         await writeFile(movie, 'the movie of before')
         await expect(joinVideoParts({ parts: [first, other], fps: 10, outputPath: movie })).rejects.toThrow('The part c.mp4 has other decoder settings than a.mp4')
         await expect(joinVideoParts({ parts: [first, { ...same, frames: 16 }], fps: 10, outputPath: movie })).rejects.toThrow('The part b.mp4 is not whole: expected 16 frames at 10 fps, found 15; missing frame 15')
+        // An FFmpeg that joins the parts in another order: the count and the settings are right, and the frames are not.
+        const turned = part('d.mp4', 20, '-vf', 'negate'), swaps = join(directory, 'ffmpeg-that-swaps')
+        await writeFile(swaps, `#!/bin/bash
+for arg in "$@"; do case "$arg" in *.ffconcat) { head -1 "$arg"; tail -2 "$arg"; sed -n 2,3p "$arg"; } > "$arg.new" && mv "$arg.new" "$arg";; esac; done
+exec ffmpeg "$@"
+`, { mode: 0o755 })
+        await expect(joinVideoParts({ parts: [first, turned], fps: 10, outputPath: movie, ffmpegPath: swaps })).rejects.toThrow('The joined movie does not hold the frames of its parts.')
+        await rm(swaps)
         expect(await readFile(movie, 'utf8')).toBe('the movie of before')
         expect((await joinVideoParts({ parts: [first, same], fps: 10, outputPath: movie })).frameCount).toBe(35)
         expect(pictures(movie).length).toBe(35)
-        expect((await readdir(directory)).sort()).toEqual(['a.mp4', 'b.mp4', 'c.mp4', 'movie.mp4'])
+        expect((await readdir(directory)).sort()).toEqual(['a.mp4', 'b.mp4', 'c.mp4', 'd.mp4', 'movie.mp4'])
         // Each of these lengths at 60 fps is a third of a microsecond under the one in the list. The rest of many parts must not add up.
         const uneven = [100, 70, 40, 10].map((frames, index) => {
             const path = join(directory, `u${index}.mp4`)

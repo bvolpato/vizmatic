@@ -424,6 +424,7 @@ async function renderOneLook(
             ...(format === 'mp4' ? { h264Encoder: args.encoder, requireH264Encoder: args.encoder !== undefined && args.encoder !== 'auto' } : {}),
         }
         const inParts = format === 'mp4' && args.jobs !== undefined && args.jobs !== 1
+        if (format === 'mp4') await (await import('./film-jobs')).removeDeadParts(path)
         const video: FilmVideoOutput & { jobs?: number; parts?: number } = inParts
             ? await (await import('./film-jobs')).renderFilmJobs(compiled, path, { ...options, ...source, jobs: args.jobs!, onJobs: jobsReporter(basename(path), args.json) })
             : await renderFilmVideo(compiled, path, { ...options, codec: format === 'webm' ? 'vp9' : 'h264' })
