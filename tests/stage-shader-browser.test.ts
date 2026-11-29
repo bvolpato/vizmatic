@@ -127,6 +127,25 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('a shader in a browse
         expect((await stillOf(edge, 1, 160, { quality: 'draft' })).at(90, 45)[0]).toSatisfy((v: number) => v > 120 && v < 240)
     })
 
+    it('has as many samples in each part as its noise needs, and no seam between the parts', async () => {
+        // At the left a flat color, at the right noise, with an edge between them.
+        const NOISY = 'vec3 paint(vec2 at) { return fromScreen(vec3(at.x < 0.0 ? 0.3 : 0.3 + 0.4 * random(int(at.y) & 3))); }'
+        const of = async (samples: ShaderOptions['samples'], glsl = NOISY) => stillOf(paint(glsl, { samples, shutter: 0 }), 1, 160, { dither: false })
+        const spread = (still: Awaited<ReturnType<typeof stillOf>>, x0: number) => { const list = Array.from({ length: 60 * 80 }, (_, i) => still.at(x0 + i % 60, 5 + Math.floor(i / 60))[0]!), mean = list.reduce((a, b) => a + b, 0) / list.length; return { mean, sd: Math.sqrt(list.reduce((a, b) => a + (b - mean) ** 2, 0) / list.length) } }
+        const all = await of({ film: 16, least: 16 }), some = await of(16), most = await of({ film: 16, most: 64 })
+        // What has noise has all of the samples, so it is what it is with all of them.
+        for (const x of [100, 120, 150]) near(some.at(x, 40), all.at(x, 40), 1)
+        near(some.at(40, 40), [77, 77, 77])
+        expect(Math.abs(spread(some, 90).mean - spread(all, 90).mean)).toBeLessThan(0.3)
+        expect(spread(most, 90).sd).toBeLessThan(spread(all, 90).sd * 0.75)
+        // An alpha, points and a drawing over it are divided by the same numbers.
+        const clear = await of(16, 'vec4 paint(vec2 at) { return vec4(1.0, 1.0, 1.0, at.x < 0.0 ? 0.5 : random(0)); }')
+        near(clear.at(40, 40), [128, 128, 128], 1)
+        // A soft shade has no step at the parts, which are 8 pixels wide.
+        const shade = await of(16, 'vec3 paint(vec2 at) { return fromScreen(vec3(0.2 + 0.002 * (at.x + 80.0) + (at.x > 20.0 ? 0.1 * (random(1) - 0.5) : 0.0))); }')
+        for (let x = 8; x < 88; x += 8) expect(Math.abs(shade.at(x, 45)[0]! - shade.at(x - 1, 45)[0]!)).toBeLessThanOrEqual(1)
+    })
+
     it('blurs what moves around the time of the frame, where spot says that it is', async () => {
         const still = { shutter: 0.1, samples: 16, tone: 'plain' as const, glare: 0 }, camera = { eye: [0, -10, 0], target: [0, 0, 0], lens: 1000 } as const
         const DISC = 'vec3 paint(vec2 at) { return vec3(step(length(at - vec2(x, 0.0)), 4.0)); }', SPHERE = 'float map(vec3 p) { return sdSphere(p, 0.04); }\nvec3 light(Ray ray) { return march(ray).found ? vec3(1.0) : vec3(0.0); }'

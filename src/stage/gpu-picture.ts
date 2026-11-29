@@ -41,6 +41,8 @@ export interface GpuPicture<D = unknown> {
     readonly develop: Develop
     /** The samples of a pixel: in a film, and in a draft. */
     readonly samples: { readonly film: number; readonly draft: number }
+    /** Parts of the picture get as many samples as their noise needs, from `least` to `most`, for an error of `error` on a screen from 0 to 1. */
+    readonly adapts?: { readonly least: number; readonly most: number; readonly error: number }
     /** The part of the samples that this picture is, in an export that blurs motion from several pictures. */
     readonly part?: GpuPart
     /** The seed of the noise of its samples, such as the number of the frame. Equal seeds give equal noise. */
@@ -141,7 +143,14 @@ export interface GpuTarget {
     readonly height: number
     /** Bind it, with a blend that adds. Call it before the last pass, whose output is `vec4(light * alpha, alpha)`. */
     begin(): void
+    /** Some pixels have fewer samples than others. A surface for what is seen then needs a depth, and `skip` before it is drawn into. */
+    readonly skips: boolean
+    /** Leave out the pixels that have all of their samples, in what is drawn now into a surface with a depth. */
+    skip(surface: GpuSurface): void
 }
+
+/** The pixels of a side of a part of a picture with a number of samples of its own. */
+const TILE = 8
 
 /**
  * A painter of pictures. `draw` adds the light of one sample. The state of the context at its start: no blend, no depth
@@ -184,8 +193,58 @@ const tent = (u: number) => (u < 0.5 ? Math.sqrt(2 * u) - 1 : 1 - Math.sqrt(2 - 
 /** How far from the middle of a pixel a sample can be. Over half a pixel, an edge is as smooth as in a photograph. */
 const REACH = 0.8
 
-/** The place of a sample in its pixel, on the lens and in time. */
-export function sampleAt(index: number, count: number, part: GpuPart | undefined): { jitter: [number, number]; lens: [number, number]; shutter: number; random: [number, number, number, number] } {
+const orders = new Map<number, readonly number[]>()
+/**
+ * The order of the samples of a picture whose parts have numbers of samples of their own: the first 2, 4, 6 and so on are
+ * spread over the pixel, the lens, the time and the random numbers as all of them are.
+ */
+export function orderOf(count: number): readonly number[] {
+    let made = orders.get(count)
+    if (made) return made
+    const all = Array.from({ length: count }, (_, index) => {
+        const { jitter, lens, shutter, random } = samplePlace(index, count, undefined)
+        return { index, turn: fract(Math.atan2(lens[1], lens[0]) / (2 * Math.PI)), flat: [jitter[0] / (2 * REACH) + 0.5, jitter[1] / (2 * REACH) + 0.5, lens[0] ** 2 + lens[1] ** 2, shutter, ...random] }
+    })
+    /** How far some samples are from an even spread. */
+    const uneven = (own: typeof all): number => {
+        let sum = 0
+        for (let d = 0; d < 8; d++) {
+            const values = own.map((one) => one.flat[d]!).sort((p, q) => p - q)
+            sum += values.reduce((far, value, k) => far + (value - (k + 0.5) / own.length) ** 2, 0) / own.length * (d < 4 ? 2 : 1)
+        }
+        const turns = own.map((one) => one.turn).sort((p, q) => p - q)
+        for (let k = 0; k < turns.length; k++) sum += 0.5 * (fract(turns[(k + 1) % turns.length]! - turns[k]! + 1) - 1 / turns.length) ** 2
+        return sum
+    }
+    const left = new Set(all), order: typeof all = []
+    while (left.size > 0) {
+        // The best group of four of many, and in it the best two first.
+        const rest = [...left], size = Math.min(4, rest.length)
+        let best: typeof all = rest.slice(0, size), least = Infinity
+        for (let k = 0; k < 4000 && rest.length > size; k++) {
+            const own = new Set<(typeof all)[number]>()
+            for (let j = 0; own.size < size; j++) own.add(rest[Math.floor(fract((k * 4 + own.size) * 0.6180339887 + j * 0.7548776662 + k * 0.1234567) * rest.length)]!)
+            const bad = uneven([...own])
+            if (bad < least) [best, least] = [[...own], bad]
+        }
+        let pair = best, apart = Infinity
+        for (let i = 0; i < best.length; i++) for (let j = i + 1; j < best.length; j++) {
+            const bad = uneven([best[i]!, best[j]!])
+            if (bad < apart) [pair, apart] = [[best[i]!, best[j]!, ...best.filter((_, n) => n !== i && n !== j)], bad]
+        }
+        order.push(...pair)
+        for (const one of pair) left.delete(one)
+    }
+    orders.set(count, made = order.map(({ index }) => index))
+    return made
+}
+
+/** The place of a sample in its pixel, on the lens and in time. `adapts`: not all pixels have all samples, and the first ones are for all. */
+export function sampleAt(index: number, count: number, part: GpuPart | undefined, adapts = false): ReturnType<typeof samplePlace> {
+    return samplePlace(adapts ? orderOf(count)[index]! : index, count, part)
+}
+
+function samplePlace(index: number, count: number, part: GpuPart | undefined): { jitter: [number, number]; lens: [number, number]; shutter: number; random: [number, number, number, number] } {
     const of = part?.of ?? 1, n = (part?.index ?? 0) + index * of, all = count * of
     const random: [number, number, number, number] = [fract(0.5 + n * 0.8566748838545029), fract(0.5 + n * 0.7338918566271260), fract(0.5 + n * 0.6287067210378087), fract(0.5 + n * 0.5385972572236101)]
     if (all === 1) return { jitter: [0, 0], lens: [0, 0], shutter: 0.5, random }
@@ -260,6 +319,12 @@ vec3 vzNeutral(vec3 c) {
     return mix(c * next / peak, vec3(next), 1.0 - 1.0 / (0.15 * (peak - next) + 1.0));
 }
 `
+
+const PLAIN_COPY = `#version 300 es
+precision highp float;
+uniform highp sampler2D source;
+out vec4 color;
+void main() { color = texelFetch(source, ivec2(gl_FragCoord.xy), 0); }`
 
 /** The first row of a picture of the page is its top, and it stays the first row of the texture. */
 const COPY = `#version 300 es
@@ -368,6 +433,75 @@ void main() {
     }
     color = alpha > 0.0 ? vec4(clamp(written, 0.0, 1.0), alpha) : vec4(0.0);
 }`
+
+/** How much noise each part has: the difference of two halves of the first samples, as a screen shows it. */
+const NOISE_OF_PART = `#version 300 es
+precision highp float;
+uniform highp sampler2D half_, all;
+uniform float count, exposure;
+uniform int tone;
+uniform ivec2 size;
+out vec4 color;
+${TONE_GLSL}
+vec3 shown(vec3 c) { c *= exposure; c = tone == 2 ? vzFilm(c) : tone == 1 ? vzNeutral(c) : clamp(c, 0.0, 1.0); return sqrt(c); }
+void main() {
+    ivec2 corner = ivec2(gl_FragCoord.xy) * ${TILE};
+    float sum = 0.0, plain = 0.0, n = 0.0, edge = 0.0;
+    for (int j = 0; j < ${TILE}; j++) for (int i = 0; i < ${TILE}; i++) {
+        ivec2 p = corner + ivec2(i, j);
+        if (p.x >= size.x || p.y >= size.y) continue;
+        vec4 a = texelFetch(half_, p, 0), b = texelFetch(all, p, 0) - a;
+        a *= 2.0 / count;
+        b *= 2.0 / count;
+        vec3 d = shown(a.rgb) - shown(b.rgb);
+        float e = max(dot(d * d, vec3(0.2126, 0.7152, 0.0722)), (a.a - b.a) * (a.a - b.a));
+        sum += e;
+        plain += sqrt(e);
+        n += 1.0;
+        vec3 own = shown(texelFetch(all, p, 0).rgb / count), right = shown(texelFetch(all, min(p + ivec2(1, 0), size - 1), 0).rgb / count), below = shown(texelFetch(all, min(p + ivec2(0, 1), size - 1), 0).rgb / count);
+        edge = max(edge, max(length(own - right), length(own - below)));
+    }
+    n = max(n, 1.0);
+    // The share of the pixels that have the noise: an edge has few of them, and what is out of focus or moves has many.
+    float wide = plain * plain / max(sum * n, 1e-12);
+    color = vec4(sum / n, sum / n * smoothstep(0.15, 0.4, wide), edge, 1.0);
+}`
+
+/** How many samples each part gets, over 256. */
+const SAMPLES_OF_PART = `#version 300 es
+precision highp float;
+uniform highp sampler2D noise;
+uniform float first, least, most, error;
+out vec4 color;
+void main() {
+    ivec2 p = ivec2(gl_FragCoord.xy), last = textureSize(noise, 0) - 1;
+    float v = 0.0;
+    // Noise that is beside a part is in it in the next frame.
+    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) v = max(v, texelFetch(noise, clamp(p + ivec2(i, j), ivec2(0), last), 0).r * (i == 0 && j == 0 ? 1.0 : i == 0 || j == 0 ? 0.8 : 0.6));
+    // What moves a lot is farther away in the next sample.
+    for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) v = max(v, texelFetch(noise, clamp(p + ivec2(i, j), ivec2(0), last), 0).g * exp(-0.5 * float(i * i + j * j)));
+    // The difference of two means of half of the first samples has this error for one sample.
+    float one = sqrt(v * first * 0.25), need = one * one / (error * error), edge = 0.0;
+    // All pixels of an edge have the same samples, so it can look as if it had no noise. A strong one needs many.
+    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) edge = max(edge, texelFetch(noise, clamp(p + ivec2(i, j), ivec2(0), last), 0).b);
+    need = ceil(max(need, min(32.0, 0.2 * edge / error)) / 2.0) * 2.0;
+    need = clamp(need, least, most);
+    // The parts at the left have all of them, so that each draw of a sample draws something.
+    if (p.x == 0) need = most;
+    color = vec4(need, 0.0, 0.0, 1.0);
+}`
+
+const SKIP_DONE = `#version 300 es
+precision highp float;
+uniform highp sampler2D need;
+void main() { gl_FragDepth = texelFetch(need, ivec2(gl_FragCoord.xy) / ${TILE}, 0).r / 4096.0; }`
+
+/** The sum over how many samples each pixel has. */
+const MEAN_OF_PART = `#version 300 es
+precision highp float;
+uniform highp sampler2D sum, need;
+out vec4 color;
+void main() { color = texelFetch(sum, ivec2(gl_FragCoord.xy), 0) / texelFetch(need, ivec2(gl_FragCoord.xy) / ${TILE}, 0).r; }`
 
 // ── The context ─────────────────────────────────────────────────────────────
 
@@ -889,6 +1023,7 @@ export class Gpu {
         gl.colorMask(true, true, true, true)
         gl.depthMask(true)
         gl.depthFunc(gl.LESS)
+        gl.depthRange(0, 1)
         gl.frontFace(gl.CCW)
         gl.cullFace(gl.BACK)
         gl.blendEquation(gl.FUNC_ADD)
@@ -906,7 +1041,11 @@ export class Gpu {
         const { gl } = this, { width, height } = shot, count = sampleCount(picture, shot.quality, width * height)
         // A drawing can have a GPU picture in it, so it is drawn before this picture starts.
         for (const layer of picture.layers ?? []) this.layerTexture(layer, sources)
-        const sum = this.surface('sum', width, height, [this.adds ? 'rgba32f' : 'rgba16f'])
+        const of = picture.part?.of ?? 1, adapts = this.adds && picture.adapts && shot.quality === 'film' && count >= 4 ? picture.adapts : null
+        const first = count >= 8 ? 4 : 2, most = adapts ? Math.max(count, Math.ceil(adapts.most / of)) : count
+        const sum = this.surface('sum', width, height, [this.adds ? 'rgba32f' : 'rgba16f'], { depth: adapts !== null })
+        /** The surfaces that have the depths of the samples, after the first ones. */
+        let masked: Set<GpuSurface> | null = null, need: GpuSurface | null = null, now = 0
         this.plain()
         this.into(sum)
         gl.clearColor(0, 0, 0, 0)
@@ -914,34 +1053,92 @@ export class Gpu {
         // In half floats, each sample counts less, so that the sum stays small.
         const share = this.adds ? 1 : 1 / count
         const target: GpuTarget = {
-            width, height,
+            width, height, skips: adapts !== null,
             begin: () => {
                 this.into(sum)
                 gl.enable(gl.BLEND)
                 gl.blendEquation(gl.FUNC_ADD)
                 gl.blendColor(share, share, share, share)
                 gl.blendFunc(share === 1 ? gl.ONE : gl.CONSTANT_COLOR, gl.ONE)
+                target.skip(sum)
+            },
+            skip: (surface) => {
+                if (!masked || !need) return
+                if (!masked.has(surface)) {
+                    masked.add(surface)
+                    this.into(surface)
+                    gl.disable(gl.BLEND)
+                    gl.enable(gl.DEPTH_TEST)
+                    gl.depthMask(true)
+                    gl.depthFunc(gl.ALWAYS)
+                    gl.depthRange(0, 1)
+                    gl.colorMask(false, false, false, false)
+                    this.program(SKIP_DONE).use().textures({ need: need.textures[0]! })
+                    this.fill(width, height, true)
+                    gl.colorMask(true, true, true, true)
+                    if (surface === sum) gl.enable(gl.BLEND)
+                }
+                gl.enable(gl.DEPTH_TEST)
+                gl.depthMask(false)
+                gl.depthFunc(gl.LESS)
+                gl.depthRange((now + 0.5) / 4096, (now + 0.5) / 4096)
             },
         }
         const still: Mat = invert(shot.matrix), scale = scaleOf(shot.matrix)
         const noise: [number, number] = [Math.floor(64 * fract(picture.seed * 0.7548776662466927)), Math.floor(64 * fract(picture.seed * 0.5698402909980532))]
-        for (let index = 0; index < count; index++) {
-            const { jitter, lens, shutter, random } = sampleAt(index, count, picture.part)
+        for (let index = 0; index < most; index++) {
+            now = index
+            if (adapts && index === first) {
+                need = this.share(picture, sum, first, Math.max(first, Math.ceil(adapts.least / of)), most, adapts.error)
+                masked = new Set()
+            }
+            const { jitter, lens, shutter, random } = sampleAt(index, most, picture.part, adapts !== null)
             proofs.sample()
             this.plain()
             painter.draw(this, target, {
                 width, height, matrix: mul(still, [1, 0, 0, 1, jitter[0], jitter[1]]), toPixels: mul([1, 0, 0, 1, -jitter[0], -jitter[1]], shot.matrix), scale, size: [picture.width, picture.height],
-                index, count, lens, shutter, random, noise, quality: shot.quality, name: picture.name,
+                index, count: most, lens, shutter, random, noise, quality: shot.quality, name: picture.name,
                 layer: (n) => this.layerTexture(picture.layers![n]!, sources),
             }, picture.data)
             this.into(sum)
             this.prove()
+            if (adapts && index === first / 2 - 1) this.copyOf(sum)
             // The machine starts with this sample while the next one is prepared.
             gl.flush()
         }
         proofs.sample()
         this.plain()
+        if (need) {
+            const mean = this.surface('mean', width, height, ['rgba32f'])
+            this.into(mean)
+            this.program(MEAN_OF_PART).use().textures({ sum: sum.textures[0]!, need: need.textures[0]! })
+            this.fill(width, height, true)
+            return { sum: mean, count: 1 }
+        }
         return { sum, count: this.adds ? count : 1 }
+    }
+
+    /** A copy of the sum of half of the first samples. */
+    private copyOf(sum: GpuSurface): void {
+        const copy = this.surface('half', sum.width, sum.height, ['rgba32f'])
+        this.plain()
+        this.into(copy)
+        this.program(PLAIN_COPY).use().textures({ source: sum.textures[0]! })
+        this.fill(sum.width, sum.height, true)
+    }
+
+    /** How many samples each part of a picture gets, from its first ones. */
+    private share(picture: GpuPicture, sum: GpuSurface, first: number, least: number, most: number, error: number): GpuSurface {
+        const { width, height } = sum, w = Math.ceil(width / TILE), h = Math.ceil(height / TILE), { tone, exposure = 1 } = picture.develop
+        const noise = this.surface('noise of parts', w, h, ['rgba32f']), need = this.surface('samples of parts', w, h, ['r16f'])
+        this.plain()
+        this.into(noise)
+        this.program(NOISE_OF_PART).use().set({ count: first, exposure, tone: tone === 'film' ? 2 : tone === 'neutral' ? 1 : 0, size: [width, height] }).textures({ half_: this.surface('half', width, height, ['rgba32f']).textures[0]!, all: sum.textures[0]! })
+        this.fill(w, h, true)
+        this.into(need)
+        this.program(SAMPLES_OF_PART).use().set({ first, least, most, error }).textures({ noise: noise.textures[0]! })
+        this.fill(w, h, true)
+        return need
     }
 
     /** The light of a picture, spread by a lens: the mean of the light at many sizes. */
