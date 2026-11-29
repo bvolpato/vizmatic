@@ -39,6 +39,8 @@ export interface FilmArgs {
     every?: number
     /** Join the stills into contact sheets, in place of one file for each. */
     sheet: boolean
+    /** Write the marks of the scenes for the sound to this file, and render nothing. */
+    marks?: string
     /** Tiles in a row of a contact sheet. */
     columns?: number
     poster: boolean
@@ -210,6 +212,7 @@ export function parseFilmArgs(argv: readonly string[]): FilmArgs {
             }
             case '--every': args.every = positiveNumber(requireValue(argv, i++, arg), arg); break
             case '--sheet': args.sheet = true; break
+            case '--marks': args.marks = requireValue(argv, i++, arg); break
             case '--columns': args.columns = positiveInteger(requireValue(argv, i++, arg), arg); break
             case '--format': {
                 for (const part of requireValue(argv, i++, arg).split(',')) {
@@ -227,6 +230,7 @@ export function parseFilmArgs(argv: readonly string[]): FilmArgs {
     if (args.inputs.length === 0) throw new Error('vizmatic film needs a film file, such as: vizmatic film ./intro.ts --out dist/films')
     if (args.every !== undefined && args.frames.length > 0) throw new Error('Use --frame or --every, not both: --frame lists times, and --every samples the film at an interval.')
     if (args.columns !== undefined && !args.sheet) throw new Error('--columns sets the width of a contact sheet, so it needs --sheet.')
+    if (args.marks !== undefined && args.inputs.length !== 1) throw new Error('--marks writes the marks of one film, so it needs one film file.')
     if (args.name !== undefined && args.inputs.length !== 1) throw new Error('--name names the output of one film, so it needs one film file.')
     return args
 }
@@ -444,9 +448,21 @@ async function renderOneLook(
     return outputs
 }
 
+/** Write the marks of a film for its sound, and say where they are. Nothing is rendered. */
+async function writeMarks(args: FilmArgs, file: string, load: FilmLoader): Promise<void> {
+    const definition = await loadFilmDefinition(file, load)
+    const compiled = await definition.compile(args.looks[0] ? { look: args.looks[0] } : {})
+    const marks = compiled.soundMarks()
+    await mkdir(dirname(args.marks!), { recursive: true })
+    await writeFile(args.marks!, `${JSON.stringify({ duration: compiled.duration, marks })}\n`)
+    const said = marks.map(({ name, scene, time, seconds }) => `  ${time.toFixed(2)}s  ${scene}  ${name}${seconds === undefined ? '' : `  for ${seconds.toFixed(2)}s`}`)
+    console.log([...said, `${marks.length} mark${marks.length === 1 ? '' : 's'} in ${relative(process.cwd(), args.marks!)}`].join('\n'))
+}
+
 /** Render films for every requested look and format, then write a manifest. */
 export async function runFilmCommand(args: FilmArgs, files: readonly string[], stems: Map<string, string>, load: FilmLoader): Promise<void> {
     if (files.length === 0) throw new Error('No film files were found.')
+    if (args.marks !== undefined) return writeMarks(args, files[0]!, load)
     if (args.formats.length === 0 && args.frames.length === 0 && args.every === undefined && !args.sheet) args.formats = ['mp4']
     if (args.jobs !== undefined && !args.formats.includes('mp4')) throw new Error(`--jobs renders an MP4 in parts, and this command writes ${args.formats.length > 0 ? args.formats.join(' and ') : 'stills'}. Leave --jobs out, or add --format mp4.`)
     const say = (line: string) => {

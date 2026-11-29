@@ -231,18 +231,19 @@ const framesNeedingGlobalReact = new WeakSet<object>()
 function usageText() {
     return `Films:
   vizmatic new <name> [--template explainer|equation|architecture|chart|deck|story|narrated] [--force]
-  vizmatic narrated <build|voice|score|mix|check|stills|sheet|beats|transcribe|sync|lag|probe|resound|draft> <folder> [options of the step] [--dry-run]
+  vizmatic narrated <build|voice|score|marks|mix|check|stills|sheet|beats|transcribe|sync|lag|probe|resound|draft> <folder> [options of the step] [--dry-run]
   vizmatic preview <file> [--port <n>] [--open]
   vizmatic check <file> [--look midnight,paper] [--motion] [--content-top <px>] [--text-margin <px>] [--text-gap <part>] [--text-size <px>] [--empty-space <part>] [--empty-seconds <s>] [--reading-speed <n>] [--stepped] [--json]
   vizmatic film <file...> [--out <dir>] [--look midnight,paper] [--format mp4,webm,gif,png,svg] [--quality draft|standard|high|master]
                 [--backend auto|cpu|gpu] [--encoder auto|libx264|nvenc|videotoolbox|vaapi|qsv|amf]
                 [--dither|--no-dither] [--fps <n>] [--width <n>] [--motion-blur <n>] [--shutter <0-1>] [--range a:b] [--frame t[,t]] [--every <seconds>]
-                [--sheet] [--columns <n>] [--poster] [--workers <n>] [--jobs <n>|auto] [--audio <file>] [--name <output name>] [--background <color|none>]
+                [--sheet] [--columns <n>] [--poster] [--marks <file.json>] [--workers <n>] [--jobs <n>|auto] [--audio <file>] [--name <output name>] [--background <color|none>]
                 [--ffmpeg <path>] [--json]
   vizmatic doctor [--probe-gpu] [--ffmpeg <path>] [--json]
   vizmatic looks [--json]
   vizmatic sounds [list]
-  vizmatic sounds render <name> --out <file.wav>
+  vizmatic sounds render <name> --out <file.wav> [--seconds s] [--size n] [--speed n] [--pitch n] [--material name] [--seed n]
+  vizmatic sounds sheet [--out <folder>]
   vizmatic sounds bed --voice <recording|-> --out <bed.wav|-> [--seed N] [--palette warm|open|low] [--timing <file.json>] [--start-sample N] [--end-sample N]
   vizmatic objects [--json]
 

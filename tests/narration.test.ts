@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { captionLines, circle, compileFilm, dynamic, fadeIn, film, image, narrated, narration, point3d, scene3d, surface, text, trail3d, vector3d, type ImageOp, type NarrationTiming, type PathOp } from '../src/stage/index'
+import { captionLines, circle, compileFilm, dynamic, fadeIn, film, group, image, narrated, narration, point3d, rig3d, scene3d, surface, text, to, trail3d, vector3d, type ImageOp, type NarrationTiming, type PathOp } from '../src/stage/index'
 import { captionsToSrt, chapterMetadata } from '../src/video'
 
 const timing: NarrationTiming = {
@@ -311,6 +311,94 @@ describe('narration', () => {
         expect(compiled.captions.at(-1)!.t1).toBeCloseTo(7, 6)
         expect(compiled.captions.every((cue) => cue.t1 > cue.t0)).toBe(true)
         for (let i = 1; i < compiled.captions.length; i++) expect(compiled.captions[i]!.t0).toBeCloseTo(compiled.captions[i - 1]!.t1, 6)
+    })
+})
+
+describe('the marks of a picture for its sound', () => {
+    it('marks the time of the stage where the call is, with the place that the camera shows, and follows a thing that moves', async () => {
+        const compiled = await compileFilm(film({ fps: 60 }, (s) => {
+            const scene = narration(s, timing, { lead: 2 }).scene('intro')
+            const die = circle(50).at(-800, 0)
+            s.add(die)
+            scene.on('Should', () => {
+                scene.mark('flies', { at: die, seconds: 0.5 })
+                s.play(to(die, (node) => node.at(480, 100)), { duration: 0.5 })
+                // After a play, the mark is at the end of it.
+                scene.mark('lands', { at: die })
+                scene.mark('rolls', { at: [-960, 200], offset: 0.25 })
+            })
+            // The camera moves after the marks in the scene, and before them in the film.
+            s.at(0.1, () => s.focus([480, 0], { zoom: 2, duration: 0.2 }))
+            scene.mark('starts')
+        }))
+        const [starts, flies, lands, rolls] = compiled.soundMarks()
+        expect(starts).toEqual({ name: 'starts', scene: 'intro', time: 0 })
+        expect(flies).toMatchObject({ name: 'flies', scene: 'intro', time: 3.8, seconds: 0.5 })
+        const places = flies!.x as number[]
+        expect(places).toHaveLength(16)
+        // At 480, the thing is in the middle of what the camera shows. A place that is far outside is at the edge.
+        expect(places[0]).toBe(-1.5)
+        expect(places.at(-1)).toBeCloseTo(0, 2)
+        for (let i = 1; i < places.length; i++) expect(places[i]).toBeGreaterThanOrEqual(places[i - 1]!)
+        expect(lands).toMatchObject({ name: 'lands', time: 4.3 })
+        expect(lands!.x).toBeCloseTo(0, 2)
+        expect(rolls).toMatchObject({ time: 4.55, x: -1.5 })
+        // The marks change nothing in the picture, and nothing in the length of the film.
+        expect(compiled.duration).toBeCloseTo(10.4, 6)
+    })
+
+    it('places a node that is pinned to the screen, a point of a 3D scene, and a function of the time', async () => {
+        const compiled = await compileFilm(film({ fps: 60 }, (s) => {
+            const scene = narration(s, timing, { lead: 2 }).scene('intro')
+            const badge = circle(30).at(720, -400), holder = group(circle(20).at(100, 0)).at(480, 0).pin()
+            const view = scene3d({ unit: 100, phi: Math.PI / 2, theta: -Math.PI / 2 })
+            badge.pin()
+            s.add(badge, holder, view)
+            s.at(0.1, () => s.focus([480, 0], { zoom: 2, duration: 0.2 }))
+            s.at(1, () => {
+                scene.mark('badge', { at: badge })
+                scene.mark('inner', { at: holder.children[0]! })
+                scene.mark('third', { at: [960, 0, 40] })
+                scene.mark('solid', { at: () => view.stagePoint([4.8, 0, 0]) })
+                scene.mark('swings', { at: (time) => [480 + 480 * (time - 1), 0], seconds: 1 })
+                scene.mark('behind', { at: (time) => (time < 1.5 ? [960, 0] : null), seconds: 1 })
+            })
+        }))
+        const at = Object.fromEntries(compiled.soundMarks().map((mark) => [mark.name, mark.x]))
+        // The camera does not move what is pinned to the screen. It moves a point of the stage.
+        expect(at['badge']).toBeCloseTo(0.75, 2)
+        expect(at['inner']).toBeCloseTo(580 / 960, 2)
+        expect(at['third']).toBeCloseTo(1, 2)
+        expect(at['solid']).toBeCloseTo(0, 2)
+        expect((at['swings'] as number[])[0]).toBeCloseTo(0, 2)
+        expect((at['swings'] as number[]).at(-1)).toBeCloseTo(1, 2)
+        // What goes behind the camera is heard where it was.
+        expect((at['behind'] as number[]).at(-1)).toBeCloseTo(1, 2)
+    })
+
+    it('says which mark has no place, or is after the end of the film', async () => {
+        const marks = async (call: (s: Parameters<Parameters<typeof film>[1]>[0], c: ReturnType<ReturnType<typeof narration>['scene']>) => void) => (await compileFilm(film({ fps: 10 }, (s) => call(s, narration(s, timing, { lead: 2 }).scene('intro'))))).soundMarks()
+        await expect(marks((_, c) => c.mark('late', { offset: 500 }))).rejects.toThrow('The mark "late" of the scene "intro" is at 500 s, after the end of the film at 10.4 s')
+        await expect(marks((_, c) => c.mark('ghost', { at: circle(20) }))).rejects.toThrow('The mark "ghost" of the scene "intro": the node of its place is never on the stage')
+        await expect(marks((_, c) => c.mark('wrong', { at: () => [Number.NaN, 0] }))).rejects.toThrow('The mark "wrong" of the scene "intro": the place at 0 s is [null,0]')
+    })
+
+    it('stops for a name, a place or an option that the sound cannot use', async () => {
+        const wrong = (call: (scene: ReturnType<ReturnType<typeof narration>['scene']>) => unknown) => compileFilm(film({ fps: 10 }, (s) => { call(narration(s, timing, { lead: 2 }).scene('intro')) }))
+        await expect(wrong((c) => c.mark('the die lands'))).rejects.toThrow('mark: the name is "the die lands". Give a name with letters, digits, hyphens and underscores')
+        await expect(wrong((c) => c.mark('lands', { sound: 'die' } as never))).rejects.toThrow('mark has no option "sound". Its options are: at, seconds, offset. The sound of a mark is in film.json')
+        await expect(wrong((c) => c.mark('lands', { at: 'die' as never }))).rejects.toThrow('mark: at is "die". Give a node, a block of the layout, a point such as [-600, 0], or a function')
+        await expect(wrong((c) => c.mark('lands', { at: null as never }))).rejects.toThrow('mark: at is null, which stagePoint gives for a point behind the camera. Give a function that gives its point')
+        await expect(wrong((c) => c.mark('lands', { at: scene3d() }))).rejects.toThrow('mark: at is a 3D scene, and that is the whole picture. Give a function that gives its point: { at: () => view.stagePoint([0, 0, 1]) }')
+        await expect(wrong((c) => c.mark('lands', { at: vector3d([0, 0, 0], [1, 0, 0]) }))).rejects.toThrow('mark: at is a part of a 3D scene')
+        await expect(wrong((c) => c.mark('lands', { at: rig3d([]) as never }))).rejects.toThrow('mark: at is a part of a 3D scene')
+        await expect(wrong((c) => c.mark('lands', { seconds: 0 }))).rejects.toThrow('mark: seconds is 0')
+        await expect(wrong((c) => c.mark('lands', { offset: -0.5 }))).rejects.toThrow('mark: an offset of -0.5 is before the start of the film: the call is at 0 s. Give an offset of 0 or more')
+        // A list of nodes is not its thousands of numbers.
+        const solid = vector3d([0, 0, 0], [1, 0, 0])
+        await expect(wrong((c) => c.mark('lands', { at: [solid] as never }))).rejects.toThrow(/mark: at is a list of 1 thing, and a place is one thing\. Give a node, .{1,120}$/)
+        await expect(wrong((c) => c.mark('lands', [solid] as never))).rejects.toThrow(/mark: the options are a list of 1 thing, and a place is one thing\. Give an object/)
+        await expect(wrong((c) => c.mark('lands', { at: [1, 2, 3, 4] as never }))).rejects.toThrow('mark: at is [1,2,3,4]. Give a node')
     })
 })
 

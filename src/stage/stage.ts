@@ -9,9 +9,10 @@ import { fadeOut, stagger, Value, type Anim, type Target } from './anim'
 import { focusOn, resetCamera, type FocusOptions } from './camera'
 import { fontBytes, fontNames, fontSources, type FontFamily } from './font'
 import { encloses } from './enclose'
-import { apply, IDENTITY, invert, pathBounds, type Vec } from './geometry'
+import { apply, compose, IDENTITY, invert, pathBounds, type Vec } from './geometry'
 import { settleLights, type Light, type MorphRecord } from './light'
 import { Block, nodesFor, oneNode, type LayoutItem } from './layout'
+import { notAPlace, type MarkCall, type MarkPoint, type SoundMark } from './sound-marks'
 
 export type Aspect = '16:9' | '9:16' | '1:1' | '4:3' | '21:9'
 
@@ -117,6 +118,8 @@ export class Stage {
     readonly arrivals = new WeakMap<Node, number>()
     readonly marks = new Map<Node, Node>()
     readonly morphs: MorphRecord[] = []
+    /** The calls of `c.mark` in a narrated film. `soundMarks` of the compiled film gives them to the mix. */
+    readonly markCalls: MarkCall[] = []
     /** The color that a dim node goes toward: the background of the film, or of its look when the film has none. */
     readonly backdrop: Rgba
     /**
@@ -484,6 +487,52 @@ export class CompiledFilm {
             const images = [node.base.image, track?.initial, ...(track?.keys.map(key => key.to) ?? [])] as (StageImage | null | undefined)[]
             for (const image of images) if (image) await this.prepareImage(image)
         }
+    }
+
+    /**
+     * The marks of the scenes for the sound, in the order of their times. Each has its place across the picture, as the
+     * camera shows it. A thing that moves has thirty places in one second.
+     */
+    soundMarks(): SoundMark[] {
+        const { stage } = this
+        const across = (point: MarkPoint | Node | Block): number => {
+            if (Array.isArray(point)) return seen(point[0] as number, point[1] as number)
+            const nodes = point instanceof Block ? point.nodes : [point as Node]
+            const boxes = nodes.map((node) => node.bounds())
+            const x = (Math.min(...boxes.map((box) => box.x)) + Math.max(...boxes.map((box) => box.x + box.width))) / 2
+            const y = (Math.min(...boxes.map((box) => box.y)) + Math.max(...boxes.map((box) => box.y + box.height))) / 2
+            // The camera does not move a node that is pinned to the screen.
+            const pinned = (node: Node | null): boolean => node !== null && (node.get('fixed') || pinned(node.parent))
+            return nodes.every(pinned) ? x : seen(x, y)
+        }
+        const seen = (x: number, y: number): number => {
+            const { camera } = stage, zoom = camera.get('sx')
+            return apply(compose(0, 0, -camera.get('rotation'), zoom, zoom, camera.get('x'), camera.get('y')), x, y)[0]
+        }
+        return stage.markCalls.map(({ name, scene, time, seconds, at }): SoundMark => {
+            const where = `The mark "${name}" of the scene "${scene}"`
+            if (time > this.duration + 1e-6) throw new Error(`${where} is at ${Math.round(time * 100) / 100} s, after the end of the film at ${Math.round(this.duration * 100) / 100} s. Remove its offset, or mark an earlier moment`)
+            const mark: SoundMark = { name, scene, time: Math.round(time * 1e6) / 1e6 }
+            if (seconds !== undefined) mark.seconds = seconds
+            if (at === undefined) return mark
+            let last = 0
+            const place = (moment: number): number => {
+                stage.at(moment, () => {
+                    const point = typeof at === 'function' ? at(moment) : at
+                    // A thing that goes behind the camera keeps the place that it had.
+                    if (point === null && typeof at === 'function') return
+                    const wrong = notAPlace(point)
+                    if (wrong !== null) throw new Error(`${where}: the place at ${Math.round(moment * 100) / 100} s is ${wrong}. Give a node, a block of the layout, or a point such as [-600, 0]`)
+                    if (point instanceof Node && !point.mounted) throw new Error(`${where}: the node of its place is never on the stage. Give the node that the scene shows, or a point such as [-600, 0]`)
+                    last = across(point as MarkPoint | Node | Block) / (stage.width / 2)
+                })
+                // A thing that is far outside the frame is heard from its edge.
+                return Math.round(Math.max(-1.5, Math.min(1.5, last)) * 1000) / 1000
+            }
+            if (seconds === undefined) return { ...mark, x: place(time) }
+            const count = Math.max(2, Math.ceil(seconds * 30) + 1)
+            return { ...mark, x: Array.from({ length: count }, (_, index) => place(time + seconds * index / (count - 1))) }
+        }).sort((a, b) => a.time - b.time)
     }
 
     /** The bytes of a font that the film registered, such as 'poster/400'. The GPU export gives them to its page. */

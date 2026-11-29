@@ -106,7 +106,8 @@ def align(base, plan):
     anchors = {}
     for kind in ("moments", "sections"):
         for index, given in enumerate(plan[kind]):
-            for part in ("start", "until") if "until" in given else ("start",):
+            # A mark of the picture is at its own time: the picture follows the voice, so the voice cannot wait for it.
+            for part in () if "mark" in given else ("start", "until") if "until" in given else ("start",):
                 anchor = given["until"] if part == "until" else given
                 key = anchor["scene"], anchor.get("beat", 0) % counts[anchor["scene"]]
                 anchors.setdefault(key, []).append((kind if part == "start" else "until", index, anchor))

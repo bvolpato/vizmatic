@@ -125,6 +125,25 @@ describe('the steps of vizmatic narrated', () => {
         expect(lines(plan(['build', 'my-film'], { ...current, before: [['uv', 'run', 'data.py']] }))[0]).toBe('build: before runs: film.json lists it under "before"')
     })
 
+    it('reads the marks of the picture before the mix of a film whose effects are on marks', () => {
+        const marks = 'vizmatic film film.ts --marks audio/marks.json --look midnight'
+        expect(words(plan(['build', '.'], current)).join('\n')).not.toContain('--marks')
+        expect(words(plan(['build', '.'], { ...current, marks: true })).slice(0, 3)).toEqual(['uv run tools/narration/voice.py .', marks, 'uv run tools/narration/mix.py .'])
+        // The picture can change with any file of the film, so its marks are read each time. The mix stays when they did not move.
+        expect(plan(['build', '.'], { ...current, marks: true }).slice(1, 3).map(stepLine)).toEqual([
+            'build: marks runs: film.json has an effect on a mark of the picture',
+            'build: mix is skipped: narration.wav is the mix of this timing and of this film.json',
+        ])
+        expect(words(plan(['mix', '.']))).toEqual(['uv run tools/narration/mix.py .'])
+        expect(words(plan(['mix', '.'], { marks: true }))).toEqual([marks, 'uv run tools/narration/mix.py .'])
+        expect(words(plan(['marks', '.']))).toEqual([marks])
+        // A score on a mark needs the beat before the marks, because the picture follows the timing.
+        const beat = 'uv run tools/narration/score.py . --beat', score = { current: false, why: 'the timing or score.json changed after the last score', moves: true }
+        expect(words(plan(['score', '.'], { scoreMarks: true }))).toEqual([beat, marks, 'uv run tools/narration/score.py .'])
+        expect(words(plan(['build', '.'], { ...current, marks: true, scoreMarks: true, score })).slice(1, 5)).toEqual([beat, marks, 'uv run tools/narration/score.py .', 'uv run tools/narration/mix.py .'])
+        expect(plan(['build', '.'], { ...current, scoreMarks: true, score: { ...score, moves: false } }).slice(1, 3).map(stepLine)).toEqual(['build: beat is skipped: timing.json has the beat of score.json', 'build: marks runs: score.json names a mark of the picture'])
+    })
+
     it('composes the score of a film that has a plan for one, between the voice and the mix, and says why', () => {
         const lines = (steps: readonly NarratedStep[]) => steps.map(stepLine)
         const score = { current: true, why: 'assets/score.wav is the score of this timing and of this score.json', moves: false }
@@ -460,6 +479,19 @@ describe.skipIf(!hasUv)('the narrated template', () => {
         expect(report.files[0].film.duration).toBeGreaterThan(20)
     }, 180_000)
 
+    it('writes the marks of the film for the mix, and renders nothing', async () => {
+        const directory = await template()
+        const scene = join(directory, 'my-film', 'scenes', 'answer.ts')
+        await writeFile(scene, (await readFile(scene, 'utf8')).replace(/(export function answer\(s: Stage, c: SceneClock[^)]*\) \{\n)/, "$1    c.onBeat(0, () => c.mark('opens', { at: [960, 0] }), 1)\n"))
+        const result = cli(['narrated', 'marks', 'my-film'], directory)
+        expect(result.status, `${result.stdout}${result.stderr}`).toBe(0)
+        expect(result.stdout).toContain('1 mark in ')
+        const { marks, duration } = JSON.parse(await readFile(join(directory, 'my-film', 'audio', 'marks.json'), 'utf8'))
+        expect(marks).toEqual([{ name: 'opens', scene: 'answer', time: expect.any(Number), x: 1 }])
+        expect(marks[0].time).toBeLessThan(duration)
+        expect(await readdir(join(directory, 'my-film'))).not.toContain('dist')
+    }, 120_000)
+
     it('builds for the browser, so that the preview shows the film', async () => {
         const directory = await template()
         const preview = await startPreview({ file: join(directory, 'my-film', 'film.ts'), port: 0 })
@@ -736,5 +768,18 @@ export default narrated({
         expect(build.stderr).toMatch(/ {2}(error|warning) film\.text_overlap/)
         expect(build.stderr).toContain('so the build stops before the render. Fix them, or build with them: add --allow-findings')
         expect(existsSync(join(folder, 'dist'))).toBe(false)
+        // A score on a mark: the beat step moves the takes before the marks are read, so the score step has nothing more to
+        // move. The list of the beats follows the beat step.
+        await writeFile(join(folder, 'score.json'), JSON.stringify({ tempo: 90, sections: [{ scene: 'one', mood: 'calm', hits: [{ mark: 'opens' }] }], moments: [{ scene: 'two', grid: 'bar', word: 'second', accent: 'bell' }] }))
+        await writeFile(join(folder, 'film.ts'), filmFile().replace("claimTag(c, { word: 'ILLUSTRATION' })", "c.mark('opens')").replace("s.add(heading('The second heading'))", "s.add(heading('The second heading'), heading('Another heading at its place'))"))
+        const scored = cli(['narrated', 'build', 'film', '--draft'], directory)
+        expect(scored.stderr).toContain('so the build stops before the render')
+        expect(built(scored.stderr).slice(1, 6)).toEqual([
+            'build: beat runs: score.json puts its moments on the beat, and the marks of the picture follow the timing',
+            'build: marks runs: score.json names a mark of the picture',
+            expect.stringMatching(/^build: score runs: /),
+            expect.stringMatching(/^build: mix runs: /),
+            'build: beats runs: the times of the beats are new',
+        ])
     }, 300_000)
 })
