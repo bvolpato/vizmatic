@@ -367,6 +367,8 @@ export class SceneClock {
      * inside this time, so a node never arrives over another scene. `narrated()` sets it to the times of its shell.
      */
     window: { from: number; to: number }
+    /** When a picture that the scene before kept changes places with its copy here, and when a picture that this scene keeps goes. */
+    handover: { from: number; to: number; cut?: boolean }
     /** What `show`, `hide` and `swap` did to each node, in the order of the calls. A second change of a node is checked against it. */
     private readonly changes = new Map<Node, Change[]>()
     /** The cues that the script declares for this scene, in the order of the script. A scene names one by its id. */
@@ -390,6 +392,7 @@ export class SceneClock {
     ) {
         this.next = next
         this.window = { from: opens, to: Math.max(opens, end - LEAVE_LEAD) }
+        this.handover = { from: Math.max(0, start - HANDOVER), to: Math.max(0, next - HANDOVER) }
         this.cues = cues
     }
 
@@ -865,12 +868,12 @@ export class SceneClock {
     keep(nodes: Node | Block | readonly (Node | Block)[]): this {
         const gap = Math.round((this.next - this.end) * 1000) / 1000
         // In a shorter gap the copies would change places while the rest of this scene still fades.
-        if (gap < HANDOVER + CLEAR_OVERRUN) {
+        if (!this.handover.cut && gap < HANDOVER + CLEAR_OVERRUN) {
             throw new Error(`narration: scene "${this.id}": keep needs a gap of ${HANDOVER + CLEAR_OVERRUN} seconds or more between scenes, and the gap is ${gap}. Raise the gap, or let the picture fade with the scene`)
         }
         const list = nodesOf('keep', nodes)
         for (const node of list) this.kept.add(node)
-        this.stage.at(Math.max(0, this.next - HANDOVER), () => this.stage.remove(...list))
+        this.stage.at(this.handover.to, () => this.stage.remove(...list))
         return this
     }
 
@@ -881,7 +884,7 @@ export class SceneClock {
     take(nodes: Node | Block | readonly (Node | Block)[], setup?: () => void): this {
         const list = nodesOf('take', nodes)
         for (const node of list) this.taken.add(node)
-        this.stage.at(Math.max(0, this.start - HANDOVER), () => {
+        this.stage.at(this.handover.from, () => {
             for (const node of list) this.stage.add(node)
             setup?.()
         })
