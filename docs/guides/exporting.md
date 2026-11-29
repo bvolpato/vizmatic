@@ -83,6 +83,51 @@ npx vizmatic film my-film.ts --format svg --frame 7
 npx vizmatic film my-film.ts --range 12:18 --quality draft
 ```
 
+## A movie in parts
+
+One process builds each frame of a film on one core. `--jobs` renders an MP4 in parts, in some processes at a time, and puts the parts together:
+
+```bash
+npx vizmatic film my-film.ts --jobs auto
+npx vizmatic film my-film.ts --quality high --width 3840 --fps 60 --jobs 4
+```
+
+Use it for a film whose frames take long to build, such as solids or thousands of marks. One process builds frames on its main thread and rasterizes them on many threads. So a film whose frames take long to rasterize, such as soft light and blurs, uses many cores already and gets little or nothing from it. `--jobs auto` keeps one process for such a film. Without `--jobs`, one process makes the movie, as before.
+
+Measured on an M5 Max with 18 cores and other load (a load average of 25 to 60), 20 seconds at 1080p and 60 frames a second at `standard`, on the CPU where the row does not say more:
+
+| | 1 process | `--jobs 2` | `--jobs 4` | `--jobs 6` |
+|---|---|---|---|---|
+| `hydrogen-orbitals` of the examples: 18 ms to build a frame, 22 ms to rasterize it | 39 s | 37 s | 24 s | 17 s |
+| A scene of solids: 1.2 s to build a frame | 2397 s | 1204 s | 570 to 597 s | 548 to 721 s |
+| A scene of soft light: 5 ms to build a frame, 390 ms to rasterize it | 51 s | 69 s | 67 to 75 s | 88 s |
+| Six seconds of the solids with `--backend gpu --dither`, in half floats | 488 s | 375 s | 209 s | 183 s |
+
+The film of the last three rows takes 12 seconds to compile, one time in the command and one time in each process, and that is in these numbers. With six jobs, the other work of the machine left the solids four cores.
+
+The movie has the frames, the times, the sound, the captions, the chapters and the title of a movie of one process. One choice of the renderer, the paint and the encoder is made before the first part, and each part has it. Each part is a closed MP4 that starts with a key frame, and the parts join without a second encode. A seam does not show in motion blur, which looks forward in time from a frame, or in the dither, which depends on the place of a pixel only. A part is half a second to 250 frames long. A movie of one process has a key frame for each 250 frames, so a movie of five minutes has about the size that one process gives it. A short movie has shorter parts and is larger: 5% to 12% for 20 seconds of motion, and three times for 20 seconds of a figure that stands still. The parts depend on the film and on the options only. Two runs with 2 and with 8 jobs give the same bytes with `libx264`, unless FFmpeg or the machine is another one.
+
+- **All processes must have one film.** Each process compiles the film itself. Each one compares its size, its length, its chapters, its captions and three of its frames with those of the command, and one of these frames again after each part. The worker of a part draws its first frame and the first frame of the next part, and neighbors must agree. When something differs, the render stops and says why that happens: a file that changed during the render, a random number with no seed, the clock, or a variable of the environment. Take random numbers from `seededRandom(seed)`. A comment or a file that changes nothing in these frames stops nothing.
+- **A frame must not depend on the frames before it.** A part does not draw the frames before it. When a compared frame depends on them, as in `svd-3d` of the examples, the render stops and names the time. Render such a film in one process, with no `--jobs` or with `--jobs 1`.
+- `--jobs auto` measures some frames. It counts the frames, the start of a process, the encoder and the load of the machine, and takes the number that makes the movie soonest, at most one for three cores and eight in all. It keeps one process when more would save less than 20 seconds or less than 30% of the time. All processes together take at most a half of the memory of the machine, and 70% of what is free. A process takes about 2 GB at 1080p, and 4 to 6 GB at 4K.
+- `--workers` is the number of raster threads of all processes together.
+- A process that the system ends, or a browser that fails, is replaced, and its part is rendered again. After three tries of one part, the run stops, and the message names the part by its time.
+- A render that stops or fails removes its parts, and the movie of before stays. The next run starts again, and it removes the parts of a run that was killed.
+- The heavy parts come first, by the time of two frames of each part. The line of the progress is for all processes, and its ETA counts the cost of the frames that are left.
+- `--range`, `--fps`, `--motion-blur`, `--dither`, `--backend`, `--encoder` and several looks go with `--jobs`. Each look is a movie of its own. WebM and GIF do not: with `--format mp4,gif`, the MP4 is made in parts and the GIF in one process, and a command that writes no MP4 stops.
+- The processes load the film file, so `--jobs` is an option of the command line. `renderFilmVideo` renders in the process that calls it.
+
+From code, `joinVideoParts` joins closed MP4 parts that you made with one encoder, one size and one frame rate. It adds the sound, the captions, the chapters and the title, and compares each frame of the joined movie with the parts before the movie takes its name:
+
+```ts
+import { joinVideoParts } from 'vizmatic'
+
+await joinVideoParts({
+    parts: [{ path: 'opening.mp4', frames: 300 }, { path: 'rest.mp4', frames: 1200 }],
+    fps: 60, outputPath: 'film.mp4', audioPath: 'narration.wav', title: 'My film',
+})
+```
+
 ## Sound
 
 `--audio` adds a track. The audio is padded or trimmed to the film's length. An MP4 gets stereo AAC at 48 kHz and 384 kbit/s, which is what YouTube asks for in an upload. FFmpeg must include AAC.

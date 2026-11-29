@@ -480,6 +480,7 @@ npx vizmatic narrated build . --draft                  # dist/<name>-draft.mp4, 
 npx vizmatic narrated build . --draft --scene answer   # dist/<name>-draft-answer.mp4: one scene alone, faster
 npx vizmatic narrated build .                          # dist/<name>.mp4: the delivered movie, at standard quality
 npx vizmatic narrated build . --quality high           # the same movie for an upload: with motion blur, and slower
+npx vizmatic narrated build . --jobs auto              # the same movie in parts, for a film with heavy frames
 ```
 
 The delivered movie has the `standard` quality: the full size and frame rate, and a picture that looks the same as `high` in a film of fades and short moves. `high` adds motion blur and compresses less, and takes up to twice the time. Use it, or `master`, for the copy that goes to a video site.
@@ -545,6 +546,8 @@ Each step also runs alone: `npx vizmatic narrated <step> .`
 ```
 
 Every key has a default. `output` is the name of the movie, and without it the movie has the name of the film file. `check` adds options to the check. `before` lists commands that run before the voice, such as one that computes the data of the film. `mix` is described below.
+
+`"render": { "jobs": "auto" }` renders the movie in [parts](exporting.html#a-movie-in-parts), in some processes at a time, and a number in place of `"auto"` sets how many. Use it for a film with heavy frames. `--jobs` of the build replaces it, and `--jobs 1` is one process. `workers` and `draftWorkers` are the raster threads of all processes together.
 
 ## Sound
 

@@ -3,7 +3,7 @@ import { totalmem } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import { encode as encodePng } from 'fast-png'
 import * as gifenc from 'gifenc'
-import { HARDWARE_H264_ENCODERS, renderRgbaVideo, resolveH264Encoder, type H264Encoder, type H264EncoderRequest, type HardwareH264Encoder, type RgbaVideoOutput, type VideoCodec, type VideoFrameInfo } from '../video'
+import { HARDWARE_H264_ENCODERS, renderRgbaVideo, resolveH264Encoder, type H264Encoder, type H264EncoderRequest, type HardwareH264Encoder, type RgbaVideoOptions, type RgbaVideoOutput, type VideoCodec, type VideoFrameInfo } from '../video'
 import { parseColor } from './color'
 import { frameToSvg, type Frame } from './display'
 import { RasterPool, defaultPoolSize, framesToJob, reportExportStats, sameRasterJob, type ExportStats, type RasterJob } from './raster'
@@ -252,12 +252,48 @@ export function filmEncoderSettings(quality: Quality = 'standard'): { crf: numbe
     return { crf: settings.crf, preset: settings.preset, tune: 'animation' }
 }
 
-export async function renderFilmVideo(
-    film: FilmDefinition | CompiledFilm,
-    outputPath: string,
-    options: FilmRenderOptions & { codec?: VideoCodec } = {},
-): Promise<FilmVideoOutput> {
-    const compiled = await resolveFilm(film, options)
+/**
+ * What all frames of a movie are made with. It is chosen one time, so that each part of a movie that several processes
+ * make has one picture and one set of encoder settings. It is plain data, so a process can send it to another one.
+ */
+export interface FilmMoviePlan {
+    width: number
+    height: number
+    fps: number
+    codec: VideoCodec
+    quality: Quality
+    from: number
+    to: number
+    /** The frames of the movie. The time of frame `i` is `from + i / fps`. */
+    count: number
+    motionBlur: number
+    shutter: number
+    dither: boolean
+    /** The encoder gets the settings that keep the grain of the dither. */
+    grain: boolean
+    encoder?: H264Encoder | H264EncoderRequest
+    backend: 'cpu' | 'gpu'
+    /** The GPU paints in half floats. */
+    float: boolean
+    backendReason: string
+    gpuDevice?: string
+    /** The hash of the film that the page of the GPU compiles itself. All pages must have one film. */
+    page?: string
+}
+
+/** A plan, and the renderer that its choice opened. */
+export interface ChosenFilmMovie {
+    plan: FilmMoviePlan
+    gpu?: GpuRasterizer
+    pool?: RasterPool
+    /** The page of the GPU compiles the film itself, so no draw lists go to it. */
+    source: boolean
+}
+
+type FilmVideoOptions = FilmRenderOptions & { codec?: VideoCodec }
+
+/** Choose what a movie is made with: its size, its frames, the encoder, and the CPU or the GPU. */
+export async function chooseFilmMovie(compiled: CompiledFilm, options: FilmVideoOptions = {}): Promise<ChosenFilmMovie> {
     const quality = QUALITY[options.quality ?? 'standard']
     if (!quality) throw new Error(`Unknown quality: ${options.quality}. Use draft, standard, high, or master.`)
     const size = evenSize(compiled, options.width)
@@ -271,8 +307,6 @@ export async function renderFilmVideo(
     const dither = options.dither ?? quality.dither
     const request = options.backend ?? 'auto'
     const ci = !!(process.env.CI || process.env.GITHUB_ACTIONS)
-    const isHardware = (value: H264EncoderRequest | undefined): value is HardwareH264Encoder =>
-        value !== undefined && value !== 'auto' && value !== 'libx264' && HARDWARE_H264_ENCODERS.includes(value)
     // Resolve native hardware H.264 encoders (VideoToolbox, NVENC, VAAPI, QSV, AMF):
     // - explicit hardware requests always probe (even in CI)
     // - explicit 'auto' or default HD+ non-grain local exports probe automatically
@@ -287,11 +321,11 @@ export async function renderFilmVideo(
     if (codec === 'h264' && (isHardware(encoder) || (encoder === 'auto' && !ci))) encoder = await probeEncoder(encoder)
     if (!['auto', 'cpu', 'gpu'].includes(request)) throw new Error('backend must be auto, cpu or gpu')
     if (ci && request === 'gpu') throw new Error('GPU rendering is disabled in CI. Use backend: cpu or auto.')
-    let gpu: GpuRasterizer | undefined
-    let keptPool: RasterPool | undefined
-    let source = false, float = false
     const demanding = motionBlur > 1 || size.width * size.height >= 3840 * 2160 || plan.workers < 8
         || (compiled.bloom > 0 && compiled.look?.dark === true)
+    let gpu: GpuRasterizer | undefined
+    let pool: RasterPool | undefined
+    let source = false, float = false
     let backendReason = ci ? 'CI uses CPU rendering' : request === 'cpu' ? 'CPU requested' : 'CPU avoids GPU probing for a short, small, or inexpensive export'
     if (!ci && request !== 'cpu' && (request === 'gpu' || (demanding && count >= 300 && size.width * size.height >= 1280 * 720))) {
         const { selectGpuRenderer } = await import('./gpu-selection')
@@ -299,71 +333,178 @@ export async function renderFilmVideo(
             request, ...size, from, to, count, subframes: motionBlur, shutterSpan: shutter / fps, dither,
             workers: plan.workers, memoryBudget: options.memoryBudget, keepPool: true, signal: options.signal,
         })
-        gpu = selection.gpu; keptPool = selection.pool; source = selection.source; float = selection.float; backendReason = selection.reason
+        gpu = selection.gpu; pool = selection.pool; source = selection.source; float = selection.float; backendReason = selection.reason
     }
     // A picture in half floats is dithered everywhere, also in a light look and with no bloom. The grain chooses the
     // default encoder, so that choice comes after the choice of the renderer.
     const grain = dither && (float || (compiled.bloom > 0 && compiled.look?.dark === true))
-    const pool = gpu ? undefined : (keptPool ?? new RasterPool(plan.workers))
     try {
         if (codec === 'h264' && encoder === undefined && !ci && !grain && size.width * size.height >= 1280 * 720 && count >= 60) encoder = await probeEncoder('auto')
-        const hardware = isHardware(encoder)
-        const stats: ExportStats = pool?.stats ?? {
-            workers: 0, computed: 0, reused: 0, mainMs: 0, rasterMs: 0, averageMs: 0, bloomMs: 0,
-            frameWaitMs: 0, encoderWaitMs: 0, encoderFinishMs: 0,
-        }
-        const next = gpu
-            ? gpuFrameStream(compiled, gpu, source, size, count, from, motionBlur, shutter / fps, dither, stats)
-            : frameStream(compiled, pool!, (index) => from + index / fps, size, count, plan.readAhead, motionBlur, shutter / fps, dither)
-        // When the export loop took the last frame. From then, it waits for the encoder.
-        let handed = 0
-        let lastPixels: Uint8Array | undefined
-        let lastWasRepeat = false
-        const output = await renderRgbaVideo(async (info) => {
-            const asked = performance.now()
-            if (handed > 0) stats.encoderWaitMs += asked - handed
-            const pixels = await next(info.index)
-            lastWasRepeat = lastPixels !== undefined && pixels === lastPixels
-            lastPixels = pixels
-            handed = performance.now()
-            stats.frameWaitMs += handed - asked
-            return pixels
-        }, {
-            width: size.width, height: size.height, fps, duration: (to - from) * 1000, outputPath,
-            frameIsRepeat: () => lastWasRepeat,
-            codec, h264Encoder: codec === 'h264' ? encoder ?? 'auto' : encoder, requireH264Encoder: options.requireH264Encoder,
-            ...(encoder === 'videotoolbox' ? { videoToolboxQuality: quality.videoToolboxQuality }
-                : { crf: codec === 'vp9' ? quality.vp9Crf : quality.crf }),
-            preset: quality.preset,
-            // Flat color and fine lines keep their edges better with this tuning.
-            tune: codec === 'h264' && !hardware ? filmEncoderSettings(options.quality).tune : undefined,
-            x264Params: codec === 'h264' && grain && !hardware ? quality.grain : undefined,
-            threads: options.threads ?? 6,
-            audioPath: options.audioPath,
-            audioOffset: from > 0 ? from : undefined,
-            ffmpegPath: options.ffmpegPath,
-            // An MP4 carries the film's title, chapters, and captions. A range render shifts them to its own start.
-            title: compiled.title,
-            chapters: options.chapters === false ? [] : shiftedChapters(compiled, from),
-            captions: options.embedCaptions === false ? [] : shiftedCaptions(compiled, from, Math.min(to, from + count / fps)),
-            signal: options.signal,
-            onProgress: options.onProgress,
-        })
-        stats.encoderFinishMs = performance.now() - handed
-        if (gpu) { stats.rasterMs = gpu.rasterMs; stats.bloomMs = gpu.bloomMs; stats.readbackMs = gpu.readbackMs }
-        reportExportStats(stats)
-        return { ...output, title: compiled.title, workers: pool?.size ?? 0, motionBlur, codec,
-            backend: gpu ? 'gpu' : 'cpu', backendReason, ...(gpu ? { gpuDevice: gpu.device, gpuPrecision: float ? 'half-float' as const : 'byte' as const } : {}) }
-    } finally {
+    } catch (error) {
         await pool?.close()
         await gpu?.close()
+        throw error
     }
+    return {
+        plan: {
+            ...size, fps, codec, quality: options.quality ?? 'standard', from, to, count, motionBlur, shutter, dither, grain, encoder,
+            backend: gpu ? 'gpu' : 'cpu', float, backendReason, ...(gpu ? { gpuDevice: gpu.device, ...(source ? { page: gpu.filmHash } : {}) } : {}),
+        },
+        gpu, pool, source,
+    }
+}
+
+const isHardware = (value: H264EncoderRequest | undefined): value is HardwareH264Encoder =>
+    value !== undefined && value !== 'auto' && value !== 'libx264' && HARDWARE_H264_ENCODERS.includes(value)
+
+/** Some frames of a movie, in a file of their own. */
+export interface FilmMoviePart {
+    /** The first frame, and how many. */
+    first: number
+    count: number
+    outputPath: string
+    onProgress?: (frame: VideoFrameInfo) => void | Promise<void>
+}
+
+/** An open renderer. It stays open from one part of a movie to the next one. */
+export interface OpenFilmMovie {
+    readonly stats: ExportStats
+    readonly workers: number
+    /** The hash of the film that the page of the GPU compiles itself. */
+    readonly page?: string
+    /** Paint frames and drop them, and return the milliseconds that they took. */
+    probe(first: number, count: number): Promise<number>
+    encode(part: FilmMoviePart, tracks?: Pick<RgbaVideoOptions, 'audioPath' | 'audioOffset' | 'title' | 'chapters' | 'captions' | 'duration'>): Promise<RgbaVideoOutput>
+    close(): Promise<void>
+}
+
+/** Open the renderer of a plan, or use the one that the choice opened. */
+export async function openFilmMovie(
+    compiled: CompiledFilm,
+    plan: FilmMoviePlan,
+    options: Pick<FilmRenderOptions, 'workers' | 'memoryBudget' | 'threads' | 'ffmpegPath' | 'requireH264Encoder' | 'signal'> = {},
+    chosen?: Omit<ChosenFilmMovie, 'plan'>,
+): Promise<OpenFilmMovie> {
+    const { from, fps, motionBlur, dither, codec, encoder } = plan
+    const size = { width: plan.width, height: plan.height }
+    const quality = QUALITY[plan.quality]
+    const render = planRender(size.width, size.height, motionBlur, options)
+    const opened = chosen ?? (plan.backend === 'gpu'
+        ? await (await import('./gpu-selection')).openGpuRenderer(compiled, plan.float, options.signal)
+        : { source: false })
+    const gpu = opened.gpu, source = opened.source
+    const pool = gpu ? undefined : (chosen?.pool ?? new RasterPool(render.workers))
+    const stats: ExportStats = pool?.stats ?? {
+        workers: 0, computed: 0, reused: 0, mainMs: 0, rasterMs: 0, averageMs: 0, bloomMs: 0,
+        frameWaitMs: 0, encoderWaitMs: 0, encoderFinishMs: 0,
+    }
+    // The number of a frame in the movie gives its time, so a part has the times of the whole movie, to the last bit.
+    const frames = (first: number, count: number) => {
+        const timeOf = (index: number) => from + (first + index) / fps
+        return gpu
+            ? gpuFrameStream(compiled, gpu, source, size, count, timeOf, motionBlur, plan.shutter / fps, dither, stats)
+            : frameStream(compiled, pool!, timeOf, size, count, render.readAhead, motionBlur, plan.shutter / fps, dither)
+    }
+    return {
+        stats,
+        workers: pool?.size ?? 0,
+        ...(gpu && source ? { page: gpu.filmHash } : {}),
+        async probe(first, count) {
+            const next = frames(first, count), started = performance.now()
+            for (let index = 0; index < count; index++) {
+                options.signal?.throwIfAborted()
+                await next(index)
+            }
+            return performance.now() - started
+        },
+        async encode(part, tracks) {
+            const next = frames(part.first, part.count)
+            // When the export loop took the last frame. From then, it waits for the encoder.
+            let handed = 0
+            let lastPixels: Uint8Array | undefined
+            let lastWasRepeat = false
+            const hardware = isHardware(encoder)
+            const output = await renderRgbaVideo(async (info) => {
+                const asked = performance.now()
+                if (handed > 0) stats.encoderWaitMs += asked - handed
+                const pixels = await next(info.index)
+                lastWasRepeat = lastPixels !== undefined && pixels === lastPixels
+                lastPixels = pixels
+                handed = performance.now()
+                stats.frameWaitMs += handed - asked
+                return pixels
+            }, {
+                width: size.width, height: size.height, fps, duration: part.count * 1000 / fps, outputPath: part.outputPath,
+                frameIsRepeat: () => lastWasRepeat,
+                codec, h264Encoder: codec === 'h264' ? encoder ?? 'auto' : encoder, requireH264Encoder: options.requireH264Encoder,
+                ...(encoder === 'videotoolbox' ? { videoToolboxQuality: quality.videoToolboxQuality }
+                    : { crf: codec === 'vp9' ? quality.vp9Crf : quality.crf }),
+                preset: quality.preset,
+                // Flat color and fine lines keep their edges better with this tuning.
+                tune: codec === 'h264' && !hardware ? filmEncoderSettings(plan.quality).tune : undefined,
+                x264Params: codec === 'h264' && plan.grain && !hardware ? quality.grain : undefined,
+                threads: options.threads ?? 6,
+                ffmpegPath: options.ffmpegPath,
+                signal: options.signal,
+                onProgress: part.onProgress,
+                ...tracks,
+            })
+            stats.encoderFinishMs = performance.now() - handed
+            return output
+        },
+        async close() {
+            if (gpu) { stats.rasterMs = gpu.rasterMs; stats.bloomMs = gpu.bloomMs; stats.readbackMs = gpu.readbackMs }
+            await pool?.close()
+            await gpu?.close()
+        },
+    }
+}
+
+/** What an MP4 carries beside its picture. A range render shifts the chapters and the captions to its own start. */
+export function filmMovieTracks(compiled: CompiledFilm, plan: FilmMoviePlan, options: FilmRenderOptions): Pick<RgbaVideoOptions, 'audioPath' | 'audioOffset' | 'title' | 'chapters' | 'captions'> {
+    const { from, to, count, fps } = plan
+    return {
+        audioPath: options.audioPath,
+        audioOffset: from > 0 ? from : undefined,
+        title: compiled.title,
+        chapters: options.chapters === false ? [] : shiftedChapters(compiled, from),
+        captions: options.embedCaptions === false ? [] : shiftedCaptions(compiled, from, Math.min(to, from + count / fps)),
+    }
+}
+
+export async function renderFilmVideo(
+    film: FilmDefinition | CompiledFilm,
+    outputPath: string,
+    options: FilmVideoOptions = {},
+): Promise<FilmVideoOutput> {
+    const compiled = await resolveFilm(film, options)
+    return renderChosenFilmMovie(compiled, await chooseFilmMovie(compiled, options), outputPath, options)
+}
+
+/** What the output of a movie says of the GPU that painted it. */
+export const paintOf = (plan: FilmMoviePlan): Pick<FilmVideoOutput, 'gpuDevice' | 'gpuPrecision'> =>
+    plan.backend === 'gpu' ? { gpuDevice: plan.gpuDevice, gpuPrecision: plan.float ? 'half-float' : 'byte' } : {}
+
+/** Render a movie in this process, with the renderer that its choice opened. */
+export async function renderChosenFilmMovie(compiled: CompiledFilm, chosen: ChosenFilmMovie, outputPath: string, options: FilmVideoOptions = {}): Promise<FilmVideoOutput> {
+    const { plan } = chosen
+    const movie = await openFilmMovie(compiled, plan, options, chosen)
+    let output: RgbaVideoOutput
+    try {
+        output = await movie.encode({ first: 0, count: plan.count, outputPath, onProgress: options.onProgress },
+            { duration: (plan.to - plan.from) * 1000, ...filmMovieTracks(compiled, plan, options) })
+    } finally {
+        await movie.close()
+    }
+    reportExportStats(movie.stats)
+    return { ...output, title: compiled.title, workers: movie.workers, motionBlur: plan.motionBlur, codec: plan.codec,
+        backend: plan.backend, backendReason: plan.backendReason, ...paintOf(plan) }
 }
 
 /** Keep GPU readback and delivery overlapped without retaining a film's worth of raw frames. */
 function gpuFrameStream(
     film: CompiledFilm, gpu: GpuRasterizer, source: boolean, size: { width: number; height: number },
-    count: number, from: number, subframes: number, shutterSpan: number, dither: boolean, stats: ExportStats,
+    count: number, timeOf: (index: number) => number, subframes: number, shutterSpan: number, dither: boolean, stats: ExportStats,
 ): (index: number) => Promise<Uint8Array> {
     const pending = new Map<number, Promise<Uint8Array>>()
     let before: Promise<{ job: RasterJob | null; pixels: Promise<Uint8Array> } | null> = Promise.resolve(null)
@@ -371,7 +512,7 @@ function gpuFrameStream(
         const previous = before
         const rendered = (async () => {
             const started = performance.now()
-            const times = Array.from({ length: subframes }, (_, sub) => from + index / film.fps + sub / subframes * shutterSpan)
+            const times = Array.from({ length: subframes }, (_, sub) => timeOf(index) + sub / subframes * shutterSpan)
             const frames: Frame[] = []
             let job: RasterJob | null = null
             if (!source) {

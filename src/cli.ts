@@ -237,7 +237,7 @@ function usageText() {
   vizmatic film <file...> [--out <dir>] [--look midnight,paper] [--format mp4,webm,gif,png,svg] [--quality draft|standard|high|master]
                 [--backend auto|cpu|gpu] [--encoder auto|libx264|nvenc|videotoolbox|vaapi|qsv|amf]
                 [--dither|--no-dither] [--fps <n>] [--width <n>] [--motion-blur <n>] [--shutter <0-1>] [--range a:b] [--frame t[,t]] [--every <seconds>]
-                [--sheet] [--columns <n>] [--poster] [--workers <n>] [--audio <file>] [--name <output name>] [--background <color|none>]
+                [--sheet] [--columns <n>] [--poster] [--workers <n>] [--jobs <n>|auto] [--audio <file>] [--name <output name>] [--background <color|none>]
                 [--ffmpeg <path>] [--json]
   vizmatic doctor [--probe-gpu] [--ffmpeg <path>] [--json]
   vizmatic looks [--json]
@@ -258,6 +258,7 @@ Frames:
   Video requires a film or createAnimation(theme) and FFmpeg on PATH; it writes H.264 MP4 with optional AAC audio at 1-120 fps.
   A film is a file whose default export comes from film() or narrated() in vizmatic/stage. The render, check, and video commands detect films.
   A narrated film is a folder with a script, scenes, and film.json. "vizmatic narrated" alone lists its steps.
+  --jobs renders an MP4 in parts, in some processes at a time. auto measures some frames, and keeps one process when more would save little time.
   A film check looks where the film comes to rest. --motion also looks at every frame, and reports collisions and blank frames between pictures as warnings.
   --text-margin sets how near text may come to an edge of the frame. The default is 2% of the shorter side, and 0 turns the rule off.
   --text-gap <part> turns on the rule for crowded text: how near text may come to another mark, as a part of its font size. Try 0.3.
@@ -271,6 +272,7 @@ Examples:
   vizmatic new intro --template explainer
   vizmatic preview intro.ts
   vizmatic film intro.ts --out dist/films --look midnight,paper --quality high
+  vizmatic film intro.ts --quality high --jobs auto
   vizmatic film intro.ts --frame 2.5,7 --width 1280
   vizmatic film intro.ts --every 5 --sheet --width 480
   vizmatic examples/attention-head.tsx --out dist/frames --theme dark,light
@@ -2358,6 +2360,10 @@ async function main() {
         })))
     } else if (command === 'film') {
         await filmCommand(rest)
+    } else if (command === 'film-worker') {
+        // A worker of "vizmatic film --jobs", which starts it.
+        const { runFilmWorker } = await import('./film-jobs')
+        await runFilmWorker(importFrame)
     } else if (command === 'preview') {
         await previewCommand(rest)
     } else if (command === 'new') {

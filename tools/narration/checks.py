@@ -199,7 +199,9 @@ def check_film(given, root, looks, report, composed=False):
     if not isinstance(render, dict):
         report.add(file, "render", f"{shown(render)} is not an object", 'Give { "workers": 6, "draftWorkers": 3 }')
     else:
-        keys(render, RENDER, file, "render.", report)
+        keys(render, {*RENDER, "jobs"}, file, "render.", report)
+        if "jobs" in render and render["jobs"] != "auto" and not (whole(render["jobs"]) and render["jobs"] > 0):
+            report.add(file, "render.jobs", f"{shown(render['jobs'])} is not a number of processes", 'Give "auto", or a whole number over 0, such as 4')
         for key in RENDER:
             if key in render and not (whole(render[key]) and render[key] > 0):
                 report.add(file, f"render.{key}", f"{shown(render[key])} is not a number of threads", "Give a whole number over 0")
