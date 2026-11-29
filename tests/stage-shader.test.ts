@@ -468,6 +468,12 @@ describe('the GLSL of an author', () => {
         expect(of('float noise(vec2 p) { return 0.5; }\nvec4 paint(vec2 at) { return vec4(noise(at)); }').names).not.toContain('noise')
         expect(of('struct Hit { float t; };\nvec4 paint(vec2 at) { Hit h; return vec4(h.t); }').names).not.toContain('Hit')
         expect(of('vec4 paint(vec2 at) { return vec4(snowfall); }', ['snowfall']).names).not.toContain('snowfall')
+        for (const own of ['const float focus = 2.0;', 'const float near = 1.0, focus = 3.0;', 'const mat3 focus = mat3(1.0);', 'const ivec2 near = ivec2(1, 2), focus = ivec2(3);', 'const float[2] focus = float[2](0.1, 0.2);', 'float focus[2];', 'struct Lens { float a; } focus;', 'float two(float x) { return x; } vec2 focus;'])
+            expect(of(`${own}\nvec4 paint(vec2 at) { return vec4(focus); }`).names, own).not.toContain('focus')
+        // One in a function hides that of the library there, and not in the others.
+        for (const own of ['float f(float focus) { return focus; }', 'float f() { float near = 1.0, focus = 2.0; return focus; }', 'struct Lens { float a, focus; };', 'const float x = max(1.0, 2.0);', '#define NEAR focus'])
+            expect(of(`${own}\nvec4 paint(vec2 at) { return vec4(focus); }`).names, own).toContain('focus vz_focus')
+        expect(of('vec3 light(Ray ray) { return vec3(focus * aperture); }').names).toMatch(/focus vz_focus[^]*aperture vz_open/)
         expect(of('#define hash(p) fract(sin(p) * 43758.5453)\nvec4 paint(vec2 at) { return vec4(hash(at.x)); }').names).not.toContain('hash')
     })
 

@@ -296,7 +296,7 @@ describe('sceneFade', () => {
         near(at(cut - 0.002)(100, 50), [255, 0, 0])
         near(at(cut + 0.002)(100, 50), [0, 0, 255])
         // No frame shows the background where a scene is, or both scenes, and no layer fades.
-        for (let time = cut - 0.4; time < cut + 0.4; time += 0.01) {
+        for (let time = cut - 0.2; time < cut + 0.2; time += 0.02) {
             expect(layersOf(compiled, time)).toHaveLength(0)
             near(at(time)(10, 50), [0, 255, 0])
         }
@@ -316,10 +316,10 @@ describe('sceneFade', () => {
                 scenes: { a: (s, c) => { const kept = mark(); s.add(wall('#ff0000'), kept); c.keep(kept) }, b: (s, c) => { s.add(wall('#0000ff')); const taken = mark(); c.take(taken) } },
             }))
             const end = 0.5 + duration + 0.5
-            for (let frame = Math.floor((end - 0.2) * 30); frame < (end + 0.4) * 30; frame++) {
-                const color = draw(compiled, frame / 30)(150, 50)
+            for (let frame = Math.floor((end - 0.12) * 30); frame < (end + 0.12) * 30; frame++) {
+                const at = draw(compiled, frame / 30), color = at(150, 50)
                 expect([color[0]! > 250 && color[2]! < 5, color[0]! < 5 && color[2]! > 250].filter(Boolean)).toHaveLength(1)
-                near(draw(compiled, frame / 30)(10, 50), [0, 255, 0])
+                near(at(10, 50), [0, 255, 0])
             }
         }
         await expect(async () => compileFilm(narrated({

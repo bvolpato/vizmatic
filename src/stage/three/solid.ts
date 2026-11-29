@@ -7,7 +7,7 @@ import { Node, objectName } from '../node'
 import type { Block } from '../layout'
 import type { ColorInput } from '../color'
 import { apply, matScale, rectPath, type Vec } from '../geometry'
-import { clock } from '../track'
+import { clock, standsIn } from '../track'
 import { sub } from './solid-geometry'
 import { checkKeys, shown } from './solid-light'
 import { isPart, type Moving, type Part3D } from './solid-part'
@@ -15,7 +15,7 @@ import { drawSolids, viewOf, type Picture3D } from './solid-picture'
 import type { FilmSolids, SolidsBy, SolidsScene } from '../solids'
 import { solidImage } from './gpu/data'
 import { Field3D } from './gpu/field'
-import type { Gpu3DOptions } from './gpu/frame'
+import { readSolids, type Gpu3DOptions } from './gpu/frame'
 import type { Vec3 } from './index'
 
 export { floor3d, instances3d, Instances3D, isUpright, Part3D, part3d, rig3d, type Floor3DOptions, type Instance3D, type Material3D } from './solid-part'
@@ -132,7 +132,9 @@ export class Solid3D extends Node {
         this.number = numberOf(this)
         objectName(this, 'solids')
         this.rawOps = function (this: Solid3D, matrix, alpha, ops, blend) {
-            const picture = this.imageAt(clock.now)
+            const { shown } = this, late = shown?.made && shown.part === clock.part && standsIn(shown.time) ? shown.made : null
+            if (late) readSolids(this.parts, this.options, clock.now)
+            const picture = late ?? this.imageAt(clock.now)
             if (!picture) return
             const [a, b, c, d, e, f] = matrix
             ops.push({

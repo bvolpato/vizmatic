@@ -12,14 +12,14 @@ import type { ShaderPoints } from './gpu-points'
 import { CAMERA_NUMBERS, type ShaderData, type ShaderTexture, type ShaderType, type ShaderUniform } from './gpu-shader'
 import type { Develop, GpuLayer, GpuPicture } from './gpu-picture'
 import { isImageAsset, type ImageAsset } from './image'
-import { Node, objectName } from './node'
+import { Node, objectName, type StageImage } from './node'
 import { joined, outlineOf } from './materials/outline'
 import { outlineSegments } from './outline-segments'
 import { penShape } from './three/sight'
 import { image } from './shapes'
 import type { Value } from './anim'
 import { text, type TextOptions } from './text'
-import { clock } from './track'
+import { clock, standsIn } from './track'
 
 type Vec3 = readonly [number, number, number]
 /** A value, or a function of the time of the film in seconds. */
@@ -226,6 +226,7 @@ export class ShaderNode extends Node {
     private readonly lists = new Map<unknown, ShaderNumbers>()
     private readonly layersBefore: GpuLayer[] = []
     private last: { time: number; part: unknown; picture: GpuPicture } | null = null
+    private drawn: { time: number; part: unknown; image: StageImage } | null = null
 
     constructor(readonly options: ShaderOptions) {
         const who = `shader${options?.name ? ` '${options.name}'` : ''}`
@@ -269,10 +270,13 @@ export class ShaderNode extends Node {
         this.who = who
         objectName(this, 'shader')
         this.rawOps = function (this: ShaderNode, matrix, alpha, ops, blend, around) {
-            const picture = this.pictureAt(clock.now, around)
+            let { drawn } = this
+            if (drawn && drawn.part === clock.part && standsIn(drawn.time)) this.reads(clock.now)
+            else this.drawn = drawn = { time: clock.now, part: clock.part, image: { src: '', width, height, gpu: this.pictureAt(clock.now, around) } }
+            const { image } = drawn
             const [a, b, c, d, e, f] = matrix, x = -width / 2, y = -height / 2
             ops.push({
-                kind: 'image', image: { src: '', width, height, gpu: picture }, matrix: [a, b, c, d, e + a * x + c * y, f + b * x + d * y],
+                kind: 'image', image, matrix: [a, b, c, d, e + a * x + c * y, f + b * x + d * y],
                 alpha, blend: this.get('blend') !== 'normal' ? this.get('blend') : (blend ?? 'normal'), node: this,
             })
         } as Node['rawOps']
@@ -295,6 +299,14 @@ export class ShaderNode extends Node {
         if (depth <= 1e-6) return null
         const k = c[12]! / depth, m = this.worldMatrix(), [x, y] = apply(m, c[13]! + dot(3) * k, c[14]! - dot(6) * k)
         return [x, y, k * matScale(m)]
+    }
+
+    /** Read the values at a time, and stop at one that is wrong, with no picture. */
+    private reads(time: number): void {
+        const { exposure = 1, uniforms = {} } = this.options
+        this.least('exposure', read(exposure, time), time)
+        for (const [name, value] of Object.entries(uniforms)) if (moves(value)) this.uniform(name, value, [time])
+        if (this.entry === 'light') at(time, () => this.cameraAt(time))
     }
 
     private build(time: number, around?: Surroundings): GpuPicture {

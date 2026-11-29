@@ -335,7 +335,7 @@ describe('GPU startup settlement', () => {
     })
 })
 
-const packetOf = (ops: Frame['ops']) => encodeGpuJob({ frames: [{ width: 2, height: 2, background: null, bloom: 0, dark: true, ops }], width: 2, height: 2, dither: false })
+const packetOf = (ops: Frame['ops'], gpu = false) => encodeGpuJob({ frames: [{ width: 2, height: 2, background: null, bloom: 0, dark: true, ops, ...(gpu ? { gpu } : {}) }], width: 2, height: 2, dither: false })
 
 async function startRuntime(upload: 'ok' | 'network error' | 'HTTP error', unavailableSource = false, packets = [packetOf([])]) {
     const readback = deferred<PlaneLayout[]>(), copying = deferred<void>(), next = deferred<Response>()
@@ -400,6 +400,19 @@ describe('GPU runtime final-frame delivery', () => {
         } finally {
             await runtime.finish()
         }
+    })
+
+    it('asks the GPU if it painted the pictures of a frame before the pixels go out', async () => {
+        const painted = deferred<void>(), asked = vi.spyOn(await import('../src/stage/gpu-paint'), 'gpuPainted').mockReturnValue(painted.promise)
+        let out = false
+        const starting = startRuntime('ok', false, [packetOf([], true)]).then((runtime) => { out = true; return runtime })
+        await expect.poll(() => asked.mock.calls.length).toBe(1)
+        for (let i = 0; i < 20; i++) await setImmediate()
+        expect(out).toBe(false)
+        painted.resolve()
+        const runtime = await starting
+        runtime.readback.resolve([])
+        await runtime.finish()
     })
 
     it('paints a frame again when only its light is another one', async () => {
