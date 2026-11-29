@@ -232,7 +232,7 @@ function usageText() {
     return `Films:
   vizmatic new <name> [--template explainer|equation|architecture|chart|deck|story|narrated] [--force]
   vizmatic narrated <build|voice|score|mix|check|poster|stills|sheet|beats|transcribe|sync|lag|probe|resound|draft> <folder> [options of the step] [--dry-run]
-  vizmatic narrated batch <folder of films> [--jobs <n>|auto] [--only <id ...>] [--changed] [--draft] [--check-only] [--json]
+  vizmatic narrated batch <folder of films> [--films <n>|auto] [--jobs <n>|auto] [--only <id ...>] [--changed] [--draft] [--check-only] [--json]
   vizmatic narrated gallery <folder of films> --out <folder> [--draft] [--copy] [--title <text>]
   vizmatic preview <file> [--port <n>] [--open]
   vizmatic check <file> [--look midnight,paper] [--motion] [--content-top <px>] [--text-margin <px>] [--text-gap <part>] [--text-size <px>] [--empty-space <part>] [--empty-seconds <s>] [--reading-speed <n>] [--stepped] [--json]
@@ -260,7 +260,7 @@ Frames:
   Video requires a film or createAnimation(theme) and FFmpeg on PATH; it writes H.264 MP4 with optional AAC audio at 1-120 fps.
   A film is a file whose default export comes from film() or narrated() in vizmatic/stage. The render, check, and video commands detect films.
   A narrated film is a folder with a script, scenes, and film.json. "vizmatic narrated" alone lists its steps.
-  --jobs renders an MP4 in parts, in some processes at a time. A run that was stopped continues with the parts that are done.
+  --jobs renders an MP4 in parts, in some processes at a time. auto measures some frames, and keeps one process when more would save little time.
   A film check looks where the film comes to rest. --motion also looks at every frame, and reports collisions and blank frames between pictures as warnings.
   --text-margin sets how near text may come to an edge of the frame. The default is 2% of the shorter side, and 0 turns the rule off.
   --text-gap <part> turns on the rule for crowded text: how near text may come to another mark, as a part of its font size. Try 0.3.

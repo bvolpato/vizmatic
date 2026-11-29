@@ -277,6 +277,8 @@ export interface FilmMoviePlan {
     float: boolean
     backendReason: string
     gpuDevice?: string
+    /** The hash of the film that the page of the GPU compiles itself. All pages must have one film. */
+    page?: string
 }
 
 /** A plan, and the renderer that its choice opened. */
@@ -346,7 +348,7 @@ export async function chooseFilmMovie(compiled: CompiledFilm, options: FilmVideo
     return {
         plan: {
             ...size, fps, codec, quality: options.quality ?? 'standard', from, to, count, motionBlur, shutter, dither, grain, encoder,
-            backend: gpu ? 'gpu' : 'cpu', float, backendReason, ...(gpu ? { gpuDevice: gpu.device } : {}),
+            backend: gpu ? 'gpu' : 'cpu', float, backendReason, ...(gpu ? { gpuDevice: gpu.device, ...(source ? { page: gpu.filmHash } : {}) } : {}),
         },
         gpu, pool, source,
     }
@@ -368,6 +370,8 @@ export interface FilmMoviePart {
 export interface OpenFilmMovie {
     readonly stats: ExportStats
     readonly workers: number
+    /** The hash of the film that the page of the GPU compiles itself. */
+    readonly page?: string
     /** Paint frames and drop them, and return the milliseconds that they took. */
     probe(first: number, count: number): Promise<number>
     encode(part: FilmMoviePart, tracks?: Pick<RgbaVideoOptions, 'audioPath' | 'audioOffset' | 'title' | 'chapters' | 'captions' | 'duration'>): Promise<RgbaVideoOutput>
@@ -404,6 +408,7 @@ export async function openFilmMovie(
     return {
         stats,
         workers: pool?.size ?? 0,
+        ...(gpu && source ? { page: gpu.filmHash } : {}),
         async probe(first, count) {
             const next = frames(first, count), started = performance.now()
             for (let index = 0; index < count; index++) {

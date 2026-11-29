@@ -18,6 +18,8 @@ SCENE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*\Z")
 MOVIE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 # A cue id is a name that a scene types.
 CUE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*\Z")
+# A variable of the environment.
+VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 # The voice step speaks American English, and these are the two families of Kokoro voices for it.
 VOICE_NAME = re.compile(r"a[fm]_[a-z]+\Z")
 
@@ -172,7 +174,7 @@ def check_film(given, root, looks, report, composed=False):
     file = "film.json"
     if not isinstance(given, dict):
         return report.add(file, "the file", "does not hold one object", 'Give an object, such as { "output": "My-Film" }')
-    keys(given, {"entry", "output", "look", "voice", "check", "render", "before", "mix"}, file, "", report)
+    keys(given, {"entry", "output", "look", "voice", "check", "render", "before", "inputs", "env", "mix"}, file, "", report)
     entry = given.get("entry", "film.ts")
     if not isinstance(entry, str) or not entry or Path(entry).is_absolute() or ".." in Path(entry).parts:
         report.add(file, "entry", f"{shown(entry)} is not a file of the folder", 'Give the film file, such as "film.ts"')
@@ -209,6 +211,10 @@ def check_film(given, root, looks, report, composed=False):
     before = given.get("before", [])
     if not (isinstance(before, list) and all(isinstance(command, list) and command and all(isinstance(word, str) for word in command) for command in before)):
         report.add(file, "before", "is not a list of commands", 'Give each command as a list of words, such as [["uv", "run", "data/make_numbers.py"]]')
+    # What the programs of the film read, and the variables that it reads. A build with --changed compares them.
+    for key, rule, what in (("inputs", lambda path: path and not Path(path).is_absolute(), 'paths from this folder, such as ["data", "../shared/logo.png"]'), ("env", VARIABLE.match, 'names of variables, such as ["NIGHT_SIZE"]')):
+        if key in given and not (isinstance(given[key], list) and all(isinstance(word, str) and rule(word) for word in given[key])):
+            report.add(file, key, f"is not a list of {'paths' if key == 'inputs' else 'names'}", f"Give {what}")
     check_mix(given.get("mix", {}), root, file, report, composed)
 
 

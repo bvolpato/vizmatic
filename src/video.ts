@@ -1043,16 +1043,6 @@ export interface VideoPart {
     frames: number
 }
 
-/** Can a part of an earlier run be joined? A machine that lost its power can leave a part that is not whole. */
-export async function isWholeVideoPart(part: VideoPart, fps: number, ffmpegPath = 'ffmpeg', signal?: AbortSignal): Promise<boolean> {
-    try {
-        await readPicturePackets(ffmpegPath, part.path, part.frames, fps, 'not whole', signal)
-        return true
-    } catch {
-        return false
-    }
-}
-
 export interface JoinVideoOptions extends MovieTrackOptions {
     /** The parts in the order of the movie, all with one size, one frame rate and one encoder. */
     parts: readonly VideoPart[]
@@ -1089,8 +1079,17 @@ export async function joinVideoParts(options: JoinVideoOptions): Promise<{ frame
     const list = join(directory, `.${basename(outputPath)}.${id}.tmp.ffconcat`), made = join(directory, `.${basename(outputPath)}.${id}.tmp.mp4`)
     const tracks = await movieTracks(options, 'h264', duration, outputPath)
     try {
-        // The list gives the length of each part. Without it, FFmpeg takes the length from the header of the part, in milliseconds.
-        const entries = parts.map((part) => `file 'file:${resolve(part.path).replaceAll('\\', '/').replaceAll("'", "'\\''")}'\nduration ${(part.frames / fps).toFixed(6)}`)
+        // The list gives the length of each part. Without it, FFmpeg takes the length from the header of the part, in
+        // milliseconds. FFmpeg adds the lengths in microseconds, so each one is the step between two rounded times. A
+        // length that is rounded by itself would move the frames of a movie with many parts.
+        const micros = (frames: number) => Math.round(frames * 1_000_000 / fps)
+        let before = 0
+        const entries = parts.map((part) => {
+            const start = micros(before), length = micros(before += part.frames) - start
+            // A backslash is a separator on Windows only. Inside quotes, FFmpeg takes it as it is.
+            const path = process.platform === 'win32' ? resolve(part.path).replaceAll('\\', '/') : resolve(part.path)
+            return `file 'file:${path.replaceAll("'", "'\\''")}'\nduration ${Math.floor(length / 1_000_000)}.${String(length % 1_000_000).padStart(6, '0')}`
+        })
         await writeFile(list, `ffconcat version 1.0\n${entries.join('\n')}\n`, { mode: 0o600 })
         await new Promise<void>((done, fail) => {
             execFile(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-abort_on', 'empty_output',

@@ -6,13 +6,14 @@
  */
 import { execFile } from 'child_process'
 import { createHash } from 'crypto'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'fs'
+import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'fs'
 import { readFile } from 'fs/promises'
 import { availableParallelism } from 'os'
 import { basename, dirname, join, relative, resolve, sep } from 'path'
-import { findFilms, movieOf, type FilmReport, type FoundFilm } from './narrated-batch'
+import { findFilms, type FilmReport, type FoundFilm } from './narrated-batch'
+import { movieName, readFilmJson } from './narrated-cli'
 import { galleryPage, type Gallery, type GalleryFilm } from './narrated-gallery-page'
-import { readBuildRecord } from './narrated-record'
+import { fileHash, readBuildRecord } from './narrated-record'
 
 interface GalleryArgs {
     root: string
@@ -67,26 +68,32 @@ interface Probe {
     chapters?: { start_time: string; tags?: { title?: string } }[]
 }
 
-/** A small picture of a film. It is made again when the poster or the movie is newer. */
+/** A small picture of a film, from its poster or from a moment of its movie. */
 async function thumbnail(source: string, at: number | undefined, target: string): Promise<boolean> {
-    if (existsSync(target) && statSync(target).mtimeMs >= statSync(source).mtimeMs) return true
     mkdirSync(dirname(target), { recursive: true })
-    const made = await run('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...(at === undefined ? [] : ['-ss', at.toFixed(3)]), '-i', source, '-frames:v', '1', '-update', '1', '-vf', 'scale=640:-2:flags=lanczos', '-q:v', '3', target])
+    // A name with a percent sign is a name, and not a pattern of many files.
+    const input = at === undefined ? ['-f', 'image2', '-pattern_type', 'none', '-i', source] : ['-ss', at.toFixed(3), '-i', source]
+    const made = await run('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...input, '-frames:v', '1', '-update', '1', '-vf', 'scale=640:-2:flags=lanczos', '-q:v', '3', target])
     return made !== undefined && existsSync(target)
 }
 
-/** What the last batch said of a film, unless a build of the film came after it. */
-function lastReport(film: FoundFilm, names: readonly string[]): FilmReport | undefined {
-    const time = (path: string) => (existsSync(path) ? statSync(path).mtimeMs : 0)
+/** What the last batches said of a film: why its movie is an old one, and what the check found. A build that came after a report makes it void. */
+function lastReports(film: FoundFilm, names: readonly string[], shown: string | undefined): { failed?: FilmReport; check?: FilmReport['check'] } {
     const at = (name: string, kind: string) => join(film.folder, 'dist', `${name}.${kind}.json`)
-    const name = [...names].sort((a, b) => time(at(b, 'batch')) - time(at(a, 'batch')))[0]!
-    const said = time(at(name, 'batch'))
-    if (said === 0 || names.some((one) => time(at(one, 'build')) > said)) return undefined
-    try {
-        return JSON.parse(readFileSync(at(name, 'batch'), 'utf8')) as FilmReport
-    } catch {
-        return undefined
-    }
+    const time = (name: string, kind: string) => (existsSync(at(name, kind)) ? statSync(at(name, kind)).mtimeMs : 0)
+    const reports = names.flatMap((name) => ['batch', 'check'].map((kind) => ({ name, kind, time: time(name, kind) })))
+        .filter((one) => one.time > 0 && (one.kind === 'check' ? names : [one.name]).every((name) => time(name, 'build') <= one.time))
+        .sort((a, b) => b.time - a.time)
+        .flatMap(({ name, kind }) => {
+            try {
+                return [{ name, kind, report: JSON.parse(readFileSync(at(name, kind), 'utf8')) as FilmReport }]
+            } catch {
+                return []
+            }
+        })
+    // A draft that failed does not make the delivered movie an old one, and a check with no error does not make a movie new.
+    const last = [reports.find(({ name, kind }) => kind === 'batch' && (shown === undefined || name === shown)), reports.find(({ kind }) => kind === 'check')]
+    return { failed: reports.find((one) => last.includes(one) && one.report.result === 'failed')?.report, check: reports.find((one) => one.report.check)?.report.check }
 }
 
 const emptyFilm = (film: FoundFilm): GalleryFilm => ({
@@ -95,15 +102,16 @@ const emptyFilm = (film: FoundFilm): GalleryFilm => ({
 })
 
 async function galleryFilm(film: FoundFilm, args: GalleryArgs): Promise<GalleryFilm> {
-    const delivered = movieOf(film, false).name, draftName = movieOf(film, true).name
+    const { output } = readFilmJson(film.folder), delivered = movieName({ output }, false), draftName = movieName({ output }, true)
     const there = (name: string) => existsSync(join(film.folder, 'dist', `${name}.mp4`))
     const name = (args.draft ? [draftName, delivered] : [delivered, draftName]).find(there)
     const movie = name === undefined ? undefined : join(film.folder, 'dist', `${name}.mp4`)
     const made: GalleryFilm = { ...emptyFilm(film), draft: name === draftName }
-    const last = lastReport(film, [delivered, draftName])
-    if (last?.result === 'failed') made.failed = last.error ?? 'see its log'
-    if (last?.check) made.check = { errors: last.check.errors, warnings: last.check.warnings, findings: last.check.findings.map(({ severity, code, message, time }) => ({ severity, code, message, time })) }
-    const file = `${film.id.replaceAll('/', '--')}.jpg`, poster = ['poster.png', 'poster.jpg'].map((one) => join(film.folder, one)).find(existsSync)
+    const last = lastReports(film, [delivered, draftName], name)
+    if (last.failed) made.failed = last.failed.error ?? 'see its log'
+    if (last.check) made.check = { errors: last.check.errors, warnings: last.check.warnings, findings: last.check.findings.map(({ severity, code, message, time }) => ({ severity, code, message, time })) }
+    // The folders of the films are folders here too, so two films never have one file.
+    const thumb = join(args.out, 'posters', ...`${film.id}.jpg`.split('/')), poster = ['poster.png', 'poster.jpg'].map((one) => join(film.folder, one)).find(existsSync)
     if (movie !== undefined && name !== undefined) {
         const probe = JSON.parse(await run('ffprobe', ['-v', 'error', '-show_format', '-show_streams', '-show_chapters', '-of', 'json', movie]) ?? '{}') as Probe
         const video = probe.streams?.find((stream) => stream.codec_type === 'video')
@@ -117,26 +125,26 @@ async function galleryFilm(film: FoundFilm, args: GalleryArgs): Promise<GalleryF
         made.chapters = (probe.chapters ?? []).map((chapter) => ({ title: chapter.tags?.title ?? '', time: Number(chapter.start_time) }))
         const beside = await readFile(join(film.folder, 'dist', `${name}.vtt`), 'utf8').catch(() => undefined)
         made.captions = readVtt(beside ?? await run('ffmpeg', ['-nostdin', '-v', 'error', '-i', movie, '-map', '0:s:0?', '-f', 'webvtt', '-']) ?? '')
+        // A verdict is of one file.
+        made.version = (await fileHash(movie) ?? '').slice(0, 16)
         const record = await readBuildRecord(film.folder, name)
-        // The movie of another build has another picture or another sound, and a verdict is of one movie.
-        made.version = createHash('sha256').update(record ? `${record.picture} ${record.sound}` : `${bytes} ${made.length}`).digest('hex').slice(0, 12)
-        if (record?.check && !last?.check) {
-            const { findings } = record.check
+        if (record && !last.check && record.outputs[`${name}.mp4`]?.startsWith(made.version)) {
+            const { findings } = record
             const errors = findings.filter((found) => found.severity === 'error').length
             made.check = { errors, warnings: findings.length - errors, findings: findings.map(({ severity, code, message, time }) => ({ severity, code, message, time })) }
         }
         if (args.copy) {
-            const target = join(args.out, 'movies', `${film.id.replaceAll('/', '--')}.mp4`)
+            const target = join(args.out, 'movies', ...`${film.id}.mp4`.split('/'))
             mkdirSync(dirname(target), { recursive: true })
-            if (!existsSync(target) || statSync(target).size !== bytes || statSync(target).mtimeMs < statSync(movie).mtimeMs) copyFileSync(movie, target)
+            copyFileSync(movie, target, constants.COPYFILE_FICLONE)
             made.movie = address(args.out, target)
         } else {
             made.movie = address(args.out, movie)
         }
         // The middle of a film shows more than its first frame, which can be a title card or black.
-        if (!poster && await thumbnail(movie, Math.min(film.meta.posterAt ?? made.length * 0.4, Math.max(0, made.length - 0.1)), join(args.out, 'posters', file))) made.poster = `posters/${encodeURIComponent(file)}`
+        if (!poster && await thumbnail(movie, Math.min(film.meta.thumbnailAt ?? made.length * 0.4, Math.max(0, made.length - 0.1)), thumb)) made.poster = address(args.out, thumb)
     }
-    if (poster && await thumbnail(poster, undefined, join(args.out, 'posters', file))) made.poster = `posters/${encodeURIComponent(file)}`
+    if (poster && await thumbnail(poster, undefined, thumb)) made.poster = address(args.out, thumb)
     return made
 }
 
@@ -149,8 +157,9 @@ export async function buildGallery(args: GalleryArgs): Promise<{ gallery: Galler
         for (let next = queue.shift(); next; next = queue.shift()) {
             const [film, index] = next
             try {
-                if (film.problem) throw new Error(film.problem)
                 made[index] = await galleryFilm(film, args)
+                // The movie of a film with a mistake in meta.json is there, and the page says what the mistake is.
+                if (film.problem) made[index].failed = film.problem
             } catch (error) {
                 // One film with a mistake in a file does not keep the others from the page.
                 made[index] = { ...emptyFilm(film), failed: (error as Error).message }
@@ -158,8 +167,8 @@ export async function buildGallery(args: GalleryArgs): Promise<{ gallery: Galler
         }
     }))
     const gallery: Gallery = {
-        // Two folders of films on one machine are two galleries in a browser.
-        id: `${basename(dirname(args.root))}/${basename(args.root)}`,
+        // Two folders of films on one machine are two galleries in a browser. The page does not say where the folder is.
+        id: createHash('sha256').update(args.root).digest('hex').slice(0, 16),
         title: args.title ?? `Films of ${basename(args.root)}`,
         films: made,
     }

@@ -2,7 +2,9 @@
  * Meshes for solids: points, normals, texture places, and triangles. Each maker gives a mesh of its own, and a film
  * puts meshes together as parts of a rig.
  */
+import type { ColorInput } from '../color'
 import type { Path } from '../geometry'
+import { linearInto } from './solid-color'
 import type { Vec3 } from './index'
 
 export interface Mesh3D {
@@ -14,9 +16,17 @@ export interface Mesh3D {
     readonly uv: Float32Array
     /** Three points for each triangle. */
     readonly i: Uint32Array
+    /** The color of each point, three numbers of plain light that the color of the material is multiplied by. `mesh3d.paint` makes them. */
+    readonly c?: Float32Array
     /** The mesh has no inside to look at, so a triangle that looks away is hidden by another one. */
     readonly closed: boolean
 }
+
+/**
+ * A simpler mesh for a place where a mesh is small, from the pixels that one unit of it has there. Many things of one
+ * mesh take it. It is so near to the mesh that the eye does not see the change.
+ */
+export const simpler = new WeakMap<Mesh3D, (pixels: number) => Mesh3D>()
 
 /** A place in space: rows of a matrix with a move in the fourth column. */
 export type Pose3D = readonly [number, number, number, number, number, number, number, number, number, number, number, number]
@@ -148,6 +158,7 @@ export function loft(sections: readonly (readonly Vec3[])[], options: { caps?: b
 /** A tube along points. The radius is a number, or a function of the way along it, and `flat` makes it an ellipse. */
 export function tube(points: readonly Vec3[], radius: number | ((u: number) => number), options: { sides?: number; flat?: number; caps?: boolean } = {}): Mesh3D {
     need('tube', Array.isArray(points) && points.length > 1 && points.every((q) => q.length === 3 && q.every(Number.isFinite)), 'two or more points [x, y, z]')
+    need('tube', typeof radius === 'function' || Number.isFinite(radius), 'a radius, such as 0.1, or a function of the way along the tube')
     const sides = count('tube', 'sides', options.sides ?? 12, 3), flat = options.flat ?? 1, m = points.length
     let up: Vec3 = [0, 0, 1]
     const sections = points.map((point, s) => {
@@ -200,12 +211,31 @@ export function lathe(profile: readonly (readonly [number, number])[], options: 
 }
 
 export function ball(radius: number, options: { sides?: number; rings?: number } = {}): Mesh3D {
-    const rings = options.rings ?? 24
-    return { ...lathe(Array.from({ length: rings + 1 }, (_, k) => { const t = -Math.PI / 2 + k / rings * Math.PI; return [Math.cos(t) * radius, Math.sin(t) * radius] as const }), { sides: options.sides ?? 48 }), closed: true }
+    const rings = options.rings ?? 24, sides = options.sides ?? 48, mesh = roundBall(radius, sides, rings), made = new Map<number, Mesh3D>()
+    simpler.set(mesh, (pixels) => {
+        // The side of a ball is a chain of lines. They are under a seventh of a pixel from the circle.
+        const need = BALLS.find((n) => n >= 2.5 * Math.sqrt(radius * pixels) + 3) ?? sides
+        if (need >= sides) return mesh
+        if (!made.has(need)) made.set(need, roundBall(radius, need, Math.max(4, Math.min(rings, need >> 1))))
+        return made.get(need)!
+    })
+    return mesh
+}
+const BALLS = [8, 12, 16, 24, 32, 40] as const
+function roundBall(radius: number, sides: number, rings: number): Mesh3D {
+    return { ...lathe(Array.from({ length: rings + 1 }, (_, k) => { const t = -Math.PI / 2 + k / rings * Math.PI; return [Math.cos(t) * radius, Math.sin(t) * radius] as const }), { sides }), closed: true }
 }
 
 /** A box around the origin, with edges that catch the light when `bevel` is over 0. */
 export function box(width: number, depth: number, height: number, bevel = 0): Mesh3D {
+    const mesh = boxOf(width, depth, height, bevel)
+    if (bevel > 0) {
+        let plain: Mesh3D | undefined
+        simpler.set(mesh, (pixels) => (bevel * pixels > 0.4 ? mesh : plain ??= boxOf(width, depth, height, 0)))
+    }
+    return mesh
+}
+function boxOf(width: number, depth: number, height: number, bevel: number): Mesh3D {
     const b = new Builder(), h: Vec3 = [width / 2, depth / 2, height / 2], k = Math.min(bevel, h[0], h[1], h[2])
     const faces: [Vec3, Vec3, Vec3][] = [[[1, 0, 0], [0, 1, 0], [0, 0, 1]], [[-1, 0, 0], [0, -1, 0], [0, 0, 1]], [[0, 1, 0], [-1, 0, 0], [0, 0, 1]], [[0, -1, 0], [1, 0, 0], [0, 0, 1]], [[0, 0, 1], [1, 0, 0], [0, 1, 0]], [[0, 0, -1], [-1, 0, 0], [0, 1, 0]]]
     const size = (v: Vec3) => Math.abs(v[0]) * h[0] + Math.abs(v[1]) * h[1] + Math.abs(v[2]) * h[2]
@@ -332,6 +362,8 @@ export function merge(...parts: readonly (Mesh3D | readonly [Mesh3D, Pose3D])[])
     const list = parts.map((part) => ('p' in part ? [part, STILL] as const : part))
     const points = list.reduce((sum, [mesh]) => sum + mesh.p.length, 0), count = list.reduce((sum, [mesh]) => sum + mesh.i.length, 0)
     const p = new Float32Array(points), n = new Float32Array(points), uv = new Float32Array(points / 3 * 2), i = new Uint32Array(count)
+    // A mesh with no colors has the color of its material, which is white times that color.
+    const c = list.some(([mesh]) => mesh.c) ? new Float32Array(points).fill(1) : undefined
     let at = 0, ai = 0
     for (const [mesh, m] of list) {
         const f = normalMatrix(m)
@@ -344,12 +376,29 @@ export function merge(...parts: readonly (Mesh3D | readonly [Mesh3D, Pose3D])[])
             n[at + k + 2] = nz / l
         }
         uv.set(mesh.uv, at / 3 * 2)
+        if (mesh.c) c!.set(mesh.c, at)
         for (let k = 0; k < mesh.i.length; k++) i[ai + k] = mesh.i[k]! + at / 3
         at += mesh.p.length
         ai += mesh.i.length
     }
-    return { p, n, uv, i, closed: list.every(([mesh]) => mesh.closed) }
+    return { p, n, uv, i, closed: list.every(([mesh]) => mesh.closed), ...(c && { c }) }
+}
+
+/**
+ * A copy of a mesh with a color at each point, from a function of the place of the point and of the direction that the
+ * surface looks to there. Between points, colors mix in plain light. The color of the material is multiplied by them.
+ */
+export function paint(mesh: Mesh3D, color: (at: Vec3, out: Vec3) => ColorInput): Mesh3D {
+    need('paint', mesh?.p instanceof Float32Array, 'a mesh, such as mesh3d.ball(1)')
+    need('paint', typeof color === 'function', "a function of a place that gives a color, such as ([x, y, z]) => (z > 0 ? '#ffcc66' : '#223344')")
+    const c = new Float32Array(mesh.p.length)
+    for (let k = 0; k < c.length; k += 3) {
+        const at: Vec3 = [mesh.p[k]!, mesh.p[k + 1]!, mesh.p[k + 2]!], made = color(at, [mesh.n[k]!, mesh.n[k + 1]!, mesh.n[k + 2]!])
+        need('paint', !!made, `a color for each place, such as '#ffcc66'. At [${at.map((n) => Math.round(n * 100) / 100).join(', ')}], the function gives ${shown(made)}`)
+        linearInto(made, c, k)
+    }
+    return { ...mesh, c }
 }
 
 /** The makers of meshes for a `solid3d` scene. */
-export const mesh3d = { box, ball, capsule, tube, lathe, sheet, loft, extrude, merge } as const
+export const mesh3d = { box, ball, capsule, tube, lathe, sheet, loft, extrude, merge, paint } as const

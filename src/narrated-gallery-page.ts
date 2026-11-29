@@ -66,6 +66,7 @@ h1{font-size:20px;line-height:1.25;letter-spacing:-.01em;text-wrap:balance}
 .chips button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--page)}
 .chips .num{margin-left:6px;opacity:.75}
 .notice{margin-top:10px;color:var(--warn)}
+.inner .notice{margin:0;padding:10px 14px;border:1px solid var(--bad);border-radius:8px;color:var(--bad)}
 main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(300px,380px) minmax(0,1fr)}
 .list{list-style:none;margin:0;padding:8px;overflow:auto;border-right:1px solid var(--rule)}
 .row{display:grid;grid-template-columns:128px minmax(0,1fr);gap:12px;width:100%;padding:8px;border:0;border-radius:10px;background:none;text-align:left}
@@ -147,8 +148,14 @@ const SCRIPT = String.raw`
 
   // What the person decided, in the browser. A browser can refuse it, and the page then keeps it until it closes.
   let kept = {}, stores = true;
-  try { kept = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch { stores = false; }
-  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(kept)); stores = true; } catch { stores = false; } byId('notice').hidden = stores; };
+  const read = () => { try { return JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch { stores = false; return undefined; } };
+  kept = read() || {};
+  /** Another tab can have the page too, so a save changes one film in what is stored, and nothing else. */
+  const save = (film, state) => {
+    kept = { ...(read() || kept), [film.id]: state };
+    try { localStorage.setItem(KEY, JSON.stringify(kept)); stores = true; } catch { stores = false; }
+    byId('notice').hidden = stores;
+  };
   const stateOf = (film) => kept[film.id] || {};
   const stale = (film) => { const { verdict, version } = stateOf(film); return Boolean(verdict) && version !== film.version; };
 
@@ -161,10 +168,12 @@ const SCRIPT = String.raw`
     ['findings', 'With findings', (film) => film.check && film.check.findings.length > 0],
     ['missing', 'Not built', (film) => !film.movie || film.failed],
   ];
-  let filter = 'all', search = '', category = '', current, video, marks = [];
-  const shown = () => films.filter((film) => FILTERS.find(([id]) => id === filter)[2](film)
+  // The film that is open stays in the list when its verdict takes it out of the filter. The next film is then the next one.
+  let filter = 'all', search = '', category = '', current, pinned, video, marks = [];
+  const passes = (film) => FILTERS.find(([id]) => id === filter)[2](film)
     && (!category || film.category === category)
-    && (!search || [film.title, film.id, film.description, film.category].join(' ').toLowerCase().includes(search)));
+    && (!search || [film.title, film.id, film.description, film.category].join(' ').toLowerCase().includes(search));
+  const shown = () => films.filter((film) => film === pinned || passes(film));
 
   const marksOf = (film) => {
     const { verdict, note } = stateOf(film), check = film.check;
@@ -178,16 +187,34 @@ const SCRIPT = String.raw`
       film.movie || film.failed ? undefined : h('span', { class: 'meta' }, 'not built'),
     ];
   };
+  /** Only the rows and the counts that a verdict or a note changes. A click that is on its way keeps its row. */
+  const drawRow = (film) => {
+    const row = [...document.querySelectorAll('.row')].find((button) => button.dataset.id === film.id);
+    if (row) row.querySelector('.marks').replaceChildren(...marksOf(film).filter(Boolean));
+    drawCounts();
+  };
   const drawList = () => {
     const list = shown();
     byId('list').replaceChildren(...list.map((film) => h('li', {}, h('button', { class: 'row', type: 'button', 'data-id': film.id, 'aria-current': film === current ? 'true' : undefined, onclick: () => open(film) },
       h('span', { class: 'thumb' }, film.poster ? h('img', { src: film.poster, alt: '', loading: 'lazy', width: 640, height: 360 }) : undefined, film.length ? h('time', {}, clock(film.length)) : undefined),
       h('span', {}, h('b', {}, film.title), film.category ? h('span', { class: 'meta' }, film.category) : undefined, h('span', { class: 'marks' }, marksOf(film)))))));
     if (list.length === 0) byId('list').append(h('li', { class: 'none' }, 'No film here. Choose another filter, or clear the search.'));
-    byId('chips').replaceChildren(...FILTERS.map(([id, name, test]) => {
-      const count = films.filter(test).length;
-      return id !== 'all' && count === 0 && id !== filter ? undefined : h('button', { type: 'button', 'aria-pressed': String(id === filter), onclick: () => { filter = id; drawList(); } }, name, h('span', { class: 'num' }, String(count)));
-    }).filter(Boolean));
+    drawCounts();
+  };
+  const pin = () => { pinned = current && passes(current) ? current : undefined; };
+  const choose = (change) => { change(); pin(); drawList(); };
+  const chips = FILTERS.map(([id, name, test]) => {
+    const count = h('span', { class: 'num' });
+    return { id, test, count, button: h('button', { type: 'button', onclick: () => choose(() => { filter = id; }) }, name, count) };
+  });
+  byId('chips').append(...chips.map(({ button }) => button));
+  const drawCounts = () => {
+    for (const { id, test, count, button } of chips) {
+      const found = films.filter(test).length;
+      count.textContent = String(found);
+      button.hidden = id !== 'all' && found === 0 && id !== filter;
+      button.setAttribute('aria-pressed', String(id === filter));
+    }
     const done = films.filter((film) => stateOf(film).verdict && !stale(film)).length;
     byId('sum').textContent = [plural(films.length, 'film'), clock(films.reduce((sum, film) => sum + film.length, 0)) + ' in all', done + ' of ' + films.filter((film) => film.movie).length + ' reviewed'].join(' · ');
   };
@@ -197,8 +224,8 @@ const SCRIPT = String.raw`
     const state = { ...stateOf(current) };
     if (state.verdict === verdict && !stale(current)) { delete state.verdict; delete state.version; }
     else { state.verdict = verdict; state.version = current.version; }
-    kept[current.id] = state;
-    save(); drawDecision(); drawList();
+    save(current, state);
+    drawDecision(); drawRow(current);
   };
   const drawDecision = () => {
     const { verdict } = stateOf(current);
@@ -232,7 +259,7 @@ const SCRIPT = String.raw`
 
   const open = (film, focus) => {
     if (video) { video.pause(); video.removeAttribute('src'); video.load(); }
-    current = film; marks = []; video = undefined;
+    current = film; pin(); marks = []; video = undefined;
     const view = byId('view');
     if (!film) { view.replaceChildren(); return; }
     let stage;
@@ -244,6 +271,8 @@ const SCRIPT = String.raw`
         const text = 'WEBVTT\n\n' + film.captions.map((cue) => stamp(cue.from) + ' --> ' + stamp(cue.to) + '\n' + cue.text.replace(/-->/g, '→') + '\n').join('\n');
         video.append(h('track', { kind: 'captions', label: 'Captions', srclang: 'en', src: URL.createObjectURL(new Blob([text], { type: 'text/vtt' })) }));
       }
+      // After a click on the player, the keys are those of the page. The tab key still leads into the player.
+      video.addEventListener('click', (event) => { if (event.detail > 0) setTimeout(() => event.target.blur()); });
       video.addEventListener('timeupdate', follow);
       video.addEventListener('seeked', follow);
       video.addEventListener('error', () => stage.replaceWith(h('div', { class: 'nomovie' }, 'The browser cannot play this movie. Is it still at this place?', h('code', {}, decodeURI(film.movie)))), { once: true });
@@ -252,13 +281,13 @@ const SCRIPT = String.raw`
       stage = h('div', { class: 'nomovie' }, film.failed ? 'The last build failed: ' + film.failed : 'This film was not built.', h('code', {}, 'vizmatic narrated build ' + film.folder));
     }
     const note = h('textarea', { id: 'note', 'aria-label': 'Note', placeholder: 'What to change, and when', oninput: () => {
-      kept[film.id] = { ...stateOf(film), note: note.value.trim() ? note.value : undefined };
-      save();
-    }, onchange: drawList });
+      save(film, { ...stateOf(film), note: note.value.trim() ? note.value : undefined });
+    }, onchange: () => drawRow(film) });
     note.value = stateOf(film).note || '';
     const check = film.check;
     view.replaceChildren(h('div', { class: 'inner' },
       stage,
+      film.movie && film.failed ? h('p', { class: 'notice error' }, 'The last build failed: ' + film.failed + '. This is the movie of before.') : undefined,
       h('div', { class: 'head' },
         h('div', {}, h('h2', {}, film.title),
           h('p', { class: 'meta' }, [film.category, film.length ? clock(film.length) : '', film.picture, film.bytes ? bytes(film.bytes) : '', film.draft && film.movie ? 'draft' : '', film.folder].filter(Boolean).join(' · ')),
@@ -302,7 +331,9 @@ const SCRIPT = String.raw`
   });
   document.addEventListener('keydown', (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
-    const tag = event.target.tagName;
+    const tag = event.target.tagName, arrow = event.key.startsWith('Arrow');
+    // The player has these keys itself when it has the focus.
+    if (tag === 'VIDEO' && (event.key === ' ' || arrow)) return;
     if (event.key === 'Escape') { event.target.blur(); return; }
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if ((event.key === ' ' || event.key === 'Enter') && tag === 'BUTTON' && !event.target.classList.contains('row')) return;
@@ -316,10 +347,12 @@ const SCRIPT = String.raw`
     };
     if (!actions[event.key]) return;
     event.preventDefault();
+    // A key that is held moves on, and does not decide again and again.
+    if (event.repeat && !arrow) return;
     actions[event.key]();
   });
-  byId('search').addEventListener('input', (event) => { search = event.target.value.trim().toLowerCase(); drawList(); });
-  byId('category').addEventListener('change', (event) => { category = event.target.value; drawList(); });
+  byId('search').addEventListener('input', (event) => { choose(() => { search = event.target.value.trim().toLowerCase(); }); });
+  byId('category').addEventListener('change', (event) => { choose(() => { category = event.target.value; }); });
   byId('export').addEventListener('click', () => {
     const made = { gallery: gallery.title, films: films.filter((film) => stateOf(film).verdict || stateOf(film).note).map((film) => {
       const { verdict, note } = stateOf(film);
@@ -327,6 +360,17 @@ const SCRIPT = String.raw`
     }) };
     const link = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(made, null, 2) + '\n'], { type: 'application/json' })), download: 'verdicts.json' });
     document.body.append(link); link.click(); link.remove();
+  });
+  // A verdict of another tab.
+  addEventListener('storage', (event) => {
+    if (event.key !== KEY) return;
+    kept = read() || kept;
+    for (const film of films) drawRow(film);
+    if (current) {
+      drawDecision();
+      const note = byId('note');
+      if (note && note !== document.activeElement) note.value = stateOf(current).note || '';
+    }
   });
   const categories = [...new Set(films.map((film) => film.category).filter(Boolean))].sort();
   byId('category').hidden = categories.length < 2;

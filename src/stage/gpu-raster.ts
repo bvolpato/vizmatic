@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { readFile, readdir } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { dirname, join } from 'node:path'
@@ -51,6 +51,8 @@ async function body(request: IncomingMessage, maximum: number): Promise<Buffer> 
 export class GpuRasterizer {
     device = ''
     usesFilmSource = false
+    /** The hash of the film that the page compiles itself. */
+    filmHash?: string
     rasterMs = 0
     bloomMs = 0
     readbackMs = 0
@@ -117,6 +119,7 @@ export class GpuRasterizer {
         const filmBundle = this.filmSource && await bundleGpuFilm(this.filmSource).catch(() => undefined)
         if (filmBundle) {
             this.files.set('film.js', filmBundle)
+            this.filmHash = createHash('sha256').update(filmBundle).digest('hex')
             const directory = dirname(path)
             for (const name of await readdir(directory)) if (name.endsWith('.js')) this.files.set(`engine/${name}`, await readFile(join(directory, name)))
             const fonts = join(directory, '..', '..', 'assets', 'fonts')

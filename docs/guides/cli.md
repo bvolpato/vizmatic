@@ -155,7 +155,7 @@ npx vizmatic film intro.ts --out dist/films --look midnight,paper --quality high
 | `--columns <n>` | Tiles in a row of a contact sheet. |
 | `--poster` | Also write a poster frame. |
 | `--workers <n>` | Rasterizer threads, of all processes together with `--jobs`. |
-| `--jobs <n>\|auto` | Render an MP4 in parts, in this many processes at a time, and continue an earlier run that stopped. See [A movie in parts](exporting.md#a-movie-in-parts). |
+| `--jobs <n>\|auto` | Render an MP4 in parts, in this many processes at a time. `auto` measures some frames, and keeps one process when more would save little time. See [A movie in parts](exporting.md#a-movie-in-parts). |
 | `--backend auto\|cpu\|gpu` | Movie renderer. Auto compares local GPU speed and sampled pixels for longer, demanding HD exports; CI uses CPU. GPU requires installed Chrome, Edge, or Chromium. With the dither, `gpu` paints in [half floats](exporting.md#half-floats), for smooth light from many halos, rays, or gradients. |
 | `--encoder auto\|libx264\|nvenc\|videotoolbox\|vaapi\|qsv\|amf` | MP4 encoder. Auto probes local hardware H.264 encoders on non-grain HD exports (`>= 720p`, `>= 60` frames) and keeps `libx264` for grain, short clips, and CI. An explicit hardware encoder must pass a real encode probe. |
 | `--audio <file>` | Add a sound track. |
@@ -185,7 +185,7 @@ npx vizmatic narrated stills my-film --scene answer
 
 | Step | Meaning |
 |---|---|
-| `build` | The one command of a film. It brings the voice, the score of a film with a `score.json`, the sound mix, the beat list, the layout check with motion, and the movie up to date, runs only the steps that have work to do, and says why it runs or skips each one. A picture that did not change is not rendered again, and only a new sound goes into its movie. `--force` renders it. `--draft` writes `<name>-draft.mp4` and no file of the delivered movie. `--draft --scene <id,...>` makes a draft of those scenes alone. `--quality`, `--workers`, `--jobs`, `--dither` and `--no-dither` set the render. A finding of the check stops the build, unless you pass `--allow-findings`. |
+| `build` | The one command of a film. It brings the voice, the score of a film with a `score.json`, the sound mix, the beat list, the layout check with motion, and the movie up to date, runs only the steps that have work to do, and says why it runs or skips each one. `--changed` does nothing when nothing of the film changed since its last build. `--draft` writes `<name>-draft.mp4` and no file of the delivered movie. `--draft --scene <id,...>` makes a draft of those scenes alone. `--quality`, `--workers`, `--jobs`, `--dither` and `--no-dither` set the render. A finding of the check stops the build, unless you pass `--allow-findings`. |
 | `voice`, `mix` | The voice of the script, made on this machine, and the sound mix. |
 | `score` | Compose the score of `score.json`, locked to the words of the voice. It puts the moments of the plan on the beat, says how far each one moved, and writes the WAV of the music. |
 | `draft` | A timing with estimated times and no sound. It never replaces a measured timing. |
@@ -203,20 +203,20 @@ Every step first checks `film.json`, `script.json`, `score.json`, and the timing
 Build each narrated film under a folder, and write a page to review them. See [Many films](narrated-films.md#many-films).
 
 ```bash
-npx vizmatic narrated batch videos --draft --jobs 4
+npx vizmatic narrated batch videos --draft --films 4
 npx vizmatic narrated batch videos --changed
 npx vizmatic narrated gallery videos --out review
 ```
 
 | Flag of `batch` | Meaning |
 |---|---|
-| `--jobs <n>\|auto` | Films at a time. The default is `auto`, by the cores and the memory. |
+| `--films <n>\|auto` | Films at a time. The default is `auto`, by the cores and the memory. |
+| `--jobs <n>\|auto` | Processes for the render of one film. With more than one film at a time, the default is 1. |
 | `--only <id ...>` | These films, by their path from the root or by the name of their folder. |
-| `--changed` | Leave out the films that did not change since their last build. |
+| `--changed` | Leave a movie as it is when nothing of the film differs from its last build. |
 | `--draft`, `--quality <quality>` | Drafts, or the quality of the movies, as in the build. |
 | `--check-only` | Only the layout check, with motion. |
 | `--allow-findings` | Render a film with findings of its check too. |
-| `--force` | Check and render the pictures that did not change too. |
 | `--report <file>`, `--json` | Another place for the report, and the report in place of the table. |
 
 `gallery` takes `--out <folder>`, `--draft` for the drafts first, `--copy` to put the movies beside the page, and `--title <text>`.

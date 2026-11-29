@@ -40,7 +40,7 @@ build: voice is skipped: timing.json is the voice of this script, and its 4 take
 build: mix is skipped: narration.wav is the mix of this timing and of this film.json
 build: beats is skipped: the timing did not change. To print the beats: vizmatic narrated beats my-film
 build: check runs: the picture can change with any file of the film
-build: render runs: a draft of the whole film, because scenes/answer.ts changed
+build: render runs: a draft of the whole film
 build: record runs: the movie keeps the timing of its picture, for the resound and sync steps
 build: ran check, render, record. Skipped: voice, mix, beats.
 build: wrote dist/A-Cache-in-Two-Scenes-draft.mp4, a draft. There is no delivered movie yet: a build without --draft writes dist/A-Cache-in-Two-Scenes.mp4.
@@ -495,11 +495,36 @@ The build runs these steps in the folder, in this order. It skips a step that ha
 6. The render writes the movie under its name, with the title, the chapters, and the captions inside it.
 7. `record` writes `<name>.timing.json` beside the movie: the timing that its picture was rendered with.
 
-A run with no change runs nothing. The build keeps `dist/<name>.build.json` beside a movie: the files that its picture was made from, the options of its render, the findings of its check, and the sound that it has. The files are the modules of the film, each file that the film reads while it compiles, such as an image, a font or a data file in any folder, and the library. So the build knows what changed:
+A run with no change still runs the check, the render and the record. It skips the voice, the score, the mix and the beat list. `--changed` leaves a movie as it is when nothing of the film differs from its last build, and it says what differs when it builds again.
 
-- When nothing of the picture changed, the check and the render are skipped. The build says so, and names the file that changed when it renders again.
-- When only the sound changed, such as the mix or the score, the build puts the new sound into the movie with the `resound` step, in a few seconds.
-- `--force` checks and renders a picture that did not change too. Use it for a film that depends on something that the build cannot see, such as the output of a program that a scene runs.
+```bash
+npx vizmatic narrated build . --changed
+```
+
+```text
+build: dist/A-Cache-in-Two-Scenes.mp4 is current: nothing of it changed since its build. Without --changed, the build makes it again.
+build: dist/A-Cache-in-Two-Scenes.mp4 is made again: scenes/answer.ts changed
+```
+
+For that, a build keeps `dist/<name>.build.json` beside its movie. It has the hash of each of these:
+
+- the movie, its captions, and the record of its timing
+- the script, the score, the timing, `film.json`, `narration.wav`, and each WAV of the mix
+- each module of the film, and each file that the film reads while it loads, compiles and draws, in any folder
+- the names in each folder that the film lists, and each path that it looks for and does not find
+- Vizmatic, with its fonts and its sound tools
+- the options of the build, but not its threads and processes, which leave the movie as it is
+
+The record is made while the film loads, so a file that changes during the build makes the record invalid. Some things cannot be compared: a program that the film runs, another thread, a network, a database, a recursive listing of a folder, the clock, a random number with no seed, and a variable of the environment. A film with one of them is made again, always. Two keys of `film.json` say what they depend on:
+
+```json
+{ "inputs": ["data", "../shared/logo.svg"], "env": ["NIGHT_SIZE"] }
+```
+
+- `inputs` names the files and the folders that the programs of the film read: those of `before`, and those that a scene runs. A folder counts with everything in it. A film with `before` and no `inputs` is made again, always.
+- `env` names the variables of the environment that the film reads.
+
+A movie with findings of its check is current only with `--allow-findings`.
 
 The build is made so that it cannot spoil a delivered movie:
 
@@ -550,9 +575,9 @@ Each step also runs alone: `npx vizmatic narrated <step> .`
 }
 ```
 
-Every key has a default. `output` is the name of the movie, and without it the movie has the name of the film file. `check` adds options to the check. `before` lists commands that run before the voice, such as one that computes the data of the film. `mix` is described below.
+Every key has a default. `output` is the name of the movie, and without it the movie has the name of the film file. `check` adds options to the check. `before` lists commands that run before the voice, such as one that computes the data of the film. `inputs` and `env` are for [a build with `--changed`](#the-build). `mix` is described below.
 
-`"render": { "jobs": "auto" }` renders the movie in [parts](exporting.html#a-movie-in-parts), in some processes at a time, and a number in place of `"auto"` sets how many. Use it for a film with heavy frames. `--jobs` of the build replaces it, and `--jobs 1` is one process. `workers` and `draftWorkers` are the threads of one process: with jobs, the processes share the cores.
+`"render": { "jobs": "auto" }` renders the movie in [parts](exporting.html#a-movie-in-parts), in some processes at a time, and a number in place of `"auto"` sets how many. Use it for a film with heavy frames. `--jobs` of the build replaces it, and `--jobs 1` is one process. `workers` and `draftWorkers` are the raster threads of all processes together.
 
 ## Sound
 
@@ -759,33 +784,36 @@ npx vizmatic narrated batch videos --check-only        # the layout check of eac
 npx vizmatic narrated gallery videos --out review      # review/index.html: a page to watch and judge them
 ```
 
-Each folder with a `film.json` is a film, at any depth. Its id is its path from the root. A `meta.json` beside `film.json` says what the film is for a reader of the list. Each key is optional:
+Each folder with a `film.json` is a film, at any depth, but for `node_modules`, hidden folders, and folders inside a film. Its id is its path from the root. A `meta.json` beside `film.json` says what the film is for a reader of the list. Each key is optional:
 
 ```json
-{ "title": "Raft: one log, many machines", "description": "How a cluster agrees on an order.", "category": "Systems", "order": 3, "posterAt": 42 }
+{ "title": "Raft: one log, many machines", "description": "How a cluster agrees on an order.", "category": "Systems", "order": 3, "thumbnailAt": 42 }
 ```
 
-`order` places the film in the batch and in the gallery. Films with no order come after the others, by their path. `posterAt` is the second of the movie that the gallery shows, for a film with no `poster.png`.
+`order` places the film in the batch and in the gallery. Films with no order come after the others, by their path. `thumbnailAt` is the second of the movie that the gallery shows, for a film with no `poster.png`. Another key stops that film, and the message names the nearest key.
 
 ### The batch
 
-The batch runs the [build](#the-build) of each film, some at a time, so each step runs only when it has work. It never stops at a film that fails.
+The batch runs the [build](#the-build) of each film, some at a time. It goes on when a film fails.
 
-- `--jobs <n>` is the number of films at a time. The default is `auto`: about four cores for each film, at most six, and at most a half of the memory. The films share the cores, so each one renders in one process. With one film at a time, `"render": { "jobs": "auto" }` of `film.json` counts. One voice is made at a time, because the voice model takes the whole GPU.
-- What the steps of a film print goes to `dist/<name>.batch.log` in its folder.
+- As in the build, each movie is rendered. With `--changed`, a film is left as it is when nothing of it differs.
+- `--films <n>` is the number of films at a time. The default is `auto`: about four cores for each film, at most six, and at most a half of the memory. One voice is made at a time, because the voice model takes the whole GPU.
+- `--jobs <n>` or `--jobs auto` is the number of processes for the render of one film, as in the build. With more than one film at a time, each one renders in one process unless you pass it.
+- `--quality` and `--allow-findings` go to each build.
+- A delivered build of a film with a `scenes/poster.ts` also makes its [poster](#the-poster). When only the poster fails, the movie is there, and the command to run again is the one of the poster.
+- What the steps of a film print goes to `dist/<name>.batch.log` in its folder, and to `dist/<name>.check.log` with `--check-only`.
 - The end is a table: the result, the length, the size, the errors and warnings of the check, and the time of each film. A film that failed has the reason, its log, and the command that runs it again.
 - `narrated-batch.json` in the root holds the same as JSON, with each finding of each check. `--report <file>` gives it another place, and `--json` prints it in place of the table.
-- The command ends with exit code 1 when a film failed. A finding of the check is a failure, as in the build. `--allow-findings` builds with them, and the table counts them.
-- `--quality`, `--force` and `--allow-findings` go to each build. A delivered build of a film with a `scenes/poster.ts` also makes its poster.
+- The command ends with exit code 1 when a film failed, and with 130 when you stopped it. A finding of the check is a failure, as in the build. `--allow-findings` builds with them, and the table counts them.
 
 | Result | What it means |
 |---|---|
-| `built` | The movie was rendered. |
-| `resounded` | Only the sound changed. The movie has it, and its picture is the one of before. |
-| `current` | Nothing changed. |
+| `built` | The movie or the poster was made. |
+| `current` | With `--changed`: nothing differs from the last build. |
 | `checked` | With `--check-only`: the check ran. |
 | `failed` | A step stopped the build. |
-| `stopped` | You stopped the batch before this film was done. The next batch goes on. |
+| `stopped` | You stopped the batch while it worked on this film. |
+| `not started` | You stopped the batch before this film. |
 
 ### The gallery
 
@@ -800,7 +828,7 @@ The gallery is one page with a player for each film, its chapters, its captions,
 | `n`, `t` | Write a note, or add the time of the movie to it. `Esc` leaves the note. |
 | `c`, `f`, `/` | Captions, full screen, and the search. |
 
-A verdict is of one movie. When a later build changes the picture or the sound, the page says that the movie changed after the verdict, and the film is to review again. The filters show the films to review, the good and the bad ones, those with findings, and those that are not built.
+A verdict is of one movie file. When a later build makes another file, the page says that the movie changed after the verdict, and the film is to review again. A film whose last build failed shows the reason above the movie of before. Two tabs of one page keep the verdicts of both. The filters show the films to review, the good and the bad ones, those with findings, and those that are not built.
 
 The page asks no network. It plays the movies where they are, so keep the folders together, and run the command again after a build. `--copy` puts the movies beside the page, for a page that goes to another place. The page has the delivered movie of a film, or its draft when there is no other. `--draft` takes the draft first.
 
@@ -818,11 +846,11 @@ export const poster: IntroFunction = (s) => {
 }
 ```
 
-For another size, background or bloom, export a film in place of the function: `export default film({ background: '#07090f', poster: 0.5 }, (s) => { ... })`. A film with no such file gives the moment that `narrated({ poster })` names, or one at rest that shows much. `--frame <seconds>` takes another moment.
+The poster has the `look` of `film.json`. For another size, background or bloom, export a film in place of the function: `export default film({ background: '#07090f', poster: 0.5 }, (s) => { ... })`. A film with no such file gives the moment that `narrated({ poster })` names, or one at rest that shows much. `--frame <seconds>` takes another moment.
 
 ## Check before a full render
 
-A full render of a long film takes many minutes, and only a render in parts (`--jobs`) continues after a stop. Run these checks first.
+A full render of a long film takes many minutes, and the command line cannot continue a render that stopped. Run these checks first.
 
 1. **The voice.** `npx vizmatic narrated transcribe .` transcribes each take. A voice engine can say a word in a way that a listener hears as another word. Fix it with `pronounce`, and make the take again. A number that the transcript writes in digits or in words is not a difference.
 2. **The layout.** `npx vizmatic narrated check .` reports marks off the frame, text on text, text near the edge of the frame, and lines across text, at the moments where the film comes to rest.
