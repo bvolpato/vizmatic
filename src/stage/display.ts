@@ -574,12 +574,13 @@ export function texturesOf(op: ImageOp, scale: number): readonly TextureLayer[] 
 /**
  * Serialize a frame to standalone SVG. Text is already outlines, so no fonts are needed. `detail` is the pixels of
  * the output for each pixel of the frame, for a rasterizer that enlarges the SVG and for the pictures of soft light. It
- * is the `scale` by default. `texture` gives a reference in place of the bytes of a texture.
+ * is the `scale` by default. `texture` gives a reference in place of the bytes of a texture. `view` is the part to show, in
+ * pixels of the frame, and it can reach over the edges of the frame.
  */
-export function frameToSvg(frame: Frame, options: { scale?: number; transparent?: boolean; detail?: number; texture?: (pixels: PixelImage) => string } = {}): string {
+export function frameToSvg(frame: Frame, options: { scale?: number; transparent?: boolean; detail?: number; texture?: (pixels: PixelImage) => string; view?: { x: number; y: number; width: number; height: number } } = {}): string {
     beginPainting()
     const scale = options.scale ?? 1, detail = options.detail ?? scale
-    const w = frame.width, h = frame.height
+    const w = frame.width, h = frame.height, view = options.view ?? { x: 0, y: 0, width: w, height: h }
     const defs: string[] = []
     const body: string[] = []
     let gradientCount = 0, dimCount = 0, glowCount = 0, blurCount = 0, matteCount = 0
@@ -721,9 +722,9 @@ export function frameToSvg(frame: Frame, options: { scale?: number; transparent?
         return out
     }
     if (frame.background && !options.transparent) body.push(`<rect width="${w}" height="${h}" fill="${frame.background}"/>`)
-    body.push(marks(frame.ops, 0))
+    body.push(marks(frame.ops, Math.max(0, -view.x, -view.y, view.x + view.width - w, view.y + view.height - h)))
     const defsBlock = defs.length ? `<defs>${defs.join('')}</defs>` : ''
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="${w * scale}" height="${h * scale}" viewBox="0 0 ${w} ${h}">${defsBlock}${body.join('')}</svg>`
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${view.width * scale}" height="${view.height * scale}" viewBox="${view.x} ${view.y} ${view.width} ${view.height}">${defsBlock}${body.join('')}</svg>`
 }
 
 /** Pixel-space bounds of a frame's ink, used by checks for off-canvas marks. */
