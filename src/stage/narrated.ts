@@ -86,9 +86,10 @@ export interface NarratedOptions extends FilmOptions {
     /**
      * How a scene arrives and leaves. With 'marks', each node that the scene put on the stage fades by itself, so
      * what is behind another node shows through it. With 'picture', the scene fades as one picture, which a scene
-     * with a sky, a wall or a large photo needs. Defaults to 'marks'.
+     * with a sky, a wall or a large photo needs. With 'cut', the picture of a scene stays to its end, and the next
+     * one is there in the next frame, as in a film with a camera. Defaults to 'marks'.
      */
-    sceneFade?: 'marks' | 'picture'
+    sceneFade?: 'marks' | 'picture' | 'cut'
     /** The captions and the chapters. The lead and the gap come from the timing, because the sound mix uses the same numbers. */
     narration?: Pick<NarrationOptions, 'captions' | 'captionLength' | 'chapters'>
 }
@@ -335,7 +336,7 @@ export function narrated(options: NarratedOptions): FilmDefinition {
     const { timing, scenes, intro: _intro, narration: voiceOptions, firstSceneTransition = 'fade', lastSceneTransition = 'fade', sceneFade = 'marks', ...filmOptions } = options
     if (firstSceneTransition !== 'fade' && firstSceneTransition !== 'cut') throw new Error('narrated: firstSceneTransition must be fade or cut')
     if (lastSceneTransition !== 'fade' && lastSceneTransition !== 'cut') throw new Error('narrated: lastSceneTransition must be fade or cut')
-    if (sceneFade !== 'marks' && sceneFade !== 'picture') throw new Error('narrated: sceneFade must be marks or picture')
+    if (sceneFade !== 'marks' && sceneFade !== 'picture' && sceneFade !== 'cut') throw new Error('narrated: sceneFade must be marks, picture or cut')
     checkTiming(timing)
     const building = scenesToBuild(options)
     const whole = building.length === timing.scenes.length
@@ -357,7 +358,7 @@ export function narrated(options: NarratedOptions): FilmDefinition {
             const start = Math.min(CARD_IN, introSeconds * 0.1)
             const nodes = named('the title card', () => addedBy(s, start, card))
             const arrive = Math.min(CARD_FADE_IN, introSeconds * 0.3), leave = Math.min(CARD_FADE_OUT, introSeconds * 0.25)
-            if (sceneFade === 'picture' && nodes.length > 0) fadeAsPicture(nodes, { at: start, duration: arrive }, { at: introSeconds - leave, duration: leave })
+            if (sceneFade !== 'marks' && nodes.length > 0) fadeAsPicture(nodes, { at: start, duration: arrive }, { at: introSeconds - leave, duration: leave })
             else {
                 fadeInOpening(s, nodes, start, arrive)
                 fadeOutBy(s, nodes, introSeconds, leave)
@@ -375,7 +376,7 @@ export function narrated(options: NarratedOptions): FilmDefinition {
             const opens = Math.max(0, cleared - OPEN_BEFORE)
             // When the picture of this scene starts to leave. The last picture stays while the sound fades.
             const stays = id === last && lastSceneTransition === 'cut'
-            const leaves = stays ? clock.end : id === last ? clock.end - LAST_LEAVE : scene.end - CLOSE_LEAD
+            const leaves = stays ? clock.end : id === last ? clock.end - LAST_LEAVE : scene.end - (sceneFade === 'cut' ? OPEN_BEFORE : CLOSE_LEAD)
             // `c.show` and `c.swap` bring a node between these two times.
             scene.window = { from: opens, to: leaves }
             const firstPlay = s.clips.length
@@ -383,12 +384,13 @@ export function narrated(options: NarratedOptions): FilmDefinition {
             left?.(opens)
             // The plays of the scene, without the fades of the shell, which come after this line.
             const plays = s.clips.slice(firstPlay)
-            const arrives = id !== first || firstSceneTransition === 'fade'
+            const arrives = id === first ? firstSceneTransition === 'fade' : sceneFade !== 'cut'
             // A node that comes from the scene before, or goes on to the next one, is not a part of the picture that fades.
-            const together = sceneFade === 'picture' ? nodes.filter((node) => !scene.taken.has(node) && !scene.kept.has(node) && !node.pictureOf) : []
+            const together = sceneFade !== 'marks' ? nodes.filter((node) => !scene.taken.has(node) && !scene.kept.has(node) && !node.pictureOf) : []
             const alone = together.length > 0 ? nodes.filter((node) => !together.includes(node)) : nodes
             if (arrives) fadeInOpening(s, alone.filter((node) => !scene.taken.has(node)), opens, OPEN_FADE)
-            left = together.length === 0 ? undefined : fadeAsPicture(together, arrives ? { at: opens, duration: OPEN_FADE } : null, stays ? null : { at: leaves, duration: id === last ? LAST_FADE : CLOSE_FADE })
+            const cuts = sceneFade === 'cut' && id !== last
+            left = together.length === 0 ? undefined : fadeAsPicture(together, arrives ? { at: opens, duration: OPEN_FADE } : null, stays || cuts ? null : { at: leaves, duration: id === last ? LAST_FADE : CLOSE_FADE })
             // The scene before this one is built too when its end is one gap before the start of this one.
             if (before && Math.abs(before.next - scene.start) < 1e-6) checkHandover(s, before, scene)
             before = scene
@@ -397,6 +399,11 @@ export function narrated(options: NarratedOptions): FilmDefinition {
             checkArrivals(id, leaving, leaves)
             // A play of the scene ends with the scene. The last picture has the gap and the tail of the film too.
             checkPlays(id, plays, id === last ? clock.end : scene.end, id === last)
+            if (cuts) {
+                // The next scene opens at this time.
+                for (const node of leaving) if (shownAt(node, leaves)) node.track('visible').step(leaves, false)
+                continue
+            }
             if (id !== last) {
                 fadeOutBy(s, leaving.filter((node) => !together.includes(node)), leaves + CLOSE_FADE, CLOSE_FADE)
                 continue
