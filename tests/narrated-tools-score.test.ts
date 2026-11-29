@@ -224,6 +224,8 @@ print(json.dumps([voice.take_key(checks.voice_of({}), say) for say in json.loads
     }, 120_000)
 })
 
+const MOODS = ['calm', 'intimate', 'wonder', 'tense', 'drive', 'triumph', 'mystery', 'night', 'machine', 'chase', 'lab', 'heist', 'launch', 'heart']
+
 describe.skipIf(!ready)('narration tools: the notes of a score', () => {
     // Two sentences with a pause of 0.9 seconds, then a pause of 6 seconds, then one more sentence.
     const base = takes([4, 0.9, { one: 0, two: 1, three: 2, four: 3, five: 3.7 }], [4, 6, { one: 0, two: 1, three: 2, four: 3, five: 3.7 }], [4, 1, { one: 0, two: 1, three: 2, four: 3, end: 3.7 }])
@@ -247,7 +249,7 @@ describe.skipIf(!ready)('narration tools: the notes of a score', () => {
     it('takes a pause between two sentences as speech, so no part comes and goes there', () => {
         const { phrases } = composed(base, { tempo: 120 })
         expect(phrases).toHaveLength(2)
-        for (const mood of ['calm', 'intimate', 'wonder', 'tense', 'drive', 'triumph']) {
+        for (const mood of MOODS) {
             const { notes } = composed(base, { tempo: 120, sections: [{ scene: 'one', mood }] })
             // The notes that start in the short pause are no more than the notes of the same length of speech around it.
             const started = (from: number, to: number) => notes.flat().filter(([part, at]) => !['riser', 'reverse'].includes(part) && at >= from && at < to).length
@@ -257,8 +259,8 @@ describe.skipIf(!ready)('narration tools: the notes of a score', () => {
     })
 
     it('plays notes of the chord or of the key only, with the bass and the fifth that a chord has', () => {
-        const MOODS = ['calm', 'intimate', 'wonder', 'tense', 'drive', 'triumph']
-        const PITCHED = ['pad', 'drone', 'strings', 'choir', 'horns', 'lead', 'keys', 'pluck', 'bells', 'spiccato', 'bass', 'sub']
+        // A bass that walks goes from chord to chord by half steps, so it is not in the list.
+        const PITCHED = ['pad', 'drone', 'shimmer', 'strings', 'choir', 'horns', 'lead', 'solo', 'keys', 'pluck', 'mallet', 'pizz', 'seq', 'ping', 'bells', 'spiccato', 'bass', 'pulse', 'sub']
         for (const mood of MOODS) {
             for (const [key, chords, tempo] of [['D major', undefined, 120], ['A minor', undefined, 120], ['D major', 'D A/C# Bm7 Gmaj7', 120], ['A minor', 'Am E7 Bm7b5 Faug', 60]] as const) {
                 const { notes, slots, scale } = composed(base, { tempo, key, sections: [{ scene: 'one', mood, energy: 0.9, ...(chords ? { chords } : {}) }] })
@@ -269,7 +271,7 @@ describe.skipIf(!ready)('narration tools: the notes of a score', () => {
                     if (!PITCHED.includes(part) || !slot) continue
                     checked++
                     // A bass leads nowhere but to its chord. A tune and a counterpoint can pass through the key.
-                    const free = part === 'lead' || part === 'strings' || part === 'keys' || part === 'bells' || mood === 'tense'
+                    const free = ['lead', 'solo', 'strings', 'keys', 'bells', 'mallet'].includes(part) || ['tense', 'mystery', 'chase'].includes(mood)
                     expect([...slot[2], ...(free ? scale : [])], `${mood} in ${key}: ${part} plays ${note} at ${at}`).toContain(note % 12)
                 }
                 expect(checked, mood).toBeGreaterThan(40)
@@ -322,6 +324,33 @@ describe.skipIf(!ready)('narration tools: the notes of a score', () => {
         expect(phrases).toHaveLength(2)
         for (const [part, at] of notes[0]!) if (part === 'lead') for (const [a, b] of phrases) expect(at < a || at > b - 0.05).toBe(true)
     })
+
+    it('gives each mood of a film its own band', () => {
+        const band = (mood: string, energy: number) => composed(base, { tempo: 112, key: 'E minor', sections: [{ scene: 'one', mood, energy, into: 'none' }] }).notes[0]!
+        const parts = (mood: string, energy: number) => new Set(band(mood, energy).map(([part]) => part))
+        expect([...parts('machine', 0.6)]).toEqual(expect.arrayContaining(['pulse', 'seq', 'kick', 'hats', 'tick']))
+        expect([...parts('heist', 0.5)]).toEqual(expect.arrayContaining(['upright', 'snap', 'brush', 'keys']))
+        expect([...parts('lab', 0.5)]).toEqual(expect.arrayContaining(['mallet', 'pizz', 'softkick', 'bells']))
+        expect([...parts('chase', 0.8)]).toEqual(expect.arrayContaining(['pulse', 'spiccato', 'taiko', 'toms', 'horns']))
+        for (const mood of ['night', 'heart', 'mystery']) for (const part of ['kick', 'toms', 'clap', 'hats']) expect(parts(mood, 0.5).has(part), `${mood} ${part}`).toBe(false)
+        // One player sings in the long pause, and never under a word.
+        const { phrases } = composed(base, { tempo: 112 })
+        for (const mood of ['heart', 'mystery']) {
+            const sung = band(mood, 0.45).filter(([part]) => part === 'solo')
+            expect(sung.length, mood).toBeGreaterThan(2)
+            for (const [, at, seconds] of sung) for (const [a, b] of phrases) expect(at + seconds < a + 0.05 || at > b - 0.05, `${mood} at ${at}`).toBe(true)
+        }
+        // The second eighth of a heist is late, and that of a machine is not.
+        const second = (mood: string, part: string) => band(mood, 0.6).filter(([name]) => name === part).map(([, at]) => (at / (60 / 112)) % 1).filter((place) => place > 0.4 && place < 0.8)
+        expect(Math.min(...second('heist', 'keys'))).toBeGreaterThan(0.6)
+        expect(Math.min(...second('machine', 'pulse'))).toBeLessThan(0.55)
+        // A quiet film has no drums to lead it into its next scene.
+        const scenes = takes([6, 2, { one: 0, two: 5 }], [6, 2, { one: 0, two: 5 }])
+        const grows = (mood: string, more: number) => composed(scenes, { tempo: 80, sections: [{ scene: 'one', mood, energy: 0.2 }, { scene: 'one', beat: 1, mood, energy: 0.2 + more }] })
+        expect(grows('night', 0.4).notes.flat().some(([part]) => part === 'taiko' || part === 'toms')).toBe(false)
+        expect(grows('night', 0.4).sections[1]![3]).toContain('riser')
+        expect(grows('chase', 0.5).sections[1]![3]).toContain('fill')
+    }, 120_000)
 
     it('does not go around in a circle in a scene of minutes', () => {
         const long = takes(...Array.from({ length: 24 }, () => [8, 0.6, { one: 0, two: 4, three: 7.5 }] as [number, number, Record<string, number>]))
@@ -436,7 +465,7 @@ for note in (50, 69):
     for name, play in desk.STAYS.items():
         out["pitch"][f"{name} {note}"] = pitch(play(note, 2.0, "k"), instruments.SLOW)
     kit = instruments.Kit(3)
-    for name, what in (("keys", (0.5,)), ("pluck", (0.5, 0.6)), ("bell", (0.5,)), ("spiccato", (0.5,)), ("bass", (8, 0.5))):
+    for name, what in (("keys", (0.5,)), ("pluck", (0.5, 0.6)), ("bell", (0.5,)), ("spiccato", (0.5,)), ("bass", (8, 0.5)), ("pulse", (40, 0.5)), ("upright", (12, 0.5)), ("seq", (0.5,)), ("mallet", (0.5,)), ("pizz", (0.5,)), ("ping", ())):
         out["pitch"][f"{name} {note}"] = pitch(kit.take(name, note, *what), instruments.RATE)
 section = of(index=0, mood="calm")
 player = desk.Player(kit, 3)

@@ -10,9 +10,9 @@ interface PackResult {
 
 // Includes scientific plotting, the film catalog, lazy CLI chunks, and three private GPU bundles; excludes model tests.
 const limits = {
-    size: 7_750_000,
-    unpackedSize: 22_500_000,
-    entryCount: 292,
+    size: 7_850_000,
+    unpackedSize: 22_750_000,
+    entryCount: 300,
 }
 
 // Inspect the existing build. npm also runs prepare for a dry run unless suppressed.

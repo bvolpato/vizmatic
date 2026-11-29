@@ -339,6 +339,7 @@ export function answer(s: Stage, c: SceneClock) {
 | `c.title` | The chapter title from the timing, when the scene has one. |
 | `c.beats` | The beats of the scene, each with `start`, `end` and `until`. |
 | `c.start`, `c.end`, `c.next` | The start of the first take, the end of the last hold, and the start of the next scene's first take. |
+| `c.mark('lands', { at: die })` | Names this moment of the picture for a [sound](#a-sound-on-a-mark-of-the-picture). It draws nothing. |
 | `c.keep(nodes)`, `c.take(nodes)` | Hands a picture to the next scene with no fade. |
 | `c.clear([title, alpha])` | Fades nodes out just before the scene ends, and brings values to zero in the same time. |
 | `film.intro`, `film.gap`, `film.tail`, `film.end` | The time of the title card, the silence between scenes, the picture after the last gap, and the last moment of the film. |
@@ -488,7 +489,7 @@ The build runs these steps in the folder, in this order. It skips a step that ha
 
 1. `voice` speaks each beat of the script. It keeps each take by the hash of its voice, its speed and its text, so only the beats that changed are made again. It writes `timing.json`. The build skips it when the script did not change.
 2. `score` composes the score of a film that has a `score.json`, and puts its moments on the beat. A film without that file has no such step.
-3. `mix` places the recorded voice, background pad or score, and selected sound effects on the timeline. It writes `narration.wav`. The build reuses that file while the timing, mix settings, and authored WAVs are current.
+3. `mix` places the recorded voice, background pad or score, and selected sound effects on the timeline. When an effect is on a mark of the picture, `marks` runs before it and reads the marks of the scenes. It writes `narration.wav`. The build reuses that file while the timing, mix settings, and authored WAVs are current.
 4. `beats` prints where each beat starts and ends, when the timing is new.
 5. `check` checks the layout of the film at rest and in every frame. A finding stops the build before the render, because a render takes minutes. `--allow-findings` builds with them.
 6. The render writes the movie under its name, with the title, the chapters, and the captions inside it.
@@ -548,19 +549,68 @@ Every key has a default. `output` is the name of the movie, and without it the m
 
 ## Sound
 
-The mixer puts a quiet pad under the voice. Use a sound effect when it helps the viewer hear a change in the picture. For example, a short mechanical catch can mark the moment a lock engages. Leave the surrounding steps quiet so that the catch is easy to hear.
+The mixer puts a quiet pad under the voice. Give the things of the picture their sounds: a lock that turns, dice that roll, a train that goes by. Every sound is made on your machine, and no sample is read.
 
-List the available sounds with `vizmatic sounds`. In `film.json`, place a sound at a time or at a point in the recorded speech. This example plays a soft two-note resolution just after the final answer.
+`vizmatic sounds` lists the sounds. `vizmatic sounds sheet --out sounds` writes a page with all of them, a spectrogram for each, and one WAV, so that you can listen to them. In `film.json`, place a sound at a time, at a point in the recorded speech, or on a mark of the picture:
 
 ```json
 {
   "mix": {
     "effects": [
-      { "sound": "resolve", "scene": "answer", "beat": -1, "edge": "end", "offset": 0.12 }
+      { "sound": "rain", "scene": "night", "bed": true },
+      { "sound": "lock", "scene": "cell", "beat": 0, "edge": "end", "offset": 0.4 },
+      { "sound": "dice", "scene": "table", "word": "roll", "until": { "scene": "table", "word": "stop" }, "material": "felt" },
+      { "sound": "die", "mark": "lands" }
     ]
   }
 }
 ```
+
+- **The moment.** A sound has a moment, and it is on the time of the effect. The moment of a hit is the hit. A `riser` and a `reverse` end on it. A `whoosh` is at its fastest, and a `pass` and a `train` are at their nearest. The list says the moment of each sound.
+- **The length.** With `until`, a sound goes from its time to that time. `until` takes the same times as an effect, so a sound can go from a word to a word. `seconds` gives a length too. A hit has its own length, and `until` cuts it.
+- **The shape.** `size`, `speed` and `pitch` change a sound: 1, 1 and 0 half steps are as it is. A larger thing is lower, and it rings for longer. `material` is wood, metal, glass, stone, felt or snow, for a sound that has materials. `seed` gives another take of it. Two effects with one sound are two takes.
+- **The place.** `pan` is a place from -1 to 1, or two for a sound that moves, such as `[-0.8, 0.8]`. `distance` is in meters: 1 is near and dry, and 30 is far, softer, darker, and more in the room. All the effects share one small room.
+- **The level.** Each kind of sound has its level beside the voice: a blow is as loud as the voice, a door is 5 dB below it, and a pen is 11 dB below it. `level` moves it, in decibels.
+- **A bed.** `"bed": true` keeps a sound under a scene: rain, a crowd, a server room. It makes room for the voice as a score does, in the band of the voice and slowly, so nobody hears a fader. With a `scene` and no word, it is as long as the picture of the scene. `fade` sets its ends, in seconds.
+
+`mix` prints where each sound is and how loud. It also prints each sound that is nearly as loud as the voice in the band of the voice for more than a syllable, because such a sound can cover words. `stills/effects-only.wav` has the effects alone.
+
+A sound is a part of the story when the picture shows its cause. Use few, and leave silence around the one that matters. A film of three minutes with ten good sounds is better than one with forty.
+
+### A sound on a mark of the picture
+
+A word is not where a die lands. The scene names the moment, and `film.json` says what it sounds like:
+
+```ts
+import { rect, rotate, to, type SceneClock, type Stage } from 'vizmatic/stage'
+
+export function table(s: Stage, c: SceneClock) {
+    const die = rect(120, 120, { radius: 20 }).at(-700, -300)
+    s.add(die)
+    c.onBeat(1, () => {
+        // A thing that moves: the sound is as long as the move, and it follows the node across the picture.
+        c.mark('flies', { at: die, seconds: 0.6 })
+        s.play(to(die, (node) => node.at(400, 260)), { duration: 0.6 })
+        // After the play, the time of the stage is its end.
+        c.mark('lands', { at: die })
+        s.play(rotate(die, 0.2), { duration: 0.3 })
+    })
+}
+```
+
+```json
+{ "mix": { "effects": [
+  { "sound": "whoosh", "mark": "flies" },
+  { "sound": "die", "mark": "lands", "material": "felt" }
+] } }
+```
+
+- A mark is at the time of the stage where the call is. `offset` moves it. One name can mark many moments, and each of them gets the sound.
+- `at` is a node, a block of the layout, or a point such as `[-600, 0]`. The sound comes from that side of the picture, as the camera shows it. Without `at`, it comes from the middle.
+- `"scene"` beside `"mark"` keeps to the marks of that scene. `until` can name a mark too: the first one after the start.
+- The build reads the marks before the mix, each time, because the picture can change with any file of the film. It mixes again only when a mark moved. `vizmatic narrated marks .` prints them.
+
+### Your own recording, and the pad
 
 To play your own recording in the pause after a beat, save a mono WAV with the film source. Give its path relative to `film.json` in the same effects list.
 
@@ -570,7 +620,7 @@ To play your own recording in the pause after a beat, save a mono WAV with the f
 
 The clip starts at the measured end of the first take in `arrivals`. A WAV uses the same word anchors, offsets, and `until` cutoff as a catalog sound. Its `gain` defaults to 1, which keeps its recorded level as it enters the effects track. The mixer resamples it to 48 kHz and applies the usual stereo balance and final loudness adjustment. Save an edit to the WAV and the next build updates the mix.
 
-Use `"effects": []` to play only the voice and pad. Films that omit both `effects` and `chimes` use the original title and ending bells. To use the same sound in another mixer, run `vizmatic sounds render latch --out latch.wav`. The WAV file contains just the effect, ready to place on a timeline.
+Use `"effects": []` to play only the voice and pad. Films that omit both `effects` and `chimes` use the original title and ending bells. To use a sound in another mixer, run `vizmatic sounds render lock --out lock.wav --speed 1.2`. The WAV file contains just the effect, ready to place on a timeline. A WAV of your own takes `pan`, `distance`, `level`, `bed` and `fade` too.
 
 To score an existing recording in another mixer, run `vizmatic sounds bed --voice voice.wav --out bed.wav --palette warm --seed 7`. The output is a stereo 24-bit PCM WAV at the source sample rate with exactly one output frame per input frame. Mix the bed with the original recording at unity gain. It contains only the pad, fades at both ends, and stays about 23 dB below active speech. It rises during longer pauses. Silent recordings produce silence.
 
@@ -707,6 +757,14 @@ A mood chooses the chords, the instruments, the rhythm, and how a moment sounds.
 | `tense` | 0.4 | A low drone, a clock, a heartbeat, short low strings, and drums as it grows. |
 | `drive` | 0.6 | An arpeggio, a bass that moves, a kick and a clap, and short strings. |
 | `triumph` | 0.9 | Strings, horns, voices, large drums, and the tune of the film. |
+| `mystery` | 0.3 | A low drone, plucked strings, a celesta, light far away, and one pipe that sings in the pauses. |
+| `night` | 0.3 | Warm ninths, a felt piano, a soft kick, a brush, and a double bass. |
+| `machine` | 0.5 | A bass that beats, a row of short notes that never meets the bar, a clock, and hard drums. |
+| `chase` | 0.65 | A fast bass and short strings, large drums, toms, and horns. |
+| `lab` | 0.4 | Wooden bars, plucked strings, small tones of instruments, and a soft kick. |
+| `heist` | 0.45 | A double bass that walks, brushes, snaps, short keys between the beats, all of it with swing. |
+| `launch` | 0.75 | A bass that beats, strings and voices that rise, drums that fill up, and the tune. |
+| `heart` | 0.4 | A piano, strings, one pipe that sings in the pauses, and voices as it grows. |
 
 The keys of a section, beside its place. All are optional.
 
@@ -716,7 +774,7 @@ The keys of a section, beside its place. All are optional.
 | `energy` | A number from 0 to 1, or two numbers for a section that grows or fades. The default is the energy of the mood. |
 | `chords` | A line such as `"D A/C# Bm7 Gmaj7"`, numerals such as `"vi IV I V"`, a list, or a progression by name: `anthem`, `epic`, `hope`, `rise`, `ballad`, `drift`, `open`, `lament`, `shadow`, `vow`. |
 | `bars` | The bars for each chord. The default is about 2.4 to 4 seconds for a chord, by the mood. |
-| `instruments` | Exactly what plays, beside what `into` and `accent` name: `pad`, `drone`, `strings`, `spiccato`, `choir`, `horns`, `lead`, `keys`, `pluck`, `bells`, `bass`, `sub`, `kick`, `clap`, `snap`, `hats`, `shaker`, `toms`, `taiko`, `tick`. The `lead` is the tune, and it plays in the pauses. An empty list is silence. |
+| `instruments` | Exactly what plays, beside what `into` and `accent` name: `pad`, `drone`, `shimmer`, `strings`, `spiccato`, `choir`, `horns`, `lead`, `solo`, `keys`, `pluck`, `mallet`, `pizz`, `seq`, `ping`, `bells`, `bass`, `pulse`, `upright`, `sub`, `kick`, `softkick`, `clap`, `snap`, `brush`, `hats`, `shaker`, `toms`, `taiko`, `tick`. The `lead` (violins and a horn) and the `solo` (a pipe with breath) are the tune, and they play in the pauses. An empty list is silence. |
 | `add`, `without` | Instruments beside those of the mood, and instruments that do not play. |
 | `into` | What leads into the section: `riser`, `reverse`, `fill`, `impact`, `drop`, `bell`, `taiko`, a list of them, or `"none"`. By default, the step chooses it from the change of energy. |
 | `until` | A place where the music of the section ends. It is silent until the next section. |
@@ -726,17 +784,17 @@ The keys of the plan: `tempo` (beats in one minute, 100 by default), `meter` (4,
 
 What the step does without being asked:
 
-- **The voice.** A pause that is shorter than 2 seconds, from word to word, is a part of the speech, so no part comes and goes between two sentences. Under the voice, the arpeggio is softer and darker, and no tune plays over it. In a section with an energy of 0.75 or more, low strings play the tune softly under it. In a longer pause, the score answers, and a strong section plays its tune. In a pause of more than 2.5 seconds, a section with an energy of 0.55 or more also comes up, slowly, by 3 dB at most, and it is back before the next word.
+- **The voice.** A pause that is shorter than 2 seconds, from word to word, is a part of the speech, so no part comes and goes between two sentences. Under the voice, the arpeggio is softer and darker, and no tune plays over it. In a section with an energy of 0.75 or more, low strings play the tune softly under it. In a longer pause, the score answers, and a strong section plays its tune. In a pause of more than 2.5 seconds, a section with an energy of 0.55 or more also comes up, slowly, by 4 dB at most, and it is back before the next word. Where a blow opens the section, the blow covers the move: a pause of one second is enough, and it is 5 dB at most.
 - **The variation.** Each phrase of four bars has another run, another rhythm or another place on the keyboard than the two before it, so a scene of minutes does not go around in a circle. The tune comes back in another way after each pause.
 - **The changes.** A step up in energy gets a riser, a fill, one beat of silence at most, and a blow. A small step gets a swell. A step down gets a low end and room.
 - **The end.** The chord before the last one leads home, and the last chord starts on a beat after the last word. Give it a `tail` of 3 seconds or more in `script.json`, or the last word covers it.
-- **The desk.** Each section gets the loudness of its energy, and a small correction to the balance of a record. The bass is in the middle of the image, and the true peak is -1.5 dB.
+- **The desk.** Each section gets the loudness of its energy, from -34 LUFS for none to -10 LUFS for all of it, and a small correction to the balance of a record. A section of one energy still has a shape: it grows into a stronger one, and it lets go after the middle of itself when nothing stronger follows. The bass is in the middle of the image, and the true peak is -1.5 dB.
 
 Read the plan as a producer. A film needs two or three large moments, and quiet music before each one. Give a large moment a pause of 3 to 5 seconds in the script, because the music is free where the voice is silent. Keep the energy of a section that explains between 0.2 and 0.5.
 
 The WAV has a comment that says what it was composed from. The step leaves a WAV that is the score of this timing and of this plan. The mix and `resound` refuse one of another timing or of another plan. A WAV with no such comment, or one that you edited, is music of your own: the step leaves it as it is, keeps the beat of the plan, and the mix plays it. To compose again, move it away. A score takes about one second for 5 seconds of film.
 
-All of it is synthesis. Pads, drums, plucks and bells are near to what a producer uses. Strings, horns and voices are a group of players and not a recording: they work under a voice and in a wide arrangement, and a solo line of them sounds synthetic.
+All of it is synthesis. Pads, drums, plucks and bells are near to what a producer uses. Strings, horns and voices are a group of players and not a recording: they work under a voice and in a wide arrangement. The `solo` is one player with breath and vibrato, for a short line in a pause.
 
 ## Check before a full render
 

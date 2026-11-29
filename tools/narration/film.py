@@ -111,6 +111,32 @@ def open_film(root, step, looks=None, shown=None):
     return Film(root, shown, given, written, measured, plan)
 
 
+def uses_marks(given):
+    """True when an effect of film.json is on a mark of the picture, so that the mix needs the marks of the film."""
+    effects = given.get("mix", {}).get("effects") or []
+    return any("mark" in anchor for spec in effects for anchor in (spec, spec.get("until", {})) if isinstance(anchor, dict))
+
+
+def marks(found):
+    """The moments that the scenes mark, or None for a film whose effects use none. The marks step writes the file from
+    the scenes. It compiles the film, so the marks have the times of the picture as it is then."""
+    if not uses_marks(found.given):
+        return None
+    path = found.root / checks.MARKS
+    remedy = f"Run the marks step first: {found.next('marks')}"
+    if not path.exists():
+        fail(f"{checks.MARKS} is missing, and film.json has an effect on a mark of the picture. {remedy}")
+    try:
+        written = json.loads(path.read_text())
+        rows = [(mark["name"], mark["scene"], float(mark["time"])) for mark in written["marks"]]
+        length = float(written["duration"])
+    except (ValueError, KeyError, TypeError):
+        fail(f"{checks.MARKS} is not whole. {remedy}")
+    if abs(length - place(found.timing).total) > SAME_LENGTH:
+        fail(f"{checks.MARKS} is of another timing: its film is {length:.2f} s long, and timing.json is {place(found.timing).total:.2f} s. {remedy}")
+    return [dict(mark, name=name, scene=scene, time=time) for mark, (name, scene, time) in zip(written["marks"], rows)]
+
+
 @dataclass(frozen=True)
 class Beat:
     scene: str
@@ -255,8 +281,12 @@ def mix_record(root):
 
 def mix_inputs(found):
     """A short name for all that a mix is made from: the timing, the mix of film.json, and the tools that mix."""
-    tools = hashlib.sha256(b"".join((Path(__file__).parent / name).read_bytes() for name in ("mix.py", "soundbed.py", "studio.py", "checks.py", "film.py"))).hexdigest()
-    return hashlib.sha256(json.dumps([found.timing, found.mix, tools], sort_keys=True).encode()).hexdigest()[:16]
+    names = ("mix.py", "soundbed.py", "studio.py", "checks.py", "film.py", "sounds.py", "foley.py", "acoustics.py")
+    tools = hashlib.sha256(b"".join((Path(__file__).parent / name).read_bytes() for name in names)).hexdigest()
+    path = found.root / checks.MARKS
+    # A mark that moves moves its sound. A film with no effect on a mark does not read the file.
+    moments = [path.read_text()] if uses_marks(found.given) and path.exists() else []
+    return hashlib.sha256(json.dumps([found.timing, found.mix, tools, *moments], sort_keys=True).encode()).hexdigest()[:16]
 
 
 def authored_wavs(found, read):

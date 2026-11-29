@@ -132,7 +132,7 @@ Verify speech, cues, and sound from the CLI (`npx vizmatic narrated` lists every
 - `vizmatic narrated stills <folder>` and `sheet <folder>` render per-beat full-resolution stills and contact sheets.
 - `vizmatic narrated transcribe <folder>`, `sync <folder>`, `lag <folder>`, and `probe <folder>` verify TTS pronunciation against `script.json`, measure audio-to-video alignment, and inspect streams, chapters, captions, and file hashes.
 - `vizmatic narrated resound <folder>` swaps an updated `narration.wav` into a rendered MP4 without re-rendering frames.
-- `vizmatic sounds list`, `vizmatic sounds render <tap|slide|latch|resolve|bell> --out cue.wav`, and `vizmatic sounds bed --voice narration.wav --out bed.wav --palette warm --timing timing.json` generate subtle cues and ducked stereo beds.
+- `vizmatic sounds list`, `vizmatic sounds render <name> --out cue.wav`, and `vizmatic sounds sheet` synthesize about 70 sound effects, such as dice, locks, water, machines and steps, with no sample. `vizmatic sounds bed --voice narration.wav --out bed.wav --palette warm --timing timing.json` generates a ducked stereo bed.
 
 Read the [narrated films guide](https://github.com/bvolpato/vizmatic/blob/main/docs/guides/narrated-films.md) for the full workflow.
 
@@ -190,10 +190,10 @@ Browse the [component catalog](https://bvolpato.github.io/vizmatic/components.ht
 | `vizmatic preview <file> [--port <n>] [--open]` | Live browser player with timeline scrubbing and hot reload |
 | `vizmatic check <file-or-dir...> [--motion] [--json]` | Check films (`--motion`, `--text-gap`, `--text-size`, `--empty-space`, `--stepped`) or TSX frames (`--theme dark,light`) |
 | `vizmatic film <file...> [--out <dir>]` | Export MP4, WebM, GIF, PNG stills (`--frame`, `--every`, `--sheet`), SVG, posters, captions, and chapters |
-| `vizmatic narrated <step> <folder>` | Build, voice, score, mix, check, stills, sheet, beats, transcribe, sync, lag, probe, or resound narrated lessons |
+| `vizmatic narrated <step> <folder>` | Build, voice, score, marks, mix, check, stills, sheet, beats, transcribe, sync, lag, probe, or resound narrated lessons |
 | `vizmatic doctor [--probe-gpu] [--json]` | Check local CPU, FFmpeg, native hardware H.264 encoders, GPU browser, and `uv` readiness |
 | `vizmatic objects [--json]` / `vizmatic looks [--json]` | List stage domain objects and color looks |
-| `vizmatic sounds <list\|render\|bed>` | List or synthesize sound effects and ducked stereo ambient beds |
+| `vizmatic sounds <list\|render\|sheet\|bed>` | List or synthesize sound effects, a page to listen to all of them, and ducked stereo ambient beds |
 | `vizmatic [render] <file-or-dir...>` | Render TSX figures to dark/light PNG and SVG (`--density`, `--background`, `--format png\|svg\|both`) |
 | `vizmatic gif <file...>` / `vizmatic video <file...>` | Render animated TSX timelines (`createAnimation`) to GIF or MP4 |
 | `vizmatic-scene --input req.json --output out.png\|out.mp4` | Render untrusted bare TSX inside the bounded QuickJS scene sandbox |

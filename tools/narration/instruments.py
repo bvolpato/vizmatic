@@ -76,8 +76,8 @@ def read(wave, phase):
 
 # ── The sounds that stay ─────────────────────────────────────────────────────────────────────────
 
-def ensemble(note, seconds, key, dark, bright, light, players=6, cents=6.0, vibrato=0.0, late=0.35, width=0.8, rise=0.3, fall=0.8, loose=0.04, breath=None):
-    """A group that holds a note. `dark` and `bright` are its spectrum when it plays soft and when it plays strong, and
+def ensemble(note, seconds, key, dark, bright, light, players=6, cents=6.0, vibrato=0.0, late=0.35, width=0.8, rise=0.3, fall=0.8, loose=0.04, breath=None, arch=0.0):
+    """A group that holds a note. `arch` is how far it leans into the middle of the note. `dark` and `bright` are its spectrum when it plays soft and when it plays strong, and
     `light` is how bright it is at the start and at the end, from 0 to 1. Returns stereo samples at the slow rate."""
     f, rng = hz(note), chance("ensemble", key, note)
     t = clock(seconds + fall, SLOW)
@@ -115,6 +115,8 @@ def ensemble(note, seconds, key, dark, bright, light, players=6, cents=6.0, vibr
         low, high, level = breath
         air = band(hiss(rng, n), low, high, SLOW)
         out += (air * level).astype(np.float32)
+    if arch:
+        out *= (1 - arch + arch * np.sin(np.pi * np.clip((t + 0.1) / (seconds + fall + 0.2), 0, 1)) ** 0.8).astype(np.float32)[:, None]
     return fade(out, rise, fall, SLOW)
 
 
@@ -123,8 +125,13 @@ def slope(h, f, tilt, cut, steep=2.0):
 
 
 def pad(note, seconds, key, light=(0.3, 0.3), rise=0.7, fall=1.1):
-    """A warm chord tone: seven waves that beat against each other, under a filter that breathes."""
-    return ensemble(note, seconds, key, lambda h, f: slope(h, f, 1.1, 520), lambda h, f: slope(h, f, 0.95, 2100, 1.6), light, players=7, cents=9.0, width=0.85, rise=rise, fall=fall, breath=(2600, 10000, 0.004))
+    """A warm chord tone, as soft as velvet: seven waves that beat against each other, under a filter that breathes, with
+    their octave far behind them."""
+    body = ensemble(note, seconds, key, lambda h, f: slope(h, f, 1.1, 560, 1.7), lambda h, f: slope(h, f, 0.98, 1500, 1.5), light, players=7, cents=8.5, width=0.85, rise=rise, fall=fall, loose=0.11, breath=(3200, 10000, 0.0025))
+    high = ensemble(note + 12, seconds, (key, "octave"), lambda h, f: slope(h, f, 1.6, 900), lambda h, f: slope(h, f, 1.3, 2600), light, players=5, cents=11.0, width=1.0, rise=min(rise * 1.6, seconds), fall=fall, loose=0.2)
+    n = min(len(body), len(high))
+    body[:n] += 0.16 * high[:n]
+    return body
 
 
 def drone(note, seconds, key, light=(0.3, 0.3), rise=1.4, fall=1.6):
@@ -139,23 +146,61 @@ def _wood(f):
 
 def strings(note, seconds, key, light=(0.3, 0.5), rise=0.4, fall=0.7):
     return ensemble(note, seconds, key, lambda h, f: slope(h, f, 1.05, 1100, 1.8) * _wood(f), lambda h, f: slope(h, f, 0.9, 3000, 1.8) * _wood(f), light,
-                    players=9, cents=6.5, vibrato=11.0, width=0.75, rise=rise, fall=fall, loose=0.08, breath=(1800, 9000, 0.006))
+                    players=12, cents=7.0, vibrato=11.0, width=0.8, rise=rise, fall=fall, loose=0.10, breath=(1800, 9500, 0.006), arch=0.16)
 
 
 def lead(note, seconds, key, light=(0.5, 0.6), rise=0.07, fall=0.5):
     """The tune: violins and a soft horn under them."""
     top = ensemble(note, seconds, key, lambda h, f: slope(h, f, 1.0, 1500, 1.6) * _wood(f), lambda h, f: slope(h, f, 0.88, 3200, 1.7) * _wood(f), light,
-                   players=7, cents=5.0, vibrato=13.0, late=0.16, width=0.5, rise=rise, fall=fall, loose=0.06, breath=(2000, 8000, 0.004))
+                   players=9, cents=5.0, vibrato=13.0, late=0.16, width=0.5, rise=rise, fall=fall, loose=0.06, breath=(2000, 9000, 0.009), arch=0.18)
     low = horns(note - 12, seconds, (key, "low"), (light[0] * 0.5, light[1] * 0.4), rise=rise + 0.02, fall=fall)
     n = min(len(top), len(low))
     top[:n] += low[:n] * 0.55
     return top
 
 
+def solo(note, seconds, key, light=(0.4, 0.5), rise=0.09, fall=0.4):
+    """One player with breath: a pipe of wood. The note comes from a little under its pitch, the vibrato comes late and
+    moves the level too, and the air of the player is in the sound."""
+    f, rng = hz(note), chance("solo", key, note)
+    t = clock(seconds + fall, SLOW)
+    n = len(t)
+    late = np.clip((t - 0.26 - rng.uniform(0, 0.08)) / 0.55, 0, 1)
+    shake = late * np.sin(_TAU * np.cumsum(4.7 + 0.5 * np.sin(_TAU * 0.31 * t + rng.uniform(0, 6))) / SLOW)
+    cents = 15 * shake - 42 * np.exp(-t * 19) + 3 * np.sin(_TAU * 0.4 * t + rng.uniform(0, 6))
+    phase = _TAU * np.cumsum(f * 2 ** (cents / 1200)) / SLOW
+    glow = np.interp(t, (0, max(seconds, 0.1)), light) + 0.10 * shake + 0.25 * np.exp(-t * 9)
+    arch = 0.72 + 0.28 * np.sin(np.pi * np.clip((t + 0.05) / (seconds + fall), 0, 1)) ** 0.7
+    wave = sum(level * np.clip(glow, 0.1, 1.2) ** (0.35 * (h - 1)) * np.sin(h * phase + h * rng.uniform(0, 1)) / (1 + (f * h / 3000) ** 2)
+               for h, level in ((1, 1.0), (2, 0.46), (3, 0.52), (4, 0.20), (5, 0.22), (6, 0.10), (7, 0.08)) if f * h < 9500)
+    air = band(hiss(rng, n), 0.9 * f, min(9500, 5 * f), SLOW, order=1) * 0.5 + band(hiss(rng, n), 2200, 8500, SLOW) * 0.5
+    air *= (0.045 * (1 + 0.5 * shake) + 0.22 * np.exp(-t * 26) * np.clip(t / 0.012, 0, 1))[:, None]
+    out = (wave * (1 + 0.10 * shake) * arch)[:, None] + air * arch[:, None]
+    return fade(out.astype(np.float32), rise, fall, SLOW)
+
+
+def shimmer(note, seconds, key, light=(0.4, 0.5), rise=1.8, fall=2.2):
+    """Light over a chord: high tones that come and go, each one by itself."""
+    f, rng = hz(note), chance("shimmer", key, note)
+    t = clock(seconds + fall, SLOW)
+    out = np.zeros((len(t), 2), dtype=np.float32)
+    for k in range(10):
+        g = f * (1, 1, 2, 1, 1.5, 2, 1, 3, 2, 1)[k] * 2 ** (rng.normal(0, 7) / 1200)
+        if g > 9500:
+            continue
+        blink = np.clip(np.sin(_TAU * rng.uniform(0.13, 0.42) * t + rng.uniform(0, 6)), 0, 1) ** 1.6
+        w = (np.sin(_TAU * g * t + rng.uniform(0, 6)) * blink * (520 / g) ** 0.5).astype(np.float32)
+        pan = (rng.uniform(-0.9, 0.9) + 1) * np.pi / 4
+        out[:, 0] += w * np.float32(np.cos(pan))
+        out[:, 1] += w * np.float32(np.sin(pan))
+    out += (band(hiss(rng, len(t), 0.2), 5000, 11000, SLOW) * 0.012).astype(np.float32)
+    return fade(out, rise, fall, SLOW)
+
+
 def horns(note, seconds, key, light=(0.5, 0.4), rise=0.09, fall=0.45):
     bell = lambda f: 0.5 + peaks(f, (420, 160, 0.9), (900, 320, 0.5))
     return ensemble(note, seconds, key, lambda h, f: slope(h, f, 1.15, 520, 2.0) * bell(f), lambda h, f: slope(h, f, 0.75, 1500, 1.8) * bell(f), light,
-                    players=7, cents=5.5, vibrato=3.5, late=0.5, width=0.55, rise=rise, fall=fall, loose=0.05)
+                    players=8, cents=5.5, vibrato=3.5, late=0.5, width=0.55, rise=rise, fall=fall, loose=0.05, arch=0.12)
 
 
 def choir(note, seconds, key, light=(0.3, 0.6), rise=0.6, fall=1.1):
@@ -163,7 +208,7 @@ def choir(note, seconds, key, light=(0.3, 0.6), rise=0.6, fall=1.1):
     oo = lambda f: 0.03 + peaks(f, (340, 70, 1.0), (820, 90, 0.35), (2400, 160, 0.03))
     ah = lambda f: 0.04 + peaks(f, (720, 110, 1.0), (1150, 130, 0.6), (2700, 220, 0.16), (3500, 350, 0.11), (7000, 1800, 0.05))
     return ensemble(note, seconds, key, lambda h, f: h ** -0.9 * oo(f), lambda h, f: h ** -0.8 * ah(f), light,
-                    players=9, cents=10.0, vibrato=17.0, late=0.3, width=0.85, rise=rise, fall=fall, loose=0.12, breath=(900, 8500, 0.014))
+                    players=11, cents=10.0, vibrato=17.0, late=0.3, width=0.85, rise=rise, fall=fall, loose=0.12, breath=(900, 8500, 0.014), arch=0.14)
 
 
 # ── The sounds that die away ─────────────────────────────────────────────────────────────────────
@@ -205,9 +250,11 @@ class Kit:
             n = min(len(t), int(RATE * 9.5 / max(0.5, slow)))
             s = t[:n]
             swing = 0.72 * np.exp(-fast * s) + 0.28 * np.exp(-slow * s)
-            for side in range(2):
-                for tune, share in ((-0.22, 0.55), (0.22, 0.45)):
-                    out[:n, side] += level * share * rng.uniform(0.85, 1.15) * swing * np.sin(_TAU * g * (1 + (tune + rng.uniform(-0.06, 0.06)) / 1731) * s + rng.uniform(0, _TAU) * (k > 1))
+            # Two microphones hear the same strings, a little apart.
+            for tune, share in ((-0.22, 0.55), (0.22, 0.45)):
+                bend, start, part = (tune + rng.uniform(-0.06, 0.06)) / 1731, rng.uniform(0, _TAU) * (k > 1), level * share
+                for side in range(2):
+                    out[:n, side] += part * rng.uniform(0.85, 1.15) * swing * np.sin(_TAU * g * (1 + bend) * s + start + (side - 0.5) * rng.uniform(-0.9, 0.9))
         out /= np.abs(out).max() + 1e-9
         n = int(0.09 * RATE)
         s = clock(0.09)[:n]
@@ -287,19 +334,128 @@ class Kit:
         x = fade(x * np.exp(-t * 0.7), 0.005, 0.06)
         return np.stack([x, x], axis=1) / (np.abs(x).max() + 1e-9)
 
+    def _pulse(self, rng, note, hundredths, force):
+        """A bass that beats: a wave with a floor, and a filter that opens and closes fast."""
+        f, seconds = hz(note), hundredths / 100
+        t = clock(seconds + 0.08)
+        soft, strong = cycle(f, lambda h, g: slope(h, g, 0.9, 150, 1.5)), cycle(f, lambda h, g: slope(h, g, 0.75, 500 + 1500 * force, 1.4))
+        open_ = np.exp(-t * (26 - 10 * force)).astype(np.float32)
+        a = read(soft, f * t) + 0.5 * read(soft, f * t * 2 ** (6 / 1200))
+        b = read(strong, f * t) + 0.6 * read(strong, f * t * 2 ** (-7 / 1200))
+        mid = np.tanh((0.5 * a + b * open_ * (0.35 + 0.8 * force)) * 1.6)
+        x = 0.75 * np.sin(_TAU * f * t) + (0.25 + 0.32 * force) * mid
+        x = fade(x, 0.0025, 0.05)
+        return np.stack([x, x], axis=1) / (np.abs(x).max() + 1e-9)
+
+    def _seq(self, rng, note, force):
+        """A short tone of a machine: one tone that bends another, and lets go at once."""
+        f = hz(note)
+        t = clock(0.42)
+        bend = (0.5 + 2.6 * force) * np.exp(-t * 24)
+        out = np.zeros((len(t), 2))
+        for side, cents in ((0, -4), (1, 4)):
+            g = f * 2 ** (cents / 1200)
+            out[:, side] = np.sin(_TAU * g * t + bend * np.sin(_TAU * g * t)) + 0.35 * np.sin(_TAU * 0.5 * g * t)
+        out *= (np.exp(-t * 13) * 0.9 + 0.1 * np.exp(-t * 4))[:, None]
+        n = int(0.004 * RATE)
+        out[:n] += band(hiss(rng, n + 32), 2500, 9000)[32:] * 0.10 * force * np.linspace(1, 0, n)[:, None]
+        return fade(out / (np.abs(out).max() + 1e-9), 0.0012, 0.1)
+
+    def _mallet(self, rng, note, force):
+        """A bar of rosewood over its tube."""
+        f = hz(note)
+        t = clock(1.3)
+        out = np.zeros((len(t), 2))
+        slow_ = (f / 262) ** 0.5
+        for ratio, level, fall in ((1, 1.0, 4.2), (3.93, 0.30, 11), (9.6, 0.10 * (0.5 + force), 30), (2.0, 0.05, 6)):
+            if f * ratio > 12000:
+                continue
+            for side in range(2):
+                out[:, side] += level * np.exp(-fall * slow_ * t) * np.sin(_TAU * f * ratio * (1 + (side - 0.5) * 0.0008) * t)
+        n = int(0.02 * RATE)
+        out[:n] += band(hiss(rng, n), 500, 3200) * np.exp(-np.arange(n) / RATE * 260)[:, None] * 0.16
+        return fade(out / (np.abs(out).max() + 1e-9), 0.0016, 0.2)
+
+    def _pizz(self, rng, note, force):
+        """A string of a violin or a cello that is plucked by three players, and the body under it."""
+        f = hz(note)
+        t = clock(0.9)
+        out = np.zeros((len(t), 2))
+        for player in range(3):
+            g, start, pan = f * 2 ** (rng.normal(0, 4) / 1200), rng.uniform(0, 0.009), (player - 1) * 0.45
+            s = np.maximum(0, t - start)
+            x = np.zeros(len(t))
+            for h in range(1, 16):
+                if g * h > 9000:
+                    break
+                level = abs(np.sin(np.pi * h / 6.3)) * h ** -1.05 * _wood(g * h)
+                x += level * np.exp(-s * (5.0 + 2.1 * h + g / 90)) * np.sin(_TAU * g * h * np.sqrt(1 + 2e-4 * h * h) * s + rng.uniform(0, 0.6))
+            x *= s > 0
+            angle = (pan + 1) * np.pi / 4
+            out += x[:, None] * np.array((np.cos(angle), np.sin(angle)))
+        n = int(0.016 * RATE)
+        out[:n] += band(hiss(rng, n), 300, 2400) * np.exp(-np.arange(n) / RATE * 300)[:, None] * 0.25
+        return fade(out / (np.abs(out).max() + 1e-9), 0.0015, 0.15)
+
+    def _upright(self, rng, note, tenths, force):
+        """A double bass: the finger, the string, and the wood. It swells a little after the pluck."""
+        f, seconds = hz(note), tenths / 10
+        t = clock(seconds + 0.25)
+        x = np.zeros(len(t))
+        body = lambda g: 0.5 + peaks(g, (98, 26, 0.9), (190, 50, 0.7), (420, 120, 0.4))
+        for h in range(1, 15):
+            g = f * h * np.sqrt(1 + 1.2e-4 * h * h)
+            if g > 3500:
+                break
+            x += h ** -1.0 * body(g) * np.exp(-t * (0.9 + 0.75 * h)) * np.sin(_TAU * g * t + 0.25 * h * np.exp(-t * 30))
+        x *= 0.75 + 0.25 * np.clip(t / 0.06, 0, 1)
+        n = int(0.05 * RATE)
+        x[:n] += band(rng.normal(size=n), 120, 1500) * np.exp(-np.arange(n) / RATE * 110) * 0.35 * force
+        # The finger leaves the string at the end of the note.
+        x *= np.where(t < seconds, 1.0, np.exp(-(t - seconds) * 26))
+        x = fade(np.tanh(1.3 * x / np.abs(x).max()), 0.004, 0.06)
+        return np.stack([x, x], axis=1) / (np.abs(x).max() + 1e-9)
+
+    def _ping(self, rng, note):
+        """A small tone of an instrument that measures."""
+        f = hz(note)
+        t = clock(0.5)
+        x = np.stack([(np.sin(_TAU * g * t + 0.6 * np.sin(_TAU * 2.0 * g * t) * np.exp(-t * 60)) + 0.2 * np.sin(_TAU * 2.005 * g * t) * (2 * g < 11000)) * np.exp(-t * 15) for g in (f * 0.9993, f * 1.0007)], axis=1)
+        return fade(x / np.abs(x).max(), 0.002, 0.15)
+
     # Drums.
 
     def _kick(self, rng, force):
         t = clock(0.55)
         f = self.root
-        sweep = f + 2.6 * f * np.exp(-t * 46) + 1.2 * f * np.exp(-t * 14)
-        body = np.sin(_TAU * np.cumsum(sweep) / RATE) * np.exp(-t * (10.5 - 2.5 * force))
-        knock = band(rng.normal(size=len(t)), 160, 420) * np.exp(-t * 70) * 0.35
-        click = band(rng.normal(size=len(t)), 1800, 7500) * np.exp(-t * 300) * 0.34 * force
-        x = np.tanh((body * 1.6 + knock) * (1 + 0.5 * force)) * 0.92 + click
+        sweep = f + 2.9 * f * np.exp(-t * 43) + 0.22 * f * np.exp(-t * 12)
+        body = np.sin(_TAU * np.cumsum(sweep) / RATE) * np.exp(-t * (9.2 - 2.6 * force))
+        knock = band(rng.normal(size=len(t)), 160, 420) * np.exp(-t * 70) * 0.30 + 0.22 * np.sin(_TAU * 182 * t) * np.exp(-t * 58)
+        click = band(rng.normal(size=len(t)), 1800, 8500) * np.exp(-t * 310) * 0.40 * force
+        x = np.tanh((body * 1.8 + knock) * (1 + 0.6 * force)) * 0.92 + click
         x[: int(0.0012 * RATE)] *= np.linspace(0, 1, int(0.0012 * RATE))
         x = fade(x, 0, 0.08)
         return np.stack([x, x], axis=1) / np.abs(x).max()
+
+    def _softkick(self, rng, force):
+        """A kick that is felt: no click, and a skin of felt."""
+        t = clock(0.6)
+        f = self.root
+        x = np.sin(_TAU * np.cumsum(f + 1.1 * f * np.exp(-t * 26)) / RATE) * np.exp(-t * (8.5 - 2 * force))
+        x += band(rng.normal(size=len(t)), 70, 300) * np.exp(-t * 46) * 0.16 + band(rng.normal(size=len(t)), 500, 2200) * np.exp(-t * 130) * 0.035 * (1 + force)
+        x = fade(np.tanh(1.3 * x), 0.0035, 0.12)
+        return np.stack([x, x], axis=1) / np.abs(x).max()
+
+    def _brush(self, rng, tap):
+        """A brush of wires on a skin: a turn of it, or a tap."""
+        t = clock(0.5 if tap else 0.95)
+        if tap:
+            out = band(hiss(rng, len(t)), 1400, 9500) * (np.exp(-t * 34) + 0.25 * np.exp(-t * 11))[:, None] * 0.8
+            out += (np.sin(_TAU * 196 * t) * np.exp(-t * 42) * 0.30 + band(rng.normal(size=len(t)), 260, 800) * np.exp(-t * 50) * 0.4)[:, None]
+        else:
+            turn = np.sin(np.pi * np.clip(t / 0.9, 0, 1)) ** 1.3 * (0.7 + 0.3 * np.sin(_TAU * 2.2 * t))
+            out = band(hiss(rng, len(t)), 2200, 8000) * turn[:, None] * (1 + 0.35 * band(rng.normal(size=len(t)), 18, 70))[:, None]
+        return fade(out / np.abs(out).max(), 0.002 if tap else 0.08, 0.1)
 
     def _clap(self, rng, force):
         """Four people who clap, not at one time, over the body of a snare."""
@@ -343,9 +499,9 @@ class Kit:
 
     def _tom(self, rng, note, force):
         f = hz(note)
-        t = clock(1.0)
-        sweep = f * (1 + 0.45 * np.exp(-t * 26))
-        x = np.sin(_TAU * np.cumsum(sweep) / RATE) * np.exp(-t * 5.2) + 0.32 * np.sin(_TAU * np.cumsum(sweep * 1.59) / RATE + 1) * np.exp(-t * 9) + 0.14 * np.sin(_TAU * np.cumsum(sweep * 2.3) / RATE) * np.exp(-t * 14)
+        t = clock(1.3)
+        sweep = f * (1 + 0.5 * np.exp(-t * 24))
+        x = np.sin(_TAU * np.cumsum(sweep) / RATE) * np.exp(-t * 4.3) + 0.32 * np.sin(_TAU * np.cumsum(sweep * 1.59) / RATE + 1) * np.exp(-t * 9) + 0.14 * np.sin(_TAU * np.cumsum(sweep * 2.3) / RATE) * np.exp(-t * 14)
         skin = band(hiss(rng, len(t)), 300, 3600) * np.exp(-t * 60)[:, None] * 0.22 * force
         out = np.tanh(x * 1.3)[:, None] / np.tanh(1.3) + skin
         out[: int(0.001 * RATE)] *= np.linspace(0, 1, int(0.001 * RATE))[:, None]
@@ -392,7 +548,7 @@ class Kit:
         out = np.zeros((len(t), 2))
         for k in range(11):
             c = 240 * 1.46 ** k
-            out += band(hiss(rng, len(t)), c * 0.74, c * 1.36) * np.exp(-(((u - (k + 0.8) / 11.5) / 0.17) ** 2))[:, None] * (1.15 if k < 8 else 0.8)
+            out += band(hiss(rng, len(t)), c * 0.74, c * 1.36) * np.exp(-(((u - (k + 0.8) / 11.5) / 0.17) ** 2))[:, None] * (1.15 if k < 7 else 0.75 if k < 9 else 0.45)
         # The tremolo gets faster, so the ear counts down.
         beat = 0.5 + 0.5 * np.sin(_TAU * np.cumsum(2 + 14 * u ** 2) / RATE)
         out *= (u ** 1.7 * (1 - 0.38 * u * beat))[:, None] * 0.8

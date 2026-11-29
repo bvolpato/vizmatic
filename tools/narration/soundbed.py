@@ -9,7 +9,8 @@ The pad has no loop. It changes chord where the narration starts a new beat, tak
 from a palette by a seeded random walk, and changes its texture at each scene. `mix.py` gives
 the seed and the levels of the film. Everything is synthesized here: no sample is read.
 
-Run this script with `list` to see the effects, or `render NAME --out PATH.wav` to audition one.
+The other effects are in `foley.py`. Run this script with `list` to see them all, `render NAME --out PATH.wav` to
+audition one, or `sheet` for a page with every one of them.
 """
 import argparse
 import io
@@ -32,9 +33,9 @@ if __name__ == "__main__":
     sys.dont_write_bytecode = True
 
 if __package__:
-    from .checks import SOUND_EFFECTS
+    from .checks import SHAPE_KEYS, SOUND_EFFECTS
 else:
-    from checks import SOUND_EFFECTS
+    from checks import SHAPE_KEYS, SOUND_EFFECTS
 
 STEP = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 
@@ -231,8 +232,8 @@ def sound_effect(name: str, rate: int = SOUND_EFFECT_RATE) -> np.ndarray:
     The returned array is new on each call. The rate must be an integer of at least 8 kHz.
     Invalid names and sample rates raise ValueError.
     """
-    if not isinstance(name, str) or name not in SOUND_EFFECTS:
-        raise ValueError(f"Unknown sound effect {name!r}. Choose from: {', '.join(SOUND_EFFECTS)}.")
+    if not isinstance(name, str) or name not in _EFFECTS:
+        raise ValueError(f"Unknown sound effect {name!r}. Choose from: {', '.join(_EFFECTS)}.")
     if isinstance(rate, bool) or not isinstance(rate, Integral) or rate < SOUND_EFFECT_MIN_RATE:
         raise ValueError("Sample rate must be an integer of at least 8000 Hz.")
     rate = int(rate)
@@ -368,9 +369,16 @@ def main():
     parser = argparse.ArgumentParser(description="List or render original sound effects for narrated films.")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("list", help="List the available effects and their descriptions.")
-    render = commands.add_parser("render", help="Render an effect as a quiet mono 48 kHz PCM WAV file.")
-    render.add_argument("name", choices=SOUND_EFFECTS)
+    render = commands.add_parser("render", help="Render an effect as a 48 kHz PCM WAV file. The first five are quiet and mono. The others are stereo.")
+    render.add_argument("name", choices=SOUND_EFFECTS, metavar="name", help="A name of the list.")
     render.add_argument("--out", type=Path, required=True, help="The output WAV path.")
+    render.add_argument("--seconds", type=float, help="The length of a sound that has no length of its own.")
+    for name, (low, high) in SHAPE_KEYS.items():
+        render.add_argument(f"--{name}", type=float, help=f"From {low:g} to {high:g}." + (" In half steps." if name == "pitch" else " 1 is as it is."))
+    render.add_argument("--material", help="What it is made of, for a sound that has materials.")
+    render.add_argument("--seed", type=int, default=0, help="Another number is another take.")
+    sheet = commands.add_parser("sheet", help="Write one WAV with every effect, a spectrogram for each, and a page to listen to them.")
+    sheet.add_argument("--out", type=Path, default=Path("sounds-sheet"), help="The output folder. Defaults to sounds-sheet.")
     bed = commands.add_parser("bed", help="Write a stereo ambient bed under an existing narration.")
     bed.add_argument("--voice", type=Path, required=True, help="Voice recording, or - for a WAV stream on stdin.")
     bed.add_argument("--out", type=Path, required=True, help="Output WAV path, or - for a stereo PCM24 WAV stream on stdout.")
@@ -381,8 +389,8 @@ def main():
     bed.add_argument("--end-sample", type=int, help="Stop before this sample per channel. Defaults to the end of the recording.")
     args = parser.parse_args()
     if args.command == "list":
-        for name in SOUND_EFFECTS:
-            print(f"{name}: {SOUND_EFFECTS[name]['description']}")
+        for name, about in SOUND_EFFECTS.items():
+            print(f"{name}: {about['description']}" + (f" Made of {', '.join(about['materials'])}." if "materials" in about else ""))
         return
     import soundfile as sf
 
@@ -394,7 +402,21 @@ def main():
             render_bed(args.voice, args.out, args.seed, args.palette, marks.get("beats", ()), marks.get("scenes", ()),
                        start_sample=args.start_sample, end_sample=args.end_sample)
             return
-        sf.write(args.out, sound_effect(args.name) * 0.16, SOUND_EFFECT_RATE, subtype="PCM_16", format="WAV")
+        if args.command == "sheet":
+            import soundsheet
+
+            count, seconds = soundsheet.write(args.out)
+            print(f"Wrote {count} sounds to {args.out}: sounds.wav ({seconds:.0f} s), a picture for each, and index.html, which plays them.")
+            return
+        shape = {key: getattr(args, key) for key in ("seconds", "material", *SHAPE_KEYS) if getattr(args, key) is not None}
+        if "kind" not in SOUND_EFFECTS[args.name]:
+            if shape:
+                raise ValueError(f"{args.name} does not have {', '.join(f'--{key}' for key in shape)}.")
+            sf.write(args.out, sound_effect(args.name) * 0.16, SOUND_EFFECT_RATE, subtype="PCM_16", format="WAV")
+        else:
+            import foley
+
+            sf.write(args.out, foley.clip(args.name, seed=args.seed, **shape), SOUND_EFFECT_RATE, subtype="PCM_24", format="WAV")
     except (OSError, RuntimeError, ValueError) as error:
         parser.exit(1, f"error: {error}\n")
     print(f"Rendered {args.name} to {args.out}.")

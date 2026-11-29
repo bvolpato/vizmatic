@@ -12,6 +12,7 @@ import { encloses } from './enclose'
 import { apply, IDENTITY, invert, pathBounds, type Vec } from './geometry'
 import { settleLights, type Light, type MorphRecord } from './light'
 import { Block, nodesFor, oneNode, type LayoutItem } from './layout'
+import type { Mark, MarkPlace, Moment } from './moments'
 
 export type Aspect = '16:9' | '9:16' | '1:1' | '4:3' | '21:9'
 
@@ -117,6 +118,8 @@ export class Stage {
     readonly arrivals = new WeakMap<Node, number>()
     readonly marks = new Map<Node, Node>()
     readonly morphs: MorphRecord[] = []
+    /** The moments that the scenes of a narrated film marked for its sound. The mix reads them. */
+    readonly sounds: Mark[] = []
     /** The color that a dim node goes toward: the background of the film, or of its look when the film has none. */
     readonly backdrop: Rgba
     /**
@@ -484,6 +487,32 @@ export class CompiledFilm {
             const images = [node.base.image, track?.initial, ...(track?.keys.map(key => key.to) ?? [])] as (StageImage | null | undefined)[]
             for (const image of images) if (image) await this.prepareImage(image)
         }
+    }
+
+    /**
+     * The moments that the scenes marked for the sound, in the order of their times. Each has its place across the
+     * picture, as the camera shows it. A thing that moves has thirty places in one second.
+     */
+    moments(): Moment[] {
+        const { stage } = this
+        const place = (at: MarkPlace, time: number): number => {
+            let x = 0
+            stage.at(time, () => {
+                const boxes = at instanceof Node ? [at.bounds()] : at instanceof Block ? at.nodes.map((node) => node.bounds()) : []
+                const center = boxes.length > 0 ? (Math.min(...boxes.map((box) => box.x)) + Math.max(...boxes.map((box) => box.x + box.width))) / 2 : (at as readonly [number, number])[0]
+                x = (center - stage.camera.get('x')) * stage.camera.get('sx') / (stage.width / 2)
+            })
+            // A thing that is far outside the frame is heard from its edge.
+            return Math.round(Math.max(-1.5, Math.min(1.5, x)) * 1000) / 1000
+        }
+        return stage.sounds.map(({ name, scene, time, seconds, at }): Moment => {
+            const moment: Moment = { name, scene, time: Math.round(time * 1e6) / 1e6 }
+            if (seconds !== undefined) moment.seconds = seconds
+            if (at === undefined) return moment
+            const count = seconds === undefined ? 1 : Math.max(2, Math.ceil(seconds * 30) + 1)
+            const places = Array.from({ length: count }, (_, index) => place(at, time + (index === 0 ? 0 : seconds! * index / (count - 1))))
+            return { ...moment, x: seconds === undefined ? places[0]! : places }
+        }).sort((a, b) => a.time - b.time)
     }
 
     /** The bytes of a font that the film registered, such as 'poster/400'. The GPU export gives them to its page. */

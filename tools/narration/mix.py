@@ -29,6 +29,7 @@ from scipy.signal import resample_poly
 import checks
 import film
 import soundbed
+import sounds
 import studio
 
 RATE = 48000
@@ -238,6 +239,8 @@ def effects(samples, line, entries, wavs):
     """Place each clip with its own gain and cutoff, in the order the author gives."""
     track, placed = np.zeros(samples, dtype=np.float32), []
     for index, spec in enumerate(entries):
+        if not sounds.plain(spec):
+            continue
         where = f"film.json: mix.effects[{index}]"
         at = anchor(spec, line, where)
         until = anchor(spec["until"], line, f'{where} "until"') if "until" in spec else None
@@ -341,6 +344,22 @@ def report(line, levels, mix, voice, bed, level, spoke, track, parts, swells, ch
     print(f"pad: {len(parts)} chords, {min(lengths):.1f} to {max(lengths):.1f} s each; " + " ".join(chord for _, _, chord, _ in parts))
 
 
+def report_sounds(laid, placed, beds, voice, spoke, line):
+    """Where each sound is and how loud, because nobody hears the mix before the film is rendered."""
+    reference = sounds.voice_loudness(voice, spoke)
+    for one in sorted(laid, key=lambda one: one.start):
+        begin, n = one.track
+        part = (beds if one.bed else placed)[begin:begin + n]
+        loud = f"{sounds.acoustics.loudness(part, 0.4 if one.bed else 0.2, 0.8 if one.bed else 1.0) - reference:+.1f} LU beside the voice" if n > 0 else "outside the film"
+        print(f"  {one.start:7.2f}s to {one.end:7.2f}s  {'bed ' if one.bed else ''}{one.name}, {loud}" + ("" if one.bed or abs(one.at - one.start) < 0.005 else f", its moment at {one.at:.2f}s"))
+    for one, at, under in sounds.covered(placed, voice, spoke, laid, line):
+        beat = max((beat for beat in line.beats if beat.start <= at), key=lambda beat: beat.start, default=None)
+        print(f"{one.where} ({one.name}) is {abs(under):.0f} dB {'under' if under >= 0 else 'over'} the voice at {at:.2f}s{f', in {beat.scene}/{beat.index}' if beat else ''}, in the band of the voice: it can cover words. Move it to a pause, or give it a \"level\" of {-np.ceil(sounds.COVERS - under):.0f} or less")
+    if any(one.bed for one in laid) and spoke.any():
+        under = studio.band_level(voice, spoke, RATE) - studio.band_level(beds, spoke, RATE)
+        print(f"beds {under:.1f} dB under the voice in the band of the voice" + ("" if under >= CLEAR_VOICE else f": under {CLEAR_VOICE:g} dB a bed covers the voice. Lower its \"level\" by {np.ceil(CLEAR_VOICE - under):.0f}"))
+
+
 def main(found, _words, _options):
     root = found.root
     if found.plan is not None:
@@ -388,16 +407,29 @@ def main(found, _words, _options):
         # A score has its own sounds for the title and the end, so a film with one has no bell that it did not ask for.
         chimes = settings["chimes"] if settings["chimes"] is not None else default_chimes(line) if music is None else []
         track, chime_times = bells(samples, line, chimes)
+    # The sounds that have a place, a length or a room, and the beds under the scenes.
+    placed, beds, laid = (None, None, [])
+    if named and not all(map(sounds.plain, settings["effects"])):
+        read = lambda name: read_effect_wav(wavs[name], f"film.json: mix.effects ({name})")
+        placed, beds, laid = sounds.lay(samples, line, settings["effects"], film.marks(found), read, anchor, sounds.voice_loudness(voice, spoke))
+        if any(one.bed for one in laid):
+            beds = sounds.duck(beds, studio.spoken(voice, RATE), music)
     # A voice with no polish is the same in both channels. The bed differs between them, and the bells are a little quieter at the right.
     lead = studio.polish(voice, RATE) if settings["polish"] else np.repeat(voice[:, None], 2, axis=1)
     mix = lead + bed + np.stack([track, track * 0.92], axis=1)
+    if laid:
+        mix = mix + placed + beds
     peak = np.abs(mix).max()
     if peak > 0.97:
         mix = mix / peak * 0.97
-    write_sound(root, mix, lead if settings["polish"] else voice, bed, settings["loudness"], steady=music is not None)
+    write_sound(root, mix, lead if settings["polish"] else voice, bed, settings["loudness"], steady=music is not None or bool(laid))
+    if laid:
+        sf.write(root / "stills" / "effects-only.wav", placed + beds, RATE, subtype="PCM_24")
     # A build reads this record, and leaves a mix that is made from the timing and the film.json of now.
     film.write_mix_record(found, {name: hashlib.sha256(data).hexdigest() for name, data in wavs.items()})
     report(line, levels, mix, voice, bed, level, spoke, track, parts, swell_times, chime_times, named, music)
+    if laid:
+        report_sounds(laid, placed, beds, voice, spoke, line)
     conclude(found, line, voice, bed, spoke, music)
 
 

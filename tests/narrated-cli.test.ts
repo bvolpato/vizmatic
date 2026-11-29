@@ -125,6 +125,20 @@ describe('the steps of vizmatic narrated', () => {
         expect(lines(plan(['build', 'my-film'], { ...current, before: [['uv', 'run', 'data.py']] }))[0]).toBe('build: before runs: film.json lists it under "before"')
     })
 
+    it('reads the marks of the picture before the mix of a film whose effects are on marks', () => {
+        const marks = 'vizmatic film film.ts --marks audio/marks.json --look midnight'
+        expect(words(plan(['build', '.'], current)).join('\n')).not.toContain('--marks')
+        expect(words(plan(['build', '.'], { ...current, marks: true })).slice(0, 3)).toEqual(['uv run tools/narration/voice.py .', marks, 'uv run tools/narration/mix.py .'])
+        // The picture can change with any file of the film, so its marks are read each time. The mix stays when they did not move.
+        expect(plan(['build', '.'], { ...current, marks: true }).slice(1, 3).map(stepLine)).toEqual([
+            'build: marks runs: film.json has an effect on a mark of the picture',
+            'build: mix is skipped: narration.wav is the mix of this timing and of this film.json',
+        ])
+        expect(words(plan(['mix', '.']))).toEqual(['uv run tools/narration/mix.py .'])
+        expect(words(plan(['mix', '.'], { marks: true }))).toEqual([marks, 'uv run tools/narration/mix.py .'])
+        expect(words(plan(['marks', '.']))).toEqual([marks])
+    })
+
     it('composes the score of a film that has a plan for one, between the voice and the mix, and says why', () => {
         const lines = (steps: readonly NarratedStep[]) => steps.map(stepLine)
         const score = { current: true, why: 'assets/score.wav is the score of this timing and of this score.json', moves: false }
@@ -451,6 +465,19 @@ describe.skipIf(!hasUv)('the narrated template', () => {
         // Two scenes, a title card before them, and the gap and the tail after the last word.
         expect(report.files[0].film.duration).toBeGreaterThan(20)
     }, 180_000)
+
+    it('writes the marks of the film for the mix, and renders nothing', async () => {
+        const directory = await template()
+        const scene = join(directory, 'my-film', 'scenes', 'answer.ts')
+        await writeFile(scene, (await readFile(scene, 'utf8')).replace(/(export function answer\(s: Stage, c: SceneClock[^)]*\) \{\n)/, "$1    c.onBeat(0, () => c.mark('opens', { at: [960, 0] }), 1)\n"))
+        const result = cli(['narrated', 'marks', 'my-film'], directory)
+        expect(result.status, `${result.stdout}${result.stderr}`).toBe(0)
+        expect(result.stdout).toContain('1 mark in ')
+        const { marks, duration } = JSON.parse(await readFile(join(directory, 'my-film', 'audio', 'marks.json'), 'utf8'))
+        expect(marks).toEqual([{ name: 'opens', scene: 'answer', time: expect.any(Number), x: 1 }])
+        expect(marks[0].time).toBeLessThan(duration)
+        expect(await readdir(join(directory, 'my-film'))).not.toContain('dist')
+    }, 120_000)
 
     it('builds for the browser, so that the preview shows the film', async () => {
         const directory = await template()
