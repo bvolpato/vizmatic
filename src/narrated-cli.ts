@@ -32,8 +32,8 @@ export interface NarratedParticulars {
     look: LookName
     /** More options for the check, such as ["--text-margin", "30"]. */
     check: string[]
-    /** Render threads: for a build, and for a draft. Defaults to 6 and 3. */
-    render: { workers: number; draftWorkers: number }
+    /** Render threads: for a build, and for a draft. Defaults to 6 and 3. With jobs, the render makes the movie in parts, in that many processes. */
+    render: { workers: number; draftWorkers: number; jobs?: number | 'auto' }
     /** Commands that run in the folder before the voice, such as one that computes the data of the film. */
     before: string[][]
     /** For a build: is timing.json the voice of this script, with its takes on the disk, and why. */
@@ -69,7 +69,7 @@ const DRY_RUN = { '--dry-run': '' }
 const MOVIE = { '--draft': '', ...DRY_RUN }
 
 export const NARRATED_STEPS = {
-    build: { note: 'Bring the film up to date, from the script to the movie: the voice of each beat that changed, the score of score.json, the mix, the beat list, the check, and the render. It says why it runs or skips each step. With --draft, the movie is <name>-draft.mp4.', options: { '--draft': '', '--scene': 'id,...', '--quality': 'draft|standard|high|master', '--dither': '', '--no-dither': '', '--workers': 'n', '--allow-findings': '', ...DRY_RUN } },
+    build: { note: 'Bring the film up to date, from the script to the movie: the voice of each beat that changed, the score of score.json, the mix, the beat list, the check, and the render. It says why it runs or skips each step. With --draft, the movie is <name>-draft.mp4.', options: { '--draft': '', '--scene': 'id,...', '--quality': 'draft|standard|high|master', '--dither': '', '--no-dither': '', '--workers': 'n', '--jobs': 'n|auto', '--allow-findings': '', ...DRY_RUN } },
     voice: { note: 'Speak script.json on this machine. Writes audio/ and timing.json.', options: DRY_RUN },
     draft: { note: 'Write a timing with estimated times and no sound, for a first look at the scenes.', options: DRY_RUN },
     score: { note: 'Compose the score of score.json, locked to the words of timing.json. Puts its moments on the beat, and writes audio/score.wav, or the WAV that mix.music of film.json names.', options: DRY_RUN },
@@ -188,6 +188,8 @@ function checkValues(request: NarratedRequest): void {
         const given = value(request, name)
         if (given !== undefined && !(Number.isInteger(Number(given)) && Number(given) > 0)) throw new Error(`${name} must be a whole number over 0, but received ${given}`)
     }
+    const jobs = value(request, '--jobs')
+    if (jobs !== undefined && jobs !== 'auto' && !/^[1-9]\d*$/.test(jobs)) throw new Error(`--jobs is auto, or a whole number over 0, but received ${jobs}`)
     const name = value(request, '--name')
     if (name !== undefined && !FILE_NAME.test(name)) throw new Error(`--name is the name of a folder under stills/, with letters, digits, dots, hyphens and underscores, but received ${JSON.stringify(name)}`)
     for (const id of scenesOf(request)) {
@@ -296,13 +298,14 @@ interface ScoreWork {
 export function buildSteps(request: NarratedRequest, film: NarratedParticulars, self: readonly string[], voiceRan = !film.voice.current, score?: ScoreWork): NarratedStep[] {
     const target = buildTarget(request, film)
     const workers = value(request, '--workers') ?? String(target.draft ? film.render.draftWorkers : film.render.workers)
+    const jobs = value(request, '--jobs') ?? String(film.render.jobs ?? 1)
     const [node, ...script] = self
     const partial = target.scenes.length > 0
     const check = checkArgs(film, ['--motion'])
     const range = partial ? sceneRange(film, target.scenes) : undefined
     const movie = join('dist', `${target.name}.mp4`)
     const render = vizmatic(self, 'render', [
-        'film', film.entry, '--name', target.name, '--quality', target.quality, '--out', 'dist', '--look', film.look, '--format', 'mp4', '--workers', workers, '--audio', 'narration.wav',
+        'film', film.entry, '--name', target.name, '--quality', target.quality, '--out', 'dist', '--look', film.look, '--format', 'mp4', '--workers', workers, ...(jobs === '1' ? [] : ['--jobs', jobs]), '--audio', 'narration.wav',
         ...(range ? ['--range', `${range[0]}:${range[1]}`] : []),
         // The render takes the dither options as they are, in the order given: its last one decides.
         ...[...request.options.keys()].filter((name) => name === '--dither' || name === '--no-dither'),

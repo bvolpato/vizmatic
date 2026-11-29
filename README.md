@@ -189,7 +189,7 @@ Browse the [component catalog](https://bvolpato.github.io/vizmatic/components.ht
 | `vizmatic new <name> [--template ...]` | Scaffold a film (`explainer`, `story`, `equation`, `architecture`, `chart`, `deck`, or `narrated`) |
 | `vizmatic preview <file> [--port <n>] [--open]` | Live browser player with timeline scrubbing and hot reload |
 | `vizmatic check <file-or-dir...> [--motion] [--json]` | Check films (`--motion`, `--text-gap`, `--text-size`, `--empty-space`, `--stepped`) or TSX frames (`--theme dark,light`) |
-| `vizmatic film <file...> [--out <dir>]` | Export MP4, WebM, GIF, PNG stills (`--frame`, `--every`, `--sheet`), SVG, posters, captions, and chapters |
+| `vizmatic film <file...> [--out <dir>] [--jobs auto]` | Export MP4, WebM, GIF, PNG stills (`--frame`, `--every`, `--sheet`), SVG, posters, captions, and chapters. `--jobs` renders an MP4 in parts, in some processes at a time |
 | `vizmatic narrated <step> <folder>` | Build, voice, score, marks, mix, check, stills, sheet, beats, transcribe, sync, lag, probe, or resound narrated lessons |
 | `vizmatic doctor [--probe-gpu] [--json]` | Check local CPU, FFmpeg, native hardware H.264 encoders, GPU browser, and `uv` readiness |
 | `vizmatic objects [--json]` / `vizmatic looks [--json]` | List stage domain objects and color looks |

@@ -191,6 +191,13 @@ describe('the steps of vizmatic narrated', () => {
         expect(movieName(film({ output: 'My-Film' }), true, ['hook', 'the-answer'])).toBe('My-Film-draft-hook-the-answer')
         expect(words(plan(['build', '.', '--draft', '--workers', '2']))[4]).toContain('--workers 2')
         expect(words(plan(['build', '.'], { render: { workers: 10, draftWorkers: 3 } }))[4]).toContain('--workers 10')
+        // A movie in parts has the threads of film.json for all processes. One job is one process.
+        const inParts = (argv: string[], jobs?: number | 'auto') => words(plan(['build', '.', ...argv], { render: { workers: 10, draftWorkers: 3, ...(jobs === undefined ? {} : { jobs }) } }))[4]
+        expect(inParts(['--jobs', '4'])).toContain('--format mp4 --workers 10 --jobs 4 --audio')
+        expect(inParts([], 'auto')).toContain('--format mp4 --workers 10 --jobs auto --audio')
+        expect(inParts(['--draft', '--jobs', '2', '--workers', '8'], 'auto')).toContain('--format mp4 --workers 8 --jobs 2 --audio')
+        expect(inParts(['--jobs', '1'], 'auto')).toContain('--format mp4 --workers 10 --audio')
+        expect(inParts([])).not.toContain('--jobs')
         // A draft at another quality keeps the name of a draft.
         expect(words(plan(['build', '.', '--draft', '--quality', 'high']))[4]).toContain('--name film-draft --quality high')
         // The delivered movie at another quality keeps its name: the copy for an upload replaces it.
@@ -280,7 +287,7 @@ describe('the steps of vizmatic narrated', () => {
     })
 
     it('refuses an option that the step does not have, and names the options that it has', () => {
-        expect(() => parseNarratedArgs(['build', '.', '--drfat'])).toThrow('Unknown option --drfat for vizmatic narrated build. Its options are: --draft, --scene <id,...>, --quality <draft|standard|high|master>, --dither, --no-dither, --workers <n>, --allow-findings, --dry-run')
+        expect(() => parseNarratedArgs(['build', '.', '--drfat'])).toThrow('Unknown option --drfat for vizmatic narrated build. Its options are: --draft, --scene <id,...>, --quality <draft|standard|high|master>, --dither, --no-dither, --workers <n>, --jobs <n|auto>, --allow-findings, --dry-run')
         expect(() => parseNarratedArgs(['build', '.', '--qualty', 'draft'])).toThrow('Unknown option --qualty for vizmatic narrated build')
         // The film name comes from film.json, and not from an option of the build.
         expect(() => parseNarratedArgs(['build', '.', '--name', 'My-Film'])).toThrow('Unknown option --name for vizmatic narrated build')
@@ -300,6 +307,7 @@ describe('the steps of vizmatic narrated', () => {
         expect(() => parseNarratedArgs(['build'])).toThrow('vizmatic narrated build needs the folder of the film')
         expect(() => parseNarratedArgs(['build', '.', '--quality', 'best'])).toThrow('--quality must be one of draft, standard, high, master, but received best')
         expect(() => parseNarratedArgs(['build', '.', '--workers', 'many'])).toThrow('--workers must be a whole number over 0, but received many')
+        for (const wrong of ['all', '1e1', '0']) expect(() => parseNarratedArgs(['build', '.', '--jobs', wrong])).toThrow(`--jobs is auto, or a whole number over 0, but received ${wrong}`)
         expect(() => parseNarratedArgs(['build', '.', '--quality'])).toThrow('--quality needs a value: --quality <draft|standard|high|master>')
         expect(() => parseNarratedArgs(['stills', '.', '--width', '0'])).toThrow('--width must be a whole number over 0')
     })
