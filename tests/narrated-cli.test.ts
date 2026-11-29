@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'fs/pr
 import { tmpdir } from 'os'
 import { join, resolve } from 'path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { buildReport, buildSteps, checkOutcome, findingLines, movieName, parseNarratedArgs, planNarrated, stepLine, stillTimes, type NarratedParticulars, type NarratedStep } from '../src/narrated-cli'
+import { movieOptions, buildReport, buildSteps, checkOutcome, findingLines, movieName, parseNarratedArgs, planNarrated, stepLine, stillTimes, type NarratedParticulars, type NarratedStep } from '../src/narrated-cli'
 import { startPreview, type PreviewHandle } from '../src/stage/preview/server'
 
 // Every step checks the files of the film with a Python tool first, which uv runs.
@@ -291,8 +291,15 @@ describe('the steps of vizmatic narrated', () => {
         expect(words(plan(['mix', '.', '--dry-run']))).toEqual(['uv run tools/narration/mix.py .'])
     })
 
+    it('names the options that change the movie, for the record of a build', () => {
+        const options = (...more: string[]) => movieOptions(parseNarratedArgs(['build', '.', ...more]), false)
+        expect(options('--workers', '2', '--jobs', '4', '--allow-findings')).toBe('delivered, quality standard')
+        expect(options('--no-dither')).toBe('delivered, quality standard, --no-dither')
+        expect(options('--solids', 'gpu')).toBe('delivered, quality standard, --solids gpu')
+    })
+
     it('refuses an option that the step does not have, and names the options that it has', () => {
-        expect(() => parseNarratedArgs(['build', '.', '--drfat'])).toThrow('Unknown option --drfat for vizmatic narrated build. Its options are: --draft, --scene <id,...>, --quality <draft|standard|high|master>, --dither, --no-dither, --workers <n>, --jobs <n|auto>, --solids <cpu|gpu>, --allow-findings, --dry-run')
+        expect(() => parseNarratedArgs(['build', '.', '--drfat'])).toThrow('Unknown option --drfat for vizmatic narrated build. Its options are: --draft, --scene <id,...>, --quality <draft|standard|high|master>, --dither, --no-dither, --workers <n>, --jobs <n|auto>, --solids <cpu|gpu>, --allow-findings, --changed, --dry-run')
         expect(() => parseNarratedArgs(['build', '.', '--qualty', 'draft'])).toThrow('Unknown option --qualty for vizmatic narrated build')
         // The film name comes from film.json, and not from an option of the build.
         expect(() => parseNarratedArgs(['build', '.', '--name', 'My-Film'])).toThrow('Unknown option --name for vizmatic narrated build')
@@ -557,7 +564,7 @@ describe.skipIf(!hasUv)('the narrated template', () => {
         await writeFile(join(folder, 'film.json'), JSON.stringify({ entry: 'missing.ts', quality: 'high', mix: { seed: 'seven' } }))
         const wrong = cli(['narrated', 'check', 'my-film'], directory)
         expect(wrong.status).not.toBe(0)
-        expect(wrong.stderr).toContain('verify: film.json: quality: unknown key. The keys are: before, check, entry, look, mix, output, render, voice')
+        expect(wrong.stderr).toContain('verify: film.json: quality: unknown key. The keys are: before, check, entry, env, inputs, look, mix, output, render, voice')
         expect(wrong.stderr).toContain('verify: film.json: entry: missing.ts is missing. Give the film file, such as "film.ts"')
         expect(wrong.stderr).toContain('verify: film.json: mix.seed: "seven" is not a seed. Give a whole number, 0 or more, such as 7')
         expect(wrong.stderr).toContain('vizmatic narrated check did not start: the lines above say what to correct in my-film.')
@@ -682,7 +689,7 @@ export default narrated({
         expect(first.stderr).toContain('check: no finding')
         expect(first.stdout.trim().split('\n').at(-1)).toBe(join('film', 'dist', 'Two-draft.mp4'))
         // A draft writes only files with "draft" in their name: its movie, its captions, its manifest, and the timing of its picture.
-        expect((await readdir(join(folder, 'dist'))).sort()).toEqual(['Two-draft.manifest.json', 'Two-draft.mp4', 'Two-draft.timing.json', 'Two-draft.vtt'])
+        expect((await readdir(join(folder, 'dist'))).sort()).toEqual(['Two-draft.build.json', 'Two-draft.manifest.json', 'Two-draft.mp4', 'Two-draft.timing.json', 'Two-draft.vtt'])
         // A second build makes no voice and no mix again, and says why.
         const second = cli(['narrated', 'build', 'film', '--draft'], directory)
         expect(second.status, second.stderr).toBe(0)
@@ -692,6 +699,10 @@ export default narrated({
             'build: beats is skipped: the timing did not change. To print the beats: vizmatic narrated beats film',
         ])
         expect(built(second.stderr).at(-2)).toBe('build: ran check, render, record. Skipped: voice, mix, beats.')
+        // Only --changed keeps a movie, and only while nothing of the film differs.
+        const changed = (...more: string[]) => built(cli(['narrated', 'build', 'film', '--draft', '--changed', ...more], directory).stderr)
+        expect(changed()).toEqual(['build: dist/Two-draft.mp4 is current: nothing of it changed since its build. Without --changed, the build makes it again.'])
+        expect(changed('--quality', 'standard', '--dry-run')[0]).toBe('build: dist/Two-draft.mp4 is made again: the options of the build changed')
         // A change of the mix in film.json: the mix has work again.
         await writeFile(join(folder, 'film.json'), JSON.stringify({ output: 'Two', render: { workers: 2, draftWorkers: 2 }, mix: { seed: 5 } }))
         const dry = cli(['narrated', 'build', 'film', '--draft', '--dry-run'], directory)
@@ -703,7 +714,7 @@ export default narrated({
         expect(final.status, final.stderr).toBe(0)
         expect(built(final.stderr).at(-1)).toBe('build: wrote dist/Two.mp4, the delivered movie.')
         expect((await readdir(join(folder, 'dist'))).sort()).toEqual([
-            'Two-draft.manifest.json', 'Two-draft.mp4', 'Two-draft.timing.json', 'Two-draft.vtt', 'Two.manifest.json', 'Two.mp4', 'Two.timing.json', 'Two.vtt',
+            'Two-draft.build.json', 'Two-draft.manifest.json', 'Two-draft.mp4', 'Two-draft.timing.json', 'Two-draft.vtt', 'Two.build.json', 'Two.manifest.json', 'Two.mp4', 'Two.timing.json', 'Two.vtt',
         ])
         expect((await readFile(join(folder, 'dist', 'Two-draft.mp4'))).equals(draft)).toBe(true)
         // The movie keeps the timing that its picture was rendered with, and the sync and resound steps find it there.
@@ -723,6 +734,7 @@ export default narrated({
         expect(stopped.status).not.toBe(0)
         expect(stopped.stderr).toContain('the step "render" failed')
         expect(existsSync(join(folder, 'dist', 'Two.timing.json'))).toBe(false)
+        expect(existsSync(join(folder, 'dist', 'Two.build.json'))).toBe(false)
         // The draft has its own record, which this build did not touch.
         expect(existsSync(join(folder, 'dist', 'Two-draft.timing.json'))).toBe(true)
         // The steps that read the movie refuse it, and name the build.
