@@ -8,7 +8,7 @@ import { fade, fadeIn } from './anim'
 import { smooth } from './ease'
 import type { FontFamily } from './font'
 import { describe as describeItem } from './layout'
-import { HANDOVER, isClearClip, narration, type NarrationOptions, type NarrationTiming, type SceneClock } from './narration'
+import { isClearClip, narration, type NarrationOptions, type NarrationTiming, type SceneClock } from './narration'
 import { Node } from './node'
 import { film, type FilmDefinition, type FilmOptions, type Stage } from './stage'
 import { text } from './text'
@@ -221,9 +221,10 @@ function fadeAsPicture(nodes: readonly Node[], arrive: { at: number; duration: n
  * Stop when a node of a scene arrives after the picture of the scene started to leave. The fade at the end of
  * the scene does not reach such a node, so it would stay over the next scenes.
  */
-function checkArrivals(id: string, nodes: readonly Node[], leaves: number): void {
+function checkArrivals(id: string, nodes: readonly Node[], leaves: number, cuts = false): void {
     for (const node of nodes) {
-        if (shownAt(node, leaves)) continue
+        // After a cut the node is hidden, and then a later show counts too.
+        if (!cuts && shownAt(node, leaves)) continue
         const late = node.tracks?.get('visible')?.keys.find((key) => key.t0 >= leaves && key.to === true)
         if (!late) continue
         throw new Error(`narrated: scene "${id}": ${describeItem(node)} arrives at ${Math.round(late.t0 * 100) / 100} seconds, and the picture of the scene starts to leave at ${Math.round(leaves * 100) / 100}. It would stay over the next scene. Bring it on an earlier phrase, or hold it for the next scene with c.keep`)
@@ -270,7 +271,7 @@ function boxesAt(s: Stage, nodes: Iterable<Node>, time: number): { node: Node; b
  * the first word of the next scene with no fade, so without a copy at its place it disappears at once.
  */
 function checkHandover(s: Stage, from: SceneClock, to: SceneClock): void {
-    const time = to.start - HANDOVER
+    const time = to.handover.from
     const taken = boxesAt(s, to.taken, time + 0.001)
     const near = (a: number, b: number) => Math.abs(a - b) < 1
     for (const { node, box } of boxesAt(s, from.kept, time - 0.001)) {
@@ -373,12 +374,15 @@ export function narrated(options: NarratedOptions): FilmDefinition {
             // What is on the screen before this scene is gone at this time: the title card, or the scene before.
             // The clock knows when the scene before ended, also in a timing that gives each scene its own start.
             const cleared = id === first ? (card ? introSeconds : 0) : scene.window.from
-            const opens = Math.max(0, cleared - OPEN_BEFORE)
+            // A cut is on a frame, and it has one time in the scene before and in the next one.
+            const onFrame = (time: number) => sceneFade === 'cut' ? Math.round(time * s.fps - 1e-4) / s.fps : time
+            const opens = Math.max(0, onFrame(cleared - OPEN_BEFORE))
             // When the picture of this scene starts to leave. The last picture stays while the sound fades.
             const stays = id === last && lastSceneTransition === 'cut'
-            const leaves = stays ? clock.end : id === last ? clock.end - LAST_LEAVE : scene.end - (sceneFade === 'cut' ? OPEN_BEFORE : CLOSE_LEAD)
+            const leaves = stays ? clock.end : id === last ? clock.end - LAST_LEAVE : sceneFade === 'cut' ? onFrame(scene.end - OPEN_BEFORE) : scene.end - CLOSE_LEAD
             // `c.show` and `c.swap` bring a node between these two times.
             scene.window = { from: opens, to: leaves }
+            if (sceneFade === 'cut') scene.handover = { from: opens, to: leaves, cut: true }
             const firstPlay = s.clips.length
             const nodes = named(`scene "${id}"`, () => addedBy(s, opens, () => scenes[id]!(s, scene, clock)))
             left?.(opens)
@@ -396,7 +400,7 @@ export function narrated(options: NarratedOptions): FilmDefinition {
             before = scene
             const leaving = nodes.filter((node) => !scene.kept.has(node))
             // A node of the scene leaves with the scene, so it does not arrive after the scene starts to leave.
-            checkArrivals(id, leaving, leaves)
+            checkArrivals(id, leaving, leaves, cuts)
             // A play of the scene ends with the scene. The last picture has the gap and the tail of the film too.
             checkPlays(id, plays, id === last ? clock.end : scene.end, id === last)
             if (cuts) {
