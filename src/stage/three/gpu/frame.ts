@@ -143,6 +143,12 @@ function walk(list: readonly Part3D[], time: number, shutter: number): { found: 
     return { found, bodies, shown }
 }
 
+/** Read the camera and the values of fields at a time, and stop at one that is wrong, with no picture. */
+export function readSolids(list: readonly Part3D[], options: Solid3DOptions, time: number): void {
+    viewOf(options, time)
+    for (const { part, key } of walk(list, time, 0).bodies) fieldOf(part, key, new Float32Array(12), time, [time])
+}
+
 const momentOf = (time: number, shutter: number, f: number) => Math.max(0, time + shutter * (f - 0.5))
 
 /** The time at a share of the time that the shutter is open for a part. A share goes over the side of a cut that the frame is on. */

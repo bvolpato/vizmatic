@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compileFilm, field3d, film, floor3d, instances3d, mesh3d, part3d, pose3d, rig3d, shader, solid3d, text, type ImageOp, type Mesh3D, type Solid3DOptions, type Vec3 } from '../src/stage'
+import { compileFilm, field3d, film, floor3d, instances3d, mesh3d, part3d, pose3d, rig3d, shader, solid3d, text, type ImageOp, type Mesh3D, type ShaderNode, type Solid3D, type Solid3DOptions, type Vec3 } from '../src/stage'
 import { checkFilm } from '../src/stage/check'
 import type { GpuPicture } from '../src/stage/gpu-picture'
 import { fieldFragment } from '../src/stage/three/gpu/field-glsl'
@@ -206,7 +206,7 @@ describe('a check of each frame of a film with pictures', () => {
         const solid = new Set<number>(), shade = new Set<number>(), seen = new Set<number>()
         const compiled = await compileFilm(film(FILM, (s) => {
             s.add(cubes((time) => !!solid.add(time)))
-            s.add(shader({ glsl: 'uniform float a; vec4 paint(vec2 at) { return vec4(a); }', width: 100, height: 100, shutter: 0, samples: 4, uniforms: { a: (time) => { shade.add(time); return time } } }))
+            s.add(shader({ glsl: 'vec3 light(Ray ray) { return vec3(1.0); }', width: 100, height: 100, shutter: 0, camera: { eye: [0, -5, 0], target: [0, 0, 0] }, points: { p: { at: (time) => { shade.add(time); return [[0, 0, 0]] } } } }))
             const a = s.add(text('One text', { size: 30 })), b = s.add(text('Two texts', { size: 30 }))
             // The two are over each other for four frames, between two looks.
             s.update(a, (node, time) => { seen.add(time); node.set('opacity', time > 2.52 && time < 2.63 ? 1 : 0); b.set('opacity', node.get('opacity')) })
@@ -217,6 +217,21 @@ describe('a check of each frame of a film with pictures', () => {
         expect(seen.size).toBe(5 * FILM.fps)
         for (const made of [solid, shade]) { expect(made.size).toBeGreaterThanOrEqual(20); expect(made.size).toBeLessThanOrEqual(22) }
         expect(diagnostics.find((found) => found.code === 'film.text_overlap')?.time).toBeCloseTo(2.525, 6)
+    })
+
+    it('reads the values of each frame', async () => {
+        const at = (time: number, value: number) => (time > 1.04 && time < 1.11 ? Number.NaN : value), paint = 'vec4 paint(vec2 at) { return vec4(1.0); }', light = 'vec3 light(Ray ray) { return vec3(1.0); }', sides = { width: 200, height: 200 }
+        const wrong: [RegExp, () => ShaderNode | Solid3D][] = [
+            [/uniform a is NaN at 1\.05/, () => shader({ ...sides, glsl: paint, uniforms: { a: (time) => at(time, 1) } })],
+            [/exposure is NaN at 1\.05/, () => shader({ ...sides, glsl: paint, exposure: (time) => at(time, 1) })],
+            [/lens of the camera is NaN at 1\.05/, () => shader({ ...sides, glsl: light, camera: { eye: [0, -5, 0], target: [0, 0, 0], lens: (time) => at(time, 900) } })],
+            [/solid3d: the lens is NaN/, () => solid3d({ ...VIEW, ...sides, lens: (time) => at(time, 900) }).add(part3d(box(1, 1, 1), gray))],
+            [/NaN/, () => solid3d({ ...VIEW, ...sides }).add(field3d({ distance: 'length(p) - r', bound: 1, material: gray, uniforms: { r: (time) => at(time, 1) } }))],
+        ]
+        for (const [says, make] of wrong) {
+            const compiled = await compileFilm(film(FILM, (s) => { s.add(make()); s.wait(3) }))
+            await expect(checkFilm(compiled, { times: [0.5], motion: true }), String(says)).rejects.toThrow(says)
+        }
     })
 
     it('sees when a picture is gone, and the frame where it is there again', async () => {

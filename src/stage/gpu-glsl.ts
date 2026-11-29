@@ -89,6 +89,13 @@ export function argumentsOf(text: string, name: string): readonly string[] {
 /** What a vertex shader would give to a text, which a picture does not have. */
 export const inputsOf = (text: string): string[] => [...comments(text).matchAll(/^[ \t]*(?:(?:flat|smooth|centroid)\s+)?(?:varying|in)\s+(?:(?:highp|mediump|lowp)\s+)?\w+\s+(\w+)\s*;/gm)].map(([, name]) => name!)
 
+/** What a text declares outside of its functions, with no values. */
+function globals(text: string): string {
+    let rest = text.replace(/^[ \t]*#.*$/gm, '')
+    for (let before = ''; before !== rest;) rest = (before = rest).replace(/\([^(){}[\]]*\)|\[[^(){}[\]]*\]/g, ' ').replace(/\{[^(){}[\]]*\}/g, ' ; ')
+    return rest.replace(/=[^,;]*/g, ' ')
+}
+
 /** The parts of the library that are no functions. */
 const THINGS = new Set(['time', 'size', 'eye', 'focus', 'aperture', 'pixel', 'UP', 'Ray', 'Hit', 'Surface'])
 
@@ -97,7 +104,7 @@ export function glslFor(text: string, options: { who: string; up: 'y' | 'z'; own
     const author = cleaned(text, options.own ?? []), plain = comments(author), used = new Set(plain.match(/[A-Za-z_]\w*/g) ?? [])
     const defined = functionsOf(author), own = new Set([...options.own ?? [], ...defined.keys()])
     for (const [, name] of plain.matchAll(/(?:\bstruct\s+|^[ \t]*#[ \t]*define[ \t]+)(\w+)/gm)) own.add(name!)
-    for (const [, name] of plain.matchAll(/\b(?:float|int|bool|vec[234])\s+(focus|aperture)\b/g)) own.add(name!)
+    for (const [name] of globals(plain).matchAll(/\b(?:focus|aperture)\b/g)) own.add(name)
     // A variable, a parameter or a field can have the name of a function. A macro can call one.
     const macros = [...plain.matchAll(/^[ \t]*#[ \t]*define[ \t]+\w+(.*)$/gm)].map(([, body]) => body).join('\n')
     const called = (name: string) => THINGS.has(name) || new RegExp(`\\b${name}\\s*\\(`).test(plain) || new RegExp(`\\b${name}\\b`).test(macros)
