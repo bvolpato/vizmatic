@@ -187,6 +187,9 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('solids on the GPU', 
         const corner = [ground({ color: '#c0c0c0' }), part3d(box(2, 2, 1.2), { color: '#c0c0c0', rough: 0.9 }, pose3d({ at: [0, 1, 0.6] }))], view: Partial<Solid3DOptions> = { eye: [0, -6, 3], target: [0, 0, 0.3], lens: 300, sun: null, samples: 8 }, a = await draw(corner, view), b = await cpu(corner, view)
         for (let y = 60; y < 80; y += 3) expect(Math.abs(a.r(W / 2, y) - b.r(W / 2, y))).toBeLessThan(26)
         expect(Math.min(...Array.from({ length: 12 }, (_, k) => a.r(W / 2, 58 + k)))).toBeLessThan(a.r(W / 2, 100) * 0.6)
+        // Near the eye, a cloth keeps its sun at its edges and folds. Nothing but the shadow map takes the sun away.
+        const cloth = [part3d(sheet((u, v): Vec3 => [u * 40 - 20, v * 40 - 20, 0], 2, 2), { color: '#8a8f98', rough: 0.9 }), part3d(sheet((u, v): Vec3 => [u * 1.6 - 0.8, 0.06 * Math.sin(u * 30) + 0.03 * Math.sin(v * 18), v * 1.2 + 0.1], 80, 60), { color: '#e8dcc0', rough: 0.9, through: 0.4 })], near: Partial<Solid3DOptions> = { eye: [0.3, -2.4, 0.9], target: [0.3, 0, 0.9], lens: 900, corners: 0, samples: 8, sun: { from: [-0.9, -0.25, 0.35] } }, c = await draw(cloth, near), d = await cpu(cloth, near)
+        expect(c.d.filter((v, k) => k % 3 === 0 && v < d.d[k]! - 10).length).toBeLessThan(30)
         const things = [ground({ color: '#000', catcher: 0.8 }), part3d(box(1, 1, 1), red, pose3d({ at: [0, 0, 0.5] }))], caught = await draw(things, { ...TOP, sun: { from: [-1, 0, 1] }, corners: 0 }, 0.5, null, 240)
         expect(caught.r(W / 2 + 14, H / 2)).toBeLessThan(120)
         expect(caught.r(W / 2 - 25, H / 2)).toBeGreaterThan(230)

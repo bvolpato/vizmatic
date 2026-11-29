@@ -12,10 +12,10 @@ import { sub } from './solid-geometry'
 import { checkKeys, shown } from './solid-light'
 import { isPart, type Moving, type Part3D } from './solid-part'
 import { drawSolids, viewOf, type Picture3D } from './solid-picture'
-import type { SolidsBy } from '../solids'
+import type { FilmSolids, SolidsBy, SolidsScene } from '../solids'
 import { solidImage } from './gpu/data'
 import { Field3D } from './gpu/field'
-import { idOf, type Gpu3DOptions } from './gpu/frame'
+import type { Gpu3DOptions } from './gpu/frame'
 import type { Vec3 } from './index'
 
 export { floor3d, instances3d, Instances3D, isUpright, Part3D, part3d, rig3d, type Floor3DOptions, type Instance3D, type Material3D } from './solid-part'
@@ -98,10 +98,21 @@ export function studio3d({ size = 4 }: { size?: number } = {}): Pick<Solid3DOpti
 
 const KEYS: readonly (keyof Solid3DOptions)[] = ['eye', 'target', 'roll', 'lens', 'center', 'width', 'height', 'detail', 'sun', 'lights', 'rim', 'sky', 'fog', 'exposure', 'tone', 'corners', 'soft', 'shutter', 'smooth', 'focus', 'aperture', 'air', 'samples']
 
-/** Put a scene in the list of its film. Its number there is the same in each process. */
-function numberOf(scene: Solid3D): number {
-    const scenes = clock.canvas?.solids?.scenes
-    return scenes ? scenes.push(scene) - 1 : idOf(scene)
+/** Put a scene that the callback of a film makes in the list of the film. Its number there is the same in each process. Null for another scene. */
+function numberOf(scene: Solid3D): number | null {
+    const scenes = clock.mode === 'compile' ? clock.canvas?.solids?.scenes : undefined
+    return scenes ? scenes.push(scene) - 1 : null
+}
+/** Keep what a scene needs that is not in the list of its film. */
+function noteSolids(solids: FilmSolids, { gpuOnly }: SolidsScene): void {
+    const known = solids.others ??= { must: [], may: [] }
+    for (const name of ['must', 'may'] as const) for (const one of gpuOnly[name]) if (!known[name].includes(one)) known[name].push(one)
+}
+let inFrame = 0, others = 0
+/** A scene that is in no list, such as one that a drawing makes for each frame, has its place in the frame: -1, -2 and so on. */
+function otherOf(): number {
+    if (inFrame !== clock.frame) { inFrame = clock.frame; others = 0 }
+    return --others
 }
 
 /** A scene of solids on the stage. */
@@ -111,7 +122,7 @@ export class Solid3D extends Node {
     private last: { time: number; picture: Picture3D | null } | null = null
     private shown: { time: number; part: typeof clock.part; by: SolidsBy; made: ReturnType<typeof solidImage> } | null = null
     private shadows = 0
-    private number: number
+    private number: number | null
 
     constructor(readonly options: Solid3DOptions) {
         checkKeys('solid3d', options, KEYS)
@@ -158,9 +169,10 @@ export class Solid3D extends Node {
     private imageAt(time: number): ReturnType<typeof solidImage> {
         const by = clock.canvas?.solids?.by ?? 'auto'
         if (this.shown?.time !== time || this.shown.part !== clock.part || this.shown.by !== by) {
-            const { must, may } = this.gpuOnly
-            this.shown = { time, part: clock.part, by, made: solidImage(this.number, this.parts, this.options, this.size[0], this.size[1], time, by, must.length + may.length === 0) }
+            const { must, may } = this.gpuOnly, { number = null } = this
+            this.shown = { time, part: clock.part, by, made: solidImage(number ?? otherOf(), this.parts, this.options, this.size[0], this.size[1], time, by, must.length + may.length === 0) }
             this.shadows = Math.max(this.shadows, this.shown.made?.shadows ?? 0)
+            if (number === null && clock.canvas?.solids && clock.canvas.solids.reason === null) noteSolids(clock.canvas.solids, this)
         }
         return this.shown.made
     }

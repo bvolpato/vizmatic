@@ -39,7 +39,7 @@ describe('a frame of solids for the GPU', () => {
         const ground = part3d(sheet((u, v): Vec3 => [u, v, 0], 1, 1), gray), key = (options: Partial<Solid3DOptions> = {}, parts: readonly Part3D[] = [ground], time = 0) => made(parts, options, time).picture.key
         expect(key()).toBe(key())
         expect(key({}, [ground], 5)).toBe(key())
-        const others = [key({ eye: [0, -10, 1] }), key({ exposure: 1.1 }), key({ sun: { from: [1, 0, 1] } }), key({ lights: [{ at: [0, 0, 1], reach: 3 }] }), key({ corners: 0.1 }), key({ focus: 8, aperture: 0.1 }), key({ air: true }), key({ tone: 'film' }), key({}, [ground, ground]), key({}, [part3d(ground.mesh!, { color: '#909090' })])]
+        const others = [key({ samples: 20 }), key({ samples: { film: 20, draft: 2 } }), key({ eye: [0, -10, 1] }), key({ exposure: 1.1 }), key({ sun: { from: [1, 0, 1] } }), key({ lights: [{ at: [0, 0, 1], reach: 3 }] }), key({ corners: 0.1 }), key({ focus: 8, aperture: 0.1 }), key({ air: true }), key({ tone: 'film' }), key({}, [ground, ground]), key({}, [part3d(ground.mesh!, { color: '#909090' })])]
         // A texture that gives other values is another one, also when it does not name the time.
         let level = 0
         const part = (texture: (...args: [number, number, number]) => number) => [part3d(ground.mesh!, { ...gray, texture })], still = part((u) => u), moves = part((u, _v, t) => u + t), rest = part((...args) => args[0] + args[2]), state = part((u) => u + level)
@@ -53,7 +53,7 @@ describe('a frame of solids for the GPU', () => {
         const body = (distance: string) => [field3d({ distance, material: gray, bound: 1 })], steady = body('sdSphere(p, 1.0)'), timed = body('sdSphere(p, sin(time))')
         expect(key({}, steady, 5)).toBe(key({}, steady))
         expect(key({}, timed, 5)).not.toBe(key({}, timed))
-        expect(new Set([key(), ...others]).size).toBe(11)
+        expect(new Set([key(), ...others]).size).toBe(13)
     })
 
     it('asks a texture function when someone reads the data, and only for what is seen and as fine as it is seen', () => {
@@ -61,7 +61,7 @@ describe('a frame of solids for the GPU', () => {
         const wall = (width: number) => part3d(sheet((u, v): Vec3 => [(u - 0.5) * width, 0, (v - 0.5) * width * 0.75], 8, 8), { ...gray, texture: (u, v) => { calls++; most = Math.max(most, u); return u + v } })
         const small = made([wall(0.4)])
         // A few values say if the function changed.
-        expect(calls).toBeLessThan(200)
+        expect(calls).toBeLessThan(600)
         calls = 0
         void small.picture.data
         // 40 by 30 pixels.
@@ -105,6 +105,12 @@ describe('a frame of solids for the GPU', () => {
         expect(ends[1]).toBeLessThan(1)
         const many = dataOf([rig3d([instances3d(ball(0.3), gray, 2, (i, t) => ({ at: [t < 1 ? -2 : 2, 0, i] }))], pose3d(), { shutter: 1 / 24 })], {}, 1).parts[0]!.many!
         expect(many.places.every((list) => list[3] === 2)).toBe(true)
+    })
+
+    it('is as large as the blur of the farthest thing, and not only of the nearest', () => {
+        const lamp = part3d(ball(0.05), { ...gray, glow: 5 }, pose3d({ at: [0, 30, 0] })), sharp = part3d(ball(0.05), gray), { picture } = made([sharp, lamp], { focus: 10, aperture: 0.6, lens: 1000 })
+        // The lamp is at 40: its disc goes 0.6 * 1000 * (1/10 - 1/40) pixels from its middle.
+        expect(picture.height / 2).toBeGreaterThan(45)
     })
 
     it('turns the triangles of a mesh that starts as nothing, when it is there', () => {

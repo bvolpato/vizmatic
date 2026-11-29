@@ -13,7 +13,10 @@ export interface SolidsScene {
 /** The solids of a film. A stage has it. */
 export interface FilmSolids {
     by: SolidsBy
+    /** The scenes that the callback of the film made. */
     readonly scenes: SolidsScene[]
+    /** What the other scenes that a frame had need from a GPU, such as those that a drawing makes for each frame. Null when there was none. */
+    others: { must: string[]; may: string[] } | null
     /** Why it is the one or the other, when that is known. */
     reason: string | null
 }
@@ -32,7 +35,7 @@ const listed = (names: readonly string[]): string => (names.length < 2 ? names.j
 export async function chooseSolids(film: CompiledFilm): Promise<SolidsChoice | null> {
     // A film of an older engine has no such list.
     const solids = film.stage?.solids as FilmSolids | undefined
-    if (!solids || solids.scenes.length === 0) return null
+    if (!solids || (solids.scenes.length === 0 && !solids.others)) return null
     if (solids.reason === null) {
         const { by, reason } = await choose(solids)
         solids.by = by
@@ -41,8 +44,8 @@ export async function chooseSolids(film: CompiledFilm): Promise<SolidsChoice | n
     return { by: solids.by as SolidsChoice['by'], reason: solids.reason }
 }
 
-async function choose({ by, scenes }: FilmSolids): Promise<SolidsChoice> {
-    const must = [...new Set(scenes.flatMap(({ gpuOnly }) => gpuOnly.must))], may = [...new Set(scenes.flatMap(({ gpuOnly }) => gpuOnly.may))]
+async function choose({ by, scenes, others }: FilmSolids): Promise<SolidsChoice> {
+    const all = [...scenes.map(({ gpuOnly }) => gpuOnly), ...(others ? [others] : [])], must = [...new Set(all.flatMap((one) => one.must))], may = [...new Set(all.flatMap((one) => one.may))]
     const without = may.length > 0 ? `, without ${listed(may)}, which only a GPU draws` : ''
     const stop = (why: string): never => { throw new GpuPictureError(`${must[0]}: the solids of this film have ${listed(must)}, which only the GPU of a browser draws, and ${why}`) }
     if (by === 'cpu') {

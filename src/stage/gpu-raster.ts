@@ -10,7 +10,7 @@ import { encodeGpuJob, TextureLedger, type GpuJob } from './gpu-wire'
 import { bundleGpuFilm, type GpuFilmSource } from './gpu-source'
 
 /** How long a page may take to answer at all, then for each step to load a film, and for each shutter sample of a frame. */
-const ANSWER_MS = 10_000, STEP_MS = 60_000, SAMPLE_MS = 30_000
+const ANSWER_MS = 10_000, STEP_MS = 60_000, SAMPLE_MS = 120_000
 /** How long a page for GPU pictures may take to start. A machine with much to do is slow. */
 const START_MS = 45_000
 /** How long one GPU picture may take on a machine with no GPU, where the processor draws it. */

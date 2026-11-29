@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parseFilmArgs } from '../src/film-cli'
-import { compileFilm, field3d, film, mesh3d, part3d, solid3d, type Part3D, type Solid3DOptions } from '../src/stage'
+import { compileFilm, dynamic, field3d, film, mesh3d, part3d, solid3d, type Part3D, type Solid3DOptions } from '../src/stage'
 import { chooseSolids, type SolidsBy } from '../src/stage/solids'
 
 const { ball } = mesh3d
@@ -42,6 +42,20 @@ describe('who draws the solids', () => {
         await expect(chooseSolids(await filmOf('cpu', {}, field))).rejects.toThrow('--solids cpu asks for the CPU')
         expect(parseFilmArgs(['a.ts', '--solids', 'cpu']).solids).toBe('cpu')
         expect(() => parseFilmArgs(['a.ts', '--solids', 'both'])).toThrow('--solids must be cpu or gpu, but received both')
+    })
+
+    it('knows the scenes that the callback did not make, and keeps none of them', async () => {
+        vi.stubEnv('VIZMATIC_BROWSER_EXECUTABLE_PATH', join(directory, 'none'))
+        const scene = (parts: Part3D[]) => solid3d({ eye: [0, -5, 1], target: [0, 0, 0], width: 64, height: 36, detail: 1 }).add(...parts), mesh = ball(1), outside = scene([part3d(mesh, { color: '#808080' })])
+        const filmed = (make: () => ReturnType<typeof solid3d>, solids: SolidsBy = 'auto') => compileFilm(film({ width: 64, height: 36, fps: 10, bloom: 0 }, (s) => { s.add(dynamic(make)); s.wait(1) }), { solids })
+        const drawn = await filmed(() => scene([part3d(mesh, { color: '#808080' })]), 'gpu'), key = (time: number) => (drawn.frame(time).ops[0] as { image: { gpu: { key: string } } }).image.gpu.key
+        expect(key(0.5)).toBe(key(0.5))
+        for (let k = 0; k < 20; k++) drawn.frame(k / 20)
+        expect(drawn.stage.solids.scenes).toEqual([])
+        expect(await chooseSolids(await filmed(() => scene([part3d(mesh, { color: '#808080' })])))).toMatchObject({ by: 'cpu' })
+        expect(await chooseSolids(await filmed(() => outside))).toMatchObject({ by: 'cpu' })
+        await expect(chooseSolids(await filmed(() => scene(field())))).rejects.toThrow('field3d')
+        expect((await filmed(() => outside, 'cpu')).frame(0.5).gpu).toBeUndefined()
     })
 
     it.skipIf(process.platform === 'win32')('is nobody where a browser is there and does not start', async () => {

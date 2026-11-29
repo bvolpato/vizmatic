@@ -130,7 +130,7 @@ export class Stage {
      */
     readonly checks: (() => void)[] = []
     /** The scenes of solids, and who draws them. */
-    readonly solids: FilmSolids = { by: 'auto', scenes: [], reason: null }
+    readonly solids: FilmSolids = { by: 'auto', scenes: [], others: null, reason: null }
     time = 0
     private ending = 0
 

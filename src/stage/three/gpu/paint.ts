@@ -509,7 +509,10 @@ class Sample {
 
     /** What is for all samples, made by the first one. */
     private begin(): Shared {
-        const { gpu, gl, data } = this, known = shared.get(data)
+        const { gpu, gl, data } = this
+        // A picture can start again, also in another context, after the GPU stopped in the middle of it.
+        if (this.view.index === 0) shared.delete(data)
+        const known = shared.get(data)
         if (known) return known
         const geometry = gpu.keep('solids geometry', String(data.scene), () => new Geometry(gl), 4e6, (one) => one.free())
         const merged = geometry.update(data)

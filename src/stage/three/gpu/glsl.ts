@@ -385,11 +385,11 @@ float inBox(int i, float edge, vec3 p) {
     return off <= 0.0 ? 1.0 : max(0.0, 1.0 - off / edge);
 }
 
-struct Place { vec3 p, n, plane, v; float far; vec3 color; float glow, rough, metal, through, mirror, open, facing, contact; };
+struct Place { vec3 p, n, plane, v; float far; vec3 color; float glow, rough, metal, through, mirror, open, facing; };
 
 /** What a place shows: all of its light, and the light that it mirrors, for glass. shown has what a mirror shows, and how much of it. */
 void lightOf(Place s, float shine, float cut, float wide, vec4 shown, float turn, float turn2, out vec3 all, out vec3 mirrored, out float gloss) {
-    float lambert = dot(s.n, sunTo), reach = lambert > 0.0 || s.through > 0.0 ? sunLit(s.p, s.n, s.plane, turn, turn2) * s.contact : 0.0, dull = 1.0 - s.metal;
+    float lambert = dot(s.n, sunTo), reach = lambert > 0.0 || s.through > 0.0 ? sunLit(s.p, s.n, s.plane, turn, turn2) : 0.0, dull = 1.0 - s.metal;
     float front = lambert > 0.0 ? lambert * reach : 0.0, behind = s.through > 0.0 && lambert < 0.0 ? s.through * -lambert * reach : 0.0;
     vec3 body = (sunColor * (front + behind) + mix(skyHorizon, s.n.z >= 0.0 ? skyTop : skyGround, abs(s.n.z)) * s.open) * dull;
     float spec = 0.0;
@@ -452,28 +452,11 @@ void lightOf(Place s, float shine, float cut, float wide, vec4 shown, float turn
 `
 
 /** The light of each pixel that has a surface. */
-export const LIGHT_FRAGMENT = `${HEAD}${TABLES}${OCT}${CAMERA}${SEEN}${NOISE}${LIGHT}
+export const LIGHT_FRAGMENT = `${HEAD}${TABLES}${OCT}${CAMERA}${NOISE}${LIGHT}
 uniform sampler2D gColor, gNormal, gSurface, gWhere, openness, mirrorPicture;
 uniform vec3 mirrorTo;
 uniform bool hasOpen;
-uniform float pixels;
 out vec4 color;
-/** A thing that is smaller than a texel of the map of the sun is not in the map. Near its foot, the picture itself says what hides the sun. */
-float contact(vec3 p, vec3 n, float d, float jump) {
-    float texel = 1.0 / sunAt.z, pixel = d / pixels;
-    if (sunDepth.w <= 0.0 || texel < pixel) return 1.0;
-    float far = min(texel * 4.0, pixel * 120.0);
-    p += n * pixel * 1.5;
-    const int STEPS = 12;
-    for (int i = 0; i < STEPS; i++) {
-        float t = (float(i) + jump) / float(STEPS) * far + pixel;
-        vec3 at = pixelOf(p + sunTo * t);
-        if (at.z <= 0.0 || at.x <= 0.0 || at.y <= 0.0 || at.x >= 1.0 || at.y >= 1.0) return 1.0;
-        float there = texelFetch(gWhere, ivec2(at.xy * vec2(textureSize(gWhere, 0))), 0).x;
-        if (there > 0.0 && at.z - there > pixel && at.z - there < far * 1.5) return smoothstep(0.75, 1.0, t / far);
-    }
-    return 1.0;
-}
 void main() {
     ivec2 q = ivec2(gl_FragCoord.xy);
     vec4 where = texelFetch(gWhere, q, 0);
@@ -493,9 +476,8 @@ void main() {
     s.color = c.rgb; s.glow = c.a; s.rough = n.a; s.metal = f.z; s.through = f.w; s.mirror = m1.w;
     s.open = hasOpen ? texelFetch(openness, q, 0).r : 1.0;
     float turn = noise(0), turn2 = noise(1);
-    s.contact = contact(s.p, s.n, where.x, noise(2));
     if (m2.y >= 0.0) {
-        float reach = sunLit(s.p, s.n, s.plane, turn, turn2) * s.contact, a = min(1.0, ((1.0 - reach) + (1.0 - s.open) * 0.6) * m2.y);
+        float reach = sunLit(s.p, s.n, s.plane, turn, turn2), a = min(1.0, ((1.0 - reach) + (1.0 - s.open) * 0.6) * m2.y);
         color = vec4(s.color * a, 1.0 - a);
         return;
     }
@@ -731,7 +713,7 @@ void main() {
     s.n = n; s.facing = facing; s.color = m0.rgb; s.glow = m0.a;
     if (m2.w > 0.5) { s.color *= vColor.rgb; s.glow = vColor.a; }
     s.color *= tile.rgb;
-    s.rough = m1.x; s.metal = m1.y; s.through = m1.z; s.mirror = 0.0; s.open = 1.0; s.contact = 1.0;
+    s.rough = m1.x; s.metal = m1.y; s.through = m1.z; s.mirror = 0.0; s.open = 1.0;
     vec3 all, mirrored;
     float gloss;
     lightOf(s, m3.x, m3.y, m3.z, vec4(0.0, 0.0, 0.0, -1.0), noise(0), noise(1), all, mirrored, gloss);

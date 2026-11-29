@@ -284,7 +284,7 @@ export function describe(list: readonly Part3D[], options: Solid3DOptions & Gpu3
     const edges = views.length > 1 ? [views[0]!, views[views.length >> 1]!, views[views.length - 1]!] : views
 
     // The part of the picture that has something on it.
-    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, nearest = Infinity
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, nearest = Infinity, farthest = 0
     const put = (low: Vec3, high: Vec3, m: ArrayLike<number>, o: number) => {
         for (const eye of edges) {
             let behind = false
@@ -292,6 +292,7 @@ export function describe(list: readonly Part3D[], options: Solid3DOptions & Gpu3
                 const x = k & 1 ? high[0] : low[0], y = k & 2 ? high[1] : low[1], z = k & 4 ? high[2] : low[2]
                 const q: Vec3 = [m[o]! * x + m[o + 1]! * y + m[o + 2]! * z + m[o + 3]! - eye.eye[0], m[o + 4]! * x + m[o + 5]! * y + m[o + 6]! * z + m[o + 7]! - eye.eye[1], m[o + 8]! * x + m[o + 9]! * y + m[o + 10]! * z + m[o + 11]! - eye.eye[2]], d = dot(q, eye.forward)
                 if (d < nearest) nearest = d
+                if (d > farthest) farthest = d
                 if (d <= eye.near) { behind = true; continue }
                 const w = eye.lens / d, px = eye.cx + dot(q, eye.right) * w, py = eye.cy - dot(q, eye.up) * w
                 if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py
@@ -322,8 +323,8 @@ export function describe(list: readonly Part3D[], options: Solid3DOptions & Gpu3
     for (const body of fields) for (let o = 0; o < body.places.length; o += 12) put(body.low, body.high, body.places, o)
     if (air) { x0 = y0 = -Infinity; x1 = y1 = Infinity }
     const focus = focusOf(options, views, time), far = moments > 1 ? Math.max(0, ...boxes.map((box, index) => Math.max(moves[index] || camera ? wayOf(box, box.many ? null : places[index]!, views, width, height) : 0, lives[index] ? liveWay(lives[index]!, ends.map((end) => end[index]!.m), view, width) : 0))) * detail : 0
-    // What is out of focus is wider than it is.
-    const wide = focus ? Math.max(...focus.far.map((far, s) => focus.open * views[s]!.lens * Math.abs(1 / Math.max(view.near, nearest) - 1 / far))) : 0, pad = Math.min(width, wide + 1)
+    // What is out of focus is wider than it is: the nearest thing, or the farthest.
+    const wide = focus ? Math.max(...focus.far.map((far, s) => focus.open * views[s]!.lens * Math.max(...[nearest, farthest].map((d) => Math.abs(1 / Math.max(view.near, d) - 1 / far))))) : 0, pad = Math.min(width, wide + 1)
     x0 = Math.max(Math.floor(x0 - pad) - 1, -Math.ceil(width / 2)); x1 = Math.min(Math.ceil(x1 + pad) + 1, Math.ceil(width / 2))
     y0 = Math.max(Math.floor(y0 - pad) - 1, -Math.ceil(height / 2)); y1 = Math.min(Math.ceil(y1 + pad) + 1, Math.ceil(height / 2))
     if (!(x1 > x0) || !(y1 > y0)) return null

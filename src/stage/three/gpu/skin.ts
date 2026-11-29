@@ -101,7 +101,7 @@ const idOf = (f: object | undefined): number => { if (!f) return 0; let id = fns
 interface Mark { lu: number; lv: number; tx: number; ty: number; x0: number; y0: number; x1: number; y1: number }
 const STEP = 16
 /** The values of a function that are made for each frame, to know if it changed. */
-const PROBES = 128
+const PROBES = 512
 
 /** The textures of a frame. */
 export class Skins {

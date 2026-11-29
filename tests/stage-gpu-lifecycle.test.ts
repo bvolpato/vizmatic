@@ -119,7 +119,7 @@ describe('GPU startup settlement', () => {
         } finally { vi.useRealTimers() }
     })
 
-    it.each([['Hardware GPU', 31_000, '30 seconds'], ['SwiftShader', 901_000, '900 seconds']])('stops a picture that takes too long on %s', async (glRenderer, limit, said) => {
+    it.each([['Hardware GPU', 121_000, '120 seconds'], ['SwiftShader', 901_000, '900 seconds']])('stops a picture that takes too long on %s', async (glRenderer, limit, said) => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
         vi.mocked(GpuBrowser.launch).mockResolvedValue({
             async close() {},

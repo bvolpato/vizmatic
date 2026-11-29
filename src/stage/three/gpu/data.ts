@@ -103,10 +103,11 @@ export function gpuSolids(scene: number, list: readonly Part3D[], options: Solid
     if (!frame) return null
     // What goes far has more samples, so that each of them has a short way to spread.
     const w = frame.w / detail, h = frame.h / detail, film = asked?.film ?? Math.max(SAMPLES, Math.min(MOMENTS, Math.ceil(frame.far / STRIDE)), Math.min(WIDE, Math.ceil(frame.blur * frame.blur / SPOT)))
+    const samples = { film, draft: asked?.draft ?? Math.max(1, Math.round(Math.min(film, SAMPLES) / 4)) }
     let made: SolidData | null = null
     const picture: GpuPicture<SolidData> = {
-        painter: 'solids', name: frame.fields.length > 0 ? 'field3d' : 'solid3d', key: keyOf(scene, frame, part), width: w, height: h, get data() { return made ??= dataOf(scene, frame, part) },
-        develop: { tone: 'plain' }, samples: { film, draft: asked?.draft ?? Math.max(1, Math.round(Math.min(film, SAMPLES) / 4)) }, seed: SEED, ...(part && { part }),
+        painter: 'solids', name: frame.fields.length > 0 ? 'field3d' : 'solid3d', key: `${keyOf(scene, frame, part)} ${samples.film} ${samples.draft}`, width: w, height: h, get data() { return made ??= dataOf(scene, frame, part) },
+        develop: { tone: 'plain' }, samples, seed: SEED, ...(part && { part }),
     }
     return { x: frame.x0, y: frame.y0, width: w, height: h, picture, shadows: frame.shadows.length }
 }
@@ -125,7 +126,7 @@ function markOf(mesh: GpuMesh): number {
     let made = marks.get(mesh)
     if (made === undefined) {
         made = 2166136261
-        for (const list of [mesh.p, mesh.n, mesh.uv, ...(mesh.c ? [mesh.c] : [])]) { const words = new Uint32Array(list.buffer, list.byteOffset, list.length); for (let k = 0; k < words.length; k++) made = Math.imul(made ^ words[k]!, 16777619) }
+        for (const list of [mesh.p, mesh.n, mesh.uv, mesh.i, ...(mesh.c ? [mesh.c] : [])]) { const words = new Uint32Array(list.buffer, list.byteOffset, list.length); for (let k = 0; k < words.length; k++) made = Math.imul(made ^ words[k]!, 16777619) }
         marks.set(mesh, made)
     }
     return made
@@ -138,7 +139,7 @@ function keyOf(scene: number, frame: GpuFrame, part?: GpuPart): string {
     for (const { eye, right, up, forward, lens, cx, cy, near } of frame.cameras) all([...eye, ...right, ...up, ...forward, lens, cx, cy, near])
     for (const part of frame.parts) {
         all(part.material); all(part.places)
-        put(part.mesh.id); put(markOf(part.mesh))
+        put(markOf(part.mesh)); all([part.casts, part.lampCasts, part.clear, part.mesh.closed].map(Number))
         for (const one of part.live ?? []) all(one.p)
         if (part.many) { for (const one of part.many.places) all(one); all(part.many.color) }
     }
@@ -149,7 +150,7 @@ function keyOf(scene: number, frame: GpuFrame, part?: GpuPart): string {
     const write = (text: string) => { for (let k = 0; k < text.length; k++) put(text.charCodeAt(k)) }
     for (const name of frame.skins.names()) write(name)
     for (const body of frame.fields) write(`${body.glsl} ${body.paint} ${body.steps} ${body.step}`)
-    for (const body of frame.fields) { all(body.places); all(body.material); all(body.values); all(body.times); all(body.low); all(body.high) }
+    for (const body of frame.fields) { all(body.places); all(body.material); put(Number(body.casts)); all(body.values); all(body.times); all(body.low); all(body.high) }
     return `solids ${scene} ${(a >>> 0).toString(36)} ${(b >>> 0).toString(36)} ${frame.w} ${frame.h} ${frame.x0} ${frame.y0}`
 }
 
