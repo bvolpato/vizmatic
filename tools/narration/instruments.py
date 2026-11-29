@@ -638,16 +638,6 @@ class Kit:
         x = fade(x, 0.004, 0.9)
         return np.stack([x, x], axis=1) / np.abs(x).max()
 
-    def _sink(self, rng, note, twentieths):
-        """The low tone that is left in a stop. It sinks a little, and it ends before the blow."""
-        seconds = twentieths / 20
-        t = clock(seconds)
-        f = hz(note) * 2 ** (-2.0 * np.clip(t / seconds, 0, 1) ** 1.5 / 12)
-        phase = _TAU * np.cumsum(f) / RATE
-        x = np.tanh(1.4 * np.sin(phase) + 0.25 * np.sin(2 * phase)) * (0.75 + 0.25 * np.exp(-t * 5))
-        x = fade(x, 0.03, min(0.09, 0.3 * seconds))
-        return np.stack([x, x], axis=1) / np.abs(x).max()
-
     def _down(self, rng, tenths):
         """Air that falls away after a blow."""
         seconds = tenths / 10

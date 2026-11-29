@@ -7,7 +7,7 @@
 import { Value, delay, fade, fadeIn, fadeOut, type Anim } from './anim'
 import { Block, describe } from './layout'
 import { Node } from './node'
-import { notAPlace, type MarkOptions } from './sound-marks'
+import { listed, notAPlace, type MarkOptions } from './sound-marks'
 import type { Stage } from './stage'
 import { TextNode } from './text'
 
@@ -594,7 +594,7 @@ export class SceneClock {
     mark(name: string, options: MarkOptions = {}): this {
         const where = `narration: scene "${this.id}": mark`
         if (typeof name !== 'string' || !MARK_NAME.test(name)) throw new Error(`${where}: the name is ${JSON.stringify(name)}. Give a name with letters, digits, hyphens and underscores, which film.json uses, such as c.mark('lands')`)
-        if (typeof options !== 'object' || options === null || Array.isArray(options)) throw new Error(`${where}: the options are ${JSON.stringify(options)}, and they are an object such as { at: node }`)
+        if (typeof options !== 'object' || options === null || Array.isArray(options)) throw new Error(`${where}: the options are ${Array.isArray(options) ? listed(options) : JSON.stringify(options)}. Give an object such as { at: node }`)
         const unknown = Object.keys(options).filter((key) => !MARK_OPTIONS.includes(key))
         if (unknown.length > 0) throw new Error(`${where} has no option "${unknown[0]}". Its options are: ${MARK_OPTIONS.join(', ')}. The sound of a mark is in film.json, under mix.effects`)
         const { at, seconds, offset = 0 } = options
@@ -602,7 +602,9 @@ export class SceneClock {
         if (wrong !== null) throw new Error(`${where}: at is ${wrong}. Give ${/3D|stagePoint/.test(wrong) ? 'a function that gives its point: { at: () => view.stagePoint([0, 0, 1]) }' : 'a node, a block of the layout, a point such as [-600, 0], or a function that gives one of them'}`)
         if (seconds !== undefined && !(Number.isFinite(seconds) && seconds > 0)) throw new Error(`${where}: seconds is ${JSON.stringify(seconds)}, and it is how long the thing moves, more than 0`)
         if (!Number.isFinite(offset)) throw new Error(`${where}: offset is ${JSON.stringify(offset)}, and it is seconds after the time of the call, such as -0.1`)
-        this.stage.markCalls.push({ name, scene: this.id, time: Math.max(0, this.stage.time + offset), ...(seconds === undefined ? {} : { seconds }), ...(at === undefined ? {} : { at }) })
+        const time = this.stage.time + offset
+        if (time < -1e-9) throw new Error(`${where}: an offset of ${offset} is before the start of the film: the call is at ${Number(this.stage.time.toFixed(3))} s. Give an offset of ${Number((-this.stage.time).toFixed(3)) + 0} or more`)
+        this.stage.markCalls.push({ name, scene: this.id, time: Math.max(0, time), ...(seconds === undefined ? {} : { seconds }), ...(at === undefined ? {} : { at }) })
         return this
     }
 

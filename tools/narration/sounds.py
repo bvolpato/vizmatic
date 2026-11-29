@@ -33,6 +33,7 @@ class Laid:
     level: float = 0.0   # The decibels that film.json adds, or None where it gives a gain.
     gain: float = 1.0
     cut: bool = False    # The film ends before it does.
+    late: bool = False   # It starts before the film does, so its start is not heard.
     loud: float = -99.0  # Its own loudness in the mix, in LUFS, before anything else is added to it.
     first: int = 0       # The first twentieth of a second that it sounds in, and its power in each, in the band of the voice.
     band: object = field(repr=False, default=None)
@@ -150,6 +151,7 @@ def lay(samples, line, entries, marks, read, anchor, reference):
             distance = spec.get("distance", 1.0)
             track = beds if bed else front
             begin = int(round(start * RATE))
+            late = -begin > RATE // 4
             if begin < 0:
                 x, begin = acoustics.edges(x[-begin:], 0.005, 0.0), 0
             n, cut = min(len(x), samples - begin), len(x) - (samples - begin) > RATE // 4
@@ -163,7 +165,7 @@ def lay(samples, line, entries, marks, read, anchor, reference):
                     wet = True
             first, power = band_of(heard, begin)
             laid.append(Laid(name, begin / RATE, min(line.total, (begin + max(n, 0)) / RATE), at, bed, where, level=None if "gain" in spec else spec.get("level", 0.0), gain=spec.get("gain", 1.0),
-                             cut=cut, loud=acoustics.loudness(heard, *((0.4, 0.8) if bed else ())), first=first, band=power))
+                             cut=cut, late=late, loud=acoustics.loudness(heard, *((0.4, 0.8) if bed else ())), first=first, band=power))
     if wet:
         answer = acoustics.small_room()
         for side in range(2):

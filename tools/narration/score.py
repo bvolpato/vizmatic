@@ -89,11 +89,17 @@ def main(found, _words, options):
     if moved and film.plan_marks(found.plan):
         film.fail(f"timing.json has new silence, so the marks of the picture moved. Read them again, and then compose: {found.next('marks')}")
     marks = film.marks(found, score=True)
-    sections, notes, speech = compose.compose(plan, score, line, found.score_seed, marks)
+    try:
+        sections, notes, speech = compose.compose(plan, score, line, found.score_seed, marks)
+    except compose.Misplaced as error:
+        film.fail(f"score.json: {error}")
     report_beat(score, plan, sections, "key" in found.plan)
     beat = "timing.json has the new silence. " if moved else ""
     if own:
         return film.verdict(f"{name} is a file of your own, so it is left as it is. {beat}Move it away to compose a score. Next: {found.next('mix')}")
+    kept = film.score_kept(found)
+    if kept is not None:
+        return film.verdict(f"{kept}. {beat}Next: {found.next('mix')}")
     inputs = film.score_inputs(found)
     if film.score_mark(target) == inputs:
         return film.verdict(f"{name} is the score of this timing and of this score.json, so it is left as it is. {beat}Next: {found.next('mix')}")

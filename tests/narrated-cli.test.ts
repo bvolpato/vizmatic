@@ -760,5 +760,18 @@ export default narrated({
         expect(build.stderr).toMatch(/ {2}(error|warning) film\.text_overlap/)
         expect(build.stderr).toContain('so the build stops before the render. Fix them, or build with them: add --allow-findings')
         expect(existsSync(join(folder, 'dist'))).toBe(false)
+        // A score on a mark: the beat step moves the takes before the marks are read, so the score step has nothing more to
+        // move. The list of the beats follows the beat step.
+        await writeFile(join(folder, 'score.json'), JSON.stringify({ tempo: 90, sections: [{ scene: 'one', mood: 'calm', hits: [{ mark: 'opens' }] }], moments: [{ scene: 'two', grid: 'bar', word: 'second', accent: 'bell' }] }))
+        await writeFile(join(folder, 'film.ts'), filmFile().replace("claimTag(c, { word: 'ILLUSTRATION' })", "c.mark('opens')").replace("s.add(heading('The second heading'))", "s.add(heading('The second heading'), heading('Another heading at its place'))"))
+        const scored = cli(['narrated', 'build', 'film', '--draft'], directory)
+        expect(scored.stderr).toContain('so the build stops before the render')
+        expect(built(scored.stderr).slice(1, 6)).toEqual([
+            'build: beat runs: score.json puts its moments on the beat, and the marks of the picture follow the timing',
+            'build: marks runs: score.json names a mark of the picture',
+            expect.stringMatching(/^build: score runs: /),
+            expect.stringMatching(/^build: mix runs: /),
+            'build: beats runs: the times of the beats are new',
+        ])
     }, 300_000)
 })

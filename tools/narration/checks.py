@@ -145,7 +145,7 @@ MOMENT_KEYS = PLACE_KEYS | {"grid", "accent", "mark"}
 # What a section can name inside itself, and how long each one lasts.
 GESTURES = {"rests": {"seconds"}, "stops": {"seconds"}, "hits": set()}
 SECTION_KEYS = PLACE_KEYS | {"grid", "until", "mood", "energy", "chords", "bars", "instruments", "add", "without", "into", "level", "arc", *GESTURES}
-SCORE_KEYS = {"tempo", "meter", "key", "mood", "seed", "maxWait", "sections", "moments"}
+SCORE_KEYS = {"tempo", "meter", "key", "mood", "seed", "maxWait", "keep", "sections", "moments"}
 
 # What each step reads beside film.json and script.json: the timing, the takes of the voice, and programs.
 # A build starts with the voice, so it does not need a timing. Its later steps do: "render" is the build
@@ -595,6 +595,8 @@ def check_score(plan, written, report):
         report.add(file, "tempo", f"{shown(plan['tempo'])} is not a tempo", f"Give beats in one minute, from 40 to 200, such as {tempo.TEMPO:g}")
     if "meter" in plan and not (whole(plan["meter"]) and plan["meter"] in (3, 4)):
         report.add(file, "meter", f"{shown(plan['meter'])} beats in a bar cannot be composed", "Give 4, or 3 for a waltz")
+    if "keep" in plan and not isinstance(plan["keep"], bool):
+        report.add(file, "keep", f"{shown(plan['keep'])} is not true or false", "Give true for a film that keeps the score that it has, also when the tools change")
     if "maxWait" in plan and not (number(plan["maxWait"]) and 0 < plan["maxWait"] <= 10):
         report.add(file, "maxWait", f"{shown(plan['maxWait'])} is not a time", f"Give the most silence that may be added before a take, in seconds, such as {tempo.MAX_WAIT:g}")
     if "seed" in plan and not (whole(plan["seed"]) and plan["seed"] >= 0):

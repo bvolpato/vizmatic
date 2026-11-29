@@ -37,7 +37,7 @@ BELL = (659.25, 987.77, 1318.51)     # E5, B5, E6.
 LOW_BELL = (329.63, 493.88, 659.25)  # The same bell, one octave lower.
 CLEAR_VOICE = 18.0                   # Decibels that the pad must stay under the voice while the voice speaks.
 CLEAR_BEAT = 10.0                    # The least for a score in one beat. A score has quiet passages and loud ones.
-ROOM = 1.0                           # Decibels more than these two that a composed score leaves, when no level is given.
+ROOM = 0.5                           # Decibels more than these two that a composed score leaves, when no level is given.
 
 
 def word_start(beat, word, last, where):
@@ -312,7 +312,7 @@ def write_sound(root, mix, voice, bed, loudness=None, steady=False):
     sf.write(stills / "bed-only.wav", bed, RATE, subtype="PCM_24")
 
 
-def report(line, levels, mix, voice, bed, level, spoke, track, parts, swells, chimes, named=False, music=None):
+def report(line, levels, mix, voice, bed, level, spoke, track, parts, swells, chimes, named=False, music=None, laid=()):
     """Print the levels, because nobody hears the mix before the film is rendered."""
     rms = soundbed.decibels
     under = lambda where: side_level(bed, where) if music is not None else rms(bed[where, 0])
@@ -327,7 +327,8 @@ def report(line, levels, mix, voice, bed, level, spoke, track, parts, swells, ch
         print(f"intro: {bed_name} RMS {under(slice(0, intro)):.1f} dB, {'effect' if named else 'chime'} peak {np.abs(track[:intro]).max():.3f}")
     long_pauses = f"{under(quiet):.1f} dB" if quiet.any() else "none"
     moved = f"swells at {', '.join(f'{at:.2f}s' for at in swells)}" if music is None else f"music peak {np.abs(bed).max():.3f}"
-    print(f"{bed_name} RMS in {'long ' if music is None else ''}pauses {long_pauses}; {'effects' if named else 'chimes'} at {', '.join(f'{at:.2f}s' for at, _ in chimes)}; {moved}")
+    times = [f"{at:.2f}s" for at, _ in chimes] + [f"{one.at:.2f}s" for one in laid if not one.bed]
+    print(f"{bed_name} RMS in {'long ' if music is None else ''}pauses {long_pauses}; {'effects' if named else 'chimes'} at {', '.join(times)}; {moved}")
     for at, until in chimes:
         if until is not None and named:
             print(f"the effect of {at:.2f}s is silent from {until:.2f}s")
@@ -349,7 +350,7 @@ def report_sounds(laid, beds, voice, spoke, line):
     reference = sounds.voice_loudness(voice, spoke)
     for one in sorted(laid, key=lambda one: one.start):
         moment = "" if one.bed or abs(one.at - one.start) < 0.005 else f", its moment at {one.at:.2f}s"
-        print(f"  {one.start:7.2f}s to {one.end:7.2f}s  {'bed ' if one.bed else ''}{one.name}, {one.loud - reference:+.1f} LU beside the voice{moment}{', cut by the end of the film' if one.cut else ''}")
+        print(f"  {one.start:7.2f}s to {one.end:7.2f}s  {'bed ' if one.bed else ''}{one.name}, {one.loud - reference:+.1f} LU beside the voice{moment}{', cut by the end of the film' if one.cut else ''}{', its start is before the start of the film' if one.late else ''}")
     for one, at, under, count in sounds.covered(voice, spoke, laid):
         less = f'a "level" of {np.floor(one.level - sounds.COVERS + under):.0f} or less' if one.level is not None else f'a "gain" of {one.gain * 10 ** ((under - sounds.COVERS) / 20):.2g} or less'
         beat = max((beat for beat in line.beats if beat.start <= at), key=lambda beat: beat.start, default=None)
@@ -366,6 +367,8 @@ def main(found, _words, _options):
         composed, why = film.score_state(found)
         if not composed:
             film.fail(f"{found.score_wav} is not the score of this film: {why}. Compose it first: {found.next('score')}")
+        if film.score_kept(found) is not None:
+            print(why)
     line = film.place(found.timing)
     settings = found.mix
     levels = settings["levels"]
@@ -423,11 +426,15 @@ def main(found, _words, _options):
     if peak > 0.97:
         mix = mix / peak * 0.97
     write_sound(root, mix, lead if settings["polish"] else voice, bed, settings["loudness"], steady=music is not None or bool(laid))
+    alone = root / "stills" / "effects-only.wav"
     if laid:
-        sf.write(root / "stills" / "effects-only.wav", placed + beds, RATE, subtype="PCM_24")
+        sf.write(alone, placed + beds, RATE, subtype="PCM_24")
+    else:
+        # The track of a list that is gone would be taken for the one of now.
+        alone.unlink(missing_ok=True)
     # A build reads this record, and leaves a mix that is made from the timing and the film.json of now.
     film.write_mix_record(found, {name: hashlib.sha256(data).hexdigest() for name, data in wavs.items()})
-    report(line, levels, mix, voice, bed, level, spoke, track, parts, swell_times, chime_times, named, music)
+    report(line, levels, mix, voice, bed, level, spoke, track if not laid else np.abs(track) + np.abs(placed + beds).max(axis=1), parts, swell_times, chime_times, named, music, laid)
     if laid:
         report_sounds(laid, beds, voice, spoke, line)
     conclude(found, line, voice, bed, spoke, music)

@@ -17,7 +17,7 @@ from studio import _bell as bell, _shelf as shelf
 
 STAYS = {"pad": instruments.pad, "drone": instruments.drone, "strings": instruments.strings, "choir": instruments.choir, "horns": instruments.horns, "lead": instruments.lead, "shimmer": instruments.shimmer, "air": instruments.air}
 BEFORE, AFTER = 6.0, 5.5     # Seconds of a section before its start, for what leads into it, and after its end.
-QUIET, LOUD = -34.0, -10.0   # The loudness of a section with no energy, and of one with all of it, in LUFS.
+QUIET, LOUD = -32.5, -11.0   # The loudness of a section with no energy, and of one with all of it, in LUFS.
 PEAK = -1.5                  # The true peak of the score, in decibels.
 MOST = -15.5                 # The loudness of the score at most, in LUFS.
 KEPT = 1.5                   # Decibels that the bus compressor takes at most from a loud passage.
@@ -33,29 +33,29 @@ class Channel:
     echo: float = 0.0
     width: float = 1.0
     pump: float = 0.0       # How far the kick pushes it down.
-    free: bool = False      # It sounds in a stop, when the rest of the music and its echoes are cut: what leads to the blow.
     eq: tuple = ()          # (frequency, gain, q)
     air: float = 0.0        # A shelf over 8 kHz, in decibels.
+    body: float = 0.0       # More of its sides in the band of a voice, in decibels: the mix cuts the middle there, and not the sides.
 
 
 CHANNELS = {
-    "pad": Channel(-6.5, 105, hall=0.32, width=1.7, pump=0.26, eq=((310, -3.5, 0.9), (2600, -1.5, 0.8))),
-    "drone": Channel(-5.5, 34, hall=0.20, width=0.9, pump=0.15, eq=((290, -3.0, 0.9),)),
-    "strings": Channel(-5.0, 120, hall=0.42, width=1.6, pump=0.10, eq=((340, -2.5, 1.0), (3100, -1.5, 0.9)), air=1.0),
-    "choir": Channel(-11.0, 230, hall=0.6, width=1.7, pump=0.14, eq=((380, -2.0, 1.0),), air=2.0),
-    "horns": Channel(-7.0, 110, hall=0.50, width=1.4, pump=0.06, eq=((360, -2.0, 1.0),)),
-    "lead": Channel(-4.5, 220, hall=0.40, echo=0.16, width=1.2, eq=((2900, -1.5, 0.9),), air=2.5),
-    "keys": Channel(-5.0, 75, hall=0.34, room=0.20, width=1.0, pump=0.08, eq=((330, -3.0, 0.9),), air=1.5),
-    "pluck": Channel(-8.5, 210, hall=0.28, echo=0.22, width=1.4, pump=0.14, eq=((420, -1.5, 1.0),), air=2.0),
-    "solo": Channel(-5.5, 200, hall=0.46, room=0.10, echo=0.10, width=1.0, eq=((1100, -1.5, 0.9), (3000, -1.5, 0.9)), air=1.5),
+    "pad": Channel(-10.5, 105, hall=0.32, width=1.7, pump=0.26, body=4.0, eq=((310, -3.5, 0.9), (2600, -1.5, 0.8))),
+    "drone": Channel(-5.5, 34, hall=0.20, width=1.3, pump=0.15, body=6.0, eq=((290, -3.0, 0.9),)),
+    "strings": Channel(-6.5, 120, hall=0.42, width=1.6, pump=0.10, body=4.0, eq=((340, -2.5, 1.0), (3100, -1.5, 0.9)), air=1.0),
+    "choir": Channel(-12.5, 230, hall=0.6, width=1.7, pump=0.14, body=3.0, eq=((380, -2.0, 1.0),), air=2.0),
+    "horns": Channel(-8.0, 110, hall=0.50, width=1.4, pump=0.06, body=3.0, eq=((360, -2.0, 1.0),)),
+    "lead": Channel(-3.5, 220, hall=0.40, echo=0.16, width=1.2, eq=((2900, -1.5, 0.9),), air=2.5),
+    "keys": Channel(-3.0, 75, hall=0.34, room=0.20, width=1.0, pump=0.08, eq=((330, -3.0, 0.9),), air=1.5),
+    "pluck": Channel(-7.0, 210, hall=0.28, echo=0.22, width=1.4, pump=0.14, eq=((420, -1.5, 1.0),), air=2.0),
+    "solo": Channel(-3.5, 200, hall=0.46, room=0.10, echo=0.10, width=1.0, eq=((1100, -1.5, 0.9), (3000, -1.5, 0.9)), air=1.5),
     "air": Channel(-15.0, 1800, hall=0.45, width=1.5),
     "shimmer": Channel(-17.0, 500, hall=0.80, echo=0.20, width=1.3, air=2.0),
-    "mallet": Channel(-8.0, 160, hall=0.30, room=0.16, echo=0.10, width=1.1, pump=0.06, eq=((420, -1.5, 1.0),), air=1.5),
+    "mallet": Channel(-7.0, 160, hall=0.30, room=0.16, echo=0.10, width=1.1, pump=0.06, eq=((420, -1.5, 1.0),), air=1.5),
     "pizz": Channel(-8.5, 120, hall=0.34, room=0.22, width=1.1, pump=0.06, eq=((330, -1.5, 1.0),), air=2.0),
     "seq": Channel(-10.0, 180, hall=0.16, room=0.06, echo=0.26, width=1.15, pump=0.18, eq=((2600, -1.5, 0.9),), air=2.0),
     "ping": Channel(-15.0, 600, hall=0.46, echo=0.34, width=1.3),
-    "bells": Channel(-13.0, 350, hall=0.50, echo=0.16, width=1.4, air=1.0),
-    "spiccato": Channel(-9.0, 100, hall=0.24, room=0.12, width=1.4, pump=0.10, eq=((330, -2.0, 1.0),), air=1.5),
+    "bells": Channel(-12.0, 350, hall=0.50, echo=0.16, width=1.4, air=1.0),
+    "spiccato": Channel(-9.0, 100, hall=0.24, room=0.12, width=1.4, pump=0.10, body=3.0, eq=((330, -2.0, 1.0),), air=1.5),
     "bass": Channel(-6.5, 33, width=0.0, pump=0.34, eq=((250, -2.5, 1.0),)),
     "pulse": Channel(-6.0, 33, room=0.02, width=0.0, pump=0.30, eq=((240, -2.0, 1.0),)),
     "upright": Channel(-4.5, 36, room=0.12, width=0.0, pump=0.12, eq=((250, -2.0, 1.0), (900, 1.0, 1.0))),
@@ -73,10 +73,9 @@ CHANNELS = {
     "taiko": Channel(6.0, 34, hall=0.24, room=0.26, eq=((260, -2.0, 1.0),)),
     "tick": Channel(0.0, 900, hall=0.22, room=0.12),
     # What leads into a section and what marks it.
-    "riser": Channel(6.5, 190, hall=0.22, width=1.2, free=True, eq=((3000, -2.5, 0.8),)),
-    "reverse": Channel(0.0, 230, hall=0.35, width=1.2, free=True),
+    "riser": Channel(6.5, 190, hall=0.22, width=1.2, eq=((3000, -2.5, 0.8),)),
+    "reverse": Channel(0.0, 230, hall=0.35, width=1.2),
     "impact": Channel(11.0, 28, hall=0.20, room=0.10),
-    "sink": Channel(4.0, 26, width=0.0, free=True),
     "drop": Channel(7.0, 26, width=0.0),
     "down": Channel(-1.0, 250, hall=0.30, width=1.2, eq=((3000, -2.0, 0.8),)),
     "crash": Channel(7.0, 2500, hall=0.25, width=1.1),
@@ -85,24 +84,29 @@ CHANNELS = {
 # what marks it does not make the section loud, so it does not count.
 SUSTAINED = ("pad", "drone", "air", "shimmer", "strings", "choir", "horns", "lead", "solo", "keys", "pluck", "mallet", "pizz", "seq", "ping", "bells", "spiccato", "bass", "pulse", "upright", "sub")
 DRUMS = ("kick", "softkick", "clap", "snap", "brush", "hats", "openhat", "shaker", "toms", "taiko", "tick")
-MARKS = ("riser", "reverse", "impact", "drop", "down", "crash", "sink")
+MARKS = ("riser", "reverse", "impact", "drop", "down", "crash")
 # How a mood moves the balance, in decibels.
 BALANCE = {
-    "calm": {"keys": 1.0, "pad": -0.5},
-    "intimate": {"keys": 2.5, "pad": -4.0, "strings": -2.0},
-    "wonder": {"pluck": 0.5, "keys": -4.5, "bells": 1.0},
+    "calm": {"keys": 1.0, "pad": 2.0},
+    "intimate": {"keys": 2.0, "pad": 0.5, "strings": -2.0},
+    "wonder": {"pluck": 2.0, "keys": -3.5, "bells": 1.5, "lead": 1.0},
     "tense": {"strings": -13.5, "spiccato": 1.5, "bass": -2.0, "drone": -3.0, "kick": 2.5, "taiko": 2.0, "tick": 2.0, "air": 0.5},
     "drive": {"pad": -3.0, "strings": -2.5, "pluck": 0.5},
-    "triumph": {"pad": -3.0, "pluck": -2.0, "bells": -1.0, "spiccato": -2.0},
-    "mystery": {"pad": -2.0, "drone": -2.0, "strings": -6.0, "pizz": 1.0, "bells": 1.0, "solo": 1.0, "air": 2.0},
-    "night": {"keys": 0.5, "pad": 0.5, "upright": -2.0},
+    "triumph": {"pad": -3.0, "pluck": -2.0, "bells": -1.0, "spiccato": -2.0, "lead": 1.5},
+    "mystery": {"pad": -2.0, "drone": -2.0, "strings": -7.0, "pizz": 2.0, "bells": 1.5, "solo": 2.5, "air": 2.0},
+    "night": {"keys": 0.5, "pad": 2.5, "upright": -2.0},
     "machine": {"pad": -4.0, "pulse": 1.0, "seq": 1.0, "strings": -4.0, "tick": 2.0},
     "chase": {"drone": -5.0, "pulse": 0.5, "spiccato": 2.0, "strings": -3.0},
     "lab": {"mallet": 1.0, "pad": -2.0, "pluck": -2.0},
-    "heist": {"upright": 2.0, "keys": -2.0, "hats": -4.0, "horns": -2.0},
+    "heist": {"upright": 2.0, "keys": -0.5, "hats": -4.0, "horns": -2.0, "pizz": 1.0},
     "launch": {"pad": -2.5, "pulse": -1.0, "strings": -1.0},
-    "heart": {"keys": 1.5, "pad": -3.5, "solo": 1.0, "strings": -0.5},
+    "heart": {"keys": 2.0, "pad": 0.5, "solo": 2.5, "strings": -3.0},
 }
+
+
+# How much nearer a mood is than its energy says, in decibels, for a section with no energy. What is tense stays near also
+# when little plays. A section with all the energy is as loud as the others.
+NEAR = {"tense": 13.0, "chase": 4.0, "mystery": 4.0, "machine": 2.5, "night": 1.5, "heart": 1.5, "intimate": 1.0}
 
 
 def decibels(x):
@@ -191,7 +195,6 @@ class Player:
             case "riser" | "reverse": x = kit.take(note.part, tenths, note.notes)
             case "down": x = kit.take("down", tenths)
             case "drop": x = kit.take("drop")
-            case "sink": x = kit.take("sink", note.note, max(3, round(note.seconds * 20)))
         if note.part == "keys" and note.seconds < len(x) / RATE - 0.2:
             # The damper comes back on the string.
             n = int(note.seconds * RATE)
@@ -258,6 +261,9 @@ def channel(x, rate, how, pump):
             x[:, side] = shelf(x[:, side], rate, 8000, how.air)
     if how.width != 1.0:
         middle, side = (x[:, 0] + x[:, 1]) / 2, (x[:, 0] - x[:, 1]) / 2 * how.width
+        x[:, 0], x[:, 1] = middle + side, middle - side
+    if how.body:
+        middle, side = (x[:, 0] + x[:, 1]) / 2, bell((x[:, 0] - x[:, 1]) / 2, rate, 720, how.body, 0.5)
         x[:, 0], x[:, 1] = middle + side, middle - side
     if how.pump and pump is not None:
         x *= (1 - how.pump * pump[:: RATE // rate][: len(x)])[:, None]
@@ -351,7 +357,7 @@ def shine(x):
     return made
 
 
-BUSES = {"dry": lambda how: 0.0 if how.free else 1.0, "free": lambda how: 1.0 if how.free else 0.0, "hall": lambda how: how.hall, "room": lambda how: how.room, "echo": lambda how: how.echo}
+BUSES = {"dry": lambda how: 1.0, "hall": lambda how: how.hall, "room": lambda how: how.room, "echo": lambda how: how.echo}
 
 
 def part_track(part, notes, section, start, samples, player, pump):
@@ -417,14 +423,14 @@ def section_mix(section, notes, player, beat, total):
         level = loudness(body)
         if shown:
             buses["dry"] += shine(buses["dry"]) * np.float32(shown)
-        ramp = np.full(samples, target(power) + section.level - level, dtype=np.float32)
+        ramp = np.full(samples, min(target(power) + NEAR.get(section.mood, 0.0) * (1 - power), LOUD) + section.level - level, dtype=np.float32)
         if section.energy[0] != section.energy[1]:
             # A section that grows gets a part of its growth from more parts, and the rest from here.
             ramp += (LOUD - QUIET) * 0.6 * (np.interp((np.arange(samples) / RATE + start) / beat, (section.start, section.end), section.energy) - power).astype(np.float32)
-        if section.form.levels:
-            # Its shape, in steps of a tenth of a second.
-            grid = np.arange(0, samples + RATE // 10, RATE // 10)
-            ramp += np.interp(np.arange(samples), grid, [section.form.level((at / RATE + start) / beat) for at in grid]).astype(np.float32)
+        if section.form.levels or section.form.breaths:
+            # Its shape, in steps of a twentieth of a second.
+            grid = np.arange(0, samples + RATE // 20, RATE // 20)
+            ramp += np.interp(np.arange(samples), grid, [section.form.level((at / RATE + start) / beat, at / RATE + start) for at in grid]).astype(np.float32)
         ramp = (10 ** (ramp / 20))[:, None]
         for x in buses.values():
             x *= ramp
@@ -534,24 +540,25 @@ def limit(x, ceiling):
     return x
 
 
+SHUT, TAIL = 60.0, 30.0   # Decibels that a stop takes from the music, and from its echoes.
+
+
 def gates(sections, samples):
-    """What the stops leave of the music, as a gain for each sample: it is shut in a twentieth of a second, and the blow
-    opens it. None for a score with no stop."""
-    rows = [stop for section in sections for stop in section.form.stops]
+    """What the stops leave, as a gain for each sample: of the music, which is shut in a twentieth of a second, and of its
+    echoes, which die in some tenths. The blow opens both. None for a score with no stop."""
+    rows = sorted(stop for section in sections for stop in section.form.stops)
     if not rows:
         return None
-    out = np.zeros(samples, dtype=np.float32)
-    for a, b, depth in rows:
-        i, j, shut = int(a * RATE), int(b * RATE), int(0.07 * RATE)
-        if j - i < 2 * shut:
-            continue
-        out[i:j] = np.minimum(out[i:j], -depth)[: len(out[i:j])]
-        n = len(out[i:i + shut])
-        out[i:i + n] = np.minimum(np.zeros(n), -depth * np.linspace(0, 1, n) ** 0.7)
-        back = int(0.004 * RATE)
-        if j - back > 0 and j <= samples:
-            out[j - back:j] = -depth * np.linspace(1, 0, back)
-    return 10 ** (out / 20)
+    music, echo = np.zeros(samples, dtype=np.float32), np.zeros(samples, dtype=np.float32)
+    back = int(0.003 * RATE)
+    for a, b in rows:
+        i, j = int(a * RATE), min(int(b * RATE), samples)
+        t = np.arange(max(0, j - i)) / RATE
+        for line, depth, quick in ((music, SHUT, 0.05), (echo, TAIL, 0.30)):
+            line[i:j] = np.minimum(line[i:j], -depth * np.clip(t / quick, 0, 1) ** 0.8)
+            if j - back > i:
+                line[j - back:j] *= np.linspace(1, 0, back)
+    return 10 ** (music / 20), 10 ** (echo / 20)
 
 
 def lift(sections, speech, beat, total):
@@ -606,20 +613,22 @@ def mix(sections, notes, speech, beat, total, seed, tonic):
             x[:n] *= gain
             buses[name][at : at + n] += x[:n]
         del result, x, gain
-    out, free, wet = buses.pop("dry"), buses.pop("free"), echoes(buses.pop("echo"), 0.75 * beat if beat > 0.4 else 1.5 * beat)
-    out += wet
-    buses["hall"] += wet * np.float32(0.3)
-    del wet
+    # A stop shuts the music, and it lets the echoes of it die.
+    gate = gates(sections, size)
+    out, tail = buses.pop("dry"), echoes(buses.pop("echo"), 0.75 * beat if beat > 0.4 else 1.5 * beat)
+    if gate is not None:
+        out *= gate[0][:, None]
+    buses["hall"] += tail * np.float32(0.3)
     for name, seconds, predelay in (("hall", 3.0, 0.024), ("room", 0.7, 0.006)):
         send, answer = buses.pop(name), space(seed, seconds, 200, 9500, predelay, 12)
         for side in range(2):
             # Each side hears a little of the other, as in a hall.
-            out[:, side] += oaconvolve(send[:, side] * np.float32(1.02) - send[:, 1 - side] * np.float32(0.02), answer[:, side], mode="full")[:size].astype(np.float32)
+            tail[:, side] += oaconvolve(send[:, side] * np.float32(1.02) - send[:, 1 - side] * np.float32(0.02), answer[:, side], mode="full")[:size].astype(np.float32)
         del send
-    gate = gates(sections, size)
     if gate is not None:
-        out *= gate[:, None]
-    out += free
+        tail *= gate[1][:, None]
+    out += tail
+    del tail
     for side in range(2):
         out[:, side] = sosfilt(butter(2, 27, "high", fs=RATE, output="sos"), out[:, side])
     out = glue(centered(out)[:samples])

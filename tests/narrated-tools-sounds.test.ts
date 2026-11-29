@@ -1,3 +1,4 @@
+import { existsSync } from 'fs'
 import { mkdir, writeFile } from 'fs/promises'
 import { join } from 'path'
 import { describe, expect, it } from 'vitest'
@@ -60,6 +61,9 @@ def center(x):
 riser = foley.render("riser", 3.0)[0]
 bed = foley.render("wind", 40.0)[0]
 parts = [float(np.sqrt((bed[int(a * RATE) : int((a + 4) * RATE)] ** 2).mean())) for a in range(2, 34, 4)]
+reel = foley.render("projector", 60.0, seed=3)[0]
+beat = np.abs(reel.mean(axis=1))[: len(reel) // 48 * 48].reshape(-1, 48).mean(axis=1)
+beats = [float(abs((w * np.exp(-2j * np.pi * 24 * np.arange(1500) / 1000)).mean()) / w.std()) for w in (beat[a : a + 1500] - beat[a : a + 1500].mean() for a in range(1000, 57000, 250))]
 flat = foley.lay(np.random.RandomState(1).normal(size=(6 * RATE, 2)), 16.0, np.random.RandomState(2))
 steps = [float(np.sqrt((flat[a : a + RATE // 10] ** 2).mean())) for a in range(RATE, 15 * RATE, RATE // 20)]
 seam = min(steps) / max(steps)
@@ -72,6 +76,7 @@ print(json.dumps(dict(
     whoosh=[foley.render("whoosh", s)[0].shape[0] / RATE for s in (0.4, 2.0)], bed=[len(bed) / RATE, min(parts) / max(parts)], seam=seam,
     far=[float(np.abs(far).max() / np.abs(foley.render("clank")[0]).max()), center(far) / center(foley.render("clank")[0])],
     sides=[float(np.abs(first[:, 0]).mean() / np.abs(first[:, 1]).mean()), float(np.abs(last[:, 0]).mean() / np.abs(last[:, 1]).mean())],
+    beats=min(beats) / float(np.median(beats)),
     walk=[int((np.diff((np.abs(foley.render("steps", s)[0]).max(axis=1) > 0.8).astype(int)) == 1).sum() > 0) for s in (2.2, 6.0)])))`)
         // A thing of metal rings.
         expect(heard.fall.metal).toBeGreaterThan(1.5 * heard.fall.wood)
@@ -88,6 +93,8 @@ print(json.dumps(dict(
         expect(heard.bed[1]).toBeGreaterThan(0.15)
         // Where two pieces cross, the level stays.
         expect(heard.seam).toBeGreaterThan(0.8)
+        // What beats keeps its beat there: the claw of a projector pulls 24 times in each second, also where two takes of it cross.
+        expect(heard.beats).toBeGreaterThan(0.75)
         expect(heard.far[0]).toBeLessThan(0.3)
         expect(heard.far[1]).toBeLessThan(0.97)
         // A thing that goes by comes from the left and leaves at the right.
@@ -304,11 +311,23 @@ print(json.dumps(dict(
         expect(tool('mix', folder).status).toBe(0)
         const raw = join(folder, 'stills', 'mix-raw.wav')
         const before = audioSamples(raw)
+        const alone = join(folder, 'stills', 'effects-only.wav')
+        expect(existsSync(alone)).toBe(false)
         // A sound with a place goes to its own track, so the first five stay on theirs with the gains that they had.
         await writeFile(join(folder, 'film.json'), JSON.stringify({ mix: { seed: 3, swells: [], effects: [...effects, { sound: 'click', at: 7, level: -20 }] } }))
-        expect(tool('mix', folder).status).toBe(0)
+        // The report has the time of each sound, also of those with a place.
+        expect(tool('mix', folder).stdout).toContain('effects at 3.00s, 3.20s, 7.00s;')
         const after = audioSamples(raw)
         expect(differencePeak(after, before, 0, 6.99)).toBeLessThan(1e-6)
         expect(differencePeak(after, before, 7, 7.3)).toBeGreaterThan(0.001)
+        expect(existsSync(alone)).toBe(true)
+        // A sound that leads to a moment near the start of the film is not whole, and the report says so.
+        await writeFile(join(folder, 'film.json'), JSON.stringify({ mix: { seed: 3, swells: [], effects: [{ sound: 'riser', at: 0.5, until: { at: 3 } }, { sound: 'reverse', at: 0.5 }] } }))
+        const early = tool('mix', folder).stdout
+        expect(early.split('\n').filter((line) => line.includes('its start is before the start of the film'))).toEqual([expect.stringContaining('reverse')])
+        // The track of the sounds alone goes with the last of them.
+        await writeFile(join(folder, 'film.json'), JSON.stringify({ mix: { seed: 3, swells: [], effects } }))
+        expect(tool('mix', folder).status).toBe(0)
+        expect(existsSync(alone)).toBe(false)
     }, 180_000)
 })

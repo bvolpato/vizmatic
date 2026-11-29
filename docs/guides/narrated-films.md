@@ -605,7 +605,7 @@ export function table(s: Stage, c: SceneClock) {
 ] } }
 ```
 
-- A mark is at the time of the stage where the call is. `offset` moves it. One name can mark many moments, and each of them gets the sound.
+- A mark is at the time of the stage where the call is. `offset` moves it, and one before the start of the film stops the build. One name can mark many moments, and each of them gets the sound.
 - `at` is a node, a block of the layout, a point such as `[-600, 0]`, or a function of the time that gives one of them. The sound comes from that side of the picture, as the camera shows it. A node that is pinned to the screen stays where it is. Without `at`, the sound comes from the middle.
 - In a 3D scene, give the point of the thing: `c.mark('lands', { at: () => view.stagePoint([2, 0, 0]) })`. A scene and its parts have no place on the stage of their own, so they stop the build. A point behind the camera is heard where it was.
 - `"scene"` beside `"mark"` keeps to the marks of that scene. `until` can name a mark too: the first one after the start.
@@ -780,14 +780,14 @@ The keys of a section, beside its place. All are optional.
 | `into` | What leads into the section: `riser`, `reverse`, `fill`, `impact`, `drop`, `bell`, `taiko`, a list of them, or `"none"`. By default, the step chooses it from the change of energy. |
 | `until` | A place where the music of the section ends. It is silent until the next section. |
 | `level` | Decibels beside the level that the energy gives, from -12 to 6. |
-| `arc` | `false` for a section that keeps one level and has no rests of its own. |
-| `stops` | Places where everything stops. The music and its echoes are cut before the place, one low tone stays and ends, and all the players hit on the place. `seconds` is the silence, about one beat by default. |
-| `rests` | Places where the music rests and rings out. `seconds` is how long, about two bars by default. |
+| `arc` | `false` for a section that keeps one level and does not breathe. |
+| `stops` | Places where everything stops. The music is silent before the place, with the end of its reverb only, and all the players hit on the place. `seconds` is the silence, about one beat by default. It starts after the blow before it, so stops can follow each other on three words of one sentence. |
+| `rests` | Places where the music rests and rings out. `seconds` is how long, about two bars by default. The music comes back over a second, or hard where a hit, a stop or a moment is. |
 | `hits` | Places where all the players hit. |
 
-The keys of the plan: `tempo` (beats in one minute, 100 by default), `meter` (4, or 3 for a waltz), `key` (`"D major"` by default, and `"F# minor"` is one too), `mood`, `seed`, `maxWait`, `sections` and `moments`. A plan that names chords and no key gets the key of its chords, and the step prints it. The `accent` of a moment is `bell`, `hit`, `taiko`, `impact`, `drop`, `snap` or `none`, and the mood chooses it by default. The seed chooses the chords of a mood, the tune and each small difference in time and level. Without a seed, the name of the film chooses it, so two films do not share their music.
+The keys of the plan: `tempo` (beats in one minute, 100 by default), `meter` (4, or 3 for a waltz), `key` (`"D major"` by default, and `"F# minor"` is one too), `mood`, `seed`, `maxWait`, `keep`, `sections` and `moments`. A plan that names chords and no key gets the key of its chords, and the step prints it. The `accent` of a moment is `bell`, `hit`, `taiko`, `impact`, `drop`, `snap` or `none`, and the mood chooses it by default. The seed chooses the chords of a mood, the tune and each small difference in time and level. Without a seed, the name of the film chooses it, so two films do not share their music.
 
-A `stop`, a `rest` and a `hit` name a word or a beat of the voice, or a mark of the picture. The scene and the beat are those of the section when the place does not say. They are at their own time, and not on the grid: the voice and the picture do not wait for them.
+A `stop`, a `rest` and a `hit` name a word or a beat of the voice, or a mark of the picture. The scene and the beat are those of the section when the place does not say. They are at their own time, and not on the grid: the voice and the picture do not wait for them. A place that is not in its section stops the build, with the times of both.
 
 ```json
 { "scene": "wall", "mood": "chase", "energy": [0.4, 0.8],
@@ -798,16 +798,18 @@ A moment can be on a mark too: `{ "mark": "lands", "accent": "taiko" }`. The pic
 
 What the step does without being asked:
 
-- **The voice.** A pause that is shorter than 2 seconds, from word to word, is a part of the speech, so no part comes and goes between two sentences. Under the voice, the arpeggio is softer and darker, and no tune plays over it. In a section with an energy of 0.75 or more, low strings play the tune softly under it. In a longer pause, the score answers, and a strong section plays its tune. In a pause of more than 2.5 seconds, a section with an energy of 0.55 or more also comes up, slowly, by 4 dB at most, and it is back before the next word. Where a blow opens the section, the blow covers the move: a pause of one second is enough, and it is 5 dB at most.
+- **The voice.** A pause that is shorter than 2 seconds, from word to word, is a part of the speech, so no part comes and goes between two sentences. Under the voice, the arpeggio is softer and darker, and no tune plays over it. A blow, a drum or a chord of a piano is softer on a word than in a pause. The mix takes the middle of the image from the band of the voice, so the pads and the strings have their body at the sides. In a section with an energy of 0.75 or more, low strings play the tune softly under it. In a longer pause, the score answers, and a strong section plays its tune. In a pause of more than 2.5 seconds, a section with an energy of 0.55 or more also comes up, slowly, by 4 dB at most, and it is back before the next word. Where a blow opens the section, the blow covers the move: a pause of one second is enough, and it is 5 dB at most.
 - **The variation.** Each phrase of four bars has another run, another rhythm or another place on the keyboard than the two before it, so a scene of minutes does not go around in a circle. The tune comes back in another way after each pause.
 - **The changes.** A step up in energy gets a riser, a fill, one beat of silence at most, and a blow. A small step gets a swell. A step down gets a low end and room.
 - **The end.** The chord before the last one leads home, and the last chord starts on a beat after the last word. Give it a `tail` of 3 seconds or more in `script.json`, or the last word covers it.
-- **The desk.** Each section gets the loudness of its energy, from -34 LUFS for none to -10 LUFS for all of it, and a small correction to the balance of a record.
-- **The shape.** A section starts with few players and quietly, builds, has one peak, and lets go. The peak is in its longest pause of the voice. Between two phrases it rests for a moment, and it rests before the next section. Before a large blow the music and its echoes stop, and a riser goes to the blow alone. A heart and a night have no blow of their own. The bass is in the middle of the image, and the true peak is -1.5 dB.
+- **The desk.** Each section gets the loudness of its energy, from -32.5 LUFS for none to -11 LUFS for all of it, and a small correction to the balance of a record. What is tense stays near also when little plays: a tense section is about 12 LU under the voice, and a quiet one is about 20.
+- **The shape.** A section starts with few players and quietly, builds, has one peak, and lets go. The peak is in its longest pause of the voice. At the end of some sentences it breathes: it steps back by 2 to 5 dB for a moment, and it comes back over a second, so nobody hears a fader. No two of these are alike, and they are on no grid. Silence, and a hard return from it, are yours: the step has no stop, rest or hit that the plan does not name. A heart and a night have no blow of their own. The bass is in the middle of the image, and the true peak is -1.5 dB.
 
 Read the plan as a producer. A film needs two or three large moments, and quiet music before each one. Give a large moment a pause of 3 to 5 seconds in the script, because the music is free where the voice is silent. Keep the energy of a section that explains between 0.2 and 0.5.
 
 The WAV has a comment that says what it was composed from. The step leaves a WAV that is the score of this timing and of this plan. The mix and `resound` refuse one of another timing or of another plan. A WAV with no such comment, or one that you edited, is music of your own: the step leaves it as it is, keeps the beat of the plan, and the mix plays it. To compose again, move it away. A score takes about one second for 5 seconds of film.
+
+A new version of the tools composes each score again, and it can sound in another way. A film that is done keeps its WAV with `"keep": true` in `score.json`: the step leaves the WAV that the film has, and composes only when there is none. It says so when the timing or the plan changed after that WAV, because its blows can then be beside the words. To compose again, take `keep` out.
 
 All of it is synthesis. Pads, drums, plucks and bells are near to what a producer uses. Strings, horns and voices are a group of players and not a recording: they work under a voice and in a wide arrangement. The `solo` is one player with breath and vibrato, for a short line in a pause.
 

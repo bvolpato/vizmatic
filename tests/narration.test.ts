@@ -393,6 +393,12 @@ describe('the marks of a picture for its sound', () => {
         await expect(wrong((c) => c.mark('lands', { at: vector3d([0, 0, 0], [1, 0, 0]) }))).rejects.toThrow('mark: at is a part of a 3D scene')
         await expect(wrong((c) => c.mark('lands', { at: rig3d([]) as never }))).rejects.toThrow('mark: at is a part of a 3D scene')
         await expect(wrong((c) => c.mark('lands', { seconds: 0 }))).rejects.toThrow('mark: seconds is 0')
+        await expect(wrong((c) => c.mark('lands', { offset: -0.5 }))).rejects.toThrow('mark: an offset of -0.5 is before the start of the film: the call is at 0 s. Give an offset of 0 or more')
+        // A list of nodes is not its thousands of numbers.
+        const solid = vector3d([0, 0, 0], [1, 0, 0])
+        await expect(wrong((c) => c.mark('lands', { at: [solid] as never }))).rejects.toThrow(/mark: at is a list of 1 thing, and a place is one thing\. Give a node, .{1,120}$/)
+        await expect(wrong((c) => c.mark('lands', [solid] as never))).rejects.toThrow(/mark: the options are a list of 1 thing, and a place is one thing\. Give an object/)
+        await expect(wrong((c) => c.mark('lands', { at: [1, 2, 3, 4] as never }))).rejects.toThrow('mark: at is [1,2,3,4]. Give a node')
     })
 })
 

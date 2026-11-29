@@ -1038,10 +1038,19 @@ def talker(rng, seconds, speed=1.0, high=1.0, rate=24000):
         forms = [line(1), line(2), line(3), line(4)]
         phase = TAU * np.cumsum(pitch) / rate + rng.uniform(0, 6)
         # Each formant is a hill over the overtones of the folds. The folds fall by 6 dB in each octave, with the mouth.
+        # A mouth moves slowly, so each 4 ms are enough for the hills.
+        hop = rate // 250
+        few = np.minimum(np.arange(n // hop + 2) * hop, n - 1)
+        hills = [(c[few], w, g) for c, w, g in zip(forms, (90, 120, 170, 240), (1.0, 0.48, 0.17, 0.10))]
+        between = np.arange(hop) / hop
+        turn = np.exp(1j * phase).astype(np.complex64)
+        wave = np.ones(n, dtype=np.complex64)
         for h in range(1, int(4600 / base) + 1):
-            f = h * pitch
-            hill = sum(g / np.sqrt((1 - (f / c) ** 2) ** 2 + (f / c * w / c) ** 2) for c, w, g in zip(forms, (90, 120, 170, 240), (1.0, 0.48, 0.17, 0.10)))
-            out += h ** -1.0 * hill * np.sin(h * phase + 0.4 * h * h)
+            f = h * pitch[few]
+            hill = sum(g / np.sqrt((1 - (f / c) ** 2) ** 2 + (f / c * w / c) ** 2) for c, w, g in hills)
+            wave *= turn
+            height = (hill[:-1, None] + np.diff(hill)[:, None] * between).ravel()[:n]
+            out += height * (wave * np.complex64(np.exp(0.4j * h * h) / h)).imag
         out += 0.05 * np.std(out) * rng.normal(size=n)
         out *= level
     for start, (low, high, long, strong, _), stress in hisses:
@@ -1055,14 +1064,24 @@ def talker(rng, seconds, speed=1.0, high=1.0, rate=24000):
     return out / (np.sqrt(np.mean(out ** 2)) + 1e-9)
 
 
+TALKERS = 26    # People with a voice of their own in a crowd. Nobody can tell more of them apart, and each takes time to make.
+
+
 def crowd(a):
-    """A room full of people who talk: some near, most far. No word can be heard, because there are none."""
+    """A room full of people who talk: some near, most far. No word can be heard, because there are none. A large one is more
+    people, and not larger ones."""
     s, rng = a.seconds, a.rng
+    people = []
     n = int(s * 24000)
     dry, sent = np.zeros((n, 2)), np.zeros((n, 2))
     for voice in range(int(24 * a.size ** 0.5) + 2):
         near = voice < 5
-        x = talker(np.random.RandomState(rng.randint(1 << 30)), s, a.speed, a.k ** 0.5)
+        if voice < TALKERS:
+            people.append(edges(talker(np.random.RandomState(rng.randint(1 << 30)), s, a.speed, 2 ** (a.pitch / 24)), 0.02, 0.02))
+            x = people[-1]
+        else:
+            # More people far away are the same ones at another time of their talk, and at another place.
+            x = np.roll(people[rng.randint(5, TALKERS)], rng.randint(n // 8, n - n // 8))
         away = rng.uniform(0.7, 1.0) if near else rng.uniform(0.22, 0.6)
         if not near:
             x = through_at(x, 140, 4200 + 6000 * away, 24000)
@@ -1428,24 +1447,49 @@ def natural(name, speed=1.0):
     return checks.SOUND_EFFECTS[name]["seconds"] / (speed if checks.SOUND_EFFECTS[name]["lasts"] == "gesture" else 1.0)
 
 
+CROSS = 1.5     # Seconds in which two pieces of a sound that stays cross.
+
+
+def joins(piece, cross):
+    """Where a piece can start so that it goes on from its own end: (starts, how alike the two are there, from 0 to 1). What
+    turns or beats in a sound has to keep its beat where two pieces cross, and a hum has to keep its phase."""
+    step = 8
+    mono = resample_poly(piece.mean(axis=1), 1, step)
+    beat = np.abs(mono - np.mean(mono))
+    beat = through_at(beat, 2, 180, RATE // step)
+    size, first, last = cross // step, len(mono) // 8, max(len(mono) // 8 + 1, min(len(mono) // 2, len(mono) - 2 * (cross // step)))
+    alike = []
+    for x in (mono, beat):
+        tail = x[-size:]
+        range_ = x[first:last + size]
+        power = np.concatenate([[0.0], np.cumsum(range_ ** 2)])
+        found = oaconvolve(range_, tail[::-1], mode="valid")
+        alike.append(found / np.sqrt(np.maximum(1e-12, (power[size:] - power[:-size])[:len(found)] * np.sum(tail ** 2))))
+    score = np.maximum(alike[0], 0) + np.maximum(alike[1], 0)
+    good = np.flatnonzero(score >= score.max() - 0.12 * (score.max() - np.median(score)))
+    return (first + good) * step, np.clip(alike[0][good], 0, 1)
+
+
 def lay(piece, seconds, rng):
-    """A sound that stays, from pieces of one take. Each piece starts at another place of it, and they cross with the same
-    power, so that nobody hears a loop."""
-    n, cross = int(round(seconds * RATE)), int(1.5 * RATE)
+    """A sound that stays, from pieces of one take. Each piece starts at another place of it that goes on from its end, and
+    they cross with one power, so that nobody hears a loop."""
+    n, cross = int(round(seconds * RATE)), int(CROSS * RATE)
     out = np.zeros((n, 2))
-    at, first = 0, True
+    starts, alike = joins(piece, cross)
+    u = np.linspace(0, np.pi / 2, cross)
+    at, join = 0, None
     while at < n:
-        start = 0 if first else rng.randint(len(piece) // 8, max(len(piece) // 8 + 1, len(piece) // 3))
-        part = piece[start:].copy()
-        ramp = np.sin(np.linspace(0, np.pi / 2, cross))[:, None]
-        if not first:
-            part[:cross] *= ramp
+        here, join = join, rng.randint(len(starts))
+        part = piece[0 if here is None else starts[here]:].copy()
+        # Two that are the same add up to more than two that are not.
+        ramps = [np.sin(u) / np.sqrt(1 + 2 * alike[k] * np.sin(u) * np.cos(u)) for k in (here, join) if k is not None]
+        if here is not None:
+            part[:cross] *= ramps[0][:, None]
         if at + len(part) < n:
-            part[-cross:] *= ramp[::-1]
+            part[-cross:] *= ramps[-1][::-1, None]
         m = min(len(part), n - at)
         out[at:at + m] += part[:m]
         at += len(part) - cross
-        first = False
     return out
 
 

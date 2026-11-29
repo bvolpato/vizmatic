@@ -43,12 +43,18 @@ export interface SoundMark {
     x?: number | number[]
 }
 
+/** A list for a message. A list of nodes is their count: one node has thousands of numbers in it. */
+export function listed(list: readonly unknown[]): string {
+    const plain = list.length <= 8 && list.every((part) => part === null || typeof part !== 'object' && typeof part !== 'function')
+    return plain ? JSON.stringify(list) : `a list of ${list.length} thing${list.length === 1 ? '' : 's'}, and a place is one thing`
+}
+
 /** What a place is when it is no point of the stage, for a message. */
 export function notAPlace(at: unknown): string | null {
     if (at === null) return 'null, which stagePoint gives for a point behind the camera'
     if (typeof at !== 'object') return typeof at === 'function' ? null : JSON.stringify(at) ?? String(at)
     if ('stagePoint' in at) return 'a 3D scene, and that is the whole picture'
     if ('labelsNow' in at || ('mesh' in at && 'pose' in at)) return 'a part of a 3D scene, and its place on the stage changes with the camera of the scene'
-    if (Array.isArray(at)) return (at.length === 2 || at.length === 3) && at.every((part) => Number.isFinite(part)) ? null : JSON.stringify(at)
+    if (Array.isArray(at)) return (at.length === 2 || at.length === 3) && at.every((part) => Number.isFinite(part)) ? null : listed(at)
     return 'bounds' in at || 'nodes' in at ? null : 'an object'
 }

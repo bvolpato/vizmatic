@@ -365,7 +365,10 @@ def score_inputs(found):
             moved = [[[mark["name"], mark["scene"], mark["time"]] for mark in json.loads(path.read_text())["marks"] if mark["name"] in names]]
         except (ValueError, KeyError, TypeError):
             moved = [["not whole"]]
-    return hashlib.sha256(json.dumps([heard, found.plan, found.score_seed, tools, *moved], sort_keys=True).encode()).hexdigest()[:16]
+    # To keep a score is not a part of the music. The second name is for a score that is kept: it says nothing of the tools.
+    plan = {key: value for key, value in found.plan.items() if key != "keep"}
+    name = lambda *rows: hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
+    return f"{name(heard, plan, found.score_seed, tools, *moved)[:16]}.{name(heard, plan, found.score_seed, *moved)[:8]}"
 
 
 def write_score(path, samples, rate, inputs):
@@ -410,6 +413,18 @@ def score_mark(path):
     return words[1] if len(words) == 3 and words[0] == MARK and words[2] == sound else None
 
 
+def score_kept(found):
+    """Why the score of a film stays as it is, for a plan that keeps the one it has, and None for another plan. The tools
+    can change, and a film that is delivered does not have to sound like them."""
+    if not found.plan.get("keep"):
+        return None
+    mark = score_mark(found.root / found.score_wav)
+    if mark is None:
+        return None
+    moved = mark.count(".") and mark.split(".")[1] != score_inputs(found).split(".")[1]
+    return f'{found.score_wav} is kept, because score.json has "keep": true' + (". The timing or score.json changed after it, so it can be beside the words. To compose it again, take \"keep\" out of score.json" if moved else "")
+
+
 def score_state(found):
     """Is the WAV of mix.music the score of this timing and of this plan? Returns the answer, and why. A WAV that the
     step did not write is the music that the author chose, so the step leaves it."""
@@ -419,6 +434,9 @@ def score_state(found):
     mark = score_mark(found.root / name)
     if mark is None:
         return True, f"{name} is a file of your own, so the score step leaves it as it is"
+    kept = score_kept(found)
+    if kept is not None:
+        return True, kept
     if mark != score_inputs(found):
         return False, "the timing or score.json changed after the last score"
     return True, f"{name} is the score of this timing and of this score.json"

@@ -493,6 +493,7 @@ function runBuild(request: NarratedRequest, self: readonly string[], dryRun: boo
     let timingHash: string | undefined
     let voiceRan = false
     let scoreWork: ScoreWork | undefined
+    let beatMoved = false
     for (let index = 0; index < steps.length; index++) {
         let step = steps[index]!
         console.error(stepLine(step))
@@ -518,12 +519,14 @@ function runBuild(request: NarratedRequest, self: readonly string[], dryRun: boo
             steps = buildSteps(request, film, self, voiceRan)
         }
         if (step.label === 'score' && !dryRun) {
-            const work = { ran: step.skip === undefined, moved: film.score?.moves ?? false }
+            const work = { ran: step.skip === undefined, moved: beatMoved || (film.score?.moves ?? false) }
             film = readParticulars(request, 'render')
             steps = buildSteps(request, film, self, voiceRan, work)
             scoreWork = work
         }
         if ((step.label === 'marks' || step.label === 'beat') && !dryRun) {
+            // The beat step put the timing on the beat, so the score step after it has nothing to move.
+            if (step.label === 'beat') beatMoved = step.skip === undefined
             film = readParticulars(request, 'render')
             steps = buildSteps(request, film, self, voiceRan, scoreWork)
         }
