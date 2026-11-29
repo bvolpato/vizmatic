@@ -11,7 +11,10 @@ writes the notes, instruments.py plays them, and desk.py mixes them to the WAV t
 
 An agent cannot hear the result, so it prints where each moment went, what each section plays, and the levels.
 
-Usage: score.py <folder>"""
+With --beat it stops after the beat. A plan that names a mark of the picture needs that: the picture follows the timing,
+and its marks are known when the timing is.
+
+Usage: score.py <folder> [--beat]"""
 import dataclasses
 
 import numpy as np
@@ -70,7 +73,7 @@ def report_music(sections, notes, sound, speech, plan, line):
         print(f"under the voice {desk.decibels(sound[spoken]):.1f} dB, in the pauses over {compose.PAUSE:g} s {desk.decibels(sound[~spoken]):.1f} dB")
 
 
-def main(found, _words, _options):
+def main(found, _words, options):
     name, target = found.score_wav, found.root / found.score_wav
     own = target.exists() and film.score_mark(target) is None
     base = tempo.authored(*checks.outline(found.script, found.voice), found.timing)
@@ -80,8 +83,13 @@ def main(found, _words, _options):
     if moved:
         film.write_timing(found.root / "timing.json", score.timing)
     found = dataclasses.replace(found, timing=score.timing)
+    if "--beat" in options:
+        return film.verdict(f"timing.json {'has the new silence' if moved else 'has the beat of score.json'}. Next: {found.next('marks')}")
     line = film.place(score.timing)
-    sections, notes, speech = compose.compose(plan, score, line, found.score_seed)
+    if moved and film.plan_marks(found.plan):
+        film.fail(f"timing.json has new silence, so the marks of the picture moved. Read them again, and then compose: {found.next('marks')}")
+    marks = film.marks(found, score=True)
+    sections, notes, speech = compose.compose(plan, score, line, found.score_seed, marks)
     report_beat(score, plan, sections, "key" in found.plan)
     beat = "timing.json has the new silence. " if moved else ""
     if own:
@@ -97,4 +105,4 @@ def main(found, _words, _options):
 
 
 if __name__ == "__main__":
-    film.run(main, "score", "score.py <folder>")
+    film.run(main, "score", "score.py <folder> [--beat]", flags=("--beat",))

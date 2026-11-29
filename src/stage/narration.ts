@@ -6,8 +6,8 @@
  */
 import { Value, delay, fade, fadeIn, fadeOut, type Anim } from './anim'
 import { Block, describe } from './layout'
-import type { MarkOptions } from './moments'
 import { Node } from './node'
+import { notAPlace, type MarkOptions } from './sound-marks'
 import type { Stage } from './stage'
 import { TextNode } from './text'
 
@@ -588,7 +588,8 @@ export class SceneClock {
      * call is, so a mark after a play is at the end of the play. film.json gives it a sound, with
      * `{ "sound": "die", "mark": "lands" }`. One name can mark many moments, and each of them gets the sound.
      * With `{ at: die }`, the sound comes from the side of the picture where the node is. With `{ at: car, seconds: 2 }`,
-     * the sound is as long as the move, and it follows the node.
+     * the sound is as long as the move, and it follows the node. In a 3D scene, give the point of the thing:
+     * `{ at: () => view.stagePoint([2, 0, 1]) }`.
      */
     mark(name: string, options: MarkOptions = {}): this {
         const where = `narration: scene "${this.id}": mark`
@@ -597,11 +598,11 @@ export class SceneClock {
         const unknown = Object.keys(options).filter((key) => !MARK_OPTIONS.includes(key))
         if (unknown.length > 0) throw new Error(`${where} has no option "${unknown[0]}". Its options are: ${MARK_OPTIONS.join(', ')}. The sound of a mark is in film.json, under mix.effects`)
         const { at, seconds, offset = 0 } = options
-        const point = Array.isArray(at) && at.length === 2 && at.every((part) => Number.isFinite(part))
-        if (at !== undefined && !(at instanceof Node || at instanceof Block || point)) throw new Error(`${where}: at is ${JSON.stringify(at)}. Give a node, a block of the layout, or a point such as [-600, 0]`)
+        const wrong = at === undefined ? null : notAPlace(at)
+        if (wrong !== null) throw new Error(`${where}: at is ${wrong}. Give ${/3D|stagePoint/.test(wrong) ? 'a function that gives its point: { at: () => view.stagePoint([0, 0, 1]) }' : 'a node, a block of the layout, a point such as [-600, 0], or a function that gives one of them'}`)
         if (seconds !== undefined && !(Number.isFinite(seconds) && seconds > 0)) throw new Error(`${where}: seconds is ${JSON.stringify(seconds)}, and it is how long the thing moves, more than 0`)
         if (!Number.isFinite(offset)) throw new Error(`${where}: offset is ${JSON.stringify(offset)}, and it is seconds after the time of the call, such as -0.1`)
-        this.stage.sounds.push({ name, scene: this.id, time: Math.max(0, this.stage.time + offset), ...(seconds === undefined ? {} : { seconds }), ...(at === undefined ? {} : { at }) })
+        this.stage.markCalls.push({ name, scene: this.id, time: Math.max(0, this.stage.time + offset), ...(seconds === undefined ? {} : { seconds }), ...(at === undefined ? {} : { at }) })
         return this
     }
 

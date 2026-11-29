@@ -137,6 +137,11 @@ describe('the steps of vizmatic narrated', () => {
         expect(words(plan(['mix', '.']))).toEqual(['uv run tools/narration/mix.py .'])
         expect(words(plan(['mix', '.'], { marks: true }))).toEqual([marks, 'uv run tools/narration/mix.py .'])
         expect(words(plan(['marks', '.']))).toEqual([marks])
+        // A score on a mark needs the beat before the marks, because the picture follows the timing.
+        const beat = 'uv run tools/narration/score.py . --beat', score = { current: false, why: 'the timing or score.json changed after the last score', moves: true }
+        expect(words(plan(['score', '.'], { scoreMarks: true }))).toEqual([beat, marks, 'uv run tools/narration/score.py .'])
+        expect(words(plan(['build', '.'], { ...current, marks: true, scoreMarks: true, score })).slice(1, 5)).toEqual([beat, marks, 'uv run tools/narration/score.py .', 'uv run tools/narration/mix.py .'])
+        expect(plan(['build', '.'], { ...current, scoreMarks: true, score: { ...score, moves: false } }).slice(1, 3).map(stepLine)).toEqual(['build: beat is skipped: timing.json has the beat of score.json', 'build: marks runs: score.json names a mark of the picture'])
     })
 
     it('composes the score of a film that has a plan for one, between the voice and the mix, and says why', () => {

@@ -376,7 +376,7 @@ def main():
     for name, (low, high) in SHAPE_KEYS.items():
         render.add_argument(f"--{name}", type=float, help=f"From {low:g} to {high:g}." + (" In half steps." if name == "pitch" else " 1 is as it is."))
     render.add_argument("--material", help="What it is made of, for a sound that has materials.")
-    render.add_argument("--seed", type=int, default=0, help="Another number is another take.")
+    render.add_argument("--seed", type=int, help="Another number is another take.")
     sheet = commands.add_parser("sheet", help="Write one WAV with every effect, a spectrogram for each, and a page to listen to them.")
     sheet.add_argument("--out", type=Path, default=Path("sounds-sheet"), help="The output folder. Defaults to sounds-sheet.")
     bed = commands.add_parser("bed", help="Write a stereo ambient bed under an existing narration.")
@@ -408,7 +408,11 @@ def main():
             count, seconds = soundsheet.write(args.out)
             print(f"Wrote {count} sounds to {args.out}: sounds.wav ({seconds:.0f} s), a picture for each, and index.html, which plays them.")
             return
-        shape = {key: getattr(args, key) for key in ("seconds", "material", *SHAPE_KEYS) if getattr(args, key) is not None}
+        if not args.out.resolve().parent.is_dir():
+            raise ValueError(f"{args.out.parent} is not a folder. Make it first, or give another path.")
+        shape = {key: getattr(args, key) for key in ("seconds", "material", "seed", *SHAPE_KEYS) if getattr(args, key) is not None}
+        if shape.get("seed", 0) < 0:
+            raise ValueError("--seed is a whole number, 0 or more.")
         if "kind" not in SOUND_EFFECTS[args.name]:
             if shape:
                 raise ValueError(f"{args.name} does not have {', '.join(f'--{key}' for key in shape)}.")
@@ -416,7 +420,7 @@ def main():
         else:
             import foley
 
-            sf.write(args.out, foley.clip(args.name, seed=args.seed, **shape), SOUND_EFFECT_RATE, subtype="PCM_24", format="WAV")
+            sf.write(args.out, foley.clip(args.name, **shape), SOUND_EFFECT_RATE, subtype="PCM_24", format="WAV")
     except (OSError, RuntimeError, ValueError) as error:
         parser.exit(1, f"error: {error}\n")
     print(f"Rendered {args.name} to {args.out}.")

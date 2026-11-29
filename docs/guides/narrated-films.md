@@ -566,14 +566,14 @@ The mixer puts a quiet pad under the voice. Give the things of the picture their
 }
 ```
 
-- **The moment.** A sound has a moment, and it is on the time of the effect. The moment of a hit is the hit. A `riser` and a `reverse` end on it. A `whoosh` is at its fastest, and a `pass` and a `train` are at their nearest. The list says the moment of each sound.
+- **The moment.** A sound has a moment, and it is on the time of the effect. The moment of a hit is the hit. A `riser` and a `reverse` end on it. A `whoosh` is at its fastest, and a `flyby` and a `train` are at their nearest. The list says the moment of each sound.
 - **The length.** With `until`, a sound goes from its time to that time. `until` takes the same times as an effect, so a sound can go from a word to a word. `seconds` gives a length too. A hit has its own length, and `until` cuts it.
 - **The shape.** `size`, `speed` and `pitch` change a sound: 1, 1 and 0 half steps are as it is. A larger thing is lower, and it rings for longer. `material` is wood, metal, glass, stone, felt or snow, for a sound that has materials. `seed` gives another take of it. Two effects with one sound are two takes.
-- **The place.** `pan` is a place from -1 to 1, or two for a sound that moves, such as `[-0.8, 0.8]`. `distance` is in meters: 1 is near and dry, and 30 is far, softer, darker, and more in the room. All the effects share one small room.
+- **The place.** `pan` is a place from -1 to 1, or two for a sound that moves, such as `[-0.8, 0.8]`. A `flyby` and a `train` go from left to right by themselves, and with a `pan` or a place of the picture they go that way. `distance` is in meters: 1 is near and dry, and 30 is far, softer, darker, and more in the room. All the effects share one small room.
 - **The level.** Each kind of sound has its level beside the voice: a blow is as loud as the voice, a door is 5 dB below it, and a pen is 11 dB below it. `level` moves it, in decibels.
-- **A bed.** `"bed": true` keeps a sound under a scene: rain, a crowd, a server room. It makes room for the voice as a score does, in the band of the voice and slowly, so nobody hears a fader. With a `scene` and no word, it is as long as the picture of the scene. `fade` sets its ends, in seconds.
+- **A bed.** `"bed": true` keeps a sound under a scene: rain, a crowd, a server room. It makes room for the voice as a score does, in the band of the voice and slowly, so nobody hears a fader. With a `scene` and no word, it is as long as the picture of the scene. One that starts later in a scene, on a word or on a mark, ends with the scene too. `fade` sets its ends, in seconds.
 
-`mix` prints where each sound is and how loud. It also prints each sound that is nearly as loud as the voice in the band of the voice for more than a syllable, because such a sound can cover words. `stills/effects-only.wav` has the effects alone.
+`mix` prints where each sound is and how loud, each one measured alone. It also prints each effect that is nearly as loud as the voice in the band of the voice for more than a syllable, because such a sound can cover words, and the level that it needs. `stills/effects-only.wav` has the effects alone.
 
 A sound is a part of the story when the picture shows its cause. Use few, and leave silence around the one that matters. A film of three minutes with ten good sounds is better than one with forty.
 
@@ -606,7 +606,8 @@ export function table(s: Stage, c: SceneClock) {
 ```
 
 - A mark is at the time of the stage where the call is. `offset` moves it. One name can mark many moments, and each of them gets the sound.
-- `at` is a node, a block of the layout, or a point such as `[-600, 0]`. The sound comes from that side of the picture, as the camera shows it. Without `at`, it comes from the middle.
+- `at` is a node, a block of the layout, a point such as `[-600, 0]`, or a function of the time that gives one of them. The sound comes from that side of the picture, as the camera shows it. A node that is pinned to the screen stays where it is. Without `at`, the sound comes from the middle.
+- In a 3D scene, give the point of the thing: `c.mark('lands', { at: () => view.stagePoint([2, 0, 0]) })`. A scene and its parts have no place on the stage of their own, so they stop the build. A point behind the camera is heard where it was.
 - `"scene"` beside `"mark"` keeps to the marks of that scene. `until` can name a mark too: the first one after the start.
 - The build reads the marks before the mix, each time, because the picture can change with any file of the film. It mixes again only when a mark moved. `vizmatic narrated marks .` prints them.
 
@@ -779,8 +780,21 @@ The keys of a section, beside its place. All are optional.
 | `into` | What leads into the section: `riser`, `reverse`, `fill`, `impact`, `drop`, `bell`, `taiko`, a list of them, or `"none"`. By default, the step chooses it from the change of energy. |
 | `until` | A place where the music of the section ends. It is silent until the next section. |
 | `level` | Decibels beside the level that the energy gives, from -12 to 6. |
+| `arc` | `false` for a section that keeps one level and has no rests of its own. |
+| `stops` | Places where everything stops. The music and its echoes are cut before the place, one low tone stays and ends, and all the players hit on the place. `seconds` is the silence, about one beat by default. |
+| `rests` | Places where the music rests and rings out. `seconds` is how long, about two bars by default. |
+| `hits` | Places where all the players hit. |
 
 The keys of the plan: `tempo` (beats in one minute, 100 by default), `meter` (4, or 3 for a waltz), `key` (`"D major"` by default, and `"F# minor"` is one too), `mood`, `seed`, `maxWait`, `sections` and `moments`. A plan that names chords and no key gets the key of its chords, and the step prints it. The `accent` of a moment is `bell`, `hit`, `taiko`, `impact`, `drop`, `snap` or `none`, and the mood chooses it by default. The seed chooses the chords of a mood, the tune and each small difference in time and level. Without a seed, the name of the film chooses it, so two films do not share their music.
+
+A `stop`, a `rest` and a `hit` name a word or a beat of the voice, or a mark of the picture. The scene and the beat are those of the section when the place does not say. They are at their own time, and not on the grid: the voice and the picture do not wait for them.
+
+```json
+{ "scene": "wall", "mood": "chase", "energy": [0.4, 0.8],
+  "stops": [{ "beat": 2, "word": "physics", "edge": "end" }], "hits": [{ "mark": "lands" }], "rests": [{ "beat": 1, "seconds": 2 }] }
+```
+
+A moment can be on a mark too: `{ "mark": "lands", "accent": "taiko" }`. The picture follows the voice, so a plan with a mark needs the beat first: the build puts the moments on the beat, reads the marks, and then composes.
 
 What the step does without being asked:
 
@@ -788,7 +802,8 @@ What the step does without being asked:
 - **The variation.** Each phrase of four bars has another run, another rhythm or another place on the keyboard than the two before it, so a scene of minutes does not go around in a circle. The tune comes back in another way after each pause.
 - **The changes.** A step up in energy gets a riser, a fill, one beat of silence at most, and a blow. A small step gets a swell. A step down gets a low end and room.
 - **The end.** The chord before the last one leads home, and the last chord starts on a beat after the last word. Give it a `tail` of 3 seconds or more in `script.json`, or the last word covers it.
-- **The desk.** Each section gets the loudness of its energy, from -34 LUFS for none to -10 LUFS for all of it, and a small correction to the balance of a record. A section of one energy still has a shape: it grows into a stronger one, and it lets go after the middle of itself when nothing stronger follows. The bass is in the middle of the image, and the true peak is -1.5 dB.
+- **The desk.** Each section gets the loudness of its energy, from -34 LUFS for none to -10 LUFS for all of it, and a small correction to the balance of a record.
+- **The shape.** A section starts with few players and quietly, builds, has one peak, and lets go. The peak is in its longest pause of the voice. Between two phrases it rests for a moment, and it rests before the next section. Before a large blow the music and its echoes stop, and a riser goes to the blow alone. A heart and a night have no blow of their own. The bass is in the middle of the image, and the true peak is -1.5 dB.
 
 Read the plan as a producer. A film needs two or three large moments, and quiet music before each one. Give a large moment a pause of 3 to 5 seconds in the script, because the music is free where the voice is silent. Keep the energy of a section that explains between 0.2 and 0.5.
 

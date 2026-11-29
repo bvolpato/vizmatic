@@ -38,7 +38,7 @@ export interface FilmArgs {
     every?: number
     /** Join the stills into contact sheets, in place of one file for each. */
     sheet: boolean
-    /** Write the moments that the scenes marked for the sound to this file, and render nothing. */
+    /** Write the marks of the scenes for the sound to this file, and render nothing. */
     marks?: string
     /** Tiles in a row of a contact sheet. */
     columns?: number
@@ -405,15 +405,15 @@ async function renderOneLook(
     return outputs
 }
 
-/** Write the moments that the scenes of a film marked for its sound, and say where they are. Nothing is rendered. */
+/** Write the marks of a film for its sound, and say where they are. Nothing is rendered. */
 async function writeMarks(args: FilmArgs, file: string, load: FilmLoader): Promise<void> {
     const definition = await loadFilmDefinition(file, load)
     const compiled = await definition.compile(args.looks[0] ? { look: args.looks[0] } : {})
-    const moments = compiled.moments()
+    const marks = compiled.soundMarks()
     await mkdir(dirname(args.marks!), { recursive: true })
-    await writeFile(args.marks!, `${JSON.stringify({ duration: compiled.duration, marks: moments })}\n`)
-    const said = moments.map(({ name, scene, time, seconds }) => `  ${time.toFixed(2)}s  ${scene}  ${name}${seconds === undefined ? '' : `  for ${seconds.toFixed(2)}s`}`)
-    console.log([...said, `${moments.length} mark${moments.length === 1 ? '' : 's'} in ${relative(process.cwd(), args.marks!)}`].join('\n'))
+    await writeFile(args.marks!, `${JSON.stringify({ duration: compiled.duration, marks })}\n`)
+    const said = marks.map(({ name, scene, time, seconds }) => `  ${time.toFixed(2)}s  ${scene}  ${name}${seconds === undefined ? '' : `  for ${seconds.toFixed(2)}s`}`)
+    console.log([...said, `${marks.length} mark${marks.length === 1 ? '' : 's'} in ${relative(process.cwd(), args.marks!)}`].join('\n'))
 }
 
 /** Render films for every requested look and format, then write a manifest. */

@@ -45,6 +45,8 @@ export interface NarratedParticulars {
     score?: { current: boolean; why: string; moves: boolean }
     /** True when an effect of film.json is on a mark of the picture, so the mix needs the marks of the film. */
     marks?: boolean
+    /** True when score.json names a mark of the picture, so the score needs the marks of the film. */
+    scoreMarks?: boolean
     /** For a build: is narration.wav the mix of this timing and of the mix of film.json, and why. */
     mix: { current: boolean; why: string }
     /** Where each scene is in the film, in seconds, when the timing is current: its first word, and the end of its last hold. */
@@ -228,6 +230,11 @@ function marksStep(film: NarratedParticulars, self: readonly string[]): Narrated
     return vizmatic(self, 'marks', ['film', film.entry, '--marks', 'audio/marks.json', '--look', film.look])
 }
 
+/** The first half of the score step: it puts the moments of the plan on the beat, and composes nothing. */
+function beatStep(folder: string): NarratedStep {
+    return { ...tool('score', folder, ['--beat']), label: 'beat' }
+}
+
 function checkArgs(film: NarratedParticulars, more: readonly string[] = []): string[] {
     return ['check', film.entry, '--look', film.look, ...film.check, ...more]
 }
@@ -305,9 +312,14 @@ export function buildSteps(request: NarratedRequest, film: NarratedParticulars, 
     return [
         ...film.before.map(([command, ...args]): NarratedStep => ({ kind: 'run', label: 'before', command: command!, args, words: [command!, ...args], why: 'film.json lists it under "before"' })),
         { ...tool('voice', request.folder), ...(film.voice.current ? { skip: film.voice.why } : { why: film.voice.why }) },
+        // The marks of the picture follow the timing, and the score follows the marks. So the beat comes first.
+        ...(film.score && film.scoreMarks ? [
+            { ...beatStep(request.folder), ...(film.score.moves ? { why: 'score.json puts its moments on the beat, and the marks of the picture follow the timing' } : { skip: 'timing.json has the beat of score.json' }) },
+            { ...marksStep(film, self), why: 'score.json names a mark of the picture' },
+        ] : []),
         ...(film.score ? [{ ...tool('score', request.folder), ...(composed.ran ? { why: voiceRan ? 'the voice was made again' : film.score.why } : { skip: film.score.why }) }] : []),
         // The picture can change with any file of the film, so its marks are read each time. The mix is made again when they moved.
-        ...(film.marks ? [{ ...marksStep(film, self), why: 'film.json has an effect on a mark of the picture' }] : []),
+        ...(film.marks && !(film.score && film.scoreMarks) ? [{ ...marksStep(film, self), why: 'film.json has an effect on a mark of the picture' }] : []),
         { ...tool('mix', request.folder), ...(voiceRan ? { why: 'the voice was made again' } : composed.ran ? { why: 'the score was composed again' } : film.mix.current ? { skip: film.mix.why } : { why: film.mix.why }) },
         { ...tool('beats', request.folder), ...(voiceRan || composed.moved ? { why: 'the times of the beats are new' } : { skip: `the timing did not change. To print the beats: ${again}` }) },
         partial
@@ -344,6 +356,9 @@ export function planNarrated(request: NarratedRequest, film: NarratedParticulars
             return [tool('resound', request.folder, [...request.words.map((word) => resolve(word)), ...optionWords(request)])]
         case 'marks':
             return [marksStep(film, self)]
+        case 'score':
+            // A plan that names a mark of the picture needs the marks of the timing that it makes.
+            return [...(film.scoreMarks ? [beatStep(request.folder), marksStep(film, self)] : []), tool('score', request.folder, optionWords(request))]
         case 'mix':
             // An effect on a mark needs the marks of the picture as it is now.
             return [...(film.marks ? [marksStep(film, self)] : []), tool('mix', request.folder, optionWords(request))]
@@ -508,7 +523,7 @@ function runBuild(request: NarratedRequest, self: readonly string[], dryRun: boo
             steps = buildSteps(request, film, self, voiceRan, work)
             scoreWork = work
         }
-        if (step.label === 'marks' && !dryRun) {
+        if ((step.label === 'marks' || step.label === 'beat') && !dryRun) {
             film = readParticulars(request, 'render')
             steps = buildSteps(request, film, self, voiceRan, scoreWork)
         }

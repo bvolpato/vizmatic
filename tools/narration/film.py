@@ -117,15 +117,24 @@ def uses_marks(given):
     return any("mark" in anchor for spec in effects for anchor in (spec, spec.get("until", {})) if isinstance(anchor, dict))
 
 
-def marks(found):
-    """The moments that the scenes mark, or None for a film whose effects use none. The marks step writes the file from
-    the scenes. It compiles the film, so the marks have the times of the picture as it is then."""
-    if not uses_marks(found.given):
+def plan_marks(plan):
+    """The names of the marks of the picture that a plan of a score uses."""
+    plan = plan or {}
+    places = [place for section in plan.get("sections") or [] for name in checks.GESTURES for place in section.get(name, ())]
+    return sorted({place["mark"] for place in [*places, *(plan.get("moments") or [])] if "mark" in place})
+
+
+def marks(found, score=False):
+    """The marks of the scenes for the sound, or None for a film that uses none: in its effects, or with `score` in its
+    plan. The marks step writes the file from the scenes. It compiles the film, so the marks have the times of the picture
+    as it is then."""
+    names = plan_marks(found.plan) if score else []
+    if not (names if score else uses_marks(found.given)):
         return None
     path = found.root / checks.MARKS
     remedy = f"Run the marks step first: {found.next('marks')}"
     if not path.exists():
-        fail(f"{checks.MARKS} is missing, and film.json has an effect on a mark of the picture. {remedy}")
+        fail(f"{checks.MARKS} is missing, and {'score.json names a mark' if score else 'film.json has an effect on a mark'} of the picture. {remedy}")
     try:
         written = json.loads(path.read_text())
         rows = [(mark["name"], mark["scene"], float(mark["time"])) for mark in written["marks"]]
@@ -134,6 +143,9 @@ def marks(found):
         fail(f"{checks.MARKS} is not whole. {remedy}")
     if abs(length - place(found.timing).total) > SAME_LENGTH:
         fail(f"{checks.MARKS} is of another timing: its film is {length:.2f} s long, and timing.json is {place(found.timing).total:.2f} s. {remedy}")
+    missing = [name for name in names if all(name != row[0] for row in rows)]
+    if missing:
+        fail(f"score.json: no scene marks \"{missing[0]}\". The marks of the film are: {', '.join(sorted({row[0] for row in rows})) or 'none'}. Mark the moment in the scene, with c.mark('{missing[0]}')")
     return [dict(mark, name=name, scene=scene, time=time) for mark, (name, scene, time) in zip(written["marks"], rows)]
 
 
@@ -336,7 +348,7 @@ def mix_state(found):
 
 # ── The mark of a score: what the WAV of mix.music was composed from ─────────────────────────────
 
-SCORE_TOOLS = ("score.py", "compose.py", "harmony.py", "instruments.py", "desk.py", "tempo.py", "studio.py")
+SCORE_TOOLS = ("score.py", "compose.py", "forms.py", "harmony.py", "instruments.py", "desk.py", "tempo.py", "studio.py")
 MARK = "vizmatic narrated score"
 
 
@@ -345,7 +357,15 @@ def score_inputs(found):
     that compose. A new chapter title or a new cue does not change the music."""
     heard = [found.timing["lead"], found.timing["gap"], found.timing["tail"], [[scene["id"], [[take[key] for key in ("duration", "hold", "words")] for take in scene["beats"]]] for scene in found.timing["scenes"]]]
     tools = hashlib.sha256(b"".join((Path(__file__).parent / name).read_bytes() for name in SCORE_TOOLS)).hexdigest()
-    return hashlib.sha256(json.dumps([heard, found.plan, found.score_seed, tools], sort_keys=True).encode()).hexdigest()[:16]
+    # A mark of the picture that moves moves what the plan has on it.
+    names, path = plan_marks(found.plan), found.root / checks.MARKS
+    moved = []
+    if names and path.exists():
+        try:
+            moved = [[[mark["name"], mark["scene"], mark["time"]] for mark in json.loads(path.read_text())["marks"] if mark["name"] in names]]
+        except (ValueError, KeyError, TypeError):
+            moved = [["not whole"]]
+    return hashlib.sha256(json.dumps([heard, found.plan, found.score_seed, tools, *moved], sort_keys=True).encode()).hexdigest()[:16]
 
 
 def write_score(path, samples, rate, inputs):

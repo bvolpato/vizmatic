@@ -12,8 +12,8 @@ import numpy as np
 from scipy.signal import oaconvolve, resample_poly
 
 import checks
-from acoustics import (BAR, BELL, COIN, CUP, RATE, TAU, bubble, clock, dies, ease, edges, loudness, octaves, paint, panel, peak, poisson, power_law, put, ring,
-                       scatter, slow, struck, swell, thump, through, tick, wander)
+from acoustics import (BAR, BELL, COIN, CUP, RATE, TAU, bubble, clock, dies, ease, edges, hall, loudness, octaves, paint, panel, peak, poisson, power_law, put, ring,
+                       scatter, sides, slow, struck, swell, thump, through, through_at, tick, wander)
 
 LEAST = {"hit": 0.0, "gesture": 0.12, "run": 0.6, "loop": 0.6}   # Seconds that a sound is made for at least, before it is cut.
 CEILING = 10 ** (14 / 20)   # The peak of a sound over its loudness, at most.
@@ -30,6 +30,7 @@ class Ask:
     material: str | None
     rng: np.random.RandomState
     top: float | None = None   # Where a move is at its fastest, from 0 to 1.
+    placed: bool = False       # The film says where it is, so a thing that goes by has no way of its own.
 
     @property
     def k(self):
@@ -58,7 +59,7 @@ def whoosh(a):
     return edges(x * slow(a.rng, s, 14, 0.78, 1.1)[:, None], 0.02 * s, 0.06 * s), top
 
 
-def pass_(a):
+def flyby(a):
     """A thing that goes by from the left to the right: its level is one over its distance, and its pitch follows its speed."""
     s, near, v = a.seconds, 2.6 * a.size, 46.0 * a.speed
     away = lambda t: np.sqrt(near ** 2 + (v * (t - s / 2)) ** 2)
@@ -77,6 +78,8 @@ def pass_(a):
     x *= ease(t / (0.16 * s)) * ease((s - t) / (0.18 * s))
     place = (v * (t - s / 2) / away(t) * 0.92 + 1) * np.pi / 4
     x = edges(x, 0.02 * s, 0.05 * s)
+    if a.placed:
+        return x, s / 2
     return np.stack([x * np.cos(place), x * np.sin(place)], axis=1), s / 2
 
 
@@ -111,22 +114,46 @@ def wind(a):
 # ── Blows ────────────────────────────────────────────────────────────────────────────────────────
 
 def impact(a):
-    rng, k, force, made = a.rng, a.k, a.speed, a.material
-    out, big = a.track(3.0), a.size ** 0.5
-    put(out, 0, thump(1.4, 52 * k, 2.6, 0.62 * big, 30), 0.85)
-    put(out, 0.004, thump(2.4, 36 * k, 0.5, 1.2 * big, 12), 0.36)
-    put(out, 0, {
-        "felt": lambda: through(rng.normal(size=RATE // 3), 70, 520) * dies(clock(1 / 3), 0.14) * 0.55,
-        "wood": lambda: struck(rng, 88 * k, panel(34, 0.43), "wood", force=force, contact=0.0012, longest=0.45) * 0.9,
-        "stone": lambda: struck(rng, 150 * k, panel(40, 0.71), "stone", force=force, contact=0.0006, longest=0.40) * 0.9,
-        "metal": lambda: struck(rng, 118 * k, panel(52, 0.37), "metal", force=force, contact=0.0009, longest=2.2) * 0.55,
-        "glass": lambda: struck(rng, 410 * k, panel(44, 0.52), "glass", force=force, contact=0.0004, longest=0.8) * 0.5,
-    }[made](), 1.0)
-    if made != "felt":
-        put(out, 0, tick(rng, 900, 9000, 0.03 / force), 0.28 * force ** 0.5)
-        put(out, 0, through(rng.normal(size=RATE), 220, 2600) * dies(clock(1), 0.26), 0.16)
-    put(out, 0.01, through(rng.normal(size=2 * RATE), 160, 1500) * dies(clock(2), 1.3) * ease(clock(2) / 0.05), 0.075)
-    return edges(np.tanh(1.25 * out), 0.0004, 0.5), 0.0
+    """A blow: what is hit, the floor under it, what flies off, and the large space around it. Most of it is over 250 Hz, so
+    that a small speaker plays a blow and not a tick."""
+    rng, k, force, made, big = a.rng, a.k, a.speed, a.material, a.size ** 0.5
+    out = a.track(1.6)
+    put(out, 0, thump(1.0, 54 * k, 2.6, 0.5 * big, 30), 0.50)
+    put(out, 0.004, thump(1.5, 37 * k, 0.5, 0.95 * big, 12), 0.22)
+    # The first push of the air, and the body of the blow in the range that every speaker has.
+    n = int(0.5 * RATE)
+    punch = through(rng.normal(size=n), 110, 900) * dies(clock(0.5), {"felt": 0.20, "wood": 0.15}.get(made, 0.12) * big)
+    put(out, 0, punch, {"felt": 0.9, "wood": 0.5}.get(made, 0.55))
+
+    def debris(low, high, count, long, grain, level):
+        times = np.sort(rng.exponential(0.16 * long, count)) + 0.02
+        times = times[times < long]
+        grains = [grain(np.exp(rng.uniform(np.log(low), np.log(high)))) for _ in range(14)]
+        put(out, 0, scatter(rng, long + 0.05, times, power_law(rng, len(times), 1.3, 0.03) * np.exp(-times * 2.2 / long), grains), level)
+    if made == "stone":
+        # Stone is dense and dry: a hard crack, the grind of two faces, and chips that fall.
+        put(out, 0, struck(rng, 340 * k, panel(44, 0.83), "stone", force=force, contact=0.00022, tilt=0.10, longest=0.16), 1.5)
+        put(out, 0, tick(rng, 1400, 11000, 0.030 / force), 0.75 * force ** 0.5)
+        put(out, 0.006, through(rng.normal(size=n), 420, 3400) * dies(clock(0.5), 0.20), 0.42)
+        debris(700, 5200, 70, 1.1, lambda c: struck(rng, c, (1, 1.47, 2.12, 3.0), "stone", longest=0.05), 0.55)
+    elif made == "wood":
+        # Wood is hollow and long: the box of it speaks, and it splits.
+        put(out, 0, struck(rng, 118 * k, panel(40, 0.37), "wood", force=force, contact=0.0007, tilt=0.12, longest=0.60), 2.0)
+        put(out, 0, struck(rng, 290 * k, (1, 1.9, 2.74, 4.1), "wood", contact=0.0006, longest=0.34), 1.1)
+        put(out, 0, tick(rng, 700, 5200, 0.030), 0.40 * force ** 0.5)
+        debris(380, 2600, 26, 0.55, lambda c: struck(rng, c, (1, 1.63, 2.6), "wood", contact=0.0002, longest=0.08), 0.8)
+    elif made == "metal":
+        put(out, 0, struck(rng, 128 * k, panel(60, 0.37), "metal", force=force, contact=0.00045, tilt=0.18, longest=2.4)[: len(out)], 1.0)
+        put(out, 0, tick(rng, 1500, 12000, 0.025), 0.45)
+        put(out, 0.010, struck(rng, 410 * k, panel(26, 0.41), "metal", contact=0.0003, longest=1.1)[: len(out)], 0.35)
+    elif made == "glass":
+        put(out, 0, struck(rng, 430 * k, panel(46, 0.52), "glass", force=force, contact=0.0003, longest=0.8), 0.9)
+        put(out, 0, tick(rng, 2500, 15000, 0.020), 0.6)
+        debris(2200, 7500, 60, 1.0, lambda c: struck(rng, c, (1, 1.37, 1.93), "glass", contact=0.00005, longest=0.16), 0.40)
+    else:
+        put(out, 0.002, through(rng.normal(size=n), 260, 1500) * dies(clock(0.5), 0.15), 0.75)
+    out = np.tanh(1.2 * edges(out, 0.0004, 0.2))
+    return hall(rng, out, 2.9 * big, 0.46, {"felt": 2600.0, "wood": 4600.0}.get(made, 6500.0)), 0.0
 
 
 def sub(a):
@@ -139,23 +166,34 @@ def sub(a):
 
 
 def boom(a):
-    k, speed = a.k, a.speed
+    """A large thing that breaks, far away. The first front is dry. Then the land gives it back, piece by piece, and each
+    piece is later, lower and longer than the one before it."""
+    rng, k, v = a.rng, a.k, a.speed
+    s = 6.0 / v ** 0.5
+    fronts = [(0.0, 1.0)] + [(at / v ** 0.5, level) for at, level in zip((0.22, 0.47, 0.86, 1.31, 1.9, 2.55, 3.3), (0.62, 0.72, 0.85, 0.60, 0.66, 0.42, 0.30))]
+    fronts = [(at * rng.uniform(0.9, 1.12), level * rng.uniform(0.75, 1.2)) for at, level in fronts]
+    sides = [rng.uniform(-0.75, 0.75) if at else 0.0 for at, _ in fronts]
+    out = a.track(s, 2)
+    for (at, level), side in zip(fronts, sides):
+        soft = 0.02 + 0.16 * at / v
+        dark = 1 / (1 + 0.85 * at)
+        long = min(s - at, 1.9 + 0.9 * at)
 
-    def shape(t, f):
-        return (0.9 * octaves(f, 50 * k, 0.75) * dies(t, 3.6 / speed) + 0.95 * octaves(f, 150 * k, 0.85) * dies(t, 2.8 / speed) + 0.75 * octaves(f, 420 * k, 0.9) * dies(t, 1.5 / speed)
-                + 0.5 * octaves(f, 1100 * k, 1.0) * dies(t, 0.7 / speed) + 0.4 * octaves(f, 3600, 1.1) * dies(t, 0.16 / speed))
-    s = 4.4 / speed ** 0.6
-    x = paint(a.rng, s, shape, 2, size=512, same=0.7)
-    # A large blow rolls: its echoes come back from many places.
-    roll = slow(a.rng, s, 6, 0, 1) ** 1.5
-    x *= (0.30 + 1.1 * roll * ease(clock(s) / 0.25) + 0.9 * dies(clock(s), 0.5))[:, None]
+        def shape(t, f):
+            up = ease(t / soft)
+            return up * (0.42 * octaves(f, 62 * k, 0.65) * dies(t, 2.4) + 0.95 * octaves(f, 170 * k, 0.8) * dies(t, 1.9) + 1.35 * dark * octaves(f, 430 * k, 0.8) * dies(t, 1.3)
+                         + 1.0 * dark ** 2 * octaves(f, 1050 * k, 0.9) * dies(t, 0.75) + 0.5 * dark ** 4 * octaves(f, 3600, 1.1) * dies(t, 0.14))
+        x = paint(rng, long, shape, size=1024)
+        # It tears the air: the level shakes as it rolls.
+        x *= 0.45 + 0.9 * slow(rng, long, 11, 0, 1) ** 1.4
+        put(out, at, edges(x, 0.001, 0.25 * long), level, side)
     low = a.track(s)
-    put(low, 0, thump(s, 34 * k, 2.1, 2.2 / speed, 11), 0.9)
-    put(low, 0, tick(a.rng, 300, 6000, 0.06), 0.5)
-    return edges(np.tanh(1.2 * (0.7 * x + low[:, None])), 0.0012, 0.9), 0.0
+    put(low, 0, thump(2.6, 38 * k, 2.1, 1.5 / v, 11), 0.40)
+    put(low, 0, tick(rng, 350, 7000, 0.06), 0.9)
+    return edges(np.tanh(1.1 * (0.75 * out + low[:, None])), 0.0012, 1.2), 0.0
 
 
-def drop(a):
+def bass_drop(a):
     t = clock(2.3 / a.speed)
     f = 33 * a.k + 150 * a.k * np.exp(-t * 2.1 * a.speed)
     phase = TAU * np.cumsum(f) / RATE
@@ -172,27 +210,29 @@ def riser(a):
     def shape(t, f):
         v = t / s
         return (0.06 + v ** 1.4) * octaves(f, 170 * 2 ** (5.3 * v) * a.k ** 0.5, 0.75) + 0.22 * v ** 3 * octaves(f, 8500, 0.8) + 0.35 * v ** 2 * octaves(f, 90, 0.7)
-    x = paint(rng, s, shape, 2, same=0.35)
+    x = paint(rng, s, shape, 2, same=0.80)
     beat = 0.5 + 0.5 * np.cos(TAU * np.cumsum((1.6 + 17 * u ** 2.2) * a.speed) / RATE)
     x *= (u ** 1.5 * (1 - 0.5 * u * beat))[:, None]
     for note, level in ((0, 1.0), (7, 0.7), (12, 0.8), (19, 0.4)):
-        for side, cents in ((0, -8), (1, 8)):
+        # The middle has the tone, and the sides are a little off it. So it is whole on one speaker too.
+        for share, cents in (((1.0, 1.0), 0), ((0.55, 0.0), -9), ((0.0, 0.55), 9)):
             f = 146.83 * a.k * 2 ** ((note + cents / 100) / 12) * 2 ** (u ** 1.8)
             phase = TAU * np.cumsum(f) / RATE
             wave = sum(np.sin(h * phase + h * cents) * h ** -1.35 / (1 + (f * h / (500 + 4200 * u)) ** 2) for h in range(1, 9))
-            x[:, side] += 0.20 * level * wave * u ** 2.3 * (1 - 0.3 * u * beat)
+            x += (0.17 * level * wave * u ** 2.3 * (1 - 0.3 * u * beat))[:, None] * np.array(share)
     return edges(np.tanh(0.9 * x / np.abs(x).max()), 0.06 * s, 0.005), s
 
 
 def reverse(a):
     """A cymbal and a chord that come backward, from nothing to their start."""
     s = a.seconds
-    x = paint(a.rng, s, lambda t, f: dies(t, 0.85 * s) * (0.5 * octaves(f, 2600, 1.0) + octaves(f, 7200, 0.8)) + 0.35 * octaves(f, 420 * a.k, 0.9) * dies(t, 0.7 * s), 2, same=0.4)
+    x = paint(a.rng, s, lambda t, f: dies(t, 0.85 * s) * (0.5 * octaves(f, 2600, 1.0) + octaves(f, 7200, 0.8)) + 0.35 * octaves(f, 420 * a.k, 0.9) * dies(t, 0.7 * s), 2, same=0.80)
     t = clock(s)
     for note in (0, 7, 12, 16, 24):
         f = 220.0 * a.k * 2 ** (note / 12)
-        for side, cents in ((0, -5), (1, 5)):
-            x[:, side] += 0.45 * sum(h ** -1.5 * dies(t, 1.1 * s / h ** 0.4) * np.sin(TAU * f * 2 ** (cents / 1200) * h * t + h * note) for h in range(1, 6) if f * h < 8000)
+        for share, cents in (((1.0, 1.0), 0), ((0.5, 0.0), -6), ((0.0, 0.5), 6)):
+            wave = sum((h ** -1.5 * dies(t, 1.1 * s / h ** 0.4) * np.sin(TAU * f * 2 ** (cents / 1200) * h * t + h * note) for h in range(1, 6) if f * h < 8000), np.zeros(len(t)))
+            x += 0.38 * wave[:, None] * np.array(share)
     return edges(x, 0.004, 0.12 * s)[::-1].copy(), s
 
 
@@ -242,7 +282,7 @@ def _run(a, one, pace, tail, steady=0.0, accent=0.12, rings=0.0):
     return edges(out, 0.0004, max(0.5 * rings, min(0.03, 0.1 * a.seconds)))
 
 
-def key(a):
+def keyboard(a):
     def one(k):
         x, high = a.track(0.2), a.near(a.k, 0.05)
         put(x, 0, tick(a.rng, 2600, 9000, 0.003), 0.22)
@@ -348,7 +388,7 @@ def _fibers(a, count=10, low=900, high=8500):
     return made
 
 
-def paper(a):
+def paper_slide(a):
     s = a.seconds
     speed = lambda t: swell(t, 0.44 * s, 0.30 * s, 0.32 * s, 2.2)
     x = paint(a.rng, s, lambda t, f: speed(t) * (octaves(f, (1900 + 2300 * speed(t)) * a.k ** 0.4 * a.speed ** 0.3, 1.0) + 0.16 * octaves(f, 380, 0.7)), size=512)
@@ -481,10 +521,13 @@ def coin(a):
 
 def _die(a, level=1.0):
     x = np.zeros(int((0.30 if a.material not in LONG else 0.75) * RATE))
-    put(x, 0, struck(a.rng, a.near(2650 * a.k, 0.07), (1, 1.27, 1.61, 2.02, 2.57, 3.3), "plastic", contact=0.00008, longest=0.045), 1.15)
-    put(x, 0, _table(a, a.material, 1.25, 0.8 + 0.5 * level), 0.62)
-    put(x, 0, tick(a.rng, 2400, 13000, 0.004), 0.45 * level)
-    return edges(x, 0.0001, 0.2 * len(x) / RATE)
+    # A small hard cube: its tones are all over 2 kHz, and the click of the contact is most of what an ear knows it by.
+    put(x, 0, struck(a.rng, a.near(3300 * a.k, 0.09), (1, 1.19, 1.43, 1.71, 2.06, 2.5, 3.1, 3.7), "plastic", contact=0.00004, tilt=0.0, loose=0.03, longest=0.030), 2.4)
+    put(x, 0, tick(a.rng, 3000, 15000, 0.0045), 1.15 * (0.6 + 0.4 * level))
+    put(x, 0, _table(a, a.material, 1.5, 0.8 + 0.5 * level), 0.42 if a.material == "wood" else 0.55)
+    if a.material == "wood":
+        put(x, 0, struck(a.rng, a.near(1150 * a.k, 0.08), panel(14, 0.5), "wood", contact=0.0001, tilt=0.05, longest=0.045), 0.6)
+    return edges(x, 0.00005, 0.2 * len(x) / RATE)
 
 
 def die(a):
@@ -541,18 +584,26 @@ def knock(a):
 
 
 def clank(a):
-    out = a.track(2.2 * a.size ** 0.4)
-    f = 265 * a.k
-    put(out, 0, struck(a.rng, f, panel(44, 0.371), "metal", force=1.3 * a.speed, contact=0.00022, tilt=0.45, longest=1.25), 1.0)
-    put(out, 0, struck(a.rng, 1.71 * f, BAR, "metal", force=1.3 * a.speed, longest=1.6), 0.45)
-    put(out, 0.043 / a.speed, struck(a.rng, 1.02 * f, panel(30, 0.371), "metal", contact=0.0003, tilt=0.4, longest=0.8), 0.34)
-    put(out, 0.083 / a.speed, struck(a.rng, 1.02 * f, panel(24, 0.371), "metal", contact=0.0003, tilt=0.4, longest=0.6), 0.16)
-    put(out, 0, tick(a.rng, 1500, 12000, 0.012), 0.35)
-    put(out, 0, thump(0.16, 110 * a.k, 0.8, 0.10), 0.45)
-    return edges(out, 0.0002, 0.3), 0.0
+    """A bar of iron on a plate: two bodies that ring against each other, a hard edge, and the rattle until they lie still."""
+    rng, f, v = a.rng, 238 * a.k, a.speed
+    long = 2.6 * a.size ** 0.4
+    out = a.track(long, 2)
+    plate = lambda level, most, count: struck(rng, f * rng.uniform(0.985, 1.015), panel(count, 0.371), "metal", force=1.5 * v, contact=0.00010, tilt=0.12, loose=0.02, longest=most)
+    put(out, 0, plate(1, 1.5, 64), 1.0, -0.15)
+    put(out, 0, struck(rng, 2.63 * f, BAR + (3.9, 7.2), "metal", force=1.5 * v, contact=0.00008, tilt=0.1, longest=1.9), 0.75, 0.20)
+    put(out, 0.0015, struck(rng, 2.71 * f, BAR, "metal", contact=0.0001, longest=1.5), 0.35, 0.30)
+    put(out, 0, tick(rng, 1800, 16000, 0.018), 0.9)
+    put(out, 0, thump(0.2, 126 * a.k, 0.9, 0.12), 0.5)
+    at, gap, level = 0.075 / v, 0.085 / v, 0.42
+    while level > 0.03 and at < long - 0.5:
+        put(out, at, plate(1, 0.5, 34), level, rng.uniform(-0.3, 0.3))
+        put(out, at, tick(rng, 2500, 14000, 0.006), 0.8 * level, rng.uniform(-0.3, 0.3))
+        at += gap * rng.uniform(0.7, 1.2)
+        gap, level = gap * 0.80, level * rng.uniform(0.55, 0.8)
+    return edges(hall(rng, edges(out, 0.0001, 0.4), 1.4, 0.30, 7500.0), 0.0, 0.4), 0.0
 
 
-def glass(a):
+def glass_ting(a):
     """A rim has each mode two times, a little apart, so the tone of a glass beats slowly."""
     f = 1080 * a.k
     ratios = np.array(CUP)
@@ -565,7 +616,7 @@ def glass(a):
     return edges(x, 0.0001, 0.5), 0.0
 
 
-def crack(a):
+def glass_break(a):
     s = 1.5
     out = a.track(s, 2)
     put(out, 0, tick(a.rng, 900, 17000, 0.020), 1.0)
@@ -580,7 +631,7 @@ def crack(a):
     return edges(out, 0.0002, 0.2), 0.0
 
 
-def stone(a):
+def stone_slide(a):
     s = a.seconds
     v = lambda t: ease(t / (0.14 * s)) * ease((s - t) / (0.10 * s)) * (0.82 + 0.18 * np.sin(TAU * 2.1 * t))
     rough = lambda rate: slow(a.rng, s, rate, 0.25, 1.0)
@@ -664,26 +715,37 @@ def _latch(a, out, at, level):
 
 
 def door_open(a):
-    v = a.speed
-    s = 0.36 + 1.15 / v
-    out = a.track(s + 0.2)
+    """A dry hinge sticks until the pull is too much for it, and then it slips. No slip is like the one before it: the pull
+    that it takes is a matter of chance, and so is how far it goes. So a creak has no note. What has tones is the door, a
+    panel that each slip knocks on, and the plate of the hinge."""
+    rng, v, made = a.rng, a.speed, a.material
+    s = 0.36 + 1.35 / v
+    out = a.track(s + 0.3)
     _latch(a, out, 0.0, 0.45)
     _latch(a, out, 0.16 / v ** 0.5, 0.8)
     put(out, 0.16 / v ** 0.5, thump(0.16, 96 * a.k, 0.5, 0.10), 0.35)
-    # The hinge sticks and slips. Each slip is one short push on the door, and the pushes come faster with the speed, so
-    # the creak has a pitch that climbs and falls, and the body of the door has its own tones over it.
-    start, long = 0.36, s - 0.46
+    start, long = 0.36, s - 0.50
+    # A hand does not push evenly. Where the door is slow, the hinge lets go in single ticks.
     u = clock(long) / long
-    f = (118 + 150 * np.sin(np.pi * u ** 0.8) ** 2 + 46 * np.sin(TAU * 1.9 * u) * u) * v ** 0.4 * a.k ** 0.5 * (1 + 0.035 * slow(a.rng, long, 14, -1, 1))
-    phase = np.cumsum(f) / RATE
-    slips = np.flatnonzero(np.diff(np.floor(phase))) / RATE
-    push = np.diff(np.hanning(26))
-    x = scatter(a.rng, long, slips, 0.55 + 0.45 * np.interp(slips, np.linspace(0, long, 24), a.rng.uniform(0, 1, 24)), [push])
-    made = {"wood": ((310, .16), (640, .12), (1080, .09), (1750, .07), (2600, .08), (3700, .10)), "metal": ((520, .03), (940, .02), (1690, .016), (2480, .016), (3900, .02), (5200, .02))}[a.material]
-    creak = sum(peak(x, c * a.k ** 0.4, w, g) for (c, w), g in zip(made, (0.6, 0.9, 1.0, 0.8, 0.6, 0.4))) + 0.02 * x
-    creak *= np.sin(np.pi * u) ** 0.5 * (0.35 + 0.65 * slow(a.rng, long, 4.5, 0, 1))
-    put(out, start, edges(creak / (np.abs(creak).max() + 1e-9), 0.02, 0.06), 0.42)
-    put(out, start, paint(a.rng, long, lambda t, f: np.sin(np.pi * t / long) * octaves(f, 180, 0.9)), 0.05)
+    pull = np.sin(np.pi * np.clip(u, 0, 1) ** 0.8) ** 0.7 * (0.12 + 0.88 * slow(rng, long, 3.2, 0, 1) ** 1.6)
+    load, most, times, sizes = 0.0, 1.0, [], []
+    step = RATE // 8000
+    for i in range(0, len(u), step):
+        load += 120.0 * v ** 0.5 * a.k ** 0.4 * pull[i] * step / RATE
+        if load >= most:
+            times.append(i / RATE)
+            sizes.append(load * (0.35 + 0.65 * pull[i]))
+            load, most = load * rng.uniform(0.0, 0.32), float(np.exp(rng.normal(0.0, 0.30)))
+    body = np.zeros(int(0.30 * RATE))
+    put(body, 0, struck(rng, 104 * a.k, panel(46, 0.35), made, contact=0.0003, tilt=-0.2, longest=0.055 if made == "wood" else 0.13), 0.45)
+    put(body, 0, struck(rng, 690 * a.k ** 0.5, (1, 1.37, 1.83, 2.6, 3.4, 4.3), "wood", contact=0.0001, tilt=0.2, longest=0.030), 1.1)
+    put(body, 0, struck(rng, 2450, BAR, "metal", longest=0.025), 0.18)
+    # A slip rubs: it is a very short noise, and a hard or a soft one.
+    slips = [edges(through(rng.normal(size=n + 64), 250, c)[64:] * np.hanning(n), 0.0, 0.0) / 3 for n, c in zip(rng.randint(10, 60, 12), rng.uniform(1500, 7000, 12))]
+    train = scatter(rng, long + 0.05, np.array(times or [0.1]), np.array(sizes or [0.2]), slips)
+    creak = oaconvolve(train, body)[: len(train)] + 0.5 * train
+    put(out, start, edges(creak / (np.abs(creak).max() + 1e-9), 0.01, 0.06), 0.62)
+    put(out, start, paint(rng, long, lambda t, f: np.sin(np.pi * t / long) * octaves(f, 190, 0.9)), 0.05)
     return edges(out, 0.0004, 0.08), 0.16 / v ** 0.5
 
 
@@ -927,55 +989,105 @@ def breath(a):
     return edges(out, 0.02, 0.05), 0.0
 
 
-def crowd(a):
-    """A room full of people who talk. No word can be heard: each voice is a throat and a mouth that moves from vowel to
-    vowel, and there are many of them, near and far."""
-    s = a.seconds
-    vowels = np.array(((730, 1090, 2440), (530, 1840, 2480), (270, 2290, 3010), (570, 840, 2410), (300, 870, 2240), (640, 1190, 2390), (490, 1350, 1690)))
-    t = clock(s)[::2]
-    n, out = len(t), np.zeros((len(t), 2))
-    for voice in range(26):
-        rng = np.random.RandomState(a.rng.randint(1 << 30))
-        woman = rng.uniform() < 0.5
-        base = rng.uniform(165, 235) if woman else rng.uniform(88, 140)
-        rate = rng.uniform(3.6, 5.6) * a.speed
-        grid = np.arange(0, s + 1, 1 / rate) + rng.uniform(-0.03, 0.03, len(np.arange(0, s + 1, 1 / rate)))
-        # A person speaks for some seconds, and listens for some.
-        turn = np.repeat(rng.uniform(0, 1, len(grid) // 9 + 2) > 0.36, 9)[:len(grid)]
-        syllable = np.interp(t, grid, turn * rng.uniform(0.35, 1.0, len(grid)))
-        shape = np.abs(np.sin(np.pi * (np.interp(t, grid, np.arange(len(grid))) % 1))) ** 0.7
-        pitch = base * a.k ** 0.5 * 2 ** (np.interp(t, grid, rng.normal(0, 2.2, len(grid))) / 12)
-        which = rng.randint(0, len(vowels), len(grid))
-        scale = 1.12 if woman else 0.97
-        forms = [np.interp(t, grid, vowels[which, k] * scale * rng.uniform(0.95, 1.05)) for k in range(3)]
-        phase = TAU * np.cumsum(pitch) / (RATE / 2) + rng.uniform(0, 6)
-        x = np.zeros(n)
-        for h in range(1, int(3800 / base) + 1):
+VOWELS = np.array(((730, 1090, 2440, 3400), (660, 1720, 2410, 3500), (530, 1840, 2480, 3600), (390, 1990, 2550, 3600), (270, 2290, 3010, 3700), (570, 840, 2410, 3300), (440, 1020, 2240, 3300), (300, 870, 2240, 3300), (640, 1190, 2390, 3400), (490, 1350, 1690, 3300)))
+# What comes before a vowel: the band of its noise, its length, its level, and how long the voice is shut before it.
+CONSONANTS = ((5200, 11000, 0.105, 0.30, 0.0), (2600, 7500, 0.100, 0.24, 0.0), (1800, 9000, 0.075, 0.10, 0.0), (2800, 8500, 0.022, 0.42, 0.055), (1400, 4200, 0.026, 0.34, 0.060), (700, 2600, 0.016, 0.22, 0.050), None, None, None)
+
+
+def talker(rng, seconds, speed=1.0, high=1.0, rate=24000):
+    """One person who speaks, with no words: the folds of a throat, a mouth that goes from vowel to vowel, and the noise of
+    the consonants. It speaks for some syllables, its pitch falls, and it takes a breath. Samples at 24 kHz."""
+    n = int(seconds * rate)
+    t = np.arange(n) / rate
+    woman = rng.uniform() < 0.5
+    base, scale = (rng.uniform(165, 225), rng.uniform(1.10, 1.20)) if woman else (rng.uniform(92, 135), rng.uniform(0.93, 1.02))
+    base *= high
+    at = rng.uniform(-1.2, 0.4)
+    points, gates, hisses = [], [], []
+    while at < seconds:
+        count, lift = rng.randint(4, 15), rng.uniform(1.5, 4.0)
+        for k in range(count):
+            long = rng.uniform(0.105, 0.235) / speed * (1.5 if k == count - 1 else 1.0)
+            stress = rng.uniform(0.45, 1.0) if rng.uniform() < 0.6 else rng.uniform(0.15, 0.4)
+            made = CONSONANTS[rng.randint(len(CONSONANTS))]
+            if made is not None:
+                at += made[4] / speed
+                hisses.append((at, made, stress))
+                at += 0.7 * made[2] / speed
+            vowel = VOWELS[rng.randint(len(VOWELS))] * scale
+            # The pitch falls through a phrase, and goes up where the stress is.
+            tone = lift * (1 - 1.5 * k / count) + (2.6 * stress - 1.2) + rng.normal(0, 0.5)
+            points.append((at + 0.35 * long, *vowel, tone))
+            gates.append((at, long, stress * (1 - 0.35 * k / count)))
+            at += long
+        at += rng.uniform(0.25, 1.6)
+    level = np.zeros(n)
+    for start, long, strong in gates:
+        a, b = int(start * rate), int((start + long * 1.15) * rate)
+        if b <= 0 or a >= n or b - a < 8:
+            continue
+        hump = np.sin(np.pi * np.linspace(0, 1, b - a)) ** 0.85 * strong
+        lo, hi = max(0, a), min(n, b)
+        level[lo:hi] = np.maximum(level[lo:hi], hump[lo - a:hi - a])
+    out = np.zeros(n)
+    if len(points) > 1:
+        rows = np.array(points)
+        line = lambda c: np.interp(t, rows[:, 0], rows[:, c])
+        jitter = np.repeat(rng.normal(0, 0.009, n // 160 + 1), 160)[:n]
+        pitch = base * 2 ** (line(5) / 12) * (1 + jitter)
+        forms = [line(1), line(2), line(3), line(4)]
+        phase = TAU * np.cumsum(pitch) / rate + rng.uniform(0, 6)
+        # Each formant is a hill over the overtones of the folds. The folds fall by 6 dB in each octave, with the mouth.
+        for h in range(1, int(4600 / base) + 1):
             f = h * pitch
-            level = h ** -0.45 * sum(g / (1 + ((f - c) / w) ** 2) for c, w, g in zip(forms, (90, 120, 170), (1.0, 0.75, 0.45)))
-            x += level * np.sin(h * phase + h * h)
-        x += 0.10 * through(rng.normal(size=n), 2200 / 2, 7000 / 2) * shape
-        x *= syllable * shape
-        away = rng.uniform(0.25, 1.0)
-        x = through(x, 190 / 2, (2200 + 6500 * away ** 2) / 2, order=1)
-        pan = rng.uniform(-0.95, 0.95)
-        out[:, 0] += away * x * np.cos((pan + 1) * np.pi / 4)
-        out[:, 1] += away * x * np.sin((pan + 1) * np.pi / 4)
-    # The room makes one sound of them all.
-    rng = np.random.RandomState(a.rng.randint(1 << 30))
-    q = clock(1.3)[::2]
-    tail = through(rng.normal(size=(len(q), 2)), 150 / 2, 5200 / 2) * dies(q, 1.2)[:, None]
+            hill = sum(g / np.sqrt((1 - (f / c) ** 2) ** 2 + (f / c * w / c) ** 2) for c, w, g in zip(forms, (90, 120, 170, 240), (1.0, 0.48, 0.17, 0.10)))
+            out += h ** -1.0 * hill * np.sin(h * phase + 0.4 * h * h)
+        out += 0.05 * np.std(out) * rng.normal(size=n)
+        out *= level
+    for start, (low, high, long, strong, _), stress in hisses:
+        m = int(long * rng.uniform(0.75, 1.2) / speed * rate)
+        x = through_at(rng.normal(size=m + 128), low, min(high, 0.47 * rate), rate)[128:]
+        hump = np.sin(np.pi * np.linspace(0, 1, m)) ** 0.6 if long > 0.05 else np.exp(-np.linspace(0, 5, m))
+        a = int(start * rate)
+        lo, hi = max(0, a), min(n, a + m)
+        if hi > lo:
+            out[lo:hi] += 4.2 * strong * (0.4 + 0.6 * stress) * (x * hump)[lo - a:hi - a] / (np.std(x) + 1e-9) * max(1e-9, np.std(out))
+    return out / (np.sqrt(np.mean(out ** 2)) + 1e-9)
+
+
+def crowd(a):
+    """A room full of people who talk: some near, most far. No word can be heard, because there are none."""
+    s, rng = a.seconds, a.rng
+    n = int(s * 24000)
+    dry, sent = np.zeros((n, 2)), np.zeros((n, 2))
+    for voice in range(int(24 * a.size ** 0.5) + 2):
+        near = voice < 5
+        x = talker(np.random.RandomState(rng.randint(1 << 30)), s, a.speed, a.k ** 0.5)
+        away = rng.uniform(0.7, 1.0) if near else rng.uniform(0.22, 0.6)
+        if not near:
+            x = through_at(x, 140, 4200 + 6000 * away, 24000)
+        place = sides(rng.uniform(-0.9, 0.9))
+        dry += (away * x)[:, None] * place
+        sent += (0.5 * x * (0.55 if near else 0.8))[:, None] * place
+    q = np.arange(int(0.9 * 24000)) / 24000
+    tail = through_at(rng.normal(size=(len(q), 2)), 160, 6000, 24000) * dies(q, 0.85)[:, None]
     tail /= np.sqrt(np.sum(tail ** 2, axis=0))
     for side in range(2):
-        out[:, side] = 0.55 * out[:, side] + 0.95 * oaconvolve(out[:, side] * 0.6 + out[:, 1 - side] * 0.4, tail[:, side])[:n]
-    out = resample_poly(out, 2, 1, axis=0)[:int(round(s * RATE))]
-    air = paint(a.rng, s, lambda t, f: octaves(f, 420, 1.3), 2, same=0.2)[:len(out)]
-    return edges(out / out.std() + 0.22 * air / air.std(), 0.05, 0.1), 0.0
+        dry[:, side] += 0.36 * oaconvolve(0.6 * sent[:, side] + 0.4 * sent[:, 1 - side], tail[:, side])[:n]
+    out = resample_poly(dry, 2, 1, axis=0)[:int(round(s * RATE))]
+    out = np.pad(out, ((0, max(0, int(round(s * RATE)) - len(out))), (0, 0)))
+    # The air of the room, and now and then a glass or a plate.
+    air = paint(rng, s, lambda t, f: octaves(f, 420, 1.3) + 0.4 * octaves(f, 5000, 1.0), 2, same=0.2)
+    out = out / out.std() + 0.05 * air / air.std()
+    times = poisson(rng, s, 0.9)
+    plates = [struck(rng, rng.uniform(2200, 5200), CUP, "glass", contact=0.0001, longest=0.10) for _ in range(6)]
+    out += 1.6 * scatter(rng, s, times, power_law(rng, len(times), 1.2, 0.05), plates, wide=0.9)
+    return edges(out, 0.05, 0.1), 0.0
 
 
 # ── Machines and places ──────────────────────────────────────────────────────────────────────────
 
-def station(a):
+def station_bell(a):
     """The bell on the platform of a station: bronze, with a hum under its tone and a third that is minor."""
     f = 520 * a.k
     t60 = np.array((4.6, 3.4, 2.6, 1.9, 1.7, 1.1, 1.0, 0.8, 0.5, 0.32)) * a.size ** 0.5
@@ -1026,6 +1138,8 @@ def train(a):
     hits = scatter(a.rng, s, times, level(times) ** 1.15 * a.rng.uniform(0.75, 1.0, len(times)), wheels)
     x += 1.5 * hits
     place = (np.clip(x_of(t) / (near + half), -1, 1) * 0.75 + 1) * np.pi / 4
+    if a.placed:
+        return edges(np.tanh(1.1 * x), 0.08 * s, 0.10 * s), s / 2
     # The low of a train has no side.
     low = through(x, None, 150)
     out = np.stack([(x - low) * np.cos(place), (x - low) * np.sin(place)], axis=1) + 0.7 * low[:, None]
@@ -1033,18 +1147,38 @@ def train(a):
 
 
 def engine(a):
-    """A motor with four cylinders: a push for each stroke, and the body and the pipe that they shake."""
-    s = a.seconds
-    t = clock(s)
-    f = 26.0 * a.speed * a.k ** 0.5 * (1 + 0.012 * slow(a.rng, s, 3, -1, 1) + 0.004 * slow(a.rng, s, 22, -1, 1))
-    phase = TAU * np.cumsum(f) / RATE
-    push = sum(level * np.sin(h * phase + h * h) for h, level in ((0.5, 0.35), (1, 1.0), (1.5, 0.40), (2, 0.85), (2.5, 0.3), (3, 0.55), (4, 0.6), (5, 0.35), (6, 0.36), (8, 0.28), (10, 0.18), (12, 0.14), (16, 0.10), (20, 0.06)))
-    push = np.tanh(0.8 * push)
-    rough = through(a.rng.normal(size=len(t)), 90, 2600) * (0.5 + 0.5 * np.sin(phase * 2)) ** 3
-    x = push + 0.20 * rough
-    x = 0.5 * x + sum(peak(x, c, w, g) for c, w, g in ((95, 0.5, 0.9), (210, 0.35, 0.7), (520, 0.3, 0.4), (1300, 0.4, 0.22)))
-    side = paint(a.rng, s, lambda t, f: 0.05 * octaves(f, 700, 1.2) + 0.02 * octaves(f, 3800, 0.9), 2, same=0.1)
-    return edges(through(x, 24, 4200)[:, None] / x.std() + 0.5 * side / side.std() * 0.16, 0.03, 0.05), 0.0
+    """Four cylinders. Each one fires a little early or late, and harder or softer, so no two turns are the same. The push
+    goes through a pipe, the block knocks, and the load that the motor carries comes and goes."""
+    s, rng = a.seconds, a.rng
+    load = 0.55 + 0.45 * slow(rng, s, 0.6, 0, 1)
+    rate = 38.0 * a.speed * a.k ** 0.35
+    at, times, sizes, k = rng.uniform(0, 1 / rate), [], [], 0
+    own = np.array((1.0, 0.86, 0.95, 0.78))
+    drift = 0.0
+    while at < s - 0.03:
+        here = load[min(len(load) - 1, int(at * RATE))]
+        drift = 0.93 * drift + rng.normal(0, 0.012)
+        times.append(at)
+        # A weak turn is followed by a strong one more often than not.
+        sizes.append(own[k % 4] * (0.55 + 0.6 * here) * float(np.exp(rng.normal(0, 0.16))))
+        at += (1 + 0.5 * drift + rng.normal(0, 0.018) - 0.05 * (here - 0.7)) / rate
+        k += 1
+    times, sizes = np.array(times), np.array(sizes)
+    n = int(0.030 * RATE)
+    q = np.arange(n) / RATE
+    push = [edges(np.exp(-q / w) * (1 - np.exp(-q / 0.0006)) + 0.35 * through(rng.normal(size=n), 120, 1600) * np.exp(-q / 0.006), 0.0, 0.004) for w in (0.0042, 0.0050, 0.0060, 0.0047)]
+    x = scatter(rng, s, times, sizes, push)
+    x = through(x, 30)
+    # The pipe, the box of the filter, and the block, each with its own tones.
+    pipe = x + sum(peak(x, f, w, g) for f, w, g in ((86, 0.28, 1.1), (164, 0.22, 1.0), (262, 0.20, 0.9), (410, 0.22, 0.75), (630, 0.25, 0.5), (980, 0.3, 0.32)))
+    knock = scatter(rng, s, np.clip(times + 0.0022, 0, s - 0.02), sizes * rng.uniform(0.4, 1.0, len(times)), [struck(rng, a.near(620, 0.08), panel(24, 0.44), "metal", contact=0.0004, longest=0.018) for _ in range(8)])
+    valves = scatter(rng, s, np.sort(np.clip(np.concatenate([times + 0.009, times + 0.017]) + rng.normal(0, 0.0006, 2 * len(times)), 0, s - 0.01)), 1.0 * rng.uniform(0.3, 1.0, 2 * len(times)), [tick(rng, 1800, 7000, 0.004) for _ in range(6)])
+    suck = through(rng.normal(size=len(x)), 160, 2600) * np.interp(clock(s)[:len(x)], times, sizes) ** 2
+    mono = np.tanh(0.9 * pipe / pipe.std() * 0.5) + 0.35 * knock / (knock.std() + 1e-9) * 0.25 + 0.05 * valves / (valves.std() + 1e-9) + 0.10 * suck / suck.std()
+    whine = np.sin(TAU * np.cumsum(13.5 * rate * (1 + 0.01 * slow(rng, s, 4, -1, 1)[:len(x)])) / RATE)
+    air = paint(rng, s, lambda t, f: octaves(f, 480, 1.3) + 0.3 * octaves(f, 3800, 0.9), 2, same=0.3)[:len(x)]
+    out = (mono + 0.012 * whine)[:, None] * load[:len(x), None] ** 0.5 + 0.07 * air / air.std()
+    return edges(out, 0.03, 0.05), 0.0
 
 
 def servers(a):
@@ -1083,18 +1217,35 @@ def buzz(a):
 
 
 def spark(a):
-    s = a.seconds
+    """Arcs: the air breaks down again and again, at no regular time. A discharge is a cluster of snaps that are shorter than
+    a thousandth of a second, some of them a hundred times stronger than others, and the hiss of hot air after them."""
+    s, rng = a.seconds, a.rng
     out = a.track(s, 2)
-    bursts = np.concatenate([[0.0], poisson(a.rng, max(0.01, s - 0.1), 5.0 * a.speed)])
-    for at in bursts:
-        long = float(a.rng.uniform(0.03, 0.13))
-        times = poisson(a.rng, long, lambda t: 2600 * np.exp(-t * 14))
-        grains = [edges(through(a.rng.normal(size=160), c * 0.5, min(19000, c * 2.0))[40:] * dies(np.arange(120) / RATE, 0.0016), 0.00005, 0.0004) for c in np.exp(a.rng.uniform(np.log(1800), np.log(9000), 12))]
-        x = scatter(a.rng, long, times, power_law(a.rng, len(times), 1.2, 0.03), grains)
-        arc = np.sin(TAU * 120 * a.k * clock(long)) ** 8
-        put(out, at, edges(x * (0.55 + 0.45 * arc) + 0.06 * np.sign(np.sin(TAU * 120 * a.k * clock(long))) * dies(clock(long), long), 0.0001, 0.005), a.near(1.0 if at == 0 else 0.7, 0.2), a.rng.uniform(-0.25, 0.25))
-    put(out, 0, tick(a.rng, 700, 16000, 0.012), 0.8)
-    return edges(out, 0.0001, 0.04), 0.0
+    first = np.concatenate([[0.0], poisson(rng, max(0.01, s - 0.06), 8.0 * a.speed)])
+    snaps = []
+    for _ in range(26):
+        n = int(np.exp(rng.uniform(np.log(5), np.log(60))))
+        # A snap is one push of the air. It has every frequency, and the short ones have more of the top.
+        x = np.diff(np.concatenate([[0.0], rng.normal(size=n + 2) * np.exp(-np.linspace(0, 4, n + 2))]))
+        snaps.append(edges(x / (np.abs(x).max() + 1e-9), 0.0, 0.0))
+    for k, at in enumerate(first):
+        strong = 1.0 if k == 0 else float(power_law(rng, 1, 1.1, 0.02)[0])
+        count = int(min(160, rng.geometric(1 / (9 + 26 * strong))))
+        times = np.cumsum(rng.exponential(np.exp(rng.uniform(np.log(0.0004), np.log(0.0045))), count))
+        times = times[times < max(0.01, s - at - 0.01)]
+        side = rng.uniform(-0.3, 0.3)
+        if not len(times):
+            continue
+        long = float(times[-1]) + 0.03
+        x = scatter(rng, long, times, power_law(rng, len(times), 0.9, 0.004), snaps)
+        put(out, at, x, 1.5 * strong, side)
+        # The hiss dies with the arc.
+        hot = through(rng.normal(size=len(clock(long))), 2600, 14000) * np.interp(clock(long), [0, *times, long], [0.2, *(0.4 + 0.6 * rng.uniform(0, 1, len(times))), 0.0])
+        put(out, at, edges(hot, 0.0005, 0.02), 0.06 * strong ** 0.6, side)
+        if strong > 0.35:
+            put(out, at, thump(0.07, rng.uniform(210, 520), 1.5, 0.035), 0.45 * strong, side)
+            put(out, at, tick(rng, 500, 5000, 0.012), 0.5 * strong, side)
+    return edges(out, 0.0, 0.03), 0.0
 
 
 def data(a):
@@ -1111,17 +1262,31 @@ def data(a):
 
 
 def radio(a):
-    s, seed = a.seconds, a.rng.randint(1 << 30)
+    """A set between two stations: noise that comes and goes as the waves take two ways through the sky, a carrier that
+    whistles against its neighbor, and a person far away in a band of three kilohertz."""
+    s, rng = a.seconds, a.rng
     t = clock(s)
-    fade_ = wander(np.random.RandomState(seed), t, 2.2 * a.speed, 0.3, 1.0)
-    x = through(a.rng.normal(size=len(t)), 350, 4400, order=3) * (0.45 + 0.75 * fade_)
-    times = poisson(a.rng, s, 60)
-    x += 1.6 * scatter(a.rng, s, times, power_law(a.rng, len(times), 1.2, 0.01), [edges(through(a.rng.normal(size=220), 500, 5200) * dies(np.arange(220) / RATE, 0.004)) for _ in range(6)])
-    # Two stations that are near each other whistle at the difference of them, and the whistle moves with the dial.
-    sweep = 400 + 2100 * np.abs(wander(np.random.RandomState(seed + 1), t, 1.1 * a.speed, -1, 1))
-    x += 0.42 * np.sin(TAU * np.cumsum(sweep * a.k ** 0.5) / RATE) * wander(np.random.RandomState(seed + 2), t, 1.6, 0, 1) ** 2
-    hum = np.sign(np.sin(TAU * 120 * t)) * 0.05
-    return edges(through(np.tanh(0.7 * (x + hum)), 120, 5000, order=3), 0.004, 0.03), 0.0
+    # A fade is deep and narrow: two copies of one wave cancel for a moment.
+    paths = [np.exp(1j * (TAU * rng.uniform(0.25, 0.9) * a.speed * t + rng.uniform(0, 6) + 1.6 * slow(rng, s, 0.8, -1, 1))) for _ in range(2)]
+    fade = np.abs(1.0 + 0.85 * paths[0] + 0.5 * paths[1]) / 2.35
+    noise = through(rng.normal(size=len(t)), 280, 3600, order=3)
+    speech = resample_poly(talker(np.random.RandomState(rng.randint(1 << 30)), s + 0.1, a.speed), 2, 1)[:len(t)]
+    speech = np.tanh(0.9 * through(speech, 320, 2900, order=4))
+    # The set is not quite on the station, so each tone of the voice is some hertz off, and it sounds like a throat of metal.
+    off = rng.uniform(22, 75) * (1 if rng.uniform() < 0.5 else -1)
+    wave = np.fft.ifft(np.fft.fft(speech) * np.where(np.fft.fftfreq(len(t)) >= 0, 2, 0))
+    speech = np.real(wave * np.exp(1j * TAU * off * t))
+    x = 0.62 * noise / noise.std() * (1.25 - 0.8 * fade) + 1.15 * speech / (speech.std() + 1e-9) * fade ** 1.4
+    # Whistles come in from far up, pass the zero, and go: the carrier of a station that the dial goes by.
+    for _ in range(max(1, int(round(0.6 * s)))):
+        at, long = rng.uniform(0, s), rng.uniform(0.5, 1.6)
+        u = (t - at) / long
+        f = np.abs(3400 * u + 260 * np.sin(5 * u) * rng.uniform(-1, 1)) * a.k ** 0.5
+        x += 0.55 * rng.uniform(0.4, 1.0) * np.sin(TAU * np.cumsum(np.minimum(f, 3600)) / RATE) * (np.abs(u) < 1) * np.exp(-(u / 0.6) ** 2) * (0.4 + 0.6 * fade)
+    crack = poisson(rng, s, 16 * a.speed)
+    x += 1.5 * scatter(rng, s, crack, power_law(rng, len(crack), 1.0, 0.004), [edges(through(rng.normal(size=300), 400, 4200)[60:] * dies(np.arange(240) / RATE, 0.005)) for _ in range(8)])
+    hum = 0.05 * np.sign(np.sin(TAU * 120 * t))
+    return edges(through(np.tanh(0.5 * x + hum), 240, 3700, order=4), 0.004, 0.03), 0.0
 
 
 def radar(a):
@@ -1152,7 +1317,8 @@ def sonar(a):
             tail = np.sin(phase + 1.6 * slow(rng, s, 3.5, -1, 1)) * dies(t, 3.6) * ease(t / 0.16) * slow(rng, s, 6, 0.3, 1.0)
             out[:, side] += 0.26 * tail
             late = int((1.15 + 0.02 * side) * RATE)
-            out[late:, side] += 0.10 * ping[:-late] * 0.9
+            back = ping[:-late] * ease(t[:-late] / 0.12)
+            out[late:, side] += 0.09 * back
         deep = paint(a.rng, s, lambda t, f: dies(t, 3.0) * octaves(f, 180, 0.9), 2, same=0.2)
         return edges(out + 0.02 * deep / deep.std(), 0.004, 1.0)
     return _run(a, one, 3.0, 2.2, steady=1.0, accent=0.02), 0.0
@@ -1221,25 +1387,34 @@ def failure(a):
 
 
 def shimmer(a):
-    """Small lights: many high bells, up and then down, and the air around them."""
-    s = a.seconds
+    """Glass that is stroked: each rim comes up slowly, stays for a moment, beats against another, and goes. Nothing in it is
+    a scale, and no two begin together. Small lights flash on top of it."""
+    s, rng = a.seconds, a.rng
     out = a.track(s, 2)
-    ladder = np.array((0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24, 26, 28))
-    count = int(26 * s / 2.2 * a.speed ** 0.5)
-    for k in range(count):
-        u = k / count
-        step = ladder[int(np.clip(1 + 10.5 * np.sin(np.pi * min(1, u * 1.15)) + a.rng.uniform(-1.6, 1.6), 0, len(ladder) - 1))]
-        f = 1174.66 * a.k * 2 ** (step / 12)
-        long = a.rng.uniform(0.5, 1.15)
-        t = clock(long)
-        x = (np.sin(TAU * f * t) * dies(t, 0.85 * long) + 0.35 * np.sin(TAU * 2.756 * f * t) * dies(t, 0.3 * long) * (2.756 * f < 17000) + 0.5 * np.sin(TAU * f * 1.0023 * t) * dies(t, 0.8 * long))
-        put(out, 0.72 * s * u ** 1.1 + a.rng.uniform(0, 0.02), edges(x, 0.002, 0.05), a.rng.uniform(0.35, 1.0) * (0.5 + 0.5 * np.sin(np.pi * min(1, u + 0.12))), a.rng.uniform(-0.75, 0.75))
-    air = paint(a.rng, s, lambda t, f: swell(t, 0.35 * s, 0.22 * s, 0.4 * s) * octaves(f, 7200, 0.55), 2, same=0.1)
-    out += 0.16 * air / air.std() * out.std()
-    return edges(out, 0.01, 0.25 * s), 0.0
+    t = clock(s)
+    whole = ease(t / (0.22 * s)) * ease((s - t) / (0.45 * s))
+    for _ in range(int(34 * a.speed ** 0.5)):
+        f = np.exp(rng.uniform(np.log(1100), np.log(6800))) * a.k
+        if f > 15000:
+            continue
+        at, rise, fall = rng.uniform(0, 0.85) * s, rng.uniform(0.10, 0.42), rng.uniform(0.30, 1.1)
+        level = swell(t, at + rise, rise, fall, 1.6) * (1600 / f) ** 0.55 * rng.uniform(0.3, 1.0)
+        # A finger on a rim does not hold one speed, so the tone is never quite still, and it has a twin.
+        bend = 1 + 0.0016 * slow(rng, s, 5, -1, 1)[:len(t)]
+        phase = TAU * np.cumsum(f * bend) / RATE
+        tone = np.sin(phase + rng.uniform(0, 6)) + 0.7 * np.sin(phase * (1 + rng.uniform(0.0007, 0.0028)) + rng.uniform(0, 6))
+        if 2.32 * f < 16000:
+            tone += 0.22 * np.sin(2.32 * phase + rng.uniform(0, 6))
+        put(out, 0, level * tone * (0.75 + 0.25 * slow(rng, s, 16, 0, 1)[:len(t)]), 0.5, rng.uniform(-0.85, 0.85))
+    times = poisson(rng, s, lambda q: 26 * a.speed * swell(q, 0.42 * s, 0.3 * s, 0.3 * s))
+    lights = [struck(rng, np.exp(rng.uniform(np.log(3800), np.log(11000))) * a.k ** 0.5, (1, 1.83, 2.71), "glass", contact=0.00004, tilt=0.2, longest=rng.uniform(0.06, 0.30)) for _ in range(20)]
+    out += 0.65 * scatter(rng, s, times, power_law(rng, len(times), 1.3, 0.03), lights, wide=0.9)
+    air = paint(rng, s, lambda q, f: swell(q, 0.4 * s, 0.25 * s, 0.4 * s) * octaves(f, 7800, 0.6), 2, same=0.1)
+    out += 0.10 * out.std() * air / air.std()
+    return edges(hall(rng, edges(out * whole[:, None], 0.01, 0.1 * s), 2.2, 0.5, 9000.0)[: int(s * RATE)], 0.01, 0.25 * s), 0.0
 
 
-MAKERS = {name: globals()[name.replace("-", "_") + ("_" if name in ("pass", "clock") else "")] for name, about in checks.SOUND_EFFECTS.items() if "kind" in about}
+MAKERS = {name: globals()[name.replace("-", "_") + ("_" if name == "clock" else "")] for name, about in checks.SOUND_EFFECTS.items() if "kind" in about}
 
 
 # ── One sound ────────────────────────────────────────────────────────────────────────────────────
@@ -1274,7 +1449,7 @@ def lay(piece, seconds, rng):
     return out
 
 
-def render(name, seconds=None, size=1.0, speed=1.0, pitch=0.0, material=None, seed=0, top=None):
+def render(name, seconds=None, size=1.0, speed=1.0, pitch=0.0, material=None, seed=0, top=None, placed=False):
     """One effect: its samples with two sides, and its moment in seconds. It has the loudness of a voice where it is loudest.
 
     The moment is the time inside the sound that the film puts on its picture: the start of a hit, the end of a riser, and
@@ -1284,7 +1459,7 @@ def render(name, seconds=None, size=1.0, speed=1.0, pitch=0.0, material=None, se
     material = material or about.get("materials", (None,))[0]
     # A very short one is cut from a short one: half a step and half a swing are not a sound of their own.
     made = max(min(LEAST[about["lasts"]], about["seconds"]), min(asked, LONGEST) if about["lasts"] == "loop" else asked)
-    ask = Ask(made, float(size), float(speed), float(pitch), material, chance(name, seed), top)
+    ask = Ask(made, float(size), float(speed), float(pitch), material, chance(name, seed), top, placed)
     x, moment = MAKERS[name](ask)
     if about["lasts"] == "loop" and asked > made:
         x = lay(x if x.ndim == 2 else np.stack([x, x], axis=1), asked, chance(name, seed, "lay"))

@@ -17,7 +17,7 @@ LOW, HIGH, DEEP = 30.0, 20000.0, 78.0   # The frequencies of a picture, and its 
 LOUD, GAP = -21.0, 0.4                  # The loudness of each sound in the WAV, and the silence between two, in seconds.
 COLORS = np.array(((4, 5, 12), (40, 17, 89), (114, 31, 129), (183, 55, 121), (241, 96, 93), (254, 176, 120), (252, 253, 191)), dtype=float)
 GROUPS = ("Air", "Blows, and what leads to one", "Things that are pressed", "Paper, pen and chalk", "Small things on a table", "Wood, metal, glass, stone", "Machines that a hand moves", "Water and fire", "People", "Machines and places", "Tones")
-FIRST = ("whoosh", "impact", "click", "paper", "coin", "knock", "gears", "drip", "heartbeat", "station", "success")
+FIRST = ("whoosh", "impact", "click", "paper-slide", "coin", "knock", "gears", "drip", "heartbeat", "station-bell", "success")
 
 
 def spectrogram(x):

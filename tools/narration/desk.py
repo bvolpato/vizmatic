@@ -15,13 +15,12 @@ import instruments
 from instruments import RATE, SLOW, band, chance, fade
 from studio import _bell as bell, _shelf as shelf
 
-STAYS = {"pad": instruments.pad, "drone": instruments.drone, "strings": instruments.strings, "choir": instruments.choir, "horns": instruments.horns, "lead": instruments.lead, "solo": instruments.solo, "shimmer": instruments.shimmer}
+STAYS = {"pad": instruments.pad, "drone": instruments.drone, "strings": instruments.strings, "choir": instruments.choir, "horns": instruments.horns, "lead": instruments.lead, "shimmer": instruments.shimmer, "air": instruments.air}
 BEFORE, AFTER = 6.0, 5.5     # Seconds of a section before its start, for what leads into it, and after its end.
 QUIET, LOUD = -34.0, -10.0   # The loudness of a section with no energy, and of one with all of it, in LUFS.
 PEAK = -1.5                  # The true peak of the score, in decibels.
 MOST = -15.5                 # The loudness of the score at most, in LUFS.
 KEPT = 1.5                   # Decibels that the bus compressor takes at most from a loud passage.
-LEANS = 8.0                  # Seconds. A section that is longer than this has a shape of its own.
 PRESSED = 0.35               # How much of the pressed kit is under the kit.
 
 
@@ -34,6 +33,7 @@ class Channel:
     echo: float = 0.0
     width: float = 1.0
     pump: float = 0.0       # How far the kick pushes it down.
+    free: bool = False      # It sounds in a stop, when the rest of the music and its echoes are cut: what leads to the blow.
     eq: tuple = ()          # (frequency, gain, q)
     air: float = 0.0        # A shelf over 8 kHz, in decibels.
 
@@ -48,6 +48,7 @@ CHANNELS = {
     "keys": Channel(-5.0, 75, hall=0.34, room=0.20, width=1.0, pump=0.08, eq=((330, -3.0, 0.9),), air=1.5),
     "pluck": Channel(-8.5, 210, hall=0.28, echo=0.22, width=1.4, pump=0.14, eq=((420, -1.5, 1.0),), air=2.0),
     "solo": Channel(-5.5, 200, hall=0.46, room=0.10, echo=0.10, width=1.0, eq=((1100, -1.5, 0.9), (3000, -1.5, 0.9)), air=1.5),
+    "air": Channel(-15.0, 1800, hall=0.45, width=1.5),
     "shimmer": Channel(-17.0, 500, hall=0.80, echo=0.20, width=1.3, air=2.0),
     "mallet": Channel(-8.0, 160, hall=0.30, room=0.16, echo=0.10, width=1.1, pump=0.06, eq=((420, -1.5, 1.0),), air=1.5),
     "pizz": Channel(-8.5, 120, hall=0.34, room=0.22, width=1.1, pump=0.06, eq=((330, -1.5, 1.0),), air=2.0),
@@ -72,27 +73,28 @@ CHANNELS = {
     "taiko": Channel(6.0, 34, hall=0.24, room=0.26, eq=((260, -2.0, 1.0),)),
     "tick": Channel(0.0, 900, hall=0.22, room=0.12),
     # What leads into a section and what marks it.
-    "riser": Channel(6.5, 190, hall=0.22, width=1.2, eq=((3000, -2.5, 0.8),)),
-    "reverse": Channel(0.0, 230, hall=0.35, width=1.2),
+    "riser": Channel(6.5, 190, hall=0.22, width=1.2, free=True, eq=((3000, -2.5, 0.8),)),
+    "reverse": Channel(0.0, 230, hall=0.35, width=1.2, free=True),
     "impact": Channel(11.0, 28, hall=0.20, room=0.10),
+    "sink": Channel(4.0, 26, width=0.0, free=True),
     "drop": Channel(7.0, 26, width=0.0),
     "down": Channel(-1.0, 250, hall=0.30, width=1.2, eq=((3000, -2.0, 0.8),)),
     "crash": Channel(7.0, 2500, hall=0.25, width=1.1),
 }
 # The parts whose level is measured. A drum has a fixed sound, so it has a fixed gain. What leads into a section and
 # what marks it does not make the section loud, so it does not count.
-SUSTAINED = ("pad", "drone", "shimmer", "strings", "choir", "horns", "lead", "solo", "keys", "pluck", "mallet", "pizz", "seq", "ping", "bells", "spiccato", "bass", "pulse", "upright", "sub")
+SUSTAINED = ("pad", "drone", "air", "shimmer", "strings", "choir", "horns", "lead", "solo", "keys", "pluck", "mallet", "pizz", "seq", "ping", "bells", "spiccato", "bass", "pulse", "upright", "sub")
 DRUMS = ("kick", "softkick", "clap", "snap", "brush", "hats", "openhat", "shaker", "toms", "taiko", "tick")
-MARKS = ("riser", "reverse", "impact", "drop", "down", "crash")
+MARKS = ("riser", "reverse", "impact", "drop", "down", "crash", "sink")
 # How a mood moves the balance, in decibels.
 BALANCE = {
     "calm": {"keys": 1.0, "pad": -0.5},
     "intimate": {"keys": 2.5, "pad": -4.0, "strings": -2.0},
     "wonder": {"pluck": 0.5, "keys": -4.5, "bells": 1.0},
-    "tense": {"strings": -13.5, "spiccato": 1.5, "bass": -2.0},
+    "tense": {"strings": -13.5, "spiccato": 1.5, "bass": -2.0, "drone": -3.0, "kick": 2.5, "taiko": 2.0, "tick": 2.0, "air": 0.5},
     "drive": {"pad": -3.0, "strings": -2.5, "pluck": 0.5},
     "triumph": {"pad": -3.0, "pluck": -2.0, "bells": -1.0, "spiccato": -2.0},
-    "mystery": {"pad": -2.0, "strings": -6.0, "pizz": 1.0, "bells": 1.0, "solo": 1.0},
+    "mystery": {"pad": -2.0, "drone": -2.0, "strings": -6.0, "pizz": 1.0, "bells": 1.0, "solo": 1.0, "air": 2.0},
     "night": {"keys": 0.5, "pad": 0.5, "upright": -2.0},
     "machine": {"pad": -4.0, "pulse": 1.0, "seq": 1.0, "strings": -4.0, "tick": 2.0},
     "chase": {"drone": -5.0, "pulse": 0.5, "spiccato": 2.0, "strings": -3.0},
@@ -189,6 +191,7 @@ class Player:
             case "riser" | "reverse": x = kit.take(note.part, tenths, note.notes)
             case "down": x = kit.take("down", tenths)
             case "drop": x = kit.take("drop")
+            case "sink": x = kit.take("sink", note.note, max(3, round(note.seconds * 20)))
         if note.part == "keys" and note.seconds < len(x) / RATE - 0.2:
             # The damper comes back on the string.
             n = int(note.seconds * RATE)
@@ -209,10 +212,27 @@ def sub(note, seconds, rise, fall):
 
 def stem(part, notes, section, start, samples, player):
     """One part of one section, dry, at its own rate. Returns the samples and their rate."""
-    stays = part in STAYS or part == "sub"
+    stays = part in STAYS or part in ("sub", "solo")
     rate = SLOW if stays else RATE
     out = np.zeros((samples * rate // RATE + 1, 2), dtype=np.float32)
     rng = random.Random(f"{player.seed}/{section.index}/{part}/takes")
+    if part == "solo":
+        # One player plays one note at a time. A note ends where the next one starts, and a gap is a breath.
+        row = sorted(notes, key=lambda n: n.at)
+        phrases = []
+        for k, note in enumerate(row):
+            following = row[k + 1].at if k + 1 < len(row) else 1e9
+            end = min(note.at + note.seconds, following)
+            if end - note.at < 0.06:
+                continue
+            if phrases and note.at - phrases[-1][-1][1] < 0.14:
+                phrases[-1][-1] = (phrases[-1][-1][0], note.at, *phrases[-1][-1][2:])
+                phrases[-1].append((note.at, end, note.note, note.light[0]))
+            else:
+                phrases.append([(note.at, end, note.note, note.light[0])])
+        for phrase in phrases:
+            place(out, phrase[0][0] - start, instruments.solo(phrase, f"{player.seed}/{section.index}/{phrase[0][0]:.4f}"), 1.0, rate)
+        return out, rate
     for note in sorted(notes, key=lambda n: (n.at, n.note)):
         if part == "sub":
             x = sub(note.note, note.seconds, note.rise or 0.1, note.fall or 0.3)
@@ -331,7 +351,7 @@ def shine(x):
     return made
 
 
-BUSES = {"dry": lambda how: 1.0, "hall": lambda how: how.hall, "room": lambda how: how.room, "echo": lambda how: how.echo}
+BUSES = {"dry": lambda how: 0.0 if how.free else 1.0, "free": lambda how: 1.0 if how.free else 0.0, "hall": lambda how: how.hall, "room": lambda how: how.room, "echo": lambda how: how.echo}
 
 
 def part_track(part, notes, section, start, samples, player, pump):
@@ -392,18 +412,19 @@ def section_mix(section, notes, player, beat, total):
             kernel = equalizer(correction(body, power, 0.3 if section.like == "tense" else 0.7))
             for x in buses.values():
                 filtered(x, kernel)
-            shown = air(body, power)
+            # What is quiet has no light of its own over it: it would be a hiss.
+            shown = air(body, power) * float(np.clip((power - 0.35) / 0.25, 0, 1))
         level = loudness(body)
         if shown:
             buses["dry"] += shine(buses["dry"]) * np.float32(shown)
         ramp = np.full(samples, target(power) + section.level - level, dtype=np.float32)
         if section.energy[0] != section.energy[1]:
             # A section that grows gets a part of its growth from more parts, and the rest from here.
-            ramp += (LOUD - QUIET) * 0.55 * (np.interp((np.arange(samples) / RATE + start) / beat, (section.start, section.end), section.energy) - power).astype(np.float32)
-        elif (section.end - section.start) * beat > LEANS:
-            # One that has one energy still has a shape: it grows to a stronger one, and after that it lets go. It is slow.
-            at = np.clip(((np.arange(samples) / RATE + start) / beat - section.start) / (section.end - section.start), 0, 1)
-            ramp += (1.6 * (at - 0.5) if section.swell else 1.6 * (np.sin(np.pi * np.clip(at * 0.9 + 0.1, 0, 1)) - 0.6)).astype(np.float32)
+            ramp += (LOUD - QUIET) * 0.6 * (np.interp((np.arange(samples) / RATE + start) / beat, (section.start, section.end), section.energy) - power).astype(np.float32)
+        if section.form.levels:
+            # Its shape, in steps of a tenth of a second.
+            grid = np.arange(0, samples + RATE // 10, RATE // 10)
+            ramp += np.interp(np.arange(samples), grid, [section.form.level((at / RATE + start) / beat) for at in grid]).astype(np.float32)
         ramp = (10 ** (ramp / 20))[:, None]
         for x in buses.values():
             x *= ramp
@@ -513,6 +534,26 @@ def limit(x, ceiling):
     return x
 
 
+def gates(sections, samples):
+    """What the stops leave of the music, as a gain for each sample: it is shut in a twentieth of a second, and the blow
+    opens it. None for a score with no stop."""
+    rows = [stop for section in sections for stop in section.form.stops]
+    if not rows:
+        return None
+    out = np.zeros(samples, dtype=np.float32)
+    for a, b, depth in rows:
+        i, j, shut = int(a * RATE), int(b * RATE), int(0.07 * RATE)
+        if j - i < 2 * shut:
+            continue
+        out[i:j] = np.minimum(out[i:j], -depth)[: len(out[i:j])]
+        n = len(out[i:i + shut])
+        out[i:i + n] = np.minimum(np.zeros(n), -depth * np.linspace(0, 1, n) ** 0.7)
+        back = int(0.004 * RATE)
+        if j - back > 0 and j <= samples:
+            out[j - back:j] = -depth * np.linspace(1, 0, back)
+    return 10 ** (out / 20)
+
+
 def lift(sections, speech, beat, total):
     """Decibels for each hundredth of a second. Where the picture speaks and the voice does not, a strong section comes
     up by some decibels, and it is back before the next word. A pause under 2.5 seconds is too short for this, and
@@ -565,7 +606,7 @@ def mix(sections, notes, speech, beat, total, seed, tonic):
             x[:n] *= gain
             buses[name][at : at + n] += x[:n]
         del result, x, gain
-    out, wet = buses.pop("dry"), echoes(buses.pop("echo"), 0.75 * beat if beat > 0.4 else 1.5 * beat)
+    out, free, wet = buses.pop("dry"), buses.pop("free"), echoes(buses.pop("echo"), 0.75 * beat if beat > 0.4 else 1.5 * beat)
     out += wet
     buses["hall"] += wet * np.float32(0.3)
     del wet
@@ -575,6 +616,10 @@ def mix(sections, notes, speech, beat, total, seed, tonic):
             # Each side hears a little of the other, as in a hall.
             out[:, side] += oaconvolve(send[:, side] * np.float32(1.02) - send[:, 1 - side] * np.float32(0.02), answer[:, side], mode="full")[:size].astype(np.float32)
         del send
+    gate = gates(sections, size)
+    if gate is not None:
+        out *= gate[:, None]
+    out += free
     for side in range(2):
         out[:, side] = sosfilt(butter(2, 27, "high", fs=RATE, output="sos"), out[:, side])
     out = glue(centered(out)[:samples])

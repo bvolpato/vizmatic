@@ -344,17 +344,17 @@ def report(line, levels, mix, voice, bed, level, spoke, track, parts, swells, ch
     print(f"pad: {len(parts)} chords, {min(lengths):.1f} to {max(lengths):.1f} s each; " + " ".join(chord for _, _, chord, _ in parts))
 
 
-def report_sounds(laid, placed, beds, voice, spoke, line):
+def report_sounds(laid, beds, voice, spoke, line):
     """Where each sound is and how loud, because nobody hears the mix before the film is rendered."""
     reference = sounds.voice_loudness(voice, spoke)
     for one in sorted(laid, key=lambda one: one.start):
-        begin, n = one.track
-        part = (beds if one.bed else placed)[begin:begin + n]
-        loud = f"{sounds.acoustics.loudness(part, 0.4 if one.bed else 0.2, 0.8 if one.bed else 1.0) - reference:+.1f} LU beside the voice" if n > 0 else "outside the film"
-        print(f"  {one.start:7.2f}s to {one.end:7.2f}s  {'bed ' if one.bed else ''}{one.name}, {loud}" + ("" if one.bed or abs(one.at - one.start) < 0.005 else f", its moment at {one.at:.2f}s"))
-    for one, at, under in sounds.covered(placed, voice, spoke, laid, line):
+        moment = "" if one.bed or abs(one.at - one.start) < 0.005 else f", its moment at {one.at:.2f}s"
+        print(f"  {one.start:7.2f}s to {one.end:7.2f}s  {'bed ' if one.bed else ''}{one.name}, {one.loud - reference:+.1f} LU beside the voice{moment}{', cut by the end of the film' if one.cut else ''}")
+    for one, at, under, count in sounds.covered(voice, spoke, laid):
+        less = f'a "level" of {np.floor(one.level - sounds.COVERS + under):.0f} or less' if one.level is not None else f'a "gain" of {one.gain * 10 ** ((under - sounds.COVERS) / 20):.2g} or less'
         beat = max((beat for beat in line.beats if beat.start <= at), key=lambda beat: beat.start, default=None)
-        print(f"{one.where} ({one.name}) is {abs(under):.0f} dB {'under' if under >= 0 else 'over'} the voice at {at:.2f}s{f', in {beat.scene}/{beat.index}' if beat else ''}, in the band of the voice: it can cover words. Move it to a pause, or give it a \"level\" of {-np.ceil(sounds.COVERS - under):.0f} or less")
+        print(f"{one.where} ({one.name}) is {abs(under):.0f} dB {'under' if under >= 0 else 'over'} the voice at {at:.2f}s{f', in {beat.scene}/{beat.index}' if beat else ''}, in the band of the voice"
+              + (f", and {count - 1} more of it" if count > 1 else "") + f": it can cover words. Move it to a pause, or give it {less}")
     if any(one.bed for one in laid) and spoke.any():
         under = studio.band_level(voice, spoke, RATE) - studio.band_level(beds, spoke, RATE)
         print(f"beds {under:.1f} dB under the voice in the band of the voice" + ("" if under >= CLEAR_VOICE else f": under {CLEAR_VOICE:g} dB a bed covers the voice. Lower its \"level\" by {np.ceil(CLEAR_VOICE - under):.0f}"))
@@ -429,7 +429,7 @@ def main(found, _words, _options):
     film.write_mix_record(found, {name: hashlib.sha256(data).hexdigest() for name, data in wavs.items()})
     report(line, levels, mix, voice, bed, level, spoke, track, parts, swell_times, chime_times, named, music)
     if laid:
-        report_sounds(laid, placed, beds, voice, spoke, line)
+        report_sounds(laid, beds, voice, spoke, line)
     conclude(found, line, voice, bed, spoke, music)
 
 

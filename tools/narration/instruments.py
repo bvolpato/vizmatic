@@ -127,7 +127,7 @@ def slope(h, f, tilt, cut, steep=2.0):
 def pad(note, seconds, key, light=(0.3, 0.3), rise=0.7, fall=1.1):
     """A warm chord tone, as soft as velvet: seven waves that beat against each other, under a filter that breathes, with
     their octave far behind them."""
-    body = ensemble(note, seconds, key, lambda h, f: slope(h, f, 1.1, 560, 1.7), lambda h, f: slope(h, f, 0.98, 1500, 1.5), light, players=7, cents=8.5, width=0.85, rise=rise, fall=fall, loose=0.11, breath=(3200, 10000, 0.0025))
+    body = ensemble(note, seconds, key, lambda h, f: slope(h, f, 1.1, 560, 1.7), lambda h, f: slope(h, f, 0.98, 1500, 1.5), light, players=7, cents=8.5, width=0.85, rise=rise, fall=fall, loose=0.11, breath=(3200, 10000, 0.0012))
     high = ensemble(note + 12, seconds, (key, "octave"), lambda h, f: slope(h, f, 1.6, 900), lambda h, f: slope(h, f, 1.3, 2600), light, players=5, cents=11.0, width=1.0, rise=min(rise * 1.6, seconds), fall=fall, loose=0.2)
     n = min(len(body), len(high))
     body[:n] += 0.16 * high[:n]
@@ -159,24 +159,67 @@ def lead(note, seconds, key, light=(0.5, 0.6), rise=0.07, fall=0.5):
     return top
 
 
-def solo(note, seconds, key, light=(0.4, 0.5), rise=0.09, fall=0.4):
-    """One player with breath: a pipe of wood. The note comes from a little under its pitch, the vibrato comes late and
-    moves the level too, and the air of the player is in the sound."""
-    f, rng = hz(note), chance("solo", key, note)
-    t = clock(seconds + fall, SLOW)
+def solo(phrase, key):
+    """One player with breath: a pipe of wood that plays one note at a time. `phrase` is a row of (start, end, note, light)
+    in seconds that the player takes in one breath. A note goes into the next one, and the first note of a breath, or the
+    one after a leap, comes from a little under its pitch. The vibrato comes late in a long note, and it moves the level
+    too. Returns samples at the slow rate."""
+    rng, rate = chance("solo", key, phrase[0][2]), SLOW
+    begin, last = phrase[0][0], phrase[-1][1]
+    t = clock(last - begin + 0.35, rate)
     n = len(t)
-    late = np.clip((t - 0.26 - rng.uniform(0, 0.08)) / 0.55, 0, 1)
-    shake = late * np.sin(_TAU * np.cumsum(4.7 + 0.5 * np.sin(_TAU * 0.31 * t + rng.uniform(0, 6))) / SLOW)
-    cents = 15 * shake - 42 * np.exp(-t * 19) + 3 * np.sin(_TAU * 0.4 * t + rng.uniform(0, 6))
-    phase = _TAU * np.cumsum(f * 2 ** (cents / 1200)) / SLOW
-    glow = np.interp(t, (0, max(seconds, 0.1)), light) + 0.10 * shake + 0.25 * np.exp(-t * 9)
-    arch = 0.72 + 0.28 * np.sin(np.pi * np.clip((t + 0.05) / (seconds + fall), 0, 1)) ** 0.7
-    wave = sum(level * np.clip(glow, 0.1, 1.2) ** (0.35 * (h - 1)) * np.sin(h * phase + h * rng.uniform(0, 1)) / (1 + (f * h / 3000) ** 2)
-               for h, level in ((1, 1.0), (2, 0.46), (3, 0.52), (4, 0.20), (5, 0.22), (6, 0.10), (7, 0.08)) if f * h < 9500)
-    air = band(hiss(rng, n), 0.9 * f, min(9500, 5 * f), SLOW, order=1) * 0.5 + band(hiss(rng, n), 2200, 8500, SLOW) * 0.5
-    air *= (0.045 * (1 + 0.5 * shake) + 0.22 * np.exp(-t * 26) * np.clip(t / 0.012, 0, 1))[:, None]
-    out = (wave * (1 + 0.10 * shake) * arch)[:, None] + air * arch[:, None]
-    return fade(out.astype(np.float32), rise, fall, SLOW)
+    note, shake, level, glow = np.zeros(n), np.zeros(n), np.zeros(n), np.zeros(n)
+    tongue = np.ones(n)
+    for k, (start, end, pitch, light) in enumerate(phrase):
+        a, b = int((start - begin) * rate), n if k == len(phrase) - 1 else int((phrase[k + 1][0] - begin) * rate)
+        s = t[: b - a]
+        leap = abs(pitch - phrase[k - 1][2]) if k else 12
+        note[a:b] = pitch
+        if leap >= 5 and rng.uniform() < 0.6:
+            note[a:b] -= rng.uniform(0.10, 0.28) * np.exp(-s * 22)
+        long = end - start
+        late = np.clip((s - 0.30 - rng.uniform(0, 0.1)) / 0.6, 0, 1) * (1.0 if long > 0.65 else 0.25)
+        shake[a:b] = late * np.sin(_TAU * np.cumsum(4.6 + 0.5 * np.sin(_TAU * 0.31 * s + rng.uniform(0, 6))) / rate)
+        level[a:b] = rng.uniform(0.86, 1.0) * (0.80 + 0.20 * np.sin(np.pi * np.clip(s / max(long, 0.1), 0, 1)) ** 0.7)
+        glow[a:b] = light + 0.22 * np.exp(-s * 9)
+        if k:
+            # The tongue, or the finger: a short dip between two notes of one breath.
+            dip = int(0.028 * rate)
+            lo, hi = max(0, a - dip), min(n, a + dip)
+            tongue[lo:hi] *= 1 - 0.45 * np.hanning(2 * dip)[: hi - lo]
+    # A pitch moves from one note to the next in some hundredths of a second.
+    ease = np.hanning(int(0.034 * rate) | 1)
+    pad_ = len(ease) // 2
+    note = np.convolve(np.pad(note, pad_, mode="edge"), ease / ease.sum(), mode="valid")[:n]
+    level = np.convolve(np.pad(level, pad_, mode="edge"), ease / ease.sum(), mode="valid")[:n]
+    f = hz(note + 0.14 * shake + 0.03 * np.sin(_TAU * 0.4 * t + rng.uniform(0, 6)))
+    phase = _TAU * np.cumsum(f) / rate
+    glow = np.clip(glow + 0.09 * shake, 0.1, 1.2)
+    wave = sum(part * glow ** (0.35 * (h - 1)) * np.sin(h * phase + h * rng.uniform(0, 1)) / (1 + (f * h / 3000) ** 2) * (f * h < 9500)
+               for h, part in ((1, 1.0), (2, 0.46), (3, 0.52), (4, 0.20), (5, 0.22), (6, 0.10), (7, 0.08)))
+    middle = float(np.median(f))
+    breath = band(hiss(rng, n), 0.9 * middle, min(9500, 5 * middle), rate, order=1) * 0.5 + band(hiss(rng, n), 2200, 8500, rate) * 0.5
+    chiff = np.zeros(n)
+    for start, _, _, _ in phrase:
+        a = int((start - begin) * rate)
+        chiff[a:] += (np.exp(-t[: n - a] * 26) * np.clip(t[: n - a] / 0.012, 0, 1)) * (0.16 if start == begin else 0.05)
+    out = (wave * (1 + 0.10 * shake) * level * tongue)[:, None] + breath * ((0.045 * (1 + 0.5 * shake) + chiff) * level)[:, None]
+    out[: n] *= np.clip((last - begin + 0.28 - t) / 0.28, 0, 1)[:, None]
+    return fade(out.astype(np.float32), 0.06, 0.05, rate)
+
+
+def air(note, seconds, key, light=(0.3, 0.3), rise=1.2, fall=1.4):
+    """A bow on the edge of a cymbal, far away: noise and some hard tones that no scale has, in slow swells. It has no note."""
+    rng = chance("air", key, round(seconds, 2))
+    t = clock(seconds + fall, SLOW)
+    swell_ = 0.35 + 0.65 * np.clip(0.5 + 0.5 * np.sin(_TAU * t / rng.uniform(3.4, 5.6) + rng.uniform(0, 6)) + 0.2 * np.sin(_TAU * t / 1.7), 0, 1) ** 1.5
+    out = band(hiss(rng, len(t), 0.25), 4200, 11000, SLOW) * 0.8 + band(hiss(rng, len(t), 0.25), 2200, 5200, SLOW) * 0.25
+    for _ in range(14):
+        f = np.exp(rng.uniform(np.log(2900), np.log(9800)))
+        tone = np.sin(_TAU * f * (1 + 0.0006 * np.sin(_TAU * rng.uniform(0.1, 0.5) * t)) * t + rng.uniform(0, 6)) * np.clip(np.sin(_TAU * rng.uniform(0.07, 0.23) * t + rng.uniform(0, 6)), 0, 1)
+        pan = (rng.uniform(-0.9, 0.9) + 1) * np.pi / 4
+        out += 0.10 * tone[:, None] * np.array((np.cos(pan), np.sin(pan)))
+    return fade((out * swell_[:, None]).astype(np.float32), rise, fall, SLOW)
 
 
 def shimmer(note, seconds, key, light=(0.4, 0.5), rise=1.8, fall=2.2):
@@ -593,6 +636,16 @@ class Kit:
         f = self.root * 0.6 + self.root * 1.9 * np.exp(-t * 1.7)
         x = np.tanh(1.3 * np.sin(_TAU * np.cumsum(f) / RATE)) * np.exp(-t * 0.9)
         x = fade(x, 0.004, 0.9)
+        return np.stack([x, x], axis=1) / np.abs(x).max()
+
+    def _sink(self, rng, note, twentieths):
+        """The low tone that is left in a stop. It sinks a little, and it ends before the blow."""
+        seconds = twentieths / 20
+        t = clock(seconds)
+        f = hz(note) * 2 ** (-2.0 * np.clip(t / seconds, 0, 1) ** 1.5 / 12)
+        phase = _TAU * np.cumsum(f) / RATE
+        x = np.tanh(1.4 * np.sin(phase) + 0.25 * np.sin(2 * phase)) * (0.75 + 0.25 * np.exp(-t * 5))
+        x = fade(x, 0.03, min(0.09, 0.3 * seconds))
         return np.stack([x, x], axis=1) / np.abs(x).max()
 
     def _down(self, rng, tenths):

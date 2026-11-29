@@ -48,27 +48,27 @@ SOUND_EFFECTS = {
     "bell": {"description": "The original soft three-note bell.", "seconds": 5.0, "gain": 0.05},
     # Air.
     "whoosh": {"description": "Air around a thing that moves past. Its moment is its fastest point.", "seconds": 0.8, "lasts": "gesture", "kind": "air", "moment": "fastest"},
-    "pass": {"description": "A thing that goes by from left to right, with its change of pitch. Its moment is the nearest point.", "seconds": 1.6, "lasts": "gesture", "kind": "air", "moment": "nearest"},
+    "flyby": {"description": "A thing that goes by from left to right, with its change of pitch. Its moment is the nearest point.", "seconds": 1.6, "lasts": "gesture", "kind": "air", "moment": "nearest", "crosses": True},
     "cloth": {"description": "Cloth that moves: a sleeve, a curtain, a flag.", "seconds": 0.8, "lasts": "gesture", "kind": "touch"},
     "wind": {"description": "Wind with gusts and a howl.", "seconds": 8.0, "lasts": "loop", "kind": "place"},
     # Blows, and what leads to one.
-    "impact": {"description": "A blow with a body, a floor and dust. Felt is soft, and metal rings.", "seconds": 3.0, "lasts": "hit", "kind": "blow", "materials": ("stone", "felt", "wood", "metal", "glass")},
+    "impact": {"description": "A blow in a large space. Felt is soft, stone breaks, wood splits, and metal rings.", "seconds": 4.5, "lasts": "hit", "kind": "blow", "materials": ("stone", "felt", "wood", "metal", "glass")},
     "sub": {"description": "One deep hit that is felt more than heard.", "seconds": 1.9, "lasts": "hit", "kind": "blow"},
-    "boom": {"description": "A large, far explosion that rolls away.", "seconds": 4.4, "lasts": "hit", "kind": "blow"},
-    "drop": {"description": "A tone that falls under everything.", "seconds": 2.3, "lasts": "hit", "kind": "blow"},
+    "boom": {"description": "A large, far explosion that rolls away.", "seconds": 6.0, "lasts": "hit", "kind": "blow"},
+    "bass-drop": {"description": "A tone that falls under everything.", "seconds": 2.3, "lasts": "hit", "kind": "blow"},
     "riser": {"description": "Air and tones that rise, and stop. Its moment is its end.", "seconds": 2.4, "lasts": "gesture", "kind": "air", "moment": "end"},
     "reverse": {"description": "A cymbal and a chord that come backward. Its moment is its end.", "seconds": 1.6, "lasts": "gesture", "kind": "air", "moment": "end"},
     # Things that are pressed.
     "click": {"description": "A mouse button, down and up.", "seconds": 0.22, "lasts": "hit", "kind": "touch"},
     "switch": {"description": "A light switch that snaps.", "seconds": 0.3, "lasts": "hit", "kind": "touch", "moment": "snap"},
     "button": {"description": "A large button of a machine, down and back.", "seconds": 0.42, "lasts": "hit", "kind": "touch"},
-    "key": {"description": "A key of a keyboard. A longer one is a person who types.", "seconds": 0.2, "lasts": "run", "kind": "touch"},
+    "keyboard": {"description": "A key of a keyboard. A longer one is a person who types.", "seconds": 0.2, "lasts": "run", "kind": "touch"},
     "typewriter": {"description": "A typewriter. A longer one is a person who types.", "seconds": 0.28, "lasts": "run", "kind": "touch"},
     "shutter": {"description": "A camera takes a picture.", "seconds": 0.5, "lasts": "hit", "kind": "touch"},
     "projector": {"description": "A film projector: its claw, its motor and its fan.", "seconds": 6.0, "lasts": "loop", "kind": "place"},
     "tape": {"description": "A tape machine that starts, and runs with its hiss.", "seconds": 4.0, "lasts": "loop", "kind": "touch"},
     # Paper, pen and chalk.
-    "paper": {"description": "A sheet that slides on a table.", "seconds": 0.5, "lasts": "gesture", "kind": "touch"},
+    "paper-slide": {"description": "A sheet that slides on a table.", "seconds": 0.5, "lasts": "gesture", "kind": "touch"},
     "page": {"description": "A page that turns. Its moment is the turn.", "seconds": 0.8, "lasts": "gesture", "kind": "touch", "moment": "turn"},
     "tear": {"description": "Paper that is torn.", "seconds": 0.7, "lasts": "gesture", "kind": "touch"},
     "crumple": {"description": "Paper that is crushed in a hand.", "seconds": 1.1, "lasts": "gesture", "kind": "touch"},
@@ -81,15 +81,15 @@ SOUND_EFFECTS = {
     "card": {"description": "A card that is flipped. Its moment is the snap.", "seconds": 0.38, "lasts": "hit", "kind": "touch", "moment": "snap"},
     # Wood, metal, glass, stone.
     "knock": {"description": "Knuckles on a door, three times. A longer one is more knocks.", "seconds": 0.62, "lasts": "run", "kind": "hit", "materials": ("wood", "metal", "glass", "stone")},
-    "clank": {"description": "Heavy metal that is hit and rings.", "seconds": 2.2, "lasts": "hit", "kind": "hit"},
-    "glass": {"description": "The ting of a glass.", "seconds": 3.6, "lasts": "hit", "kind": "hit"},
-    "crack": {"description": "Glass that breaks, and its pieces that fall.", "seconds": 1.5, "lasts": "hit", "kind": "hit"},
-    "stone": {"description": "A heavy block of stone that slides and stops.", "seconds": 1.8, "lasts": "gesture", "kind": "hit"},
+    "clank": {"description": "Iron that falls on iron, and rattles until it lies still.", "seconds": 4.0, "lasts": "hit", "kind": "hit"},
+    "glass-ting": {"description": "The ting of a glass.", "seconds": 3.6, "lasts": "hit", "kind": "hit"},
+    "glass-break": {"description": "Glass that breaks, and its pieces that fall.", "seconds": 1.5, "lasts": "hit", "kind": "hit"},
+    "stone-slide": {"description": "A heavy block of stone that slides and stops.", "seconds": 1.8, "lasts": "gesture", "kind": "hit"},
     # Machines that a hand moves.
-    "gears": {"description": "Wheels with teeth that turn.", "seconds": 4.0, "lasts": "loop", "kind": "hit"},
+    "gears": {"description": "Wheels with teeth that turn.", "seconds": 4.0, "lasts": "loop", "kind": "place"},
     "ratchet": {"description": "A ratchet that turns, fast in the middle.", "seconds": 1.1, "lasts": "gesture", "kind": "touch"},
     "lock": {"description": "A key goes in and turns, and the bolt moves. Its moment is the bolt.", "seconds": 1.25, "lasts": "hit", "kind": "hit", "moment": "bolt"},
-    "door-open": {"description": "A latch, and a door that creaks open.", "seconds": 1.6, "lasts": "hit", "kind": "hit", "materials": ("wood", "metal"), "moment": "latch"},
+    "door-open": {"description": "A latch, and a door that creaks open.", "seconds": 2.0, "lasts": "hit", "kind": "hit", "materials": ("wood", "metal"), "moment": "latch"},
     "door-close": {"description": "A door that falls shut. A size of 2 is a heavy one. Its moment is the slam.", "seconds": 1.6, "lasts": "hit", "kind": "hit", "materials": ("wood", "metal"), "moment": "slam"},
     "drawer": {"description": "A drawer that slides out to its stop.", "seconds": 0.9, "lasts": "gesture", "kind": "hit", "materials": ("wood", "metal")},
     "steps": {"description": "Steps of a person.", "seconds": 2.2, "lasts": "run", "kind": "hit", "materials": ("wood", "stone", "snow")},
@@ -106,8 +106,8 @@ SOUND_EFFECTS = {
     "breath": {"description": "One breath, in and out.", "seconds": 3.0, "lasts": "gesture", "kind": "touch"},
     "crowd": {"description": "A room full of people who talk. No word can be heard.", "seconds": 8.0, "lasts": "loop", "kind": "place"},
     # Machines and places.
-    "station": {"description": "The bell on the platform of a station.", "seconds": 5.0, "lasts": "run", "kind": "tone"},
-    "train": {"description": "A train that goes by from left to right. Its moment is the nearest point.", "seconds": 8.0, "lasts": "gesture", "kind": "blow", "moment": "nearest"},
+    "station-bell": {"description": "The bell on the platform of a station.", "seconds": 5.0, "lasts": "run", "kind": "tone"},
+    "train": {"description": "A train that goes by from left to right. Its moment is the nearest point.", "seconds": 8.0, "lasts": "gesture", "kind": "air", "moment": "nearest", "crosses": True},
     "engine": {"description": "A motor that runs.", "seconds": 6.0, "lasts": "loop", "kind": "place"},
     "servers": {"description": "A room of machines: fans, air and a disk now and then.", "seconds": 8.0, "lasts": "loop", "kind": "place"},
     "buzz": {"description": "The hum of electricity through something loose.", "seconds": 3.0, "lasts": "loop", "kind": "touch"},
@@ -137,12 +137,14 @@ MARKS = "audio/marks.json"
 
 # What a plan can ask for in score.json. compose.py plays them.
 MOODS = ("calm", "intimate", "wonder", "tense", "drive", "triumph", "mystery", "night", "machine", "chase", "lab", "heist", "launch", "heart")
-INSTRUMENTS = ("pad", "drone", "shimmer", "strings", "spiccato", "choir", "horns", "lead", "solo", "keys", "pluck", "mallet", "pizz", "seq", "ping", "bells", "bass", "pulse", "upright", "sub", "kick", "softkick", "clap", "snap", "brush", "hats", "shaker", "toms", "taiko", "tick")
+INSTRUMENTS = ("pad", "drone", "air", "shimmer", "strings", "spiccato", "choir", "horns", "lead", "solo", "keys", "pluck", "mallet", "pizz", "seq", "ping", "bells", "bass", "pulse", "upright", "sub", "kick", "softkick", "clap", "snap", "brush", "hats", "shaker", "toms", "taiko", "tick")
 LEAD_INS = ("riser", "reverse", "fill", "impact", "drop", "bell", "taiko")
 ACCENTS = ("bell", "hit", "taiko", "impact", "drop", "snap", "none")
 PLACE_KEYS = {"scene", "beat", "word", "last", "edge"}
-MOMENT_KEYS = PLACE_KEYS | {"grid", "accent"}
-SECTION_KEYS = PLACE_KEYS | {"grid", "until", "mood", "energy", "chords", "bars", "instruments", "add", "without", "into", "level"}
+MOMENT_KEYS = PLACE_KEYS | {"grid", "accent", "mark"}
+# What a section can name inside itself, and how long each one lasts.
+GESTURES = {"rests": {"seconds"}, "stops": {"seconds"}, "hits": set()}
+SECTION_KEYS = PLACE_KEYS | {"grid", "until", "mood", "energy", "chords", "bars", "instruments", "add", "without", "into", "level", "arc", *GESTURES}
 SCORE_KEYS = {"tempo", "meter", "key", "mood", "seed", "maxWait", "sections", "moments"}
 
 # What each step reads beside film.json and script.json: the timing, the takes of the voice, and programs.
@@ -612,6 +614,11 @@ def check_score(plan, written, report):
             continue
         for index, spec in enumerate(plan.get(name, [])):
             field = f"{name}[{index}]"
+            if name == "moments" and isinstance(spec, dict) and "mark" in spec:
+                check_score_mark(spec, file, field, scenes, {"accent"}, report)
+                if "accent" in spec and spec["accent"] not in ACCENTS:
+                    report.add(file, f"{field}.accent", f"{shown(spec['accent'])} is not an accent", f"The accents are: {', '.join(ACCENTS)}")
+                continue
             check_place(spec, file, field, scenes, pronounce, report)
             if not isinstance(spec, dict):
                 continue
@@ -624,8 +631,44 @@ def check_score(plan, written, report):
                 check_section(spec, file, field, key, scenes, pronounce, report)
 
 
+def check_score_mark(spec, file, field, scenes, extra, report):
+    """A place of a plan that is a mark of the picture. The marks step says if a scene has it."""
+    keys(spec, {"mark", "scene"} | extra, file, f"{field}.", report)
+    if not (isinstance(spec["mark"], str) and CUE_ID.match(spec["mark"])):
+        report.add(file, f"{field}.mark", f"{shown(spec['mark'])} is not a name", "Give the name of a mark of the picture, as c.mark('lands') gives it")
+    if "scene" in spec and spec["scene"] not in scenes:
+        report.add(file, f"{field}.scene", f"the script has no scene {shown(spec['scene'])}", f"The scenes are: {', '.join(scenes)}")
+
+
+def check_gestures(spec, file, field, scenes, pronounce, report):
+    """Where a section rests, where everything stops, and where everything hits: words of the voice, or marks of the picture."""
+    example = 'Give a list of places, such as [{ "beat": 1, "word": "physics" }, { "mark": "lands" }]'
+    for name, extra in GESTURES.items():
+        if name not in spec:
+            continue
+        if not isinstance(spec[name], list):
+            report.add(file, f"{field}.{name}", f"{shown(spec[name])} is not a list", example)
+            continue
+        for index, place in enumerate(spec[name]):
+            where = f"{field}.{name}[{index}]"
+            if not isinstance(place, dict):
+                report.add(file, where, f"{shown(place)} is not a place", example)
+                continue
+            if "mark" in place:
+                check_score_mark(place, file, where, scenes, extra, report)
+            else:
+                keys(place, PLACE_KEYS | extra, file, f"{where}.", report)
+                # A word is in the scene of the section, and in its beat, when the place does not say.
+                check_place({**({"scene": spec["scene"]} if "scene" in spec else {}), **({"beat": spec["beat"]} if "beat" in spec and "scene" not in place else {}), **{key: value for key, value in place.items() if key in PLACE_KEYS}}, file, where, scenes, pronounce, report)
+            if "seconds" in place and not (number(place["seconds"]) and 0.2 <= place["seconds"] <= 12):
+                report.add(file, f"{where}.seconds", f"{shown(place['seconds'])} is not a time", "Give seconds from 0.2 to 12")
+
+
 def check_section(spec, file, field, key, scenes, pronounce, report):
     """What a section of a score plays."""
+    check_gestures(spec, file, field, scenes, pronounce, report)
+    if "arc" in spec and not isinstance(spec["arc"], bool):
+        report.add(file, f"{field}.arc", f"{shown(spec['arc'])} is not true or false", "Give false for a section that keeps one level from its start to its end")
     if "until" in spec:
         check_place(spec["until"], file, f"{field}.until", scenes, pronounce, report)
         if isinstance(spec["until"], dict):

@@ -24,12 +24,12 @@ for name, about in checks.SOUND_EFFECTS.items():
         continue
     # A crowd and a train take a second each, so one take of them is enough.
     x, moment = foley.render(name)
-    cheap = name not in ("crowd", "train", "rain", "river", "fire")
+    cheap = name not in ("crowd", "train", "rain", "river", "fire", "radio")
     again = foley.render(name)[0] if cheap else x
     other = foley.render(name, seed=1)[0] if cheap else None
     peak = float(np.abs(x).max())
     rows.append(dict(name=name, seconds=len(x) / 48000, moment=moment, loud=loudness(x, 0.4, 0.8) if about["lasts"] == "loop" else loudness(x), peak=20 * np.log10(peak),
-                     first=float(np.abs(x[0]).max()) / peak, last=float(np.abs(x[-1]).max()) / peak, same=bool(np.array_equal(x, again)), other=other is None or name in ("sub", "drop", "success", "sonar", "alarm") or not np.array_equal(x, other[: len(x)]), finite=bool(np.isfinite(x).all())))
+                     first=float(np.abs(x[0]).max()) / peak, last=float(np.abs(x[-1]).max()) / peak, same=bool(np.array_equal(x, again)), other=other is None or name in ("sub", "bass-drop", "success", "sonar", "alarm") or not np.array_equal(x, other[: len(x)]), finite=bool(np.isfinite(x).all())))
 print(json.dumps(rows))`)
         expect(sounds.length).toBeGreaterThan(50)
         for (const sound of sounds) {
@@ -60,19 +60,22 @@ def center(x):
 riser = foley.render("riser", 3.0)[0]
 bed = foley.render("wind", 40.0)[0]
 parts = [float(np.sqrt((bed[int(a * RATE) : int((a + 4) * RATE)] ** 2).mean())) for a in range(2, 34, 4)]
+flat = foley.lay(np.random.RandomState(1).normal(size=(6 * RATE, 2)), 16.0, np.random.RandomState(2))
+steps = [float(np.sqrt((flat[a : a + RATE // 10] ** 2).mean())) for a in range(RATE, 15 * RATE, RATE // 20)]
+seam = min(steps) / max(steps)
 far = acoustics.far(foley.render("clank")[0], 30.0)
-first, last = [foley.render("pass")[0][a:b] for a, b in ((4800, 24000), (-24000, -4800))]
+first, last = [foley.render("flyby")[0][a:b] for a, b in ((4800, 24000), (-24000, -4800))]
 print(json.dumps(dict(
-    fall={m: falls(foley.render("impact", material=m)[0]) for m in ("felt", "stone", "metal")},
-    glass=[tone(foley.render("glass", pitch=p)[0]) for p in (0, 12)], small=[center(foley.render("knock", size=s)[0]) for s in (0.5, 2)],
+    fall={m: falls(foley.render("knock", material=m)[0]) for m in ("wood", "stone", "metal")},
+    glass=[tone(foley.render("glass-ting", pitch=p)[0]) for p in (0, 12)], small=[center(foley.render("knock", size=s)[0]) for s in (0.5, 2)],
     riser=[len(riser) / RATE, foley.render("riser", 3.0)[1], float(np.sqrt((riser[-4800:] ** 2).mean()) / np.sqrt((riser[:48000] ** 2).mean()))],
-    whoosh=[foley.render("whoosh", s)[0].shape[0] / RATE for s in (0.4, 2.0)], bed=[len(bed) / RATE, min(parts) / max(parts)],
+    whoosh=[foley.render("whoosh", s)[0].shape[0] / RATE for s in (0.4, 2.0)], bed=[len(bed) / RATE, min(parts) / max(parts)], seam=seam,
     far=[float(np.abs(far).max() / np.abs(foley.render("clank")[0]).max()), center(far) / center(foley.render("clank")[0])],
     sides=[float(np.abs(first[:, 0]).mean() / np.abs(first[:, 1]).mean()), float(np.abs(last[:, 0]).mean() / np.abs(last[:, 1]).mean())],
     walk=[int((np.diff((np.abs(foley.render("steps", s)[0]).max(axis=1) > 0.8).astype(int)) == 1).sum() > 0) for s in (2.2, 6.0)])))`)
-        // A thing of metal rings, and felt does not.
-        expect(heard.fall.metal).toBeGreaterThan(1.5 * heard.fall.stone)
-        expect(heard.fall.felt).toBeLessThan(heard.fall.metal)
+        // A thing of metal rings.
+        expect(heard.fall.metal).toBeGreaterThan(1.5 * heard.fall.wood)
+        expect(heard.fall.stone).toBeLessThan(heard.fall.metal)
         expect(heard.glass[1] / heard.glass[0]).toBeCloseTo(2, 1)
         expect(heard.small[0]).toBeGreaterThan(1.4 * heard.small[1])
         // A riser is as long as the film asks, its moment is its end, and it is loudest there.
@@ -83,6 +86,8 @@ print(json.dumps(dict(
         // A bed that is longer than one take has no hole where its pieces cross.
         expect(heard.bed[0]).toBeCloseTo(40, 3)
         expect(heard.bed[1]).toBeGreaterThan(0.15)
+        // Where two pieces cross, the level stays.
+        expect(heard.seam).toBeGreaterThan(0.8)
         expect(heard.far[0]).toBeLessThan(0.3)
         expect(heard.far[1]).toBeLessThan(0.97)
         // A thing that goes by comes from the left and leaves at the right.
@@ -176,7 +181,7 @@ print(json.dumps(dict(
             [{ sound: 'coin', at: 1, seconds: 2 }, 'mix.effects[0].seconds: "coin" has its own length'],
             [{ sound: 'rain', at: 1, seconds: 2, until: { at: 4 } }, 'mix.effects[0]: has both "seconds" and "until"'],
             [{ sound: 'coin', at: 1, material: 'snow' }, 'mix.effects[0].material: "coin" is not made of snow. Give one of: wood, stone, glass, metal, felt'],
-            [{ sound: 'glass', at: 1, material: 'metal' }, 'mix.effects[0].material: "glass" is not made of metal. Remove it'],
+            [{ sound: 'glass-ting', at: 1, material: 'metal' }, 'mix.effects[0].material: "glass-ting" is not made of metal. Remove it'],
             [{ sound: 'tap', at: 1, pitch: 3 }, 'mix.effects[0].pitch: "tap" does not have it'],
             [{ wav: 'assets/hum.wav', at: 1, speed: 2 }, 'mix.effects[0].speed: a WAV does not have it'],
             [{ sound: 'coin', at: 1, gain: 1, level: -3 }, 'mix.effects[0]: has both "gain" and "level"'],
@@ -193,6 +198,104 @@ print(json.dumps(dict(
             expect(said.said.join('\n') + said.stderr).toContain(message)
         }
     }, 240_000)
+
+    it('ends a bed with its scene, gives it its own level, and lowers all of it under the voice', async () => {
+        const folder = await filmFolder()
+        await mkdir(join(folder, 'assets'), { recursive: true })
+        ffmpeg('-f', 'lavfi', '-i', 'aevalsrc=0.02*sin(2*PI*70*t):s=48000:d=2', join(folder, 'assets', 'hum.wav'))
+        const settings = { seed: 3, swells: [], levels: { under: -60, pause: -60, card: -60 } }
+        const run = async (list: unknown[], music?: object) => {
+            await twoTakes(folder, { mix: music ? { music: { wav: 'assets/hum.wav', ...music }, effects: list } : { ...settings, effects: list } })
+            const result = tool('mix', folder)
+            expect(result.status, result.stderr).toBe(0)
+            return { samples: audioSamples(join(folder, 'stills', 'effects-only.wav')), out: result.stdout }
+        }
+        // The scene of the hook ends at 3.5, and its picture a quarter of a second later. The first word of the close is at 4.
+        const { samples, out } = await run([{ sound: 'rain', scene: 'hook', bed: true }])
+        expect(out).toContain('1.00s to    3.75s  bed rain')
+        expect(level(samples, 0, 3.8, 8)).toBe(0)
+        const loud = (text: string) => Number(/bed rain, ([-+][\d.]+) LU/.exec(text)![1])
+        expect(loud(out)).toBeLessThan(-18)
+        // A bed that starts inside a scene ends with it too, and so does one on a mark of the scene.
+        expect((await run([{ sound: 'rain', scene: 'hook', offset: 0.5, bed: true }])).out).toContain('2.00s to    3.75s  bed rain')
+        expect((await run([{ sound: 'rain', scene: 'hook', beat: 0, word: 'run', bed: true }])).out).toContain('2.00s to    3.75s  bed rain')
+        await writeFile(join(folder, 'audio', 'marks.json'), JSON.stringify({ duration: 8.5, marks: [{ name: 'starts', scene: 'hook', time: 2.2 }] }))
+        const onMark = async (more: object) => { await writeFile(join(folder, 'film.json'), JSON.stringify({ mix: { ...settings, effects: [{ sound: 'rain', mark: 'starts', bed: true, ...more }] } })); return tool('mix', folder).stdout }
+        expect(await onMark({ scene: 'hook' })).toContain('2.20s to    3.75s  bed rain')
+        expect(await onMark({ seconds: 4 })).toContain('2.20s to    6.20s  bed rain')
+        // The duck lowers what the voice does not cover too: here by 12 dB, in a film with a score that says so.
+        const bed = (samples: Float32Array) => 20 * Math.log10(level(samples, 0, 4.8, 5.2) / level(samples, 0, 7.6, 7.9))
+        const music = (duck: number) => run([{ wav: 'assets/hum.wav', scene: 'close', bed: true }], { level: -30, carve: 0, duck, attack: 0.1, release: 0.3, minPause: 0.4 })
+        expect(bed((await music(0)).samples) - bed((await music(12)).samples)).toBeGreaterThan(6)
+    }, 300_000)
+
+    it('says which sound covers words, once for each effect, and measures each sound alone', async () => {
+        const folder = await filmFolder()
+        const settings = { seed: 3, swells: [], levels: { under: -60, pause: -60, card: -60 } }
+        const run = async (list: unknown[]) => {
+            await twoTakes(folder, { mix: { ...settings, effects: list } })
+            const result = tool('mix', folder)
+            expect(result.status, result.stderr).toBe(0)
+            return result.stdout
+        }
+        // The voice of the close speaks from 4 to 5.5.
+        const out = await run([{ sound: 'alarm', at: 4, seconds: 1.5, level: 6 }, { sound: 'data', at: 4, level: -30 }, { sound: 'alarm', at: 7, seconds: 1 }])
+        const said = out.split('\n').filter((line) => line.includes('can cover words'))
+        expect(said).toHaveLength(1)
+        expect(said[0]).toMatch(/mix\.effects\[0\] \(alarm\) is \d+ dB (under|over) the voice at [45]\.\d\ds, in close\/0/)
+        // The advice starts from the level that the film has, so to follow it is enough.
+        const advised = Number(/a "level" of (-?\d+) or less/.exec(said[0]!)![1])
+        expect(await run([{ sound: 'alarm', at: 4, seconds: 1.5, level: advised }])).not.toContain('can cover words')
+        expect(await run([{ sound: 'alarm', at: 4, seconds: 1.5, level: advised + 2 }])).toContain('can cover words')
+        // A soft sound under a loud one has its own level in the report.
+        const soft = Number(/data, ([-+][\d.]+) LU/.exec(out)![1])
+        expect(soft).toBeLessThan(-35)
+        // Four marks of one name are one line.
+        await writeFile(join(folder, 'audio', 'marks.json'), JSON.stringify({ duration: 8.5, marks: [4, 4.4, 4.8, 5.1].map((time) => ({ name: 'rings', scene: 'close', time })) }))
+        await writeFile(join(folder, 'film.json'), JSON.stringify({ mix: { ...settings, effects: [{ sound: 'alarm', mark: 'rings', level: 8 }] } }))
+        const four = tool('mix', folder).stdout.split('\n').filter((line) => line.includes('can cover words'))
+        expect(four).toHaveLength(1)
+        expect(four[0]).toContain('and 3 more of it')
+    }, 240_000)
+
+    it('takes the first mark after the start, the marks of one scene, and another take for each sound of one name', async () => {
+        const folder = await filmFolder()
+        await mkdir(join(folder, 'assets'), { recursive: true })
+        ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=900:duration=2:sample_rate=48000', join(folder, 'assets', 'tone.wav'))
+        const settings = { seed: 3, swells: [], levels: { under: -60, pause: -60, card: -60 } }
+        const run = async (list: unknown[]) => {
+            await twoTakes(folder, { mix: { ...settings, effects: list } })
+            await writeFile(join(folder, 'audio', 'marks.json'), JSON.stringify({ duration: 8.5, marks: [
+                { name: 'stops', scene: 'hook', time: 2 }, { name: 'stops', scene: 'hook', time: 3.2 }, { name: 'stops', scene: 'close', time: 6 },
+                { name: 'flies', scene: 'close', time: 6, seconds: 1, x: Array.from({ length: 31 }, (_, k) => (k < 22 ? -1 : -1 + 2 * (k - 21) / 9)) },
+            ] }))
+            const result = tool('mix', folder)
+            expect(result.status, result.stderr).toBe(0)
+            return { samples: audioSamples(join(folder, 'stills', 'effects-only.wav')), out: result.stdout }
+        }
+        expect((await run([{ sound: 'whoosh', at: 2.5, until: { mark: 'stops' } }])).out).toContain('2.50s to    3.20s  whoosh')
+        const close = (await run([{ sound: 'click', mark: 'stops', scene: 'close' }])).out
+        expect(close.match(/ click,/g)).toHaveLength(1)
+        expect(close).toContain('6.00s to')
+        // Two sounds of one name are two takes of it.
+        const { samples } = await run([{ sound: 'knock', at: 1.2, pan: 0 }, { sound: 'knock', at: 6.2, pan: 0 }])
+        let same = 0, all = 0
+        for (let i = 0; i < 0.12 * 48000; i++) { const a = samples[2 * (1.2 * 48000 + i)]!, b = samples[2 * (6.2 * 48000 + i)]!; same += a * b; all += a * a }
+        expect(Math.abs(same / all - 1)).toBeGreaterThan(0.02)
+        // The air of a thing that moves late is loudest late.
+        const moved = (await run([{ sound: 'whoosh', mark: 'flies' }])).samples
+        const power = (from: number, to: number) => level(moved, 0, from, to) + level(moved, 1, from, to)
+        expect(power(6.65, 6.85)).toBeGreaterThan(1.6 * power(6.35, 6.5))
+        // A gain is the factor of the WAV, and a place moves a sound that has two sides of its own.
+        const wav = async (more: object) => level((await run([{ wav: 'assets/tone.wav', at: 3, distance: 1, ...more }])).samples, 0, 3.5, 4)
+        expect((await wav({ gain: 0.5 })) / (await wav({ gain: 0.25 }))).toBeCloseTo(2, 1)
+        const right = (await run([{ sound: 'page', at: 6, pan: 1 }])).samples
+        expect(level(right, 1, 5.9, 6.3)).toBeGreaterThan(1.8 * level(right, 0, 5.9, 6.3))
+        // A thing that goes by has no way of its own when the picture has one.
+        const left = (await run([{ sound: 'flyby', at: 6, pan: [1, -1] }])).samples
+        expect(level(left, 1, 5.5, 5.8)).toBeGreaterThan(1.3 * level(left, 0, 5.5, 5.8))
+        expect(level(left, 0, 6.2, 6.5)).toBeGreaterThan(1.3 * level(left, 1, 6.2, 6.5))
+    }, 300_000)
 
     it('mixes a film with no new sound as it did before', async () => {
         const folder = await filmFolder()

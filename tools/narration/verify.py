@@ -53,6 +53,7 @@ def main(found, _words, options):
             "render": {**checks.RENDER, **given.get("render", {})},
             "before": given.get("before", []),
             "marks": film.uses_marks(given),
+            "scoreMarks": bool(film.plan_marks(found.plan)),
             **work(found),
         }))
     else:

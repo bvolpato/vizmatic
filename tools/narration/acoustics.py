@@ -53,6 +53,11 @@ def through(x, low=None, high=None, order=2):
     return sosfilt(butter(order, at, kind, fs=RATE, output="sos"), x, axis=0)
 
 
+def through_at(x, low, high, rate):
+    """The filter of `through`, for a sound that is made at another rate."""
+    return sosfilt(butter(2, (low, min(high, 0.48 * rate)), "band", fs=rate, output="sos"), x, axis=0)
+
+
 def peak(x, at, width, gain=1.0):
     """One resonance: what a body adds around a frequency. `width` is a share of the frequency."""
     r = np.exp(-np.pi * at * width / RATE)
@@ -280,6 +285,29 @@ def small_room(seconds=0.75):
         for side in range(2):
             out[int((0.007 + 0.034 * (k / 9) ** 1.2 + rng.uniform(0, 0.004)) * RATE), side] += 0.22 * (1 - k / 11) * rng.choice((-1, 1))
     return edges(out, 0.0, 0.08)
+
+
+def hall(rng, x, seconds, level, dark=5200.0, before=0.018):
+    """A large space around one sound: a tail that is another one at each side, and darker as it dies. A blow of a film is
+    made with its space, because a small room makes a large thing small. `level` is the tail beside the sound."""
+    n = int(seconds * RATE)
+    t = np.arange(n) / RATE
+    answer = np.zeros((n, 2))
+    for low, high, part in ((45, 160, 1.0), (160, 500, 0.95), (500, 1500, 0.8), (1500, 3500, 0.55), (3500, 9000, 0.35)):
+        if low < dark:
+            answer += through(rng.normal(size=(n, 2)), low, min(high, dark * 1.4)) * dies(t, seconds * part)[:, None]
+    answer *= ease((t - before) / 0.05)[:, None]
+    for k in range(7):
+        for side in range(2):
+            answer[int((before * 0.5 + 0.012 * k + rng.uniform(0, 0.011)) * RATE), side] += 5.0 * (1 - k / 9) * rng.choice((-1, 1))
+    answer /= np.sqrt(np.sum(answer ** 2, axis=0))
+    dry = x if x.ndim == 2 else np.stack([x, x], axis=1)
+    mono = dry.mean(axis=1)
+    out = np.zeros((len(dry) + n, 2))
+    out[:len(dry)] = dry
+    for side in range(2):
+        out[:-1, side] += level * oaconvolve(mono, answer[:, side])
+    return edges(out, 0.0, 0.3 * seconds)
 
 
 def far(x, distance):

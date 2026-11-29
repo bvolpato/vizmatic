@@ -10,7 +10,9 @@ enough to hear it, and what plays on under the voice plays softer and darker."""
 import random
 from dataclasses import dataclass, field
 
+import forms
 import harmony
+import tempo
 from harmony import near
 
 PAUSE = 2.0   # Seconds from word to word. A shorter pause is a breath between two sentences, and it is a part of the speech.
@@ -32,21 +34,21 @@ class Mood:
 
 
 MOODS = {
-    "calm": Mood(0.3, {"pad": 0, "keys": 0.1, "sub": 0.15, "pluck": 0.35, "strings": 0.5, "shaker": 0.55, "kick": 0.65, "snap": 0.75, "choir": 0.8, "bells": 0},
+    "calm": Mood(0.3, {"pad": 0.12, "keys": 0, "sub": 0.25, "pluck": 0.48, "strings": 0.5, "shaker": 0.55, "kick": 0.65, "snap": 0.75, "choir": 0.8, "bells": 0},
                  ("drift", "I iii7 IVmaj7 Vsus4", "vi7 IVmaj7 Iadd9 iii7"), ("drift", "i7 VII VImaj7 III", "VImaj7 III VII i7"), 4.0, "keys", "bell", 0.1),
     "intimate": Mood(0.25, {"keys": 0, "pad": 0.12, "sub": 0.3, "strings": 0.4, "snap": 0.7, "shaker": 0.8, "kick": 0.85, "bells": 0.2},
                      ("vow", "IVmaj7 I vi7 V", "I V vi7 IVmaj7"), ("vow", "i VI III VII", "iv7 i VImaj7 VII"), 3.6, "keys", "bell", 0.15),
-    "wonder": Mood(0.45, {"pad": 0, "pluck": 0.15, "bells": 0.1, "sub": 0.2, "choir": 0.4, "keys": 0.3, "strings": 0.5, "kick": 0.6, "shaker": 0.6, "snap": 0.7, "taiko": 0.8, "hats": 0.8, "lead": 0.75},
+    "wonder": Mood(0.45, {"pad": 0, "pluck": 0.18, "bells": 0.1, "sub": 0.28, "choir": 0.42, "keys": 0.46, "strings": 0.5, "kick": 0.6, "shaker": 0.6, "snap": 0.7, "taiko": 0.8, "hats": 0.8, "lead": 0.75},
                    ("open", "Iadd9 iii7 IVmaj7 V", "vi7 IVmaj7 Iadd9 V", "IVmaj7 V vi7 Iadd9"), ("open", "VImaj7 VII i7 IIIadd9", "i7 III VImaj7 VII"), 3.2, "bells", "bell"),
-    "tense": Mood(0.4, {"drone": 0, "tick": 0.15, "kick": 0.2, "bass": 0.3, "spiccato": 0.38, "taiko": 0.45, "toms": 0.6, "strings": 0.6, "hats": 0.7, "horns": 0.8},
+    "tense": Mood(0.4, {"drone": 0, "air": 0.1, "kick": 0.12, "tick": 0.34, "bass": 0.5, "spiccato": 0.56, "taiko": 0.45, "toms": 0.6, "strings": 0.6, "hats": 0.7, "horns": 0.8},
                   ("shadow", "vi iii IV vi", "vi IV ii iii"), ("shadow", "i v VI iv", "i VI iv v"), 4.0, "drone", "taiko", 0.25),
     "drive": Mood(0.6, {"pluck": 0, "pad": 0.1, "bass": 0.15, "kick": 0.2, "hats": 0.35, "clap": 0.35, "spiccato": 0.5, "shaker": 0.5, "strings": 0.65, "toms": 0.7, "horns": 0.85, "lead": 0.75},
                   ("epic", "I V vi IV", "vi V IV V"), ("epic", "i III VII VI", "i VII VI VII"), 2.4, "pluck", "hit"),
     "triumph": Mood(0.9, {"pad": 0, "strings": 0, "sub": 0, "bells": 0, "bass": 0.2, "pluck": 0.25, "kick": 0.3, "choir": 0.4, "clap": 0.45, "taiko": 0.45, "hats": 0.5, "horns": 0.5, "shaker": 0.6, "lead": 0.6, "toms": 0.7},
                     ("anthem", "I IV vi V", "IV V vi I"), ("rise", "VI III VII i", "VI VII i III"), 2.4, "lead", "impact"),
-    "mystery": Mood(0.3, {"drone": 0, "pad": 0.05, "bells": 0.1, "pizz": 0.22, "shimmer": 0.3, "tick": 0.4, "solo": 0.35, "softkick": 0.5, "strings": 0.45, "choir": 0.6, "taiko": 0.7, "spiccato": 0.75},
+    "mystery": Mood(0.3, {"drone": 0, "air": 0.1, "pad": 0.12, "bells": 0.1, "pizz": 0.22, "shimmer": 0.3, "tick": 0.4, "solo": 0.35, "softkick": 0.5, "strings": 0.45, "choir": 0.6, "taiko": 0.7, "spiccato": 0.75},
                     ("vi bVII vi IV", "vi iii bVII IV", "shadow"), ("i bII i VI", "i IV i VI", "i v bII i"), 4.8, "bells", "bell", 0.15, "tense", True),
-    "night": Mood(0.3, {"pad": 0, "keys": 0.1, "sub": 0.15, "shimmer": 0.25, "softkick": 0.35, "brush": 0.4, "solo": 0.5, "upright": 0.45, "snap": 0.6, "strings": 0.6, "pluck": 0.75},
+    "night": Mood(0.3, {"pad": 0.1, "keys": 0, "sub": 0.25, "shimmer": 0.25, "softkick": 0.35, "brush": 0.4, "solo": 0.5, "upright": 0.45, "snap": 0.6, "strings": 0.6, "pluck": 0.75},
                   ("IVmaj9 iii7 vi9 Imaj7", "Imaj9 vi9 IVmaj9 Vsus4", "vi9 IVmaj9"), ("i9 VImaj7 iv9 VII", "VImaj7 VII i9 III", "i9 iv9"), 4.8, "keys", "bell", 0.2, "calm"),
     "machine": Mood(0.5, {"pulse": 0, "tick": 0.08, "seq": 0.16, "sub": 0.1, "pad": 0.25, "kick": 0.32, "hats": 0.4, "ping": 0.45, "clap": 0.58, "toms": 0.7, "strings": 0.75, "choir": 0.85},
                     ("vi vi IV iii", "vi ii vi IV"), ("i i VI VII", "i v i VI", "i iv i VII"), 4.0, "seq", "hit", 0.2, "drive"),
@@ -61,9 +63,9 @@ MOODS = {
     "heart": Mood(0.4, {"keys": 0, "pad": 0.1, "strings": 0.25, "solo": 0.3, "sub": 0.28, "shimmer": 0.45, "softkick": 0.5, "brush": 0.6, "choir": 0.6, "horns": 0.75, "taiko": 0.85, "lead": 0.8},
                   ("I V vi IV", "IV I V vi", "vow"), ("i VI III VII", "VI III VII i"), 3.2, "keys", "bell", 0.1, "intimate"),
 }
-PARTS = ("pad", "drone", "shimmer", "strings", "spiccato", "choir", "horns", "lead", "solo", "keys", "pluck", "mallet", "pizz", "seq", "ping", "bells", "bass", "pulse", "upright", "sub", "kick", "softkick", "clap", "snap", "brush", "hats", "shaker", "toms", "taiko", "tick")
+PARTS = ("pad", "drone", "air", "shimmer", "strings", "spiccato", "choir", "horns", "lead", "solo", "keys", "pluck", "mallet", "pizz", "seq", "ping", "bells", "bass", "pulse", "upright", "sub", "kick", "softkick", "clap", "snap", "brush", "hats", "shaker", "toms", "taiko", "tick")
 DRUMS = ("kick", "softkick", "clap", "snap", "brush", "hats", "shaker", "toms", "taiko", "tick")
-EFFECTS = ("riser", "reverse", "impact", "drop", "down", "crash")
+EFFECTS = ("riser", "reverse", "impact", "drop", "down", "crash", "sink")
 # What a sound that stays does not do in the break before a blow, so that the blow has silence to land in.
 BREAKS = ("bass", "pulse", "upright", "pluck", "mallet", "pizz", "seq", "ping", "spiccato", "keys", "bells", "lead", "solo", *DRUMS)
 
@@ -88,7 +90,7 @@ TUNES = {
 }
 RUNS = [(0, 2, 1, 3, 2, 4, 3, 1), (0, 1, 2, 4, 3, 2, 1, 2), (0, 3, 1, 4, 2, 3, 1, 2), (0, 2, 4, 3, 1, 3, 2, 4), (2, 0, 3, 1, 4, 2, 3, 0), (4, 3, 2, 0, 1, 2, 3, 2), (0, 4, 2, 4, 1, 3, 2, 3)]
 # Where a run rests, in one bar of sixteenths and in one of eighths.
-RESTS = {4: ("x" * 16, "xxx.xxx.xxx.xxx.", "x.xxx.xxx.xxx.xx", "xxxx.xx.xxxx.xx.", "x..xx..xx.x.xxxx"), 2: ("x" * 8, "xx.xxx.x", "xxx.xxx.", "x.xxx.xx", "xxxx.xxx")}
+RESTS = {1: ("xxxx", "xx.x", "x.xx", "x.x."), 4: ("x" * 16, "xxx.xxx.xxx.xxx.", "x.xxx.xxx.xxx.xx", "xxxx.xx.xxxx.xx.", "x..xx..xx.x.xxxx"), 2: ("x" * 8, "xx.xxx.x", "xxx.xxx.", "x.xxx.xx", "xxxx.xxx")}
 
 
 SWING = 0.66   # Where the second eighth of a beat is, for a band that swings.
@@ -130,6 +132,7 @@ class Section:
     blow: float = 0.0        # How strong its start is, from 0 to 1.
     home: object = None      # For the last section: the last chord, and the chord that leads to it.
     leads: object = None
+    form: object = field(default_factory=forms.Form)  # How it grows, rests, stops and hits.
 
     @property
     def like(self):
@@ -144,7 +147,7 @@ class Section:
 
     def power(self, beat):
         a, b = self.energy
-        return a + (b - a) * min(1.0, max(0.0, (beat - self.start) / max(1, self.end - self.start)))
+        return min(1.0, max(0.0, a + (b - a) * min(1.0, max(0.0, (beat - self.start) / max(1, self.end - self.start))) + self.form.drive(beat)))
 
 
 class Speech:
@@ -199,7 +202,7 @@ class Composer:
         if section.parts[part] <= 0:
             return True
         bars = (section.end - section.start) // self.meter
-        long = bars >= 8
+        long = bars >= 8 and not section.form.drives
         if bars >= 16:
             # Every second eight bars of a long section have less in them, as a verse does.
             power -= 0.07 * ((beat - section.start) // (8 * self.meter) % 2)
@@ -225,7 +228,20 @@ class Composer:
             self.notes[section.index].append(note)
 
     def put(self, section, part, beat, beats, note=0, level=1.0, shift=0.0, named=False, **how):
-        """Add a note. A note in the break before a blow is not played, and one that reaches into it stops there."""
+        """Add a note. A note in a rest, or in the break before a blow, is not played. One that reaches into it stops there,
+        and what stays comes back after it."""
+        if section.form.rests and not named and part not in EFFECTS:
+            stays, holds, rings = part not in BREAKS, part in ("drone", "air"), part in ("keys", "bells", "mallet", "ping", "pluck")
+            for at, until, after in section.form.pieces(beat, beats, holds or rings):
+                if at > beat + 1e-6 and not stays or rings and section.form.rest(at):
+                    break
+                cut = until < beat + beats - 1e-6
+                more = {**how, **({"fall": max(how.get("fall") or 0.6, 1.1)} if cut and stays and not holds else {}), **({"rise": min(how.get("rise") or 0.3, 0.12)} if after and stays and at > beat else {})}
+                self._put(section, part, at, until - at, note, level, shift, named, **more)
+            return
+        self._put(section, part, beat, beats, note, level, shift, named, **how)
+
+    def _put(self, section, part, beat, beats, note, level, shift, named, **how):
         last = section.end - section.cut
         if part in BREAKS and beat >= last - 1e-6:
             return
@@ -367,6 +383,13 @@ class Composer:
             if bar % 4 == 2 and section.power(beat) > 0.25 and (low + 20) % 12 in self.scale and rng.random() < 0.8:
                 self.put(section, "drone", beat + rng.choice((0, 1)), beats * rng.choice((1.0, 1.6, 2.4)), low + 20, 0.22, light=(0.1, 0.3), rise=1.1, fall=1.2)
 
+    def air(self, section):
+        """What is high and has no note, so that a dark section has a top. It comes and goes by itself."""
+        for at in range(0, section.end - section.start, 4 * self.meter):
+            beat = section.start + at
+            if self.plays(section, "air", beat):
+                self.put(section, "air", beat, min(4 * self.meter, section.end - beat), 81, 1.0, rise=2.4, fall=1.6)
+
     def sub(self, section):
         for beat, beats, chord in section.slots:
             if not self.plays(section, "sub", beat):
@@ -438,7 +461,8 @@ class Composer:
                 if not self.plays(section, "pluck", now):
                     continue
                 power = section.power(now)
-                fine = 4 if power >= (0.5 if drive else 0.6) else 2
+                # Little energy is one note in a beat, and then two, and then four.
+                fine = 4 if power >= (0.5 if drive else 0.6) else 2 if power >= (0.25 if drive else 0.42) else 1
                 order = RUNS[(first + self.turn(section, "pluck", now, len(RUNS))) % len(RUNS)]
                 # The same run from another note of the chord is its inversion, and a rest in it is another rhythm.
                 from_ = (1, 0, 2, 3)[self.turn(section, "register", now, 4)]
@@ -519,11 +543,13 @@ class Composer:
                                 self.put(section, "keys", now + start + (k * 0.5 if way == 3 and size >= 2 else 0), ring - start, note, soft(0.6 if start == 0 else 0.48), self.late(rng, 4) + 0.012 * k, force=0.35 + 0.3 * power)
                     continue
                 shape = rng.choice(((0, 1, 2, 3, 2, 1), (0, 2, 1, 3, 1, 2), (1, 2, 3, 2, 1, 2), (0, 1, 3, 2, 3, 1)))
-                places = [0.5 * k for k in range(1, 2 * size)]
+                # With little energy, the right hand has some notes on the beats, and the rest of the bar is the pedal.
+                thin = power < 0.42
+                places = [0.5 * k for k in range(2 if thin else 1, 2 * size, 2 if thin else 1)]
                 for k, place in enumerate(places):
                     time = now + place
                     busy = self.speech.busy(self.seconds(time), self.beat)
-                    keep = 0.5 + 0.4 * power + (0.28 if place == int(place) else 0) - (0.1 * busy if section.like == "intimate" else 0)
+                    keep = (0.14 if thin else 0.42) + 0.4 * power + (0.28 if place == int(place) else 0) - (0.1 * busy if section.like == "intimate" else 0)
                     if rng.random() > keep:
                         continue
                     self.put(section, "keys", time, size - place + 0.6, row[shape[k % 6]], soft(0.62 if place == int(place) else 0.5), self.late(rng, 9), force=0.3 + 0.2 * power)
@@ -541,7 +567,7 @@ class Composer:
             for k in range(2 * beats):
                 time = beat + k / 2
                 busy = self.speech.busy(self.seconds(time), self.beat)
-                if rng.random() < (0.05 if busy > 0.5 else 0.22):
+                if rng.random() < (0.03 if busy > 0.5 else 0.16):
                     self.put(section, "bells", time, 2, rng.choice(notes), rng.uniform(0.4, 0.75), self.late(rng, 5), pan=rng.uniform(-0.6, 0.6), force=0.5)
 
     # ── The parts of a machine, of a laboratory, and of a band in a cellar ──
@@ -601,7 +627,7 @@ class Composer:
                 power = section.power(now)
                 shape = ((0, 2, 1, 2), (1, 3, 2, 4), (0, 3, 2, 3), (2, 4, 3, 1))[self.turn(section, "mallet", now, 4)]
                 rests = RESTS[2][self.turn(section, "mallet rests", now, len(RESTS[2]))]
-                for k in range(2 if power < 0.6 else 4):
+                for k in range(1 if power < 0.4 else 2 if power < 0.6 else 4):
                     fine = 2 if power < 0.6 else 4
                     place = (at % self.meter) * 2 + k * 2 / fine
                     if rests[int(place) % len(rests)] == "." or (place != int(place) and rng.random() < 0.55):
@@ -753,7 +779,7 @@ class Composer:
                 if on("snap", now) and (at in (1, 3) if mood == "heist" and meter == 4 else at == 2 or (meter == 4 and mood == "intimate" and at == 1 and count % 2)):
                     hit("snap", now, 0.8 * air, 4)
                 if on("tick", now):
-                    for k in ((0, 0.5), (0,), (0, 0.75), (0.5,))[way["tick"]]:
+                    for k in ((0, 0.5), (0,), (0, 0.75), (0.5,))[way["tick"]] if power > 0.5 else ((0,) if at % 2 == 0 else ()):
                         hit("tick", now + k, (0.8 if at == 0 and not k else 0.5) * air, 1.5, pan=0.35 if k else -0.35)
                 if on("hats", now):
                     self.hats(section, now, at, power, way["hats"], air, hit, rng)
@@ -914,7 +940,7 @@ class Composer:
         """The sound of a moment: what its mood does, or what the plan names."""
         for place in moments:
             # The accent of a moment without a grid belongs to the end of a word or to a picture, so the author names it.
-            kind, named = place.given.get("accent", MOODS[section.mood].accent if place.exact else "none"), "accent" in place.given
+            kind, named = place.given.get("accent", MOODS[section.mood].accent if place.exact or "mark" in place.given else "none"), "accent" in place.given
             at = self.seconds(place.beat) if place.exact else place.spoken
             beat = at / self.beat
             power = section.power(beat)
@@ -940,6 +966,40 @@ class Composer:
                 self.effect(section, "drop", at, 0.8)
             elif kind == "snap":
                 play("snap", 0, 0.3, 0, 1.0, 0.6)
+
+    def hits(self, section):
+        """All the players together: what a section names, and where a strong one comes back after a rest."""
+        for at, strong, named in section.form.hits:
+            beat = at / self.beat
+            power, chord = section.power(beat), self.chord_at(section, beat)
+            low = near(chord.bass, 36)
+            play = lambda part, seconds, note=0, level=1.0, late=0.0, force=0.9: self.play(section, Note(part, at + late, seconds, note, level * strong, force=force), named)
+            if section.like in ("tense", "drive", "triumph"):
+                for note in (low, low + 12, *(harmony.voicing(chord, None, 55, 74, 3) if power > 0.4 or named else ())):
+                    play("spiccato", 0.5, note, 0.75, force=1.0)
+                play("taiko" if section.like == "tense" or section.mood in ("chase", "triumph") else "kick", 1.0, 0, 1.0, force=0.85)
+                if named or section.may("sub"):
+                    play("sub", 0.5, low if low < 40 else low - 12, 0.9)
+                if named:
+                    self.effect(section, "impact", at, 0.35 + 0.4 * power, force=0.6)
+            elif section.like == "heist":
+                play("snap", 0.3, 0, 1.0)
+                play("upright", 0.8, low + 2 if low + 2 in range(28, 45) else low, 1.1)
+                for note in harmony.voicing(chord, None, 57, 74, 3):
+                    play("pizz", 0.4, note, 0.8)
+            else:
+                # A quiet section hits with a low note and its chord, and a light over it.
+                for k, note in enumerate((low + 5 if low < 33 else low, *harmony.voicing(chord, None, 57, 76, 3))):
+                    play("keys" if section.mood not in ("lab",) else "mallet", 2.4, note + (12 if section.mood == "lab" and k == 0 else 0), 0.95, 0.006 * k, force=0.6)
+                for note in self.ladder(chord, 79, 2):
+                    play("bells", 2.0, note, 0.45, 0.01, force=0.5)
+
+    def silences(self, section):
+        """The low tone in a stop: it is all that is left, and it ends before the blow."""
+        for a, b, depth in section.form.stops:
+            if b - a > 0.35:
+                low = near(self.chord_at(section, max(section.start, a / self.beat)).bass, 31)
+                self.play(section, Note("sink", a + 0.02, b - a - 0.13, low if low > 26 else low + 12, 0.9 if depth >= forms.DEEP else 0.6), True)
 
     def lead_in(self, section, before):
         """What leads into a section, and what marks its start. A riser is softer under the voice."""
@@ -1013,14 +1073,14 @@ class Composer:
         if strong:
             for part in filter(has, ("kick", "taiko")):
                 put(part, force=0.8)
-            if has("taiko") or has("kick"):
+            if (has("taiko") or has("kick")) and section.mood not in SOFT:
                 self.effect(section, "impact", at, 0.3 + 0.5 * power, force=0.6)
                 self.effect(section, "crash", at, 0.3 + 0.5 * power)
 
     def compose(self):
         for k, section in enumerate(self.sections):
             before = self.sections[k - 1] if k else None
-            for part in (self.pad, self.choir, self.shimmer, self.strings, self.horns, self.sub, self.bass, self.pulse, self.upright, self.pluck, self.mallet, self.pizz, self.seq, self.ping, self.spiccato, self.keys, self.bells):
+            for part in (self.pad, self.choir, self.air, self.shimmer, self.strings, self.horns, self.sub, self.bass, self.pulse, self.upright, self.pluck, self.mallet, self.pizz, self.seq, self.ping, self.spiccato, self.keys, self.bells):
                 part(section)
             if "drone" in section.parts:
                 self.drone(section)
@@ -1030,6 +1090,8 @@ class Composer:
             first, last = section.start if k else 0, self.sections[k + 1].start if k + 1 < len(self.sections) else 10 ** 9
             self.accents(section, [m for m in self.moments if first <= m.beat < last and not (m.exact and m.beat == section.start and section.lead_in and "accent" not in m.given)])
             self.lead_in(section, before)
+            self.hits(section)
+            self.silences(section)
             if k == len(self.sections) - 1:
                 self.ending(section)
         return self.notes
@@ -1071,11 +1133,14 @@ def arc(k, count, mood):
     scene to scene, steps back before the last one, and ends high. A quiet mood moves less, and so does a film of two scenes."""
     if count < 2:
         return 0.0
-    move = -0.2 + 0.36 * k / (count - 1) if k < count - 1 else 0.24
-    return (move - 0.14 * (k == count - 2 and count > 3)) * (0.6 if mood in ("calm", "intimate") else 1.0) * min(1.0, (count - 1) / 3)
+    move = -0.30 + 0.46 * k / (count - 1) if k < count - 1 else 0.24
+    return (move - 0.22 * (k == count - 2 and count > 3) - 0.10 * (k == 1 and count > 4)) * (0.6 if mood in ("calm", "intimate") else 1.0) * min(1.0, (count - 1) / 3)
 
 
-def arrange(plan, score, line, seed):
+SOFT = ("heart", "night")
+
+
+def arrange(plan, score, line, seed, speech, marks=None):
     """The sections of a score: their chords, their parts, and how one leads into the next."""
     key = harmony.key_of(plan["key"])
     beat, meter = 60.0 / plan["tempo"], plan["meter"]
@@ -1121,15 +1186,62 @@ def arrange(plan, score, line, seed):
         even = random.Random(f"{seed}/{k}/into").choice((("reverse", mark), (mark,), ("reverse", mark), ("fill", mark) if "kick" in before.parts and before.energy[1] >= 0.45 else ("reverse",)))
         # Drums lead into a section only where one of the two has drums. A quiet film has none.
         drums = any(part in own.parts and own.parts[part] <= max(own.energy) + 0.05 for own in (before, section) for part in ("toms", "taiko"))
-        automatic = (("riser", "fill", "impact", "drop") if drums else ("riser", "impact", "drop")) if rise >= 0.3 and not gap else ("reverse", "impact") if rise >= 0.14 else even if rise > -0.12 else ("drop",) if section.like == "tense" and before.energy[1] > 0.5 else (mark,)
+        # A heart and a night have no blows. What is strong in them comes up by itself.
+        soft = section.mood in SOFT
+        automatic = (("riser", "bell") if soft else ("riser", "fill", "impact", "drop") if drums else ("riser", "impact", "drop")) if rise >= 0.3 and not gap else (("reverse", "bell") if soft else ("reverse", "impact")) if rise >= 0.14 else even if rise > -0.12 else ("drop",) if section.like == "tense" and before.energy[1] > 0.5 else (mark,)
         section.lead_in = given_into(section.given, automatic if section.parts else ())
         before.swell = rise >= 0.14
         if "impact" in section.lead_in:
             section.blow = min(1.0, section.energy[0] + 0.1)
             length = section.start - before.start
-            if rise >= 0.3 and not gap and length >= 2 * meter:
-                before.cut = 1.0 if rise >= 0.5 and beat < 0.75 else 0.5
+            if rise >= 0.2 and not gap and length >= 2 * meter:
+                before.cut = 1.0 if rise >= 0.4 and beat < 0.9 else 0.5
+    for k, section in enumerate(sections):
+        following = sections[k + 1] if k + 1 < len(sections) else None
+        section.form = forms.shape(section, following, speech, meter, beat, random.Random(f"{seed}/{k}/form"))
+        if section.cut and following is not None:
+            # The music stops before a blow, and its echoes with it.
+            section.form.stops.append((following.start * beat - section.cut * beat, following.start * beat, forms.SHALLOW))
+        named(section, following, beat, meter, line, marks)
     return sections
+
+
+def places(entries, section, line, marks):
+    """The times of the places that a section names, in seconds: a word, a beat of the voice, or each mark of the picture
+    with that name that is in the section."""
+    for entry in entries:
+        if "mark" in entry:
+            for mark in marks or ():
+                if mark["name"] == entry["mark"] and entry.get("scene", mark["scene"]) == mark["scene"]:
+                    yield mark["time"], entry
+        else:
+            scene = entry.get("scene", section.given.get("scene"))
+            beat = line.beat(scene, entry.get("beat", section.given.get("beat", 0) if "scene" not in entry else 0))
+            offset = tempo.offset_of(entry, beat.take)
+            if offset is not None:
+                yield beat.start + offset, entry
+
+
+def named(section, following, beat, meter, line, marks):
+    """The rests, the stops and the hits that a plan names. They are at their own time: the voice and the picture do not wait."""
+    start, end = section.start * beat, section.end * beat
+    inside = lambda time: start - 0.05 <= time < end + 0.05
+    form, given = section.form, section.given
+    for time, entry in places(given.get("stops", ()), section, line, marks):
+        if inside(time):
+            long = entry.get("seconds", min(1.4, max(0.6, beat)))
+            form.stops.append((max(start, time - long), time, forms.DEEP))
+            form.rests.append(((max(start, time - long)) / beat, time / beat, True))
+            form.hits.append((time, 1.0, True))
+    for time, entry in places(given.get("rests", ()), section, line, marks):
+        if inside(time):
+            form.rests.append((time / beat, min(section.end, (time + entry.get("seconds", 2 * meter * beat if meter * beat < 2.2 else meter * beat)) / beat), True))
+    for time, entry in places(given.get("hits", ()), section, line, marks):
+        if inside(time):
+            form.hits.append((time, 1.0, True))
+    # A hit that the plan names takes the place of one that comes by itself near it.
+    mine = [time for time, _, own in form.hits if own]
+    form.hits = [hit for hit in form.hits if hit[2] or all(abs(hit[0] - time) > 1.5 * beat for time in mine)]
 
 
 def given_into(given, automatic=()):
@@ -1138,9 +1250,14 @@ def given_into(given, automatic=()):
     return tuple(given["into"]) if isinstance(given["into"], list) else () if given["into"] == "none" else (given["into"],)
 
 
-def compose(plan, score, line, seed):
-    """The sections of a score and the notes of each one."""
+def compose(plan, score, line, seed, marks=None):
+    """The sections of a score and the notes of each one. `marks` are the marks of the picture, for a plan that names some."""
     speech = Speech(line.beats, line.total)
-    sections = arrange(plan, score, line, seed)
-    notes = Composer(plan, sections, score.moments, speech, line.total, seed).compose()
+    sections = arrange(plan, score, line, seed, speech, marks)
+    moments = [moment for moment in score.moments if moment]
+    for index, given in enumerate(plan["moments"]):
+        for mark in (marks or ()) if "mark" in given else ():
+            if mark["name"] == given["mark"] and given.get("scene", mark["scene"]) == mark["scene"]:
+                moments.append(tempo.Place(f"moments[{index}]", f'mark "{given["mark"]}"', mark["time"], round(mark["time"] * plan["tempo"] / 60), 0.0, given, False))
+    notes = Composer(plan, sections, moments, speech, line.total, seed).compose()
     return sections, notes, speech

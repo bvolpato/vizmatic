@@ -8,7 +8,7 @@ These tools make the sound of a narrated film and check the result. `vizmatic na
 | `voice.py` | `voice` | Speaks `script.json` with Kokoro on this machine. Writes one WAV for each beat under `audio/`, and `timing.json` with the time of each word and a fingerprint of what the voice was made from. A take that a run left empty is made again. |
 | `draft.py` | `draft` | Writes a timing with estimated times and no sound, for a look at the scenes without the voice model. Beside a measured timing, it writes `timing.draft.json` and leaves `timing.json`. |
 | `score.py` | `score` | Composes the score of `score.json`. It puts the moments of the plan on the beat, prints how far each one moved, and writes `audio/score.wav`, or the WAV that `mix.music` names. A comment in the WAV says what it was composed from. |
-| (the command line) | `marks` | Compiles the film and writes the moments that the scenes mark with `c.mark` to `audio/marks.json`. The mix reads it when an effect is on a mark. |
+| (the command line) | `marks` | Compiles the film and writes the marks of the scenes, from `c.mark`, to `audio/marks.json`. The mix reads it when an effect is on a mark, and the score when the plan names one. |
 | `mix.py` | `mix` | Lays the takes on the timeline, adds the pad of `soundbed.py` or the score of the film, and the selected effects or legacy chimes, and writes `narration.wav`. It writes `audio/mix.json`, which says what the mix was made from. |
 | `beats.py` | `beats` | Prints where each beat starts and ends, or the spoken words of a scene with their times. |
 | `transcribe.py` | `transcribe` | Transcribes each take with `faster-whisper` and shows the words that differ from the script. |
@@ -18,7 +18,7 @@ These tools make the sound of a narrated film and check the result. `vizmatic na
 | `probe.py` | `probe` | Prints the streams, the chapters, the caption count and the hash of a movie, and if its picture was rendered with the timing of the folder. |
 | `resound.py` | `resound` | Puts a new `narration.wav` into a rendered movie without a new render of the picture. |
 
-`checks.py` holds the checks of the files, in one place. Its `SOUND_EFFECTS` metadata shares the names, descriptions, durations, and default gains without audio dependencies. `film.py` holds what the tools share: the checked film, the place of each beat on the timeline, the records of a mix and of a picture, and how a tool reads its options. `soundbed.py` makes the pad and the first five effects. `foley.py` makes the others, from `acoustics.py`, which has modes, noise that moves, many small events, and the room. `sounds.py` lays them on the timeline, with their length, their place and their distance, and makes room in the beds for the voice. `soundsheet.py` writes the page of `vizmatic sounds sheet`. `studio.py` makes room for a voice in a score, and polishes a voice. The score step has five modules: `tempo.py` puts words on the beat, `harmony.py` reads chords and leads voices, `compose.py` writes the notes, `instruments.py` plays them, and `desk.py` mixes them. The first three have no dependency, so the checks use them.
+`checks.py` holds the checks of the files, in one place. Its `SOUND_EFFECTS` metadata shares the names, descriptions, durations, and default gains without audio dependencies. `film.py` holds what the tools share: the checked film, the place of each beat on the timeline, the records of a mix and of a picture, and how a tool reads its options. `soundbed.py` makes the pad and the first five effects. `foley.py` makes the others, from `acoustics.py`, which has modes, noise that moves, many small events, and the room. `sounds.py` lays them on the timeline, with their length, their place and their distance, and makes room in the beds for the voice. `soundsheet.py` writes the page of `vizmatic sounds sheet`. `studio.py` makes room for a voice in a score, and polishes a voice. The score step has six modules: `tempo.py` puts words on the beat, `harmony.py` reads chords and leads voices, `forms.py` gives each section its shape, its rests and its stops, `compose.py` writes the notes, `instruments.py` plays them, and `desk.py` mixes them. The first three and `compose.py` have no dependency. The checks use `tempo.py` and `harmony.py`.
 
 - Every tool checks the files of the film before it does anything, so a mistake in a file is one line and never a stack. This holds for a `timing.json` that was changed by hand too.
 - A tool refuses an option that it does not have.
@@ -120,7 +120,7 @@ The levels are averages over the parts of the score that sound. `mix.py` prints 
 - **The beat.** The author owns the holds of `script.json`, and no tool writes that file. `tempo.align` starts from them, adds silence before a take until its moment is on the grid, and returns a new timing. The silence is the `wait` of a hold, or of the lead, in `timing.json`. `hold` includes it, so the film and the mix read the timing as before. The voice step, the draft step and the score step call the same function, so each of them gives the same timing, and a second run is the same file. `checks.changes` takes the `wait` out before it compares a hold with the script. `checks.beat_state` compares the silence of the timing with the silence that the plan asks for now, and a step that reads the timing stops when the two differ.
 - **The notes.** `compose.py` makes notes and no sound. A part draws its chances from the seed, its section and its name, so a change of one section does not change the chances of the others. The voices of a pad go on from the section before, so its chords can move. The tune of the film is one of a few, chosen by the seed, and it is written as steps on a chord, so it fits each progression.
 - **The sound.** A sound that stays is a group of players with pitches that drift. A sound that dies away has several takes. Its samples depend on its name, its note and the seed, and not on what was made before. `np.random.RandomState` keeps its numbers in each version of numpy. The last bit of a sample can differ between two machines, because their sines do.
-- **The desk.** A section is played by itself. `desk.CHANNELS` has the filter, the equalizer, the width and the sends of each part, and its level beside the other parts. The parts that stay are measured and set to that level. A drum has a fixed gain, and the kit is pressed and put back under itself. Then the section gets its loudness, from -34 LUFS at energy 0 to -10 at energy 1, before the whole score is set to its peak. `desk.correction` moves the balance of a section a part of the way to the balance of a record, by 4 dB at most.
+- **The desk.** A section is played by itself. `desk.CHANNELS` has the filter, the equalizer, the width and the sends of each part, and its level beside the other parts. The parts that stay are measured and set to that level. A drum has a fixed gain, and the kit is pressed and put back under itself. Then the section gets its loudness, from -34 LUFS at energy 0 to -10 at energy 1, and the shape of `forms.py`, before the whole score is set to its peak. `desk.correction` moves the balance of a section a part of the way to the balance of a record, by 4 dB at most.
 - **The mark.** The WAV has a RIFF comment: a name for the times of the voice, the plan, the seed and the tools, and the hash of the samples. It stays with the file in another clone. A WAV with no mark, or whose samples changed, is music that the author chose. The step leaves it, and `film.score_state` calls it current.
 - **The level.** A composed score with no `mix.music.level` gets the level at which the voice is clear by 1 dB more than `mix.py` asks for: 18 dB on average and 10 dB in the nearest beat, in the band of the voice.
 - **The memory.** A score takes about 1.6 GB for 5 minutes of film, and 6 GB for one scene of 15 minutes. The parts of a section are summed as they are made.
@@ -175,24 +175,24 @@ Each effect can also give an `until` anchor using the same time fields as its st
 | `sound` | What it is | Length | Kind | Materials | Its moment |
 |---|---|---|---|---|---|
 | `whoosh` | Air around a thing that moves past. | 0.8 s, or yours | air |  | fastest |
-| `pass` | A thing that goes by from left to right, with its change of pitch. | 1.6 s, or yours | air |  | nearest |
+| `flyby` | A thing that goes by from left to right, with its change of pitch. | 1.6 s, or yours | air |  | nearest |
 | `cloth` | Cloth that moves: a sleeve, a curtain, a flag. | 0.8 s, or yours | touch |  | its start |
 | `wind` | Wind with gusts and a howl. | stays | place |  | its start |
-| `impact` | A blow with a body, a floor and dust. Felt is soft, and metal rings. | 3 s | blow | stone, felt, wood, metal, glass | its start |
+| `impact` | A blow in a large space. Felt is soft, stone breaks, wood splits, and metal rings. | 4.5 s | blow | stone, felt, wood, metal, glass | its start |
 | `sub` | One deep hit that is felt more than heard. | 1.9 s | blow |  | its start |
-| `boom` | A large, far explosion that rolls away. | 4.4 s | blow |  | its start |
-| `drop` | A tone that falls under everything. | 2.3 s | blow |  | its start |
+| `boom` | A large, far explosion that rolls away. | 6 s | blow |  | its start |
+| `bass-drop` | A tone that falls under everything. | 2.3 s | blow |  | its start |
 | `riser` | Air and tones that rise, and stop. | 2.4 s, or yours | air |  | end |
 | `reverse` | A cymbal and a chord that come backward. | 1.6 s, or yours | air |  | end |
 | `click` | A mouse button, down and up. | 0.22 s | touch |  | its start |
 | `switch` | A light switch that snaps. | 0.3 s | touch |  | snap |
 | `button` | A large button of a machine, down and back. | 0.42 s | touch |  | its start |
-| `key` | A key of a keyboard. A longer one is a person who types. | 0.2 s, or yours | touch |  | its start |
+| `keyboard` | A key of a keyboard. A longer one is a person who types. | 0.2 s, or yours | touch |  | its start |
 | `typewriter` | A typewriter. A longer one is a person who types. | 0.28 s, or yours | touch |  | its start |
 | `shutter` | A camera takes a picture. | 0.5 s | touch |  | its start |
 | `projector` | A film projector: its claw, its motor and its fan. | stays | place |  | its start |
 | `tape` | A tape machine that starts, and runs with its hiss. | stays | touch |  | its start |
-| `paper` | A sheet that slides on a table. | 0.5 s, or yours | touch |  | its start |
+| `paper-slide` | A sheet that slides on a table. | 0.5 s, or yours | touch |  | its start |
 | `page` | A page that turns. | 0.8 s, or yours | touch |  | turn |
 | `tear` | Paper that is torn. | 0.7 s, or yours | touch |  | its start |
 | `crumple` | Paper that is crushed in a hand. | 1.1 s, or yours | touch |  | its start |
@@ -203,14 +203,14 @@ Each effect can also give an `until` anchor using the same time fields as its st
 | `dice` | Two dice that roll for a time, and come to rest at the end of it. | 1.5 s, or yours | hit | wood, felt, stone, glass, metal | its start |
 | `card` | A card that is flipped. | 0.38 s | touch |  | snap |
 | `knock` | Knuckles on a door, three times. A longer one is more knocks. | 0.62 s, or yours | hit | wood, metal, glass, stone | its start |
-| `clank` | Heavy metal that is hit and rings. | 2.2 s | hit |  | its start |
-| `glass` | The ting of a glass. | 3.6 s | hit |  | its start |
-| `crack` | Glass that breaks, and its pieces that fall. | 1.5 s | hit |  | its start |
-| `stone` | A heavy block of stone that slides and stops. | 1.8 s, or yours | hit |  | its start |
-| `gears` | Wheels with teeth that turn. | stays | hit |  | its start |
+| `clank` | Iron that falls on iron, and rattles until it lies still. | 4 s | hit |  | its start |
+| `glass-ting` | The ting of a glass. | 3.6 s | hit |  | its start |
+| `glass-break` | Glass that breaks, and its pieces that fall. | 1.5 s | hit |  | its start |
+| `stone-slide` | A heavy block of stone that slides and stops. | 1.8 s, or yours | hit |  | its start |
+| `gears` | Wheels with teeth that turn. | stays | place |  | its start |
 | `ratchet` | A ratchet that turns, fast in the middle. | 1.1 s, or yours | touch |  | its start |
 | `lock` | A key goes in and turns, and the bolt moves. | 1.25 s | hit |  | bolt |
-| `door-open` | A latch, and a door that creaks open. | 1.6 s | hit | wood, metal | latch |
+| `door-open` | A latch, and a door that creaks open. | 2 s | hit | wood, metal | latch |
 | `door-close` | A door that falls shut. A size of 2 is a heavy one. | 1.6 s | hit | wood, metal | slam |
 | `drawer` | A drawer that slides out to its stop. | 0.9 s, or yours | hit | wood, metal | its start |
 | `steps` | Steps of a person. | 2.2 s, or yours | hit | wood, stone, snow | its start |
@@ -224,8 +224,8 @@ Each effect can also give an `until` anchor using the same time fields as its st
 | `heartbeat` | A heart, at 66 beats in one minute. | 3.2 s, or yours | hit |  | its start |
 | `breath` | One breath, in and out. | 3 s, or yours | touch |  | its start |
 | `crowd` | A room full of people who talk. No word can be heard. | stays | place |  | its start |
-| `station` | The bell on the platform of a station. | 5 s, or yours | tone |  | its start |
-| `train` | A train that goes by from left to right. | 8 s, or yours | blow |  | nearest |
+| `station-bell` | The bell on the platform of a station. | 5 s, or yours | tone |  | its start |
+| `train` | A train that goes by from left to right. | 8 s, or yours | air |  | nearest |
 | `engine` | A motor that runs. | stays | place |  | its start |
 | `servers` | A room of machines: fans, air and a disk now and then. | stays | place |  | its start |
 | `buzz` | The hum of electricity through something loose. | stays | touch |  | its start |
@@ -265,5 +265,6 @@ How the sounds are made:
 - A thing that is hit is its modes. The loss factor of its material sets the decay of each mode: a mode of frequency f falls by 60 dB in 2.2 / (f × loss) seconds, and not slower than a thing that stands on something. The contact is a half of a sine, so a soft or slow contact leaves the high modes alone.
 - A bubble in water has the frequency 3.26 m/s over its radius (Minnaert), and the loss 0.13 / r + 0.0072 r^-1.5 in each second. Its pitch rises as it comes up. Drops, pouring, a splash, and a river are many bubbles.
 - Air, paper and fire are noise whose spectrum moves with the speed of the thing, and events whose levels follow a power law.
-- A creak is a row of slips through the modes of a door. A thing that goes by has a level of one over its distance, and the pitch of its speed.
+- A creak is a row of slips, each at a pull of its own, that knock on the modes of a door. An arc is clusters of snaps with levels of a power law. A motor is four cylinders that each fire a little early or late. A talker is a throat, a mouth that goes from vowel to vowel, and the noise of consonants, and it says no word. A crowd is many talkers.
+- A thing that goes by has a level of one over its distance, and the pitch of its speed. A large blow brings its own space.
 

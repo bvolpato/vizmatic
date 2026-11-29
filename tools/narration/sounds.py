@@ -30,7 +30,12 @@ class Laid:
     at: float            # The time that its moment is on.
     bed: bool
     where: str
-    track: object = field(repr=False, default=None)
+    level: float = 0.0   # The decibels that film.json adds, or None where it gives a gain.
+    gain: float = 1.0
+    cut: bool = False    # The film ends before it does.
+    loud: float = -99.0  # Its own loudness in the mix, in LUFS, before anything else is added to it.
+    first: int = 0       # The first twentieth of a second that it sounds in, and its power in each, in the band of the voice.
+    band: object = field(repr=False, default=None)
 
 
 def plain(spec):
@@ -54,10 +59,10 @@ def marked(spec, line, marks, where):
 
 
 def times(spec, line, marks, where, anchor):
-    """Each time of an effect, with what the picture says of it: (time, seconds or None, places or None)."""
+    """Each time of an effect, with what the picture says of it: (time, seconds or None, places or None, scene or None)."""
     if "mark" in spec:
-        return [(mark["time"] + spec.get("offset", 0.0), mark.get("seconds"), mark.get("x")) for mark in marked(spec, line, marks, where)]
-    return [(anchor(spec, line, where), None, None)]
+        return [(mark["time"] + spec.get("offset", 0.0), mark.get("seconds"), mark.get("x"), mark["scene"]) for mark in marked(spec, line, marks, where)]
+    return [(anchor(spec, line, where), None, None, scene_of(line, spec["scene"]) if "scene" in spec else None)]
 
 
 def ending(spec, at, line, marks, where, anchor):
@@ -74,10 +79,10 @@ def ending(spec, at, line, marks, where, anchor):
     return min(after)
 
 
-def stretch(spec, line):
-    """The time of a bed that names a scene and no more: the picture of the scene, from its opening to its end."""
+def stretch(scene, line):
+    """The time of the picture of a scene, from its opening to its end. A bed that names a scene and no more has all of it."""
     ids = list(line.scenes)
-    scene = line.beat(spec["scene"], 0).scene
+    scene = scene_of(line, scene)
     first, last = scene == ids[0], scene == ids[-1]
     own = [beat for beat in line.beats if beat.scene == scene]
     return (line.intro if first else max(0.0, line.scenes[scene] - OPENS)), (line.total if last else own[-1].until + 0.25)
@@ -93,7 +98,7 @@ def loop(clip, seconds, rng):
     return foley.lay(x, seconds, rng)
 
 
-def sound_of(spec, seconds, seed, top, read):
+def sound_of(spec, seconds, seed, across, read):
     """The samples of an effect at the loudness of a voice, its moment, and its level beside a voice in decibels."""
     if "wav" in spec:
         clip = read(spec["wav"])
@@ -103,7 +108,7 @@ def sound_of(spec, seconds, seed, top, read):
     if "kind" not in about:
         import soundbed
         return soundbed.sound_effect(spec["sound"], RATE).astype(np.float64), 0.0, 20 * np.log10(about["gain"])
-    x, moment = foley.render(spec["sound"], seconds, spec.get("size", 1.0), spec.get("speed", 1.0), spec.get("pitch", 0.0), spec.get("material"), spec.get("seed", seed), top)
+    x, moment = foley.render(spec["sound"], seconds, spec.get("size", 1.0), spec.get("speed", 1.0), spec.get("pitch", 0.0), spec.get("material"), spec.get("seed", seed), fastest(across), across is not None or "pan" in spec)
     return x, moment, about["kind"]
 
 
@@ -118,13 +123,14 @@ def lay(samples, line, entries, marks, read, anchor, reference):
         where, name = f"film.json: mix.effects[{index}]", spec.get("sound") or spec["wav"]
         about = checks.SOUND_EFFECTS.get(spec.get("sound"), {})
         bed = bool(spec.get("bed"))
-        for at, moves, across in times(spec, line, marks or [], where, anchor):
+        for at, moves, across, scene in times(spec, line, marks or [], where, anchor):
             end = ending(spec, at, line, marks or [], where, anchor)
             if bed and "scene" in spec and not {"beat", "word", "edge", "mark", "offset"} & set(spec):
-                at, whole = stretch(spec, line)
+                at, whole = stretch(scene, line)
                 end = whole if end is None else end
             elif bed and end is None:
-                end = at + spec["seconds"] if "seconds" in spec else line.total
+                # A bed that starts inside a scene ends with the scene, and one that names no scene goes to the end of the film.
+                end = at + spec["seconds"] if "seconds" in spec else stretch(scene, line)[1] if scene else line.total
             if not 0 <= at < line.total:
                 film.fail(f"{where}: the effect is at {at:.2f} s, and the film is {line.total:.2f} s long. Give a time inside the film")
             if end is not None and end <= at:
@@ -134,7 +140,7 @@ def lay(samples, line, entries, marks, read, anchor, reference):
             spans = end is not None or moves is not None
             # Two of one sound are two takes of it.
             takes[name] = takes.get(name, -1) + 1
-            x, moment, level = sound_of(spec, length, takes[name], fastest(across), read)
+            x, moment, level = sound_of(spec, length, takes[name], across, read)
             fits = about.get("lasts") in ("gesture", "run", "loop") or bed
             start = at if spans and fits else at - moment
             keep = None if end is None or (about.get("lasts") == "gesture") else end - start
@@ -146,15 +152,18 @@ def lay(samples, line, entries, marks, read, anchor, reference):
             begin = int(round(start * RATE))
             if begin < 0:
                 x, begin = acoustics.edges(x[-begin:], 0.005, 0.0), 0
-            n = min(len(x), samples - begin)
-            if n < len(x) and n > 0:
+            n, cut = min(len(x), samples - begin), len(x) - (samples - begin) > RATE // 4
+            if 0 < n < len(x):
                 x = acoustics.edges(x[:n].copy(), 0.0, 0.02)
+            heard = x[:n] * gain if n > 0 else np.zeros((1, 2))
             if n > 0:
-                track[begin:begin + n] += x[:n] * gain
+                track[begin:begin + n] += heard
                 if not bed and about.get("kind") != "place":
-                    send[begin:begin + n] += x[:n] * gain * acoustics.wet(distance)
+                    send[begin:begin + n] += heard * acoustics.wet(distance)
                     wet = True
-            laid.append(Laid(name, max(0.0, start), min(line.total, start + len(x) / RATE), at, bed, where, (begin, n)))
+            first, power = band_of(heard, begin)
+            laid.append(Laid(name, begin / RATE, min(line.total, (begin + max(n, 0)) / RATE), at, bed, where, level=None if "gain" in spec else spec.get("level", 0.0), gain=spec.get("gain", 1.0),
+                             cut=cut, loud=acoustics.loudness(heard, *((0.4, 0.8) if bed else ())), first=first, band=power))
     if wet:
         answer = acoustics.small_room()
         for side in range(2):
@@ -223,27 +232,39 @@ def duck(beds, speaking, music):
     return studio.carve(beds, studio.room(speaking, how["attack"], how["release"], how["minPause"]), RATE, how["carve"], how["duck"])
 
 
-def covered(front, voice, spoke, laid, line):
+HOP = RATE // 20
+
+
+def band_of(heard, begin):
+    """The power of a sound in the band of the voice, on its louder side, for each twentieth of a second of the film."""
+    first, lead = begin // HOP, begin % HOP
+    x = np.concatenate([np.zeros((lead, 2)), heard, np.zeros((-(lead + len(heard)) % HOP, 2))])
+    power = [np.square(studio.voice_band(x[:, side], RATE), dtype=np.float64).reshape(-1, HOP).mean(axis=1) for side in (0, 1)]
+    return first, np.maximum(*power)
+
+
+def covered(voice, spoke, laid):
     """The effects that cover words: where one is nearly as loud as the voice in the band of the voice, for longer than a
-    syllable or two. Returns (what, when, how far under the voice)."""
+    syllable or two. Each is measured alone, so a loud sound does not make its neighbors loud. Returns the worst place of
+    each effect of film.json: (what, when, how far under the voice, how many of its sounds)."""
     if not laid or not np.any(spoke):
         return []
-    hop = RATE // 20
-    n = len(voice) // hop
-    power = lambda x: np.square(x[:n * hop], dtype=np.float64).reshape(n, hop).mean(axis=1) + 1e-14
-    said = power(studio.voice_band(voice, RATE))
-    heard = np.maximum(power(studio.voice_band(front[:, 0], RATE)), power(studio.voice_band(front[:, 1], RATE)))
-    speaks = spoke[:n * hop].reshape(n, hop).mean(axis=1) > 0.8
+    n = len(voice) // HOP
+    said = np.square(studio.voice_band(voice, RATE)[:n * HOP], dtype=np.float64).reshape(n, HOP).mean(axis=1) + 1e-14
+    speaks = spoke[:n * HOP].reshape(n, HOP).mean(axis=1) > 0.8
     # The level of the phrase around, because a voice has small gaps and soft ends.
     words = np.convolve(said, np.ones(21) / 21, mode="same") / np.maximum(0.2, np.convolve(speaks, np.ones(21) / 21, mode="same"))
-    near = speaks & (heard > words * 10 ** (-COVERS / 10))
-    found = []
+    found = {}
     for one in laid:
         if one.bed:
             continue
-        a, b = int(one.start * RATE / hop), int(one.end * RATE / hop) + 1
-        inside = near[a:b]
-        if inside.sum() * hop / RATE >= 0.3:
-            k = a + int(np.argmax(np.where(inside, heard[a:b] / words[a:b], 0)))
-            found.append((one, k * hop / RATE, 10 * np.log10(words[k] / heard[k])))
-    return found
+        heard = one.band[:max(0, n - one.first)]
+        part = slice(one.first, one.first + len(heard))
+        near = speaks[part] & (heard > words[part] * 10 ** (-COVERS / 10))
+        if near.sum() * HOP / RATE >= 0.3:
+            ratio = np.where(near, heard / words[part], 0)
+            k = int(np.argmax(ratio))
+            worst, at, under, count = found.get(one.where, (one, 0.0, 99.0, 0))
+            here = -10 * np.log10(ratio[k])
+            found[one.where] = (one, (one.first + k) * HOP / RATE, here, count + 1) if here < under else (worst, at, under, count + 1)
+    return list(found.values())
