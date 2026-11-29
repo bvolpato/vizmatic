@@ -10,6 +10,8 @@ export interface GpuFrameJob {
     dither: boolean
     /** The work that a GPU picture may be. Defaults to 'film'. */
     quality?: GpuQuality
+    /** The colors of a GPU picture are rounded with no noise. */
+    plain?: boolean
     /** The time in seconds that the shutter is open, over all samples of the frame. */
     open?: number
 }
@@ -81,7 +83,7 @@ export class PageTextures extends Map<number, PixelImage> {
 }
 
 /** A GPU picture whose large arrays and drawings go to the page one time. */
-function packPicture(picture: GpuPicture, ledger: TextureLedger): object {
+function packPicture(picture: GpuPicture, ledger: TextureLedger, named: boolean): object {
     const keep = (value: object): object => {
         const { id, held } = ledger.keep(value)
         return held ? { $kept: id } : { $kept: id, value }
@@ -92,19 +94,25 @@ function packPicture(picture: GpuPicture, ledger: TextureLedger): object {
         if (Array.isArray(value)) return value.map(pack)
         return Object.fromEntries(Object.entries(value).map(([key, one]) => [key, pack(one)]))
     }
-    return { ...picture, data: pack(picture.data), ...(picture.layers ? { layers: picture.layers.map((layer: GpuLayer) => ({ ...layer, ops: keep(layer.ops) })) } : {}) }
+    return { ...picture, ...(named ? {} : { key: '' }), data: pack(picture.data), ...(picture.layers ? { layers: picture.layers.map((layer: GpuLayer) => ({ ...layer, ops: keep(layer.ops) })) } : {}) }
 }
 
 const align = (size: number) => Math.ceil(size / 8) * 8
 
-export function encodeGpuJob(job: GpuJob, ledger: TextureLedger = new TextureLedger()): Uint8Array {
+/**
+ * The bytes of frames, to compare them with those of another process. All numbers of a GPU picture are in its data, and its
+ * key has numbers that a process gives to arrays, so the key is left out.
+ */
+export const frameContent = (job: GpuFrameJob): Uint8Array => encodeGpuJob(job, new TextureLedger(), false)
+
+export function encodeGpuJob(job: GpuJob, ledger: TextureLedger = new TextureLedger(), named = true): Uint8Array {
     const arrays: ArrayBufferView[] = []
     const ids = new Map<ArrayBufferView, number>()
     const scale = 'frames' in job && job.frames[0] ? job.width / job.frames[0].width : 1
     const json = new TextEncoder().encode(JSON.stringify(job, function (key, value) {
         if (key === 'node') return undefined
         // A GPU picture in a mark, or in a job of its own.
-        if ((key === 'gpu' || key === 'picture') && value && typeof value === 'object' && typeof value.painter === 'string') return packPicture(value as GpuPicture, ledger)
+        if ((key === 'gpu' || key === 'picture') && value && typeof value === 'object' && typeof value.painter === 'string') return packPicture(value as GpuPicture, ledger, named)
         // The page draws the GPU picture, so it does not need the pixels that stand for it.
         if (key === 'image' && value?.gpu && value.pixels) return { ...value, pixels: undefined }
         // Send the size of a texture that the page paints, and its half when both show.

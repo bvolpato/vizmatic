@@ -20,8 +20,8 @@ export interface ShaderUniform {
 
 /** A texture of an author. The sampler and a function have its name. */
 export type ShaderTexture =
-    /** Letters and shapes as distances. Segments of outlines, four numbers each. The box is in the units of the author, with y up. */
-    | { readonly kind: 'shape'; readonly name: string; readonly segments: Float32Array; readonly box: readonly [x: number, y: number, width: number, height: number]; readonly texels: readonly [number, number]; readonly fat: number }
+    /** Letters and shapes as distances. Segments of outlines, four numbers each: first the edges, and then the rings that say what is inside. The box is in the units of the author, with y up. */
+    | { readonly kind: 'shape'; readonly name: string; readonly segments: Float32Array; readonly edges: number; readonly box: readonly [x: number, y: number, width: number, height: number]; readonly texels: readonly [number, number]; readonly fat: number }
     /** Numbers in a list, a grid or a volume. */
     | { readonly kind: 'numbers'; readonly name: string; readonly array: Float32Array; readonly size: readonly number[]; readonly channels: number; readonly smooth: boolean; readonly repeat: boolean }
     /** A drawing of the stage, by its number in the picture. */
@@ -114,7 +114,7 @@ const SHAPE = `#version 300 es
 precision highp float;
 precision highp int;
 uniform highp sampler2D segments;
-uniform int count;
+uniform int count, edges;
 uniform vec4 box;
 uniform vec2 texels;
 out vec4 color;
@@ -125,8 +125,11 @@ void main() {
     for (int i = 0; i < count; i++) {
         vec4 s = texelFetch(segments, ivec2(i % 1024, i / 1024), 0);
         vec2 a = s.xy, d = s.zw - a, q = p - a;
-        vec2 e = q - d * clamp(dot(q, d) / max(dot(d, d), 1e-20), 0.0, 1.0);
-        near = min(near, dot(e, e));
+        if (i < edges) {
+            vec2 e = q - d * clamp(dot(q, d) / max(dot(d, d), 1e-20), 0.0, 1.0);
+            near = min(near, dot(e, e));
+            continue;
+        }
         // How many times the outlines turn around the place says if it is inside.
         if (a.y <= p.y) { if (s.w > p.y && d.x * q.y - d.y * q.x > 0.0) turns++; }
         else if (s.w <= p.y && d.x * q.y - d.y * q.x < 0.0) turns--;
@@ -135,7 +138,7 @@ void main() {
 }`
 
 function shapeTexture(gpu: Gpu, texture: Extract<ShaderTexture, { kind: 'shape' }>): WebGLTexture {
-    const { gl } = gpu, [width, height] = texture.texels, { segments, box } = texture, count = segments.length / 4
+    const { gl } = gpu, [width, height] = texture.texels, { segments, edges, box } = texture, count = segments.length / 4
     return gpu.keep(segments, `shape ${width} ${height}`, () => {
         const made = gl.createTexture()!, framebuffer = gl.createFramebuffer()!
         const rows = padded(segments, 4), list = gpu.texture(rows, { width: 1024, height: rows.length / 4096, channels: 4, filter: 'near' })
@@ -146,8 +149,8 @@ function shapeTexture(gpu: Gpu, texture: Extract<ShaderTexture, { kind: 'shape' 
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, made, 0)
         gl.viewport(0, 0, width, height)
         gl.disable(gl.BLEND)
-        gpu.program(SHAPE).use().set({ count, box, texels: [width, height] }).textures({ segments: list })
-        gpu.fill(width, height, gpu.software ? 32 : 256)
+        gpu.program(SHAPE).use().set({ count, edges, box, texels: [width, height] }).textures({ segments: list })
+        gpu.fill(width, height)
         gl.deleteFramebuffer(framebuffer)
         return made
     }, width * height * 2, (made) => gl.deleteTexture(made))

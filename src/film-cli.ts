@@ -4,9 +4,9 @@ import { cp, mkdir, rename, stat, writeFile } from 'fs/promises'
 import { cpus } from 'os'
 import { basename, dirname, extname, join, relative, resolve } from 'path'
 import { fileURLToPath } from 'url'
-import { captionsToVtt, posterTime, renderFilmFrame, renderFilmGif, renderFilmSheet, renderFilmSvg, renderFilmVideo, type Quality, type RenderBackend, type H264EncoderRequest } from './stage/export'
+import type { FilmCompileOptions, FilmJobsOptions, JobsProgress } from './film-jobs'
+import { captionsToVtt, posterTime, renderFilmFrame, renderFilmGif, renderFilmSheet, renderFilmSvg, renderFilmVideo, type FilmRenderOptions, type FilmVideoOutput, type Quality, type RenderBackend, type H264EncoderRequest } from './stage/export'
 import { checkFilm, type FilmCheckOptions, type FilmCheckReport, type FilmDiagnostic } from './stage/check'
-import { GpuPictureError } from './stage/gpu-picture'
 import { GpuPictures } from './stage/gpu-pictures'
 import { LOOKS, type LookName } from './stage/look'
 import { FILM_TEMPLATES } from './stage/templates'
@@ -40,11 +40,15 @@ export interface FilmArgs {
     every?: number
     /** Join the stills into contact sheets, in place of one file for each. */
     sheet: boolean
+    /** Write the marks of the scenes for the sound to this file, and render nothing. */
+    marks?: string
     /** Tiles in a row of a contact sheet. */
     columns?: number
     poster: boolean
     formats: FilmFormat[]
     workers?: number
+    /** Render an MP4 in parts, in this many processes at a time. */
+    jobs?: number | 'auto'
     backend?: RenderBackend
     encoder?: H264EncoderRequest
     /** The name of the output files and of the manifest, in place of the name of the film file. For one film only. */
@@ -74,6 +78,9 @@ export interface FilmOutputRecord {
     quality?: Quality
     motionBlur?: number
     workers?: number
+    /** For a movie that was made in parts: the processes, and the parts. */
+    jobs?: number
+    parts?: number
     renderSeconds?: number
     renderFps?: number
     backend?: 'cpu' | 'gpu'
@@ -155,6 +162,12 @@ export function parseFilmArgs(argv: readonly string[]): FilmArgs {
             case '--dither': args.dither = true; break
             case '--no-dither': args.dither = false; break
             case '--workers': args.workers = positiveInteger(requireValue(argv, i++, arg), arg); break
+            case '--jobs': {
+                const value = requireValue(argv, i++, arg)
+                if (value !== 'auto' && !/^[1-9]\d*$/.test(value)) throw new Error(`--jobs is auto, or how many processes render the movie at a time, such as 4, but received ${value}`)
+                args.jobs = value === 'auto' ? value : Number(value)
+                break
+            }
             case '--backend': {
                 const value = requireValue(argv, i++, arg) as RenderBackend
                 if (!['auto', 'cpu', 'gpu'].includes(value)) throw new Error('--backend must be auto, cpu or gpu')
@@ -200,6 +213,7 @@ export function parseFilmArgs(argv: readonly string[]): FilmArgs {
             }
             case '--every': args.every = positiveNumber(requireValue(argv, i++, arg), arg); break
             case '--sheet': args.sheet = true; break
+            case '--marks': args.marks = requireValue(argv, i++, arg); break
             case '--columns': args.columns = positiveInteger(requireValue(argv, i++, arg), arg); break
             case '--format': {
                 for (const part of requireValue(argv, i++, arg).split(',')) {
@@ -217,6 +231,7 @@ export function parseFilmArgs(argv: readonly string[]): FilmArgs {
     if (args.inputs.length === 0) throw new Error('vizmatic film needs a film file, such as: vizmatic film ./intro.ts --out dist/films')
     if (args.every !== undefined && args.frames.length > 0) throw new Error('Use --frame or --every, not both: --frame lists times, and --every samples the film at an interval.')
     if (args.columns !== undefined && !args.sheet) throw new Error('--columns sets the width of a contact sheet, so it needs --sheet.')
+    if (args.marks !== undefined && args.inputs.length !== 1) throw new Error('--marks writes the marks of one film, so it needs one film file.')
     if (args.name !== undefined && args.inputs.length !== 1) throw new Error('--name names the output of one film, so it needs one film file.')
     return args
 }
@@ -293,6 +308,29 @@ function progressReporter(label: string, quiet: boolean): { update: (frame: Vide
     }
 }
 
+/** One line for all the processes of a movie in parts. The time that is left follows the cost of the frames, because the heavy parts come first. */
+function jobsReporter(label: string, quiet: boolean): (progress: JobsProgress) => void {
+    const started = performance.now()
+    const live = process.stderr.isTTY === true
+    let lastPrint = 0
+    let lastDecile = -1
+    return ({ done, count, share, jobs, partsDone, parts }) => {
+        if (quiet) return
+        const now = performance.now()
+        if (live && done < count && now - lastPrint < 80) return
+        lastPrint = now
+        const elapsed = (now - started) / 1000
+        const percent = Math.floor((done / count) * 100)
+        const left = share > 0.01 ? `  ETA ${formatClock(elapsed / share - elapsed)}` : ''
+        const line = `${label}  frame ${done}/${count}  ${percent}%  ${(done / Math.max(elapsed, 1e-3)).toFixed(1)} fps${left}  part ${partsDone}/${parts}  ${jobs} job${jobs === 1 ? '' : 's'}`
+        if (live) process.stderr.write(`\r\x1b[2K${line}`)
+        else if (Math.floor(percent / 10) !== lastDecile) {
+            lastDecile = Math.floor(percent / 10)
+            process.stderr.write(`${line}\n`)
+        }
+    }
+}
+
 function frameStamp(time: number): string {
     return `t${time.toFixed(3).padStart(7, '0')}`
 }
@@ -326,6 +364,7 @@ async function renderOneLook(
     args: FilmArgs,
     signal: AbortSignal,
     say: (line: string) => void,
+    source: Pick<FilmJobsOptions, 'file' | 'compile' | 'compileMs'>,
 ): Promise<FilmOutputRecord[]> {
     const outputs: FilmOutputRecord[] = []
     const stem = lookLabel ? `${name}_${lookLabel}` : name
@@ -345,7 +384,7 @@ async function renderOneLook(
         const pages = Math.ceil(times.length / perSheet)
         for (let page = 0; page < pages; page++) {
             const suffix = pages > 1 ? `_sheet_${String(page + 1).padStart(String(pages).length, '0')}` : '_sheet'
-            const written = await renderFilmSheet(compiled, times.slice(page * perSheet, (page + 1) * perSheet), join(args.outDir, `${stem}${suffix}.png`), { width: args.width, columns, workers: args.workers, dither: args.dither })
+            const written = await renderFilmSheet(compiled, times.slice(page * perSheet, (page + 1) * perSheet), join(args.outDir, `${stem}${suffix}.png`), { width: args.width, columns, workers: args.workers, dither: args.dither, quality: args.quality })
             const bytes = (await stat(written.outputPath)).size
             outputs.push({ format: 'png', path: shown(written.outputPath), look, width: written.width, height: written.height, bytes, times: written.times, columns: written.columns, rows: written.rows })
             say(`rendered ${shown(written.outputPath)} (${written.times.length} frames from ${written.times[0]!.toFixed(2)}s to ${written.times[written.times.length - 1]!.toFixed(2)}s, ${written.width}x${written.height}, ${formatBytes(bytes)})`)
@@ -362,7 +401,7 @@ async function renderOneLook(
         for (const format of still.formats) {
             const path = join(args.outDir, `${stem}${still.suffix}.${format}`)
             const written = format === 'png'
-                ? await renderFilmFrame(compiled, still.time, path, { width: args.width, dither: args.dither })
+                ? await renderFilmFrame(compiled, still.time, path, { width: args.width, dither: args.dither, quality: args.quality })
                 : await renderFilmSvg(compiled, still.time, path, { width: args.width })
             const bytes = (await stat(written.outputPath)).size
             outputs.push({ format, path: shown(written.outputPath), look, width: written.width, height: written.height, bytes, time: Math.round(still.time * 1000) / 1000 })
@@ -385,28 +424,48 @@ async function renderOneLook(
             say(`rendered ${shown(gif.outputPath)} (${gif.frameCount} frames at ${gif.width}x${gif.height}, ${formatBytes(gif.bytes)}, ${seconds.toFixed(1)}s)`)
             continue
         }
-        const video = await renderFilmVideo(compiled, path, {
-            ...common, codec: format === 'webm' ? 'vp9' : 'h264', onProgress, backend: args.backend,
+        const options: FilmRenderOptions = {
+            ...common, onProgress, backend: args.backend,
             ...(format === 'mp4' ? { h264Encoder: args.encoder, requireH264Encoder: args.encoder !== undefined && args.encoder !== 'auto' } : {}),
-        })
+        }
+        const inParts = format === 'mp4' && args.jobs !== undefined && args.jobs !== 1
+        if (format === 'mp4') await (await import('./film-jobs')).removeDeadParts(path)
+        const video: FilmVideoOutput & { jobs?: number; parts?: number } = inParts
+            ? await (await import('./film-jobs')).renderFilmJobs(compiled, path, { ...options, ...source, jobs: args.jobs!, onJobs: jobsReporter(basename(path), args.json) })
+            : await renderFilmVideo(compiled, path, { ...options, codec: format === 'webm' ? 'vp9' : 'h264' })
         const seconds = progress.done()
+        const parts = video.parts !== undefined && video.parts > 1 ? { jobs: video.jobs, parts: video.parts } : {}
         outputs.push({
             format, path: shown(video.outputPath), look, width: video.width, height: video.height, bytes: video.bytes,
             frameCount: video.frameCount, fps: video.fps, duration: video.duration / 1000, codec: video.codec,
-            quality: args.quality, motionBlur: video.motionBlur, workers: video.workers,
+            quality: args.quality, motionBlur: video.motionBlur, workers: video.workers, ...parts,
             backend: video.backend, backendReason: video.backendReason, gpuDevice: video.gpuDevice, gpuPrecision: video.gpuPrecision, encoder: video.h264Encoder ?? 'libvpx-vp9',
             renderSeconds: Math.round(seconds * 100) / 100, renderFps: Math.round((video.frameCount / seconds) * 10) / 10,
         })
         say(`rendered ${shown(video.outputPath)} (${video.frameCount} frames at ${video.width}x${video.height}, ${formatBytes(video.bytes)}, ${(video.frameCount / seconds).toFixed(1)} render fps)`)
-        say(`  ${video.backend} renderer, ${video.h264Encoder ?? 'libvpx-vp9'} encoder: ${video.backendReason}`)
+        const made = parts.parts === undefined ? '' : `; ${parts.parts} parts, ${parts.jobs} at a time`
+        say(`  ${video.backend} renderer, ${video.h264Encoder ?? 'libvpx-vp9'} encoder: ${video.backendReason}${made}`)
     }
     return outputs
+}
+
+/** Write the marks of a film for its sound, and say where they are. Nothing is rendered. */
+async function writeMarks(args: FilmArgs, file: string, load: FilmLoader): Promise<void> {
+    const definition = await loadFilmDefinition(file, load)
+    const compiled = await definition.compile(args.looks[0] ? { look: args.looks[0] } : {})
+    const marks = compiled.soundMarks()
+    await mkdir(dirname(args.marks!), { recursive: true })
+    await writeFile(args.marks!, `${JSON.stringify({ duration: compiled.duration, marks })}\n`)
+    const said = marks.map(({ name, scene, time, seconds }) => `  ${time.toFixed(2)}s  ${scene}  ${name}${seconds === undefined ? '' : `  for ${seconds.toFixed(2)}s`}`)
+    console.log([...said, `${marks.length} mark${marks.length === 1 ? '' : 's'} in ${relative(process.cwd(), args.marks!)}`].join('\n'))
 }
 
 /** Render films for every requested look and format, then write a manifest. */
 export async function runFilmCommand(args: FilmArgs, files: readonly string[], stems: Map<string, string>, load: FilmLoader): Promise<void> {
     if (files.length === 0) throw new Error('No film files were found.')
+    if (args.marks !== undefined) return writeMarks(args, files[0]!, load)
     if (args.formats.length === 0 && args.frames.length === 0 && args.every === undefined && !args.sheet) args.formats = ['mp4']
+    if (args.jobs !== undefined && !args.formats.includes('mp4')) throw new Error(`--jobs renders an MP4 in parts, and this command writes ${args.formats.length > 0 ? args.formats.join(' and ') : 'stills'}. Leave --jobs out, or add --format mp4.`)
     const say = (line: string) => {
         if (!args.json) console.log(line)
     }
@@ -421,21 +480,26 @@ export async function runFilmCommand(args: FilmArgs, files: readonly string[], s
     try {
         await mkdir(args.outDir, { recursive: true })
         for (const file of files) {
+            const loading = performance.now()
             const definition = await loadFilmDefinition(file, load)
+            const loadMs = performance.now() - loading
             const name = args.name ?? stems.get(file) ?? basename(file, extname(file))
             const looks: (LookName | undefined)[] = args.looks.length > 0 ? args.looks : [undefined]
             const outputs: FilmOutputRecord[] = []
             let first: CompiledFilm | undefined
             let captionsPath: string | undefined
             for (const look of looks) {
-                const compiled = await definition.compile({
+                const compile: FilmCompileOptions = {
                     ...(look ? { look } : {}),
                     ...(args.fps ? { fps: args.fps } : {}),
                     ...(args.background !== undefined ? { background: args.background } : {}),
-                })
+                }
+                const compiling = performance.now()
+                const compiled = await definition.compile({ ...compile })
+                const compileMs = loadMs + performance.now() - compiling
                 rememberGpuSource(compiled, file)
                 first ??= compiled
-                const rendered = await renderOneLook(compiled, name, args.looks.length > 1 ? look! : '', args, controller.signal, say)
+                const rendered = await renderOneLook(compiled, name, args.looks.length > 1 ? look! : '', args, controller.signal, say, { file, compile, compileMs })
                 outputs.push(...rendered)
                 const movie = rendered.find(({ format }) => format === 'mp4' || format === 'webm')
                 if (compiled.captions.length > 0 && !captionsPath && movie?.duration !== undefined) {
@@ -501,6 +565,11 @@ async function withGpuPictures(compiled: CompiledFilm, report: FilmCheckReport):
     if (!compiled.drawsOnGpu) return report
     const step = Math.max(1, Math.ceil(report.sampled.length / GPU_CHECK_MOMENTS)), found = new Map<string, FilmDiagnostic>()
     const pictures = new GpuPictures()
+    const add = (time: number, code: 'film.gpu_picture' | 'film.gpu_missing', severity: FilmDiagnostic['severity'], message: string) => {
+        const known = found.get(message)
+        if (known) known.until = time
+        else found.set(message, { code, severity, message, time, until: time, box: { x: 0, y: 0, width: compiled.width, height: compiled.height }, stage: { x: 0, y: 0 } })
+    }
     try {
         for (const time of report.sampled.filter((_, index) => index % step === 0)) {
             let frame
@@ -511,17 +580,22 @@ async function withGpuPictures(compiled: CompiledFilm, report: FilmCheckReport):
             }
             try { await pictures.frame(frame, GPU_CHECK_WIDTH, 'live') } catch (error) {
                 // A film can have another copy of the engine, so the name counts.
-                if (!(error instanceof GpuPictureError) && (error as Error)?.name !== 'GpuPictureError') throw error
-                const { message } = error as Error, known = found.get(message)
-                if (known) known.until = time
-                else found.set(message, { code: 'film.gpu_picture', severity: 'error', message, time, until: time, box: { x: 0, y: 0, width: compiled.width, height: compiled.height }, stage: { x: 0, y: 0 } })
+                const { name, message } = error as Error
+                if (name === 'GpuMissingError' || name === 'GpuUnavailableError') {
+                    // The film can be right. A machine with no browser checks the rest of it.
+                    add(time, 'film.gpu_missing', 'warning', `The GLSL of the film was not checked. ${message}`)
+                    break
+                }
+                if (name !== 'GpuPictureError') throw error
+                add(time, 'film.gpu_picture', 'error', message)
             }
         }
     } finally {
         await pictures.close()
     }
     if (found.size === 0) return report
-    return { ...report, ok: false, diagnostics: [...report.diagnostics, ...found.values()], summary: { ...report.summary, errors: report.summary.errors + found.size } }
+    const errors = [...found.values()].filter(({ severity }) => severity === 'error').length
+    return { ...report, ok: report.ok && errors === 0, diagnostics: [...report.diagnostics, ...found.values()], summary: { errors: report.summary.errors + errors, warnings: report.summary.warnings + found.size - errors } }
 }
 
 /** Print a film check the way a person reads it. */

@@ -190,7 +190,7 @@ export function pointTexture(gpu: Gpu, points: ShaderPoints, index: number, view
 export function drawPoints(gpu: Gpu, all: readonly ShaderPoints[], seen: GpuSurface, target: GpuTarget, view: GpuView, common: Common): void {
     target.begin()
     gpu.program(COPY).use().textures({ source: seen.textures[0]! })
-    gpu.fill(view.width, view.height, view.height)
+    gpu.fill(view.width, view.height, true)
     for (const points of all) {
         if (points.reach > 0) draw(gpu, points, view, common, POOL, points.reach, { seen: seen.textures[1]!, tint: seen.textures[2]! }, false)
         if (points.shown) draw(gpu, points, view, common, DISC, 0, { seen: seen.textures[1]! }, true)

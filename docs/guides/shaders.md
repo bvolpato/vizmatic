@@ -39,7 +39,7 @@ export default film({ fps: 30, bloom: 0 }, (s) => {
 })
 ```
 
-The GLSL is GLSL ES 3.00 without its first lines: no `#version`, no `precision`, no `main`. A number with a point is a float, so write `2.0` and not `2`. A line of GLSL that does not compile stops the film with that line, what is wrong, and often what to write.
+The GLSL is GLSL ES 3.00 without its first lines: no `#version`, no `precision`, no `main`. A number with a point is a float, so write `2.0` and not `2`. A line of GLSL that does not compile stops the film with that line, what is wrong, and often what to write. `vizmatic check` finds it too. On a machine with no browser, the check warns that it did not look at the GLSL.
 
 ## Light in space, or paint on the stage
 
@@ -93,7 +93,7 @@ export default film((s) => {
 })
 ```
 
-9 numbers are a `mat3`, 16 are a `mat4`, and any other count is a list of floats. A list that is a function can change its length: the count says how many are in use. A value that is not a finite number stops the film, and the message has the name and the time.
+9 numbers are a `mat3`, 16 are a `mat4`, and any other count is a list of floats. A `Float32Array` is a list of floats at each length, such as `new Float32Array([0.2, 0.5, 0.9])` for three bars. A list that is a function can change its length: the count says how many are in use. A function keeps the kind of value that it gives at the start of the film. A value that is not a finite number stops the film, and the message has the name and the time.
 
 ## Letters, drawings and lists
 
@@ -174,14 +174,14 @@ export default film((s) => {
 Each pixel is the mean of several samples. They differ in their place in the pixel, on the lens and in time, so edges, focus and motion blur come from the same samples.
 
 - `samples` defaults to 16, and to 4 in a draft. A large preview that plays has 1, and a preview at rest has 4. Give 48 or more for a picture that is far out of focus, or that uses `random` and `glossy`. `{ film: 64, draft: 8 }` sets both.
-- `shutter` is how long the shutter is open, in seconds. It defaults to 1 / 96, and 0 is off. An export with motion blur of its own, as `high` and `master` have, gives each of its pictures a part of the samples, so it does not cost more.
+- `shutter` is how long the shutter is open, in seconds. It is open around the time of the frame, so a label at `node.spot` stays on a thing that moves. It defaults to 1 / 96, and 0 is off. An export with motion blur of its own, as `high` and `master` have, gives each of its pictures a part of the samples, so it does not cost more.
 - `random(k)` in the GLSL is a random number of the pixel and of the sample, for a soft shadow or a rough mirror. Its noise is fine, and more samples make it smaller.
 
 ## Tone
 
 | Option | What it does |
 |---|---|
-| `tone` | `'film'` has the contrast of a film, keeps the hue of a bright light, and lets it go to white in the end. It is the default for `light`. `'plain'` shows each color as it is, and is the default for `paint`. |
+| `tone` | `'film'` has the contrast of a film, keeps the hue of a bright light, and lets it go to white in the end. It is the default for `light`. `'neutral'` keeps the colors of what is not brighter than the screen. `'plain'` shows each color as it is, and is the default for `paint`. |
 | `exposure` | How much light there is. It can be a function of the time. |
 | `glare` | How much light the lens spreads around bright things. Defaults to 0.04 for `light`, and 0 is off. |
 | `vignette`, `grain` | Dark corners, and film grain, from 0 to 1. Both are off. |
@@ -196,7 +196,7 @@ Each function is there when the GLSL names it. A function of your own with the s
 
 | The picture and the camera | |
 |---|---|
-| `float time`, `vec2 size`, `vec3 eye`, `vec3 UP` | The time of the film in seconds, the size of the picture, where the camera is, and the direction that goes up. |
+| `float time`, `vec2 size`, `vec2 pixel`, `vec3 eye`, `vec3 UP` | The time of the film in seconds, the size of the picture, the pixel of the output from the top left, where the camera is, and the direction that goes up. |
 | `struct Ray { vec3 origin; vec3 direction; }` | A ray. `Ray(p, d)` makes one. |
 | `struct Hit { bool found; float t; vec3 p; vec3 n; float id; }` | What a ray meets: the distance on the ray, the place, and the direction that the surface looks to. |
 | `struct Surface { vec3 color; float rough; float metal; vec3 glow; }` | A surface. `surface(color, rough)` and `surface(color, rough, metal)` make one. |
@@ -233,7 +233,7 @@ Each function is there when the GLSL names it. A function of your own with the s
 | `Hit march(ray)`, `march(ray, far)`, `march(ray, far, steps)` | The first place of the map on a ray. |
 | `Hit marchLand(ray, far, steps)`, `Hit ground(ray, height)` | The first place of a land, and of a flat ground. |
 | `vec3 normal(p, step)` | The direction that the surface of the map looks to. |
-| `float shadow(p, toLight)`, `shadow(p, toLight, far, soft)`, `shadow(p, toLight, far, soft, steps)` | How much of a light far away comes to a place. `soft` is its size over its distance: 0.01 is the sun, and 0.1 is a window. |
+| `float shadow(p, toLight)`, `shadow(p, toLight, far, soft)`, `shadow(p, toLight, far, soft, steps)` | How much of a light far away comes to a place. `soft` is its size over its distance: 0.01 is the sun, and 0.1 is a window. A ray has 44 `steps`, and a light near the horizon can need more. |
 | `float shadowTo(p, lamp, radius)`, `float landShadow(p, toLight, far, soft)` | The same for a lamp, and for a land. |
 | `float occlusion(p, n, reach)`, `float thin(p, n, depth)` | How open a place is to the light around it, and how much light comes through a thing from behind. |
 | `vec3 glossy(direction, n, rough, k)`, `vec2 nearRay(ray, p)` | Where a rough mirror sends a ray, and how near a ray comes to a place. |
@@ -249,7 +249,7 @@ Each function is there when the GLSL names it. A function of your own with the s
 
 | Air, snow, sparks and water | |
 |---|---|
-| `float fog(ray, t, density, falloff)` | How much of a ray is lost in fog on the ground. `mix(color, fogColor, fog(...))`. |
+| `float fog(ray, t, density, falloff)` | How much of a ray is lost in fog on the ground. `density` is at the height 0. `mix(color, fogColor, fog(...))`. |
 | `float lampAir(ray, t, at, radius)` | The glow of a lamp in air, exact, for any number of lamps. |
 | `vec4 throughAir(ray, t, steps)` | Air of your own, with light and shadows in it: `color * a.a + a.rgb`. |
 | `float snowfall(ray, t, amount)`, `vec3 sparks(ray, t, at, count, speed, life)` | Snow that falls, and sparks that fly, nearer than `t`. |
@@ -262,6 +262,9 @@ A GPU draws the picture at the size of the output, so a zoom of the camera of th
 - The preview, `<vz-film>` and Studio draw it in the page, with WebGL 2.
 - A movie with `--backend gpu` draws it in the page of the export. With the dither, it is in half floats from the first sample to the last write.
 - A movie with the CPU, a still, a contact sheet, a GIF, `vizmatic check` and the SVG export start one headless Chrome, Edge or Chromium for the process, ask it for the pixels of these pictures only, and close it. resvg draws the rest. Set `VIZMATIC_BROWSER_EXECUTABLE_PATH` to use another browser, and `VIZMATIC_BROWSER_ARGS` for arguments of its command line.
+- `vizmatic film --jobs 2` draws a movie in parts. All parts use the one GPU, so it helps a film whose marks take the time, and not its GLSL.
+- The colors have a fine noise in place of steps. With `--no-dither`, and in a GIF, they have none. With `--quality draft`, a picture has the samples of a draft, in stills too.
+- A GPU can stop and drop work, also by the fault of another program. Each picture is checked when it is done, and one that has a part missing is drawn again. After three tries, the film stops with a message. A slow program is drawn in parts, so that no other program waits long.
 - A machine with no GPU, such as a CI runner, draws with its processor. The picture is the same to one level, and it can take a minute. Give such a run a small width or few samples.
 
 The same machine gives the same bytes for a frame, in any order. Another GPU can differ in a level here and there, as two GPUs round differently.

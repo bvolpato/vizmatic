@@ -32,8 +32,8 @@ export interface NarratedParticulars {
     look: LookName
     /** More options for the check, such as ["--text-margin", "30"]. */
     check: string[]
-    /** Render threads: for a build, and for a draft. Defaults to 6 and 3. */
-    render: { workers: number; draftWorkers: number }
+    /** Render threads: for a build, and for a draft. Defaults to 6 and 3. With jobs, the render makes the movie in parts, in that many processes. */
+    render: { workers: number; draftWorkers: number; jobs?: number | 'auto' }
     /** Commands that run in the folder before the voice, such as one that computes the data of the film. */
     before: string[][]
     /** For a build: is timing.json the voice of this script, with its takes on the disk, and why. */
@@ -43,6 +43,10 @@ export interface NarratedParticulars {
      * `moves` is true when the step also puts the timing on the beat. A film with no score.json has no score to compose.
      */
     score?: { current: boolean; why: string; moves: boolean }
+    /** True when an effect of film.json is on a mark of the picture, so the mix needs the marks of the film. */
+    marks?: boolean
+    /** True when score.json names a mark of the picture, so the score needs the marks of the film. */
+    scoreMarks?: boolean
     /** For a build: is narration.wav the mix of this timing and of the mix of film.json, and why. */
     mix: { current: boolean; why: string }
     /** Where each scene is in the film, in seconds, when the timing is current: its first word, and the end of its last hold. */
@@ -65,10 +69,11 @@ const DRY_RUN = { '--dry-run': '' }
 const MOVIE = { '--draft': '', ...DRY_RUN }
 
 export const NARRATED_STEPS = {
-    build: { note: 'Bring the film up to date, from the script to the movie: the voice of each beat that changed, the score of score.json, the mix, the beat list, the check, and the render. It says why it runs or skips each step. With --draft, the movie is <name>-draft.mp4.', options: { '--draft': '', '--scene': 'id,...', '--quality': 'draft|standard|high|master', '--dither': '', '--no-dither': '', '--workers': 'n', '--allow-findings': '', ...DRY_RUN } },
+    build: { note: 'Bring the film up to date, from the script to the movie: the voice of each beat that changed, the score of score.json, the mix, the beat list, the check, and the render. It says why it runs or skips each step. With --draft, the movie is <name>-draft.mp4.', options: { '--draft': '', '--scene': 'id,...', '--quality': 'draft|standard|high|master', '--dither': '', '--no-dither': '', '--workers': 'n', '--jobs': 'n|auto', '--allow-findings': '', ...DRY_RUN } },
     voice: { note: 'Speak script.json on this machine. Writes audio/ and timing.json.', options: DRY_RUN },
     draft: { note: 'Write a timing with estimated times and no sound, for a first look at the scenes.', options: DRY_RUN },
     score: { note: 'Compose the score of score.json, locked to the words of timing.json. Puts its moments on the beat, and writes audio/score.wav, or the WAV that mix.music of film.json names.', options: DRY_RUN },
+    marks: { note: 'Write the moments that the scenes mark for the sound, with c.mark, to audio/marks.json. The mix puts an effect with a "mark" there.', options: DRY_RUN },
     mix: { note: 'Mix the voice, the background pad or the score of the film, and selected sound effects into narration.wav.', options: DRY_RUN },
     check: {
         note: 'Check the layout of the film, at rest and with --motion in every frame.',
@@ -183,6 +188,8 @@ function checkValues(request: NarratedRequest): void {
         const given = value(request, name)
         if (given !== undefined && !(Number.isInteger(Number(given)) && Number(given) > 0)) throw new Error(`${name} must be a whole number over 0, but received ${given}`)
     }
+    const jobs = value(request, '--jobs')
+    if (jobs !== undefined && jobs !== 'auto' && !/^[1-9]\d*$/.test(jobs)) throw new Error(`--jobs is auto, or a whole number over 0, but received ${jobs}`)
     const name = value(request, '--name')
     if (name !== undefined && !FILE_NAME.test(name)) throw new Error(`--name is the name of a folder under stills/, with letters, digits, dots, hyphens and underscores, but received ${JSON.stringify(name)}`)
     for (const id of scenesOf(request)) {
@@ -218,6 +225,16 @@ function tool(name: string, folder: string, args: readonly string[] = []): Narra
 function vizmatic(self: readonly string[], label: string, args: readonly string[], env?: Record<string, string>): NarratedStep {
     const [node, ...script] = self
     return { kind: 'run', label, command: node!, args: [...script, ...args], words: ['vizmatic', ...args], ...(env ? { env } : {}) }
+}
+
+/** A step that writes the moments that the scenes mark for the sound. It compiles the film, and renders nothing. */
+function marksStep(film: NarratedParticulars, self: readonly string[]): NarratedStep {
+    return vizmatic(self, 'marks', ['film', film.entry, '--marks', 'audio/marks.json', '--look', film.look])
+}
+
+/** The first half of the score step: it puts the moments of the plan on the beat, and composes nothing. */
+function beatStep(folder: string): NarratedStep {
+    return { ...tool('score', folder, ['--beat']), label: 'beat' }
 }
 
 function checkArgs(film: NarratedParticulars, more: readonly string[] = []): string[] {
@@ -281,13 +298,14 @@ interface ScoreWork {
 export function buildSteps(request: NarratedRequest, film: NarratedParticulars, self: readonly string[], voiceRan = !film.voice.current, score?: ScoreWork): NarratedStep[] {
     const target = buildTarget(request, film)
     const workers = value(request, '--workers') ?? String(target.draft ? film.render.draftWorkers : film.render.workers)
+    const jobs = value(request, '--jobs') ?? String(film.render.jobs ?? 1)
     const [node, ...script] = self
     const partial = target.scenes.length > 0
     const check = checkArgs(film, ['--motion'])
     const range = partial ? sceneRange(film, target.scenes) : undefined
     const movie = join('dist', `${target.name}.mp4`)
     const render = vizmatic(self, 'render', [
-        'film', film.entry, '--name', target.name, '--quality', target.quality, '--out', 'dist', '--look', film.look, '--format', 'mp4', '--workers', workers, '--audio', 'narration.wav',
+        'film', film.entry, '--name', target.name, '--quality', target.quality, '--out', 'dist', '--look', film.look, '--format', 'mp4', '--workers', workers, ...(jobs === '1' ? [] : ['--jobs', jobs]), '--audio', 'narration.wav',
         ...(range ? ['--range', `${range[0]}:${range[1]}`] : []),
         // The render takes the dither options as they are, in the order given: its last one decides.
         ...[...request.options.keys()].filter((name) => name === '--dither' || name === '--no-dither'),
@@ -297,7 +315,14 @@ export function buildSteps(request: NarratedRequest, film: NarratedParticulars, 
     return [
         ...film.before.map(([command, ...args]): NarratedStep => ({ kind: 'run', label: 'before', command: command!, args, words: [command!, ...args], why: 'film.json lists it under "before"' })),
         { ...tool('voice', request.folder), ...(film.voice.current ? { skip: film.voice.why } : { why: film.voice.why }) },
+        // The marks of the picture follow the timing, and the score follows the marks. So the beat comes first.
+        ...(film.score && film.scoreMarks ? [
+            { ...beatStep(request.folder), ...(film.score.moves ? { why: 'score.json puts its moments on the beat, and the marks of the picture follow the timing' } : { skip: 'timing.json has the beat of score.json' }) },
+            { ...marksStep(film, self), why: 'score.json names a mark of the picture' },
+        ] : []),
         ...(film.score ? [{ ...tool('score', request.folder), ...(composed.ran ? { why: voiceRan ? 'the voice was made again' : film.score.why } : { skip: film.score.why }) }] : []),
+        // The picture can change with any file of the film, so its marks are read each time. The mix is made again when they moved.
+        ...(film.marks && !(film.score && film.scoreMarks) ? [{ ...marksStep(film, self), why: 'film.json has an effect on a mark of the picture' }] : []),
         { ...tool('mix', request.folder), ...(voiceRan ? { why: 'the voice was made again' } : composed.ran ? { why: 'the score was composed again' } : film.mix.current ? { skip: film.mix.why } : { why: film.mix.why }) },
         { ...tool('beats', request.folder), ...(voiceRan || composed.moved ? { why: 'the times of the beats are new' } : { skip: `the timing did not change. To print the beats: ${again}` }) },
         partial
@@ -332,6 +357,14 @@ export function planNarrated(request: NarratedRequest, film: NarratedParticulars
         case 'resound':
             // A draft and the delivered movie are named by the option. A path of a movie is made absolute from where the person is.
             return [tool('resound', request.folder, [...request.words.map((word) => resolve(word)), ...optionWords(request)])]
+        case 'marks':
+            return [marksStep(film, self)]
+        case 'score':
+            // A plan that names a mark of the picture needs the marks of the timing that it makes.
+            return [...(film.scoreMarks ? [beatStep(request.folder), marksStep(film, self)] : []), tool('score', request.folder, optionWords(request))]
+        case 'mix':
+            // An effect on a mark needs the marks of the picture as it is now.
+            return [...(film.marks ? [marksStep(film, self)] : []), tool('mix', request.folder, optionWords(request))]
         case 'check':
             return [vizmatic(self, 'check', checkArgs(film, optionWords(request)))]
         case 'stills': {
@@ -462,6 +495,8 @@ function runBuild(request: NarratedRequest, self: readonly string[], dryRun: boo
     const ran: string[] = [], skipped: string[] = []
     let timingHash: string | undefined
     let voiceRan = false
+    let scoreWork: ScoreWork | undefined
+    let beatMoved = false
     for (let index = 0; index < steps.length; index++) {
         let step = steps[index]!
         console.error(stepLine(step))
@@ -487,9 +522,16 @@ function runBuild(request: NarratedRequest, self: readonly string[], dryRun: boo
             steps = buildSteps(request, film, self, voiceRan)
         }
         if (step.label === 'score' && !dryRun) {
-            const work = { ran: step.skip === undefined, moved: film.score?.moves ?? false }
+            const work = { ran: step.skip === undefined, moved: beatMoved || (film.score?.moves ?? false) }
             film = readParticulars(request, 'render')
             steps = buildSteps(request, film, self, voiceRan, work)
+            scoreWork = work
+        }
+        if ((step.label === 'marks' || step.label === 'beat') && !dryRun) {
+            // The beat step put the timing on the beat, so the score step after it has nothing to move.
+            if (step.label === 'beat') beatMoved = step.skip === undefined
+            film = readParticulars(request, 'render')
+            steps = buildSteps(request, film, self, voiceRan, scoreWork)
         }
     }
     return { film, ran, skipped }

@@ -4,7 +4,7 @@ import type { BlendMode, StageImage } from './node'
 import { browserImageSource, ImageAssetError } from './image'
 import { beginPainting, lightCanvas, lightPixels } from './light-picture'
 import { frameDone, pixelCanvas, type PixelImage } from './pixels'
-import { GpuMissingError, type GpuLayer, type GpuQuality } from './gpu-picture'
+import { GpuLostError, GpuMissingError, type GpuLayer, type GpuQuality } from './gpu-picture'
 import { paintGpuPicture } from './gpu-paint'
 import { placeOf } from './gpu-place'
 import { BLUR_REACH, glowBounds, glowOf, glowProfile, marksBounds, texturesOf, type DrawOp, type Frame, type ImageOp, type LayerOp, type PathOp } from './display'
@@ -105,19 +105,19 @@ function dimCopy(source: CanvasImageSource, image: StageImage, dim: number, back
     return copy
 }
 
-/** Paint a frame to a 2D context at a device scale. Same result as the SVG backend. `quality` is the work that a GPU picture may be. */
-export function paintFrame(ctx: Canvas2D, frame: Frame, scale = 1, images?: ImageLookup, quality: GpuQuality = 'draft'): void {
+/** Paint a frame to a 2D context at a device scale. Same result as the SVG backend. `quality` is the work that a GPU picture may be, and `dither` is the noise of its colors. */
+export function paintFrame(ctx: Canvas2D, frame: Frame, scale = 1, images?: ImageLookup, quality: GpuQuality = 'draft', dither = true): void {
     beginPainting()
     // Isolate retained paint state so earlier gradients cannot alter later glows.
     ctx.save()
     try {
-        paintFrameContents(ctx, frame, scale, images, quality)
+        paintFrameContents(ctx, frame, scale, images, quality, dither)
     } finally {
         ctx.restore()
     }
 }
 
-function paintFrameContents(ctx: Canvas2D, frame: Frame, scale: number, images: ImageLookup | undefined, quality: GpuQuality): void {
+function paintFrameContents(ctx: Canvas2D, frame: Frame, scale: number, images: ImageLookup | undefined, quality: GpuQuality, dither: boolean): void {
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.globalAlpha = 1
     ctx.globalCompositeOperation = 'source-over'
@@ -128,7 +128,7 @@ function paintFrameContents(ctx: Canvas2D, frame: Frame, scale: number, images: 
         ctx.fillRect(0, 0, frame.width, frame.height)
     }
     const textures = { painted: false }
-    paintMarks(ctx, frame.ops, { frame, scale, images, left: 0, top: 0, room: 0, depth: 0, format: formatOf(ctx), textures, quality })
+    paintMarks(ctx, frame.ops, { frame, scale, images, left: 0, top: 0, room: 0, depth: 0, format: formatOf(ctx), textures, quality, dither })
     if (textures.painted) frameDone()
     ctx.globalAlpha = 1
     ctx.globalCompositeOperation = 'source-over'
@@ -154,6 +154,7 @@ interface Sheet {
     /** Say here that the frame shows a texture, in a layer or not. */
     readonly textures: { painted: boolean }
     readonly quality: GpuQuality
+    readonly dither: boolean
 }
 
 const inHalfFloats = (sheet: Sheet): boolean => (sheet.format as { colorType?: string }).colorType === 'float16'
@@ -361,13 +362,15 @@ function paintLight(ctx: Canvas2D, op: ImageOp, sheet: Sheet): void {
 
 /** Draw a GPU picture. False when this page has no GPU and the image has pixels of its own. */
 function paintGpu(ctx: Canvas2D, op: ImageOp, sheet: Sheet): boolean {
-    const picture = op.image.gpu!, place = placeOf(op, picture, sheet.frame, sheet.scale, sheet.room, sheet.quality)
+    const picture = op.image.gpu!, place = placeOf(op, picture, sheet.frame, sheet.scale, sheet.room, sheet.quality, sheet.dither)
     if (!place) return true
     const { shot } = place
     let drawn: HTMLCanvasElement | OffscreenCanvas
     try {
         drawn = paintGpuPicture(picture, shot, { layer: (layer) => gpuLayer(layer, sheet.images, sheet.quality, sheet.depth + 1) }, inHalfFloats(sheet))
     } catch (error) {
+        // A page that plays shows the rest of the frame, and paints it again when the GPU is back.
+        if (error instanceof GpuLostError && sheet.quality !== 'film') return true
         if (!(error instanceof GpuMissingError)) throw error
         if (op.image.pixels) return false
         // An export stops. A page shows the rest of the film, and says what is missing.
@@ -413,7 +416,7 @@ export function gpuLayer(layer: GpuLayer, images?: ImageLookup, quality: GpuQual
     pen.setTransform(scale, 0, 0, scale, -box.x * scale, -box.y * scale)
     // The marks are around the box of the drawing, which can be anywhere.
     const frame: Frame = { width: box.x + box.width, height: box.y + box.height, background: null, bloom: 0, dark: layer.dark, ops: layer.ops }
-    paintMarks(pen, layer.ops, { frame, scale, images, left: -box.x * scale, top: -box.y * scale, room: Math.max(0, -box.x, -box.y), depth, format: {}, textures: { painted: false }, quality })
+    paintMarks(pen, layer.ops, { frame, scale, images, left: -box.x * scale, top: -box.y * scale, room: Math.max(0, -box.x, -box.y), depth, format: {}, textures: { painted: false }, quality, dither: true })
     return canvas
 }
 

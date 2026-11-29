@@ -3,7 +3,7 @@
  * a frame. The page opens with the first picture, and it closes with its last user.
  */
 import type { Frame } from './display'
-import { GpuPictureError, type GpuQuality } from './gpu-picture'
+import { GpuMissingError, type GpuQuality } from './gpu-picture'
 import { exactPixels, withPixels, type GpuAsk } from './gpu-place'
 import type { PixelImage } from './pixels'
 import type { GpuRasterizer } from './gpu-raster'
@@ -33,14 +33,14 @@ export class GpuPictures {
     private readonly drawn = new Map<string, { made: Promise<PixelImage | null>; size: number }>()
     private held = 0
 
-    /** `draw` gives the bytes of a picture from a page that is open already, such as that of the GPU export. */
-    constructor(private readonly draw?: (ask: GpuAsk) => Promise<Uint8Array>) {
+    /** `draw` gives the bytes of a picture from a page that is open already, such as that of the GPU export. Without `dither`, colors are rounded with no noise. */
+    constructor(private readonly draw?: (ask: GpuAsk) => Promise<Uint8Array>, private readonly dither = true) {
         if (!draw) users++
     }
 
     /** A frame with pixels in place of its GPU pictures, for an output of this width. A frame with none comes back as it is. */
     async frame(frame: Frame, width: number, quality: GpuQuality = 'film'): Promise<Frame> {
-        return frame.gpu ? withPixels(frame, width / frame.width, quality, (ask) => this.pixels(ask)) : frame
+        return frame.gpu ? withPixels(frame, width / frame.width, quality, (ask) => this.pixels(ask), this.dither) : frame
     }
 
     async frames(frames: readonly Frame[], width: number, quality: GpuQuality = 'film'): Promise<Frame[]> {
@@ -76,15 +76,26 @@ export class GpuPictures {
     private async ask(ask: GpuAsk): Promise<PixelImage | null> {
         const { shot } = ask
         if (this.draw) return exactPixels(shot.width, shot.height, await this.draw(ask))
-        const { draw, missing } = await (page ??= open())
-        if (draw) return exactPixels(shot.width, shot.height, await draw.picture(ask))
-        return this.missing(ask, missing)
+        for (let again = false; ; again = true) {
+            const opened = page ??= open(), { draw, missing } = await opened
+            if (!draw) return this.missing(ask, missing)
+            try {
+                return exactPixels(shot.width, shot.height, await draw.picture(ask))
+            } catch (error) {
+                // The browser can stop too. A new one draws the picture one more time.
+                if (this.closed || (error as Error).name !== 'GpuUnavailableError') throw error
+                // Some frames from the GPU and some from other pixels would not be one film.
+                if (again) return this.missing({ ...ask, fallback: false }, (error as Error).message)
+                if (page === opened) page = null
+                await draw.close()
+            }
+        }
     }
 
     /** With no browser, an image that has pixels of its own is drawn from them. `withPixels` does that for null. */
     private missing({ picture, fallback }: GpuAsk, why: string): null {
         if (fallback) return null
-        throw new GpuPictureError(`${picture.name}: a GPU picture needs a browser to draw it, and there is none. ${why.replace(/ or use the CPU backend/, '')} Install Google Chrome, Microsoft Edge or Chromium, or set VIZMATIC_BROWSER_EXECUTABLE_PATH to the program`)
+        throw new GpuMissingError(`${picture.name}: a GPU picture needs a browser with WebGL 2 to draw it. ${why.replace(/ Set VIZMATIC_\w+ or use the CPU backend\.?/, '').replace(/[.\s]*$/, '')}. Install Google Chrome, Microsoft Edge or Chromium, or set VIZMATIC_BROWSER_EXECUTABLE_PATH to the program`)
     }
 
     async close(): Promise<void> {

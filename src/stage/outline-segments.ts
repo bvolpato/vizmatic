@@ -4,20 +4,22 @@ import type { Path } from './geometry'
 interface Piece { ax: number; ay: number; bx: number; by: number; ring: number }
 
 /**
- * The straight pieces of a path, four numbers each, without the parts that are inside of the shape: the strokes of a
- * letter of some fonts are shapes that lie over each other, and their edges are not edges of the letter. Each ring is
- * closed, because a distance needs an inside.
+ * The straight pieces of a path, four numbers each. The first `edges` of them are the edges of the shape, for the distance.
+ * The strokes of a letter of some fonts are shapes that lie over each other, and the parts of them that are inside of the
+ * shape are no edges. The other ones are all rings as they are, each one closed, for what is inside.
  */
-export function outlineSegments(path: Path, to: (x: number, y: number) => readonly [number, number]): Float32Array {
-    const pieces = cutAtCrossings(piecesOf(path, to)), out: number[] = []
-    const turns = windings(pieces)
+export function outlineSegments(path: Path, to: (x: number, y: number) => readonly [number, number]): { segments: Float32Array; edges: number } {
+    const rings = piecesOf(path, to), pieces = cutAtCrossings(rings), out: number[] = []
+    const turns = windings(rings)
     for (const { ax, ay, bx, by } of pieces) {
         const dx = bx - ax, dy = by - ay, length = Math.hypot(dx, dy)
         if (length < 1e-12) continue
         const mx = (ax + bx) / 2, my = (ay + by) / 2, e = Math.min(length * 0.05, turns.fine), nx = -dy / length * e, ny = dx / length * e
         if ((turns.at(mx + nx, my + ny) !== 0) !== (turns.at(mx - nx, my - ny) !== 0)) out.push(ax, ay, bx, by)
     }
-    return Float32Array.from(out)
+    const edges = out.length / 4
+    for (const { ax, ay, bx, by } of rings) out.push(ax, ay, bx, by)
+    return { segments: Float32Array.from(out), edges }
 }
 
 function piecesOf(path: Path, to: (x: number, y: number) => readonly [number, number]): Piece[] {

@@ -2,6 +2,7 @@ import { paintCanvasBloom, type CanvasBloom } from './bloom-canvas'
 import { createWebGLBloomPresenter, supportsWebGLBloom, type WebGLBloomPresenter } from './bloom-webgl'
 import { parseColor } from './color'
 import { paintFrame, type DrawOp, type Frame } from './display'
+import { gpuPainted } from './gpu-paint'
 import type { GpuQuality } from './gpu-picture'
 import { isSuspend, type CompiledFilm } from './stage'
 import type { StageImage } from './node'
@@ -56,6 +57,7 @@ export class FilmPlayer {
     private playbackSeq = 0
     private destroyed = false
     private pendingPaint: { promise: Promise<unknown> } | null = null
+    private lostPaints = 0
     private scale = 1
     private bloomState: CanvasBloom | null = null
     private lastFrame: Frame | null = null
@@ -333,6 +335,14 @@ export class FilmPlayer {
         active.dispose()
     }
 
+    /** A GPU that stopped, also by the fault of another program, gives a picture without its pixels. */
+    private paintAgainIfLost(frame: Frame): void {
+        void gpuPainted().then(() => { this.lostPaints = 0 }, () => {
+            // A frame that plays is gone before that. One at rest is painted again, some times.
+            if (this.lostPaints++ < 5) setTimeout(() => { if (!this.destroyed && this.lastFrame === frame) this.paint(frame) }, 1000)
+        })
+    }
+
     private paint(prepared?: Frame, skipIfSame = false): void {
         if (this.destroyed) return
         let frame: Frame
@@ -359,6 +369,7 @@ export class FilmPlayer {
         if (skipIfSame && this.lastFrame && samePaintedFrame(this.lastFrame, frame)) return
         this.lastFrame = frame
         paintFrame(this.ctx, frame, this.scale, this.lookupImage, this.options.gpuQuality ?? (this.playing ? 'live' : 'draft'))
+        if (frame.gpu) this.paintAgainIfLost(frame)
         if (this.options.bloom !== false && frame.bloom > 0 && frame.dark) {
             // Use a dedicated direct-present WebGL2 context only while actively playing so paused
             // films hold zero WebGL contexts and multi-film pages stay under browser context limits.

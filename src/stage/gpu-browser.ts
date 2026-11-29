@@ -113,6 +113,8 @@ class Chrome {
                 '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
                 // A machine with no GPU draws with its processor, which can take long for one picture.
                 '--enable-unsafe-swiftshader', '--disable-gpu-watchdog',
+                // A GPU that stopped, also by the fault of another program, may draw again.
+                '--disable-domain-blocking-for-3d-apis', '--disable-gpu-process-crash-limit',
                 ...(process.env.VIZMATIC_BROWSER_ARGS ?? '').split(' ').filter(Boolean),
             ], { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'], windowsHide: true })
             browser = new Chrome(child, directory)
