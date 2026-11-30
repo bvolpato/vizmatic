@@ -3,6 +3,8 @@
  * `gpu-glsl.ts` gives them their public names where an author uses them.
  */
 
+import { TILE_READ } from './tile'
+
 /** A part of the library. */
 export interface GlslPart {
     readonly name: string
@@ -13,16 +15,18 @@ export interface GlslPart {
     readonly code: string
     /** Functions of the author that it calls. */
     readonly calls?: readonly GlslCall[]
+    /** It reads the map of an author for shadows, `float shadowMap(vec3 p)`: where there is one, or only where there is no `map`. */
+    readonly shadows?: 'first' | 'last'
     /** Its name inside, where that is not `vz_` and the name. */
     readonly inside?: string
     /** For other parts only. */
     readonly hidden?: boolean
 }
-export type GlslCall = 'map' | 'land' | 'air' | 'airLight'
+export type GlslCall = 'map' | 'land' | 'air' | 'airLight' | 'shadowMap'
 
 const parts: GlslPart[] = []
 let group = 'The picture and the camera'
-const part = (name: string, usage: string, code: string, more: { calls?: readonly GlslCall[]; inside?: string; hidden?: boolean } = {}): void => { parts.push({ name, group, usage, code, ...more }) }
+const part = (name: string, usage: string, code: string, more: { calls?: readonly GlslCall[]; shadows?: GlslPart['shadows']; inside?: string; hidden?: boolean } = {}): void => { parts.push({ name, group, usage, code, ...more }) }
 
 // ── The picture and the camera ──────────────────────────────────────────────
 
@@ -44,7 +48,11 @@ part('height', 'float height(vec3 p): how high a place is', 'float vz_height(vec
 part('plan', 'vec2 plan(vec3 p): a place on the ground, as a map shows it', 'vec2 vz_plan(vec3 p) { return vz_UP.z > 0.5 ? p.xy : p.xz; }\n')
 part('place', 'vec3 place(vec2 plan, float height): the place in space', 'vec3 vz_place(vec2 p, float h) { return vz_UP.z > 0.5 ? vec3(p, h) : vec3(p.x, h, p.y); }\n')
 part('footprint', 'float footprint(float t): how wide a pixel is at a distance, in units of the scene', 'float vz_footprint(float t) { return t / max(vz_lens * vz_scale, 1e-6); }\n')
-part('random', 'float random(int k): a random number of this pixel and this sample, from 0 to 1. Give another k for each use', `
+part('fine', 'float fine(float t, float size): how much of a detail of this size a pixel at a distance still shows, from 1 near the eye to 0 where it is finer than a pixel or out of focus', `
+float vz_fine(float t, float size) { return 1.0 - smoothstep(0.35, 1.2, max(vz_footprint(t), 0.5 * vz_open * vz_many * abs(t / max(vz_focus, 1e-6) - 1.0)) / max(size, 1e-9)); }
+`)
+part('random', 'float random(int k) and random(int k, int stream): a random number of this pixel and this sample, from 0 to 1. Give another k for each use. The numbers of another stream are others for the same k', `
+float vz_random1(int k, int stream) { return fract(vz_random[(k + stream) & 3] + vz_tile(vz_grain, ivec2(vz_pixel) + vz_start + k * ivec2(17, 37) + stream * ivec2(29, 11)) + float(k >> 2) * 0.6180339887 + float(stream) * 0.7548776662); }
 float vz_random1(int k) { return fract(vz_random[k & 3] + vz_tile(vz_grain, ivec2(vz_pixel) + vz_start + k * ivec2(17, 37)) + float(k >> 2) * 0.6180339887); }
 `, { inside: 'vz_random1' })
 part('ray', 'Ray ray(vec2 at): the ray of the camera through a place of the picture', `
@@ -160,6 +168,20 @@ float vz_fbm(vec2 p, int octaves) {
 }
 float vz_fbm(vec3 p) { return vz_fbm(p, 5); }
 float vz_fbm(vec2 p) { return vz_fbm(p, 5); }
+`)
+part('tile', 'vec4 tile(vec3 p) and tile(vec3 p, float wide): noise that is read and not computed, so it costs little. x is fbm of 4 octaves, y noise with 2 waves in a unit, z how far it is to the edge of one of 2 cells in a unit, and w noise with 4 waves in a unit. wide is how wide a pixel is in units of p, so that nothing boils far away', `
+uniform highp sampler3D vz_volume;
+vec4 vz_tileAt(vec3 p, float wide) { return ${TILE_READ}; }
+vec4 vz_tileAt(vec3 p) { return vz_tileAt(p, 0.0); }
+`, { inside: 'vz_tileAt' })
+part('tileFbm', 'float tileFbm(vec3 p, int octaves) and tileFbm(vec3 p, int octaves, float wide): fbm from tile. One read is up to 5 octaves, and each 4 more are one more read. 5 octaves when left out', `
+float vz_tileFbm(vec3 p, int octaves, float wide) {
+    float a = 1.0, s = 0.0;
+    for (int i = max((octaves + 2) / 4, 1); i > 0; i--) { s += a * vz_tileAt(p, wide).x; p = mat3(0.0, 0.8, 0.6, -0.8, 0.36, -0.48, -0.6, -0.48, 0.64) * p * 16.3 + 17.3; wide *= 16.3; a *= 0.0625; }
+    return s;
+}
+float vz_tileFbm(vec3 p, int octaves) { return vz_tileFbm(p, octaves, 0.0); }
+float vz_tileFbm(vec3 p) { return vz_tileAt(p, 0.0).x; }
 `)
 part('ridges', 'float ridges(vec2 p, int octaves) and ridges(vec3 p, int octaves): noise with sharp crests, as of mountains, from 0 to about 1', `
 float vz_ridges(vec3 p, int octaves) {
@@ -382,10 +404,10 @@ float vz_shadow(vec3 p, vec3 l, float far, float soft, int steps) {
 }
 float vz_shadow(vec3 p, vec3 l, float far, float soft) { return vz_shadow(p, l, far, soft, 44); }
 float vz_shadow(vec3 p, vec3 l) { return vz_shadow(p, l, 30.0, 0.02, 44); }
-`, { calls: ['map'] })
+`, { calls: ['map'], shadows: 'first' })
 part('shadowTo', 'float shadowTo(vec3 p, vec3 lamp, float radius): how much of a lamp of this radius a place sees', `
 float vz_shadowTo(vec3 p, vec3 at, float r) { vec3 d = at - p; float far = length(d); return vz_shadow(p, d / far, max(0.01, far - r), r / far); }
-`, { calls: ['map'] })
+`, { calls: ['map'], shadows: 'first' })
 part('occlusion', 'float occlusion(vec3 p, vec3 n, float reach): how open a place is to the light around it, from 0 in a corner to 1. reach is 0.5 when left out', `
 float vz_occlusion(vec3 p, vec3 n, float reach) {
     float dark = 0.0, weight = 1.0;
@@ -398,7 +420,7 @@ float vz_occlusion(vec3 p, vec3 n, float reach) {
     return clamp(exp(-1.15 * max(dark, 0.0)) * 1.02, 0.0, 1.0);
 }
 float vz_occlusion(vec3 p, vec3 n) { return vz_occlusion(p, n, 0.5); }
-`, { calls: ['map'] })
+`, { calls: ['map'], shadows: 'last' })
 part('thin', 'float thin(vec3 p, vec3 n, float depth): how much light comes through a thing from behind, from 0 to 1, for wax, leaves and skin', `
 float vz_thin(vec3 p, vec3 n, float depth) {
     float s = 0.0;
@@ -414,6 +436,97 @@ vz_Hit vz_ground(vz_Ray ray, float h) {
     float down = vz_height(ray.direction), t = (h - vz_height(ray.origin)) / (abs(down) < 1e-7 ? -1e-7 : down);
     return vz_Hit(t > 0.0, t > 0.0 ? t : 1e9, ray.origin + ray.direction * (t > 0.0 ? t : 1e9), vz_UP * -sign(down), 0.0);
 }
+`)
+part('noHit', '', 'const vz_Hit vz_noHit = vz_Hit(false, 1e9, vec3(0.0), vec3(0.0), -1.0);\n', { hidden: true })
+part('inBox', 'bool inBox(Ray ray, vec3 low, vec3 high, out float t0, out float t1): does a ray go through a box, and where does it go in and out. t0 is 0 for a ray that starts in the box', `
+bool vz_inBox(vz_Ray ray, vec3 low, vec3 high, out float t0, out float t1) {
+    vec3 inv = 1.0 / mix(ray.direction, vec3(1e-9), lessThan(abs(ray.direction), vec3(1e-9))), a = (low - ray.origin) * inv, b = (high - ray.origin) * inv, s = min(a, b), e = max(a, b);
+    t0 = max(max(s.x, s.y), max(s.z, 0.0));
+    t1 = min(e.x, min(e.y, e.z));
+    return t1 > t0;
+}
+`)
+part('hitBox', 'Hit hitBox(Ray ray, vec3 low, vec3 high): where a ray meets a box with these corners. From inside, it meets its walls, as in a room', `
+vz_Hit vz_hitBox(vz_Ray ray, vec3 low, vec3 high) {
+    float t0, t1;
+    if (!vz_inBox(ray, low, high, t0, t1)) return vz_noHit;
+    float t = t0 > 0.0 ? t0 : t1;
+    vec3 p = ray.origin + ray.direction * t, q = (p - 0.5 * (low + high)) / (0.5 * (high - low)), a = abs(q), n = step(a.yzx, a) * step(a.zxy, a) * sign(q);
+    return vz_Hit(true, t, p, normalize(t0 > 0.0 ? n : -n), 0.0);
+}
+`)
+part('hitBall', 'Hit hitBall(Ray ray, vec3 at, float r): where a ray meets a ball. From inside, it meets the other side', `
+vz_Hit vz_hitBall(vz_Ray ray, vec3 at, float r) {
+    // From the place on the ray that is next to the ball, or a small one far away is lost in the precision of a float.
+    float s = dot(at - ray.origin, ray.direction);
+    vec3 o = ray.origin + ray.direction * s - at;
+    float h = r * r - dot(o, o);
+    if (h < 0.0 || r <= 0.0) return vz_noHit;
+    h = sqrt(h);
+    float t = s - h > 0.0 ? s - h : s + h;
+    if (t <= 0.0) return vz_noHit;
+    vec3 n = (o + ray.direction * (t - s)) / r;
+    return vz_Hit(true, t, at + n * r, s - h > 0.0 ? n : -n, 0.0);
+}
+`)
+part('hitRound', 'Hit hitRound(Ray ray, vec3 a, vec3 b, float r1, float r2): where a ray meets a limb that has the radius r1 at a and r2 at b, with round ends', `
+vz_Hit vz_hitRound(vz_Ray ray, vec3 a, vec3 b, float r1, float r2) {
+    vec3 ba = b - a, d = ray.direction;
+    // From a place on the ray that is near, or a thin pole far away is lost in the precision of a float.
+    float s = max(dot(0.5 * (a + b) - ray.origin, d) - 0.5 * length(ba) - 1.5 * max(r1, r2), 0.0), rr = r1 - r2, m0 = dot(ba, ba), d2 = m0 - rr * rr;
+    vec3 oa = ray.origin + d * s - a, ob = oa - ba;
+    float m1 = dot(ba, oa), m2 = dot(ba, d), m3 = dot(d, oa), m6 = dot(d, ob), t = 1e9;
+    vec3 n = vec3(0.0);
+    if (d2 > 0.0) {
+        float k2 = d2 - m2 * m2, k1 = d2 * m3 - m1 * m2 + m2 * rr * r1, k0 = d2 * dot(oa, oa) - m1 * m1 + m1 * rr * r1 * 2.0 - m0 * r1 * r1, h = k1 * k1 - k0 * k2;
+        if (h >= 0.0) {
+            // The first of two places that is on the side, between the two round ends.
+            h = sqrt(h);
+            float q = -k1 - (k1 < 0.0 ? -h : h), u = q / (abs(k2) < 1e-12 ? 1e-12 : k2), v = k0 / (abs(q) < 1e-12 ? 1e-12 : q);
+            for (int i = 0; i < 2; i++) {
+                float w = i == 0 ? min(u, v) : max(u, v), y = m1 - r1 * rr + w * m2;
+                if (w > 0.0 && w < t && y > 0.0 && y < d2) {
+                    vec3 g = d2 * (oa + d * w) - ba * y;
+                    if (dot(g, d) < 0.0) { t = w; n = normalize(g); }
+                }
+            }
+        }
+    }
+    float h1 = m3 * m3 - dot(oa, oa) + r1 * r1, h2 = m6 * m6 - dot(ob, ob) + r2 * r2, t1 = -m3 - sqrt(max(h1, 0.0)), t2 = -m6 - sqrt(max(h2, 0.0));
+    // A round end counts only behind its side, so that a ray from inside meets none of it.
+    if (h1 > 0.0 && t1 > 0.0 && t1 < t && (d2 <= 0.0 || m1 - r1 * rr + t1 * m2 < 0.001 * d2)) { t = t1; n = (oa + d * t) / r1; }
+    if (h2 > 0.0 && t2 > 0.0 && t2 < t && (d2 <= 0.0 || m1 - r1 * rr + t2 * m2 > 0.999 * d2)) { t = t2; n = (ob + d * t) / r2; }
+    if (t > 1e8) return vz_noHit;
+    return vz_Hit(true, s + t, ray.origin + d * s + d * t, n, 0.0);
+}
+`)
+part('hitCapsule', 'Hit hitCapsule(Ray ray, vec3 a, vec3 b, float r): where a ray meets a limb from a to b, with round ends', 'vz_Hit vz_hitCapsule(vz_Ray ray, vec3 a, vec3 b, float r) { return vz_hitRound(ray, a, b, r, r); }\n')
+part('hitTube', 'Hit hitTube(Ray ray, vec3 a, vec3 b, float r): where a ray meets a round bar from a to b, with flat ends', `
+vz_Hit vz_hitTube(vz_Ray ray, vec3 a, vec3 b, float r) {
+    vec3 ba = b - a, d = ray.direction;
+    float m0 = dot(ba, ba), s = max(dot(0.5 * (a + b) - ray.origin, d) - 0.5 * length(ba) - 1.5 * r, 0.0);
+    // A bar that has not grown yet.
+    if (m0 == 0.0 || r <= 0.0) return vz_noHit;
+    vec3 oa = ray.origin + d * s - a;
+    float m1 = dot(ba, oa), m2 = dot(ba, d), k2 = max(m0 - m2 * m2, 1e-9 * m0), k1 = m0 * dot(d, oa) - m1 * m2, k0 = m0 * dot(oa, oa) - m1 * m1 - r * r * m0, h = k1 * k1 - k2 * k0;
+    if (h < 0.0) return vz_noHit;
+    h = sqrt(h);
+    float t = (-k1 - h) / k2, y = m1 + t * m2;
+    vec3 n = (oa + d * t - ba * y / m0) / r;
+    if (y <= 0.0 || y >= m0) {
+        // Not on its side, so it is on the end that the ray comes to.
+        if (m2 == 0.0) return vz_noHit;
+        t = ((m2 > 0.0 ? 0.0 : m0) - m1) / m2;
+        if (abs(k1 + k2 * t) > h) return vz_noHit;
+        n = -sign(m2) * ba / sqrt(m0);
+    }
+    if (t <= 0.0) return vz_noHit;
+    return vz_Hit(true, s + t, ray.origin + d * s + d * t, n, 0.0);
+}
+`)
+part('nearer', 'Hit nearer(Hit a, Hit b) and vec2 nearer(vec2 a, vec2 b): the one that is nearer to the eye, and the one of two results of a map that is nearer', `
+vec2 vz_nearer(vec2 a, vec2 b) { return a.x < b.x ? a : b; }
+vz_Hit vz_nearer(vz_Hit a, vz_Hit b) { if (b.found && (!a.found || b.t < a.t)) return b; return a; }
 `)
 part('glossy', 'vec3 glossy(vec3 direction, vec3 n, float rough, int k): where a rough mirror sends a ray. It is random for each sample', `
 vec3 vz_glossy(vec3 d, vec3 n, float rough, int k) {
@@ -476,6 +589,89 @@ vec3 vz_around(vz_Surface s, vz_Hit hit, vz_Ray ray, vec3 top, vec3 side, vec3 b
     vec3 from = mix(below, top, h * 0.5 + 0.5) * 0.6 + side * 0.4, r = normalize(mix(reflect(ray.direction, hit.n), hit.n, s.rough * s.rough * 0.7));
     vec3 f0 = mix(vec3(0.04), s.color, s.metal), f = f0 + (max(vec3(1.0 - s.rough), f0) - f0) * pow(1.0 - nv, 5.0);
     return s.color * (1.0 - s.metal) * (1.0 - f) * from + f * mix(vz_aroundAt(r, top, side, below), from, s.rough * s.rough) + s.glow;
+}
+`)
+part('Window', 'struct Window { vec3 at; vec3 x; vec3 y; vec3 color; vec2 panes; float bar; }: a rectangle of light, as a window, a soft box or the mouth of a furnace', 'struct vz_Window { vec3 at; vec3 x; vec3 y; vec3 color; vec2 panes; float bar; };\n')
+part('window', 'Window window(vec3 at, vec3 x, vec3 y, vec3 color) and window(at, x, y, color, vec2 panes, float bar): its middle, its two half sides, its light, how many panes it has across and up, and how wide the bars between them are', `
+vz_Window vz_window(vec3 at, vec3 x, vec3 y, vec3 color, vec2 panes, float bar) { return vz_Window(at, x, y, color, panes, bar); }
+vz_Window vz_window(vec3 at, vec3 x, vec3 y, vec3 color) { return vz_Window(at, x, y, color, vec2(1.0), 0.0); }
+`)
+part('quad', '', `
+// The part of a circle that the arc between two directions is, times the z of its axis.
+float vz_arc(vec3 a, vec3 b) {
+    // A place in the corner of a window has no direction to it.
+    a *= inversesqrt(max(dot(a, a), 1e-30));
+    b *= inversesqrt(max(dot(b, b), 1e-30));
+    float x = dot(a, b), y = abs(x), v = (0.8543985 + (0.4965155 + 0.0145206 * y) * y) / (3.4175940 + (4.1616724 + y) * y);
+    return (a.x * b.y - a.y * b.x) * (x > 0.0 ? v : 0.5 * inversesqrt(max(1.0 - x * x, 1e-7)) - v);
+}
+// How much of the light of all around a place comes from a rectangle, where the light from z counts most, and less to its
+// sides. With a frame that is longer in x and y, what counts is a narrow lobe around z, which is what a rough mirror sees.
+float vz_quad(vec3 q, vec3 x, vec3 y, mat3 frame) {
+    vec3 c = q * frame, u = x * frame, v = y * frame, corner[4] = vec3[4](c - u - v, c + u - v, c + u + v, c - u + v), out_ = vec3(0.0), in_ = vec3(0.0);
+    float sum = 0.0;
+    bool cut = false;
+    for (int i = 0; i < 4; i++) {
+        vec3 a = corner[i], b = corner[(i + 1) & 3];
+        if (a.z < 0.0 && b.z < 0.0) continue;
+        if (a.z < 0.0) { a = mix(a, b, a.z / (a.z - b.z)); in_ = a; cut = true; }
+        else if (b.z < 0.0) { b = mix(a, b, a.z / (a.z - b.z)); out_ = b; cut = true; }
+        sum += vz_arc(a, b);
+    }
+    if (cut) sum += vz_arc(out_, in_);
+    return min(abs(sum), 1.0);
+}
+`, { hidden: true, inside: 'vz_quad' })
+part('windowLight', 'vec3 windowLight(Window w, vec3 p, vec3 n): the light of a window on a place that looks to n, with no shadow. Multiply it with the color of the place and with windowShadow(w, p). In front of a large window, it is the color of the window', `
+vec3 vz_windowLight(vz_Window w, vec3 p, vec3 n) {
+    vec3 x = normalize(abs(n.z) < 0.9 ? cross(n, vec3(0, 0, 1)) : cross(n, vec3(1, 0, 0)));
+    vec2 bars = clamp(w.bar * w.panes * 0.5 / vec2(length(w.x), length(w.y)), 0.0, 1.0);
+    return w.color * (vz_quad(w.at - p, w.x, w.y, mat3(x, cross(n, x), n)) * (1.0 - bars.x) * (1.0 - bars.y));
+}
+`)
+part('windowShadow', 'float windowShadow(Window w, vec3 p): how much of a window a place sees. Each sample looks at another place of the window, so a large one has the soft shadow that it has', `
+float vz_windowShadow(vz_Window w, vec3 p) {
+    vec3 d = w.at + w.x * (1.8 * vz_random1(13) - 0.9) + w.y * (1.8 * vz_random1(14) - 0.9) - p;
+    float far = length(d);
+    return vz_shadow(p, d / far, 0.98 * far, clamp(0.2 * max(length(w.x), length(w.y)) / far, 0.02, 0.15), 36);
+}
+`, { calls: ['map'], shadows: 'first' })
+part('windowSeen', 'vec3 windowSeen(Window w, vec3 p, vec3 d, float rough) and windowSeen(w, p, d, rough, vec3 way): what a mirror of this roughness at p sees of a window, where d is the direction of the mirror image. A mirror that is rougher in one way, as brushed metal is, has that way, and its length is how rough it is there', `
+float vz_bars(float u, float bar, float soft) {
+    // The part of a way that bars cover, at each whole number one bar.
+    vec2 x = u + vec2(soft, -soft) + 0.5, sum = floor(x) * bar + clamp(fract(x) - 0.5 + 0.5 * bar, 0.0, bar);
+    return (sum.x - sum.y) / (2.0 * soft);
+}
+vec3 vz_windowSeen(vz_Window w, vec3 p, vec3 d, float rough, vec3 way) {
+    vec3 q = w.at - p, x = way - d * dot(way, d), y, n = cross(w.x, w.y);
+    float strong = dot(way, way), narrow = max(2.0 * rough * rough, 0.0015);
+    if (dot(x, x) < 1e-8) { x = abs(d.z) < 0.9 ? cross(d, vec3(0, 0, 1)) : cross(d, vec3(1, 0, 0)); strong = 0.0; }
+    x = normalize(x);
+    y = cross(d, x);
+    vec2 wide = vec2(max(2.0 * strong, narrow), narrow);
+    float share = vz_quad(q, w.x, w.y, mat3(x / wide.x, y / wide.y, d));
+    if (share < 1e-4) return vec3(0.0);
+    float lx = length(w.x), ly = length(w.y), face = dot(d, n), t = dot(q, n) / (abs(face) < 1e-6 ? 1e-6 : face);
+    if (w.bar > 0.0 || w.panes.x * w.panes.y > 1.5) {
+        // Where the image is on the glass, in panes, and how far the roughness spreads it.
+        vec3 hit = d * t - q, gx = w.x / lx - n * (dot(d, w.x) / (lx * face)), gy = w.y / ly - n * (dot(d, w.y) / (ly * face));
+        vec2 panes = max(w.panes, 1.0), size = 2.0 * vec2(lx, ly) / panes, u = clamp(vec2(dot(hit, w.x) / (lx * lx), dot(hit, w.y) / (ly * ly)), -1.0, 1.0), at = (u * 0.5 + 0.5) * panes;
+        vec2 soft = max(abs(t) * vec2(length(vec2(dot(gx, x), dot(gx, y)) * wide), length(vec2(dot(gy, x), dot(gy, y)) * wide)) / size, 0.002), bar = min(w.bar / size, 1.0);
+        share *= (1.0 - vz_bars(at.x, bar.x, soft.x)) * (1.0 - vz_bars(at.y, bar.y, soft.y));
+        // The sky is brighter at the top of a window, and no pane of old glass is like the next one.
+        vec2 pane = floor(min(at, panes - 0.001));
+        share *= (0.94 + 0.16 * u.y) * (1.0 + 0.14 * (vz_hash(pane) - 0.5) * (1.0 - smoothstep(0.05, 0.4, max(soft.x, soft.y))));
+    }
+    return w.color * max(share, 0.0);
+}
+vec3 vz_windowSeen(vz_Window w, vec3 p, vec3 d, float rough) { return vz_windowSeen(w, p, d, rough, vec3(0.0)); }
+`)
+part('windowShade', 'vec3 windowShade(Surface s, Hit hit, Ray ray, Window w): what a surface gives back of a window, with its mirror image. Multiply it with windowShadow(w, hit.p)', `
+vec3 vz_windowShade(vz_Surface s, vz_Hit hit, vz_Ray ray, vz_Window w) {
+    float nv = clamp(dot(hit.n, -ray.direction), 0.0, 1.0), m = 1.0 - nv, m2 = m * m;
+    vec3 f0 = mix(vec3(0.04), s.color, s.metal), f = f0 + (max(vec3(1.0 - s.rough), f0) - f0) * m2 * m2 * m, r = normalize(mix(reflect(ray.direction, hit.n), hit.n, s.rough * s.rough * 0.7));
+    vec3 c = f * vz_windowSeen(w, hit.p, r, s.rough);
+    return s.metal < 1.0 ? c + s.color * (1.0 - s.metal) * (1.0 - f) * vz_windowLight(w, hit.p, hit.n) : c;
 }
 `)
 part('sky', 'vec3 sky(vec3 direction, vec3 toSun): the sky of a clear day, of an evening or of a night, from where the sun is', `
