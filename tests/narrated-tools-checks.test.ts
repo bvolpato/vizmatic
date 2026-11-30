@@ -157,6 +157,11 @@ describe.skipIf(!ready)('the checks of the files of a film', () => {
         }
         await writeFile(join(folder, 'film.json'), JSON.stringify({ render: { jobs: 'all' } }))
         expect(tool('verify', folder, '--step', 'check').said).toEqual(['verify: film.json: render.jobs: "all" is not a number of processes. Give "auto", or a whole number over 0, such as 4'])
+        // The most seconds of a frame, for the build and for the step that measures.
+        await writeFile(join(folder, 'film.json'), JSON.stringify({ render: { mostCost: 1.2 } }))
+        expect(JSON.parse(tool('verify', folder, '--step', 'cost', '--json').stdout).render).toEqual({ workers: 6, draftWorkers: 3, mostCost: 1.2 })
+        await writeFile(join(folder, 'film.json'), JSON.stringify({ render: { mostCost: 0 } }))
+        expect(tool('verify', folder, '--step', 'check').said).toEqual(['verify: film.json: render.mostCost: 0 is not a time of a frame. Give the most seconds that a frame may take, such as 1.2'])
         // A declared input that is not there would never change, so it is a mistake.
         await writeFile(join(folder, 'film.json'), JSON.stringify({ inputs: ['toto.ts', '.', '../dta'] }))
         expect(tool('verify', folder, '--step', 'check').said).toEqual(['verify: film.json: inputs: "../dta" is not there. Give paths from this folder, such as ["data", "../shared/logo.png"]'])

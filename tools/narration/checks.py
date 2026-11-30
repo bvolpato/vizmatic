@@ -168,6 +168,7 @@ STEPS = {
     "mix": {"takes": True, "programs": ["ffmpeg"]},
     "loudness": {"timing": True, "programs": ["ffmpeg"]},
     "check": {"timing": True},
+    "cost": {"timing": True},
     "poster": {},
     "stills": {"timing": True},
     "sheet": {"timing": True},
@@ -342,11 +343,13 @@ def check_film(given, root, looks, report, composed=False):
     if not isinstance(render, dict):
         report.add(file, "render", f"{shown(render)} is not an object", 'Give { "workers": 6, "draftWorkers": 3 }')
     else:
-        keys(render, {*RENDER, "jobs", "solids"}, file, "render.", report)
+        keys(render, {*RENDER, "jobs", "solids", "mostCost"}, file, "render.", report)
         if "jobs" in render and render["jobs"] != "auto" and not (whole(render["jobs"]) and render["jobs"] > 0):
             report.add(file, "render.jobs", f"{shown(render['jobs'])} is not a number of processes", 'Give "auto", or a whole number over 0, such as 4')
         if "solids" in render and render["solids"] not in ("cpu", "gpu"):
             report.add(file, "render.solids", f"{shown(render['solids'])} does not draw solids", 'Give "cpu" or "gpu", or leave it out')
+        if "mostCost" in render and not (number(render["mostCost"]) and render["mostCost"] > 0):
+            report.add(file, "render.mostCost", f"{shown(render['mostCost'])} is not a time of a frame", "Give the most seconds that a frame may take, such as 1.2")
         for key in RENDER:
             if key in render and not (whole(render[key]) and render[key] > 0):
                 report.add(file, f"render.{key}", f"{shown(render[key])} is not a number of threads", "Give a whole number over 0")

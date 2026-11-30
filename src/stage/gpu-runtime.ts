@@ -2,6 +2,7 @@ import { gpuLayer, paintFrame } from './display-canvas'
 import { forgetGpu, gpuPainted, readGpuPicture, withRetries } from './gpu-paint'
 import { GpuPictureError, type GpuQuality } from './gpu-picture'
 import { paintCanvasBloom, type CanvasBloom } from './bloom-canvas'
+import { gpuCosts, type GpuJobCost } from './gpu-cost'
 import { createWebGLBloomPresenter, supportsWebGLBloom, WebGLSubframeAccumulator, type WebGLBloomPresenter } from './bloom-webgl'
 import { parseColor } from './color'
 import type { Frame, DrawOp, ImageOp } from './display'
@@ -260,7 +261,9 @@ async function run(): Promise<void> {
             if (response.status === 204) { await Promise.all(pending); return }
             if (!response.ok) throw new Error(`GPU frame transport returned HTTP ${response.status}`)
             const id = response.headers.get('x-frame-id')!
-            const decoded = decodeGpuJob(await response.arrayBuffer(), textures)
+            const bytes = await response.arrayBuffer(), arrived = performance.now()
+            const decoded = decodeGpuJob(bytes, textures)
+            const cost: GpuJobCost | null = decoded.timed ? { decode: performance.now() - arrived, build: 0, paint: 0, read: 0, pictures: gpuCosts.now = [] } : null
             if (decoded.fresh) {
                 forgetGpu()
                 for (const bitmap of images.values()) bitmap.close()
@@ -272,7 +275,9 @@ async function run(): Promise<void> {
             // An error in a picture of the film stops its frame with a message, and not the page.
             let failed: string | undefined
             const { repeat, pixels, rasterMs, bloomMs, readbackStarted } = await ('picture' in decoded ? picture(decoded) : (async () => {
+                const started = performance.now()
                 const job: GpuFrameJob = 'times' in decoded ? { ...decoded, frames: await Promise.all(decoded.times.map((time, index) => sample(time, index, decoded.times, decoded.open))) } : decoded
+                if (cost) cost.build = performance.now() - started
                 return paint(job)
             })()).catch((error: unknown) => {
                 if (!(error instanceof GpuPictureError)) throw error
@@ -280,6 +285,7 @@ async function run(): Promise<void> {
                 lastRenderedJob = null
                 return { repeat: false, pixels: Promise.resolve(new TextEncoder().encode(failed)), rasterMs: 0, bloomMs: 0, readbackStarted: performance.now() }
             })
+            gpuCosts.now = null
             // Keep pixel readback pipelined, but serialize HTTP delivery so full frames
             // never overtake each other and corrupt a subsequent x-frame-repeat snapshot.
             const prior = pending[pending.length - 1]
@@ -295,6 +301,7 @@ async function run(): Promise<void> {
                 }
                 if (repeat) headers['x-frame-repeat'] = '1'
                 if (failed !== undefined) headers['x-picture-error'] = '1'
+                if (cost) await fetch(`./cost/${id}`, { method: 'POST', signal, body: JSON.stringify({ ...cost, paint: rasterMs + bloomMs, read: repeat || 'picture' in decoded ? 0 : performance.now() - readbackStarted }) })
                 const result = await fetch(`./result/${id}`, { method: 'POST', body: buffer, signal, headers })
                 if (!result.ok) throw new Error(`GPU frame delivery returned HTTP ${result.status}`)
             })

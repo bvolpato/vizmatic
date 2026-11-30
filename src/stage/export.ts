@@ -5,14 +5,14 @@ import { encode as encodePng } from 'fast-png'
 import * as gifenc from 'gifenc'
 import { AUDIO_PEAK, measureSound, soundInput, type MovieSound } from '../audio-peak'
 import { HARDWARE_H264_ENCODERS, renderRgbaVideo, resolveH264Encoder, type H264Encoder, type H264EncoderRequest, type HardwareH264Encoder, type RgbaVideoOptions, type RgbaVideoOutput, type VideoCodec, type VideoFrameInfo } from '../video'
-import { parseColor } from './color'
 import { frameToSvg, type Frame } from './display'
+import { backgroundBytes, frameAt, gpuQuality, partOf } from './export-frame'
 import { GpuPictures } from './gpu-pictures'
 import { chooseSolids } from './solids'
 import type { GpuQuality } from './gpu-picture'
 import { RasterPool, defaultPoolSize, framesToJob, reportExportStats, sameRasterJob, type ExportStats, type RasterJob } from './raster'
 import type { GpuRasterizer } from './gpu-raster'
-import { film as defineFilm, isFilm, isSuspend, type CompiledFilm, type CompileOverrides, type FilmDefinition } from './stage'
+import { film as defineFilm, isFilm, type CompiledFilm, type CompileOverrides, type FilmDefinition } from './stage'
 import { text } from './text'
 
 export type Quality = 'draft' | 'standard' | 'high' | 'master'
@@ -123,29 +123,6 @@ async function resolveFilm(film: FilmDefinition | CompiledFilm, overrides: Compi
     await compiled.prepare?.(shown)
     await chooseSolids(compiled)
     return compiled
-}
-
-type Part = Parameters<CompiledFilm['frame']>[1]
-
-function frameAt(film: CompiledFilm, time: number, part: Part = null): Frame | Promise<Frame> {
-    try {
-        return film.frame(time, part)
-    } catch (error) {
-        if (!isSuspend(error)) throw error
-        return error.promise.then(() => frameAt(film, time, part))
-    }
-}
-
-/** Which one of the frames of a shutter it is. A picture that blurs motion itself takes its part. */
-const partOf = (index: number, of: number, span: number): Part => (of > 1 ? { index, of, open: span / of } : null)
-
-/** The work that a GPU picture may be at a quality. */
-const gpuQuality = (quality: Quality | undefined): GpuQuality => (quality === 'draft' ? 'draft' : 'film')
-
-function backgroundBytes(color: string | null): readonly [number, number, number] {
-    if (!color) return [0, 0, 0]
-    const rgba = parseColor(color)
-    return [rgba[0], rgba[1], rgba[2]]
 }
 
 /** Output size for an image. Height follows the film's proportions. */
@@ -385,6 +362,22 @@ export async function chooseFilmMovie(compiled: CompiledFilm, options: FilmVideo
 const isHardware = (value: H264EncoderRequest | undefined): value is HardwareH264Encoder =>
     value !== undefined && value !== 'auto' && value !== 'libx264' && HARDWARE_H264_ENCODERS.includes(value)
 
+/** What the encoder of a movie gets, for all of its frames. */
+export function movieEncoder(plan: FilmMoviePlan, options: Pick<FilmRenderOptions, 'threads' | 'ffmpegPath' | 'requireH264Encoder'> = {}): Pick<RgbaVideoOptions, 'codec' | 'h264Encoder' | 'requireH264Encoder' | 'videoToolboxQuality' | 'crf' | 'preset' | 'tune' | 'x264Params' | 'threads' | 'ffmpegPath'> {
+    const { codec, encoder } = plan, quality = QUALITY[plan.quality], hardware = isHardware(encoder)
+    return {
+        codec, h264Encoder: codec === 'h264' ? encoder ?? 'auto' : encoder, requireH264Encoder: options.requireH264Encoder,
+        ...(encoder === 'videotoolbox' ? { videoToolboxQuality: quality.videoToolboxQuality }
+            : { crf: codec === 'vp9' ? quality.vp9Crf : quality.crf }),
+        preset: quality.preset,
+        // Flat color and fine lines keep their edges better with this tuning.
+        tune: codec === 'h264' && !hardware ? filmEncoderSettings(plan.quality).tune : undefined,
+        x264Params: codec === 'h264' && plan.grain && !hardware ? quality.grain : undefined,
+        threads: options.threads ?? 6,
+        ffmpegPath: options.ffmpegPath,
+    }
+}
+
 /** Some frames of a movie, in a file of their own. */
 export interface FilmMoviePart {
     /** The first frame, and how many. */
@@ -413,9 +406,8 @@ export async function openFilmMovie(
     options: Pick<FilmRenderOptions, 'workers' | 'memoryBudget' | 'threads' | 'ffmpegPath' | 'requireH264Encoder' | 'signal'> = {},
     chosen?: Omit<ChosenFilmMovie, 'plan'>,
 ): Promise<OpenFilmMovie> {
-    const { from, fps, motionBlur, dither, codec, encoder } = plan
+    const { from, fps, motionBlur, dither } = plan
     const size = { width: plan.width, height: plan.height }
-    const quality = QUALITY[plan.quality]
     const render = planRender(size.width, size.height, motionBlur, options)
     const opened = chosen ?? (plan.backend === 'gpu'
         ? await (await import('./gpu-selection')).openGpuRenderer(compiled, plan.float, options.signal)
@@ -452,7 +444,6 @@ export async function openFilmMovie(
             let handed = 0
             let lastPixels: Uint8Array | undefined
             let lastWasRepeat = false
-            const hardware = isHardware(encoder)
             const output = await renderRgbaVideo(async (info) => {
                 const asked = performance.now()
                 if (handed > 0) stats.encoderWaitMs += asked - handed
@@ -465,15 +456,7 @@ export async function openFilmMovie(
             }, {
                 width: size.width, height: size.height, fps, duration: part.count * 1000 / fps, outputPath: part.outputPath,
                 frameIsRepeat: () => lastWasRepeat,
-                codec, h264Encoder: codec === 'h264' ? encoder ?? 'auto' : encoder, requireH264Encoder: options.requireH264Encoder,
-                ...(encoder === 'videotoolbox' ? { videoToolboxQuality: quality.videoToolboxQuality }
-                    : { crf: codec === 'vp9' ? quality.vp9Crf : quality.crf }),
-                preset: quality.preset,
-                // Flat color and fine lines keep their edges better with this tuning.
-                tune: codec === 'h264' && !hardware ? filmEncoderSettings(plan.quality).tune : undefined,
-                x264Params: codec === 'h264' && plan.grain && !hardware ? quality.grain : undefined,
-                threads: options.threads ?? 6,
-                ffmpegPath: options.ffmpegPath,
+                ...movieEncoder(plan, options),
                 signal: options.signal,
                 onProgress: part.onProgress,
                 ...tracks,

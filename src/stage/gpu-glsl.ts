@@ -81,6 +81,16 @@ export function functionsOf(text: string): Map<string, string> {
     return out
 }
 
+/** The function of a text that a place is in. */
+export function functionAt(text: string, place: number): string | null {
+    let name: string | null = null
+    for (const found of comments(text).matchAll(FUNCTION)) {
+        if (found.index > place) break
+        if (!['return', 'else'].includes(found[1]!)) name = found[2]!
+    }
+    return name
+}
+
 /** What a function of a text takes, such as `['Ray ray']`. */
 export function argumentsOf(text: string, name: string): readonly string[] {
     for (const [, , found, list] of comments(text).matchAll(FUNCTION)) if (found === name) return list!.split(',').map((one) => one.trim()).filter((one) => one !== '' && one !== 'void')

@@ -65,6 +65,11 @@ export class GpuPictures {
         return Promise.all(frames.map((frame) => this.frame(frame, width, quality)))
     }
 
+    /** The page that draws, when this machine has a browser. */
+    async page(): Promise<GpuRasterizer | undefined> {
+        return (await (page ??= open())).draw
+    }
+
     private pixels(ask: GpuAsk): Promise<PixelImage | null> {
         const { picture, shot } = ask, key = `${picture.key} ${JSON.stringify(shot)} ${ask.fallback}`, known = this.drawn.get(key)
         if (known) {
