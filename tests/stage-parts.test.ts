@@ -181,10 +181,15 @@ describe('a picture of parts', () => {
 
     it('has the places of the largest things in textures where all of them are too many values', async () => {
         const many = (name: string, n: number) => thing({ name, at: (t) => Array.from({ length: n }, (_, i) => [i, t, 0] as const), each: { a: () => Array.from({ length: n }, () => [1, 2, 3, 4]), b: () => Array.from({ length: n }, () => [1, 2, 3, 4]) } })
-        const data = await dataOf([world(), many('small', 6), many('large', 32), many('next', 30), many('third', 30), many('fourth', 28)])
+        const parts = [world(), many('small', 6), many('large', 32), ...['next', 'third', 'fourth', 'fifth', 'sixth', 'seventh'].map((name) => many(name, 30))]
+        const data = await dataOf(parts)
         expect(data.textures.map(({ name }) => name)).toEqual(['large_vzRows', 'next_vzRows'])
         expect(data.uniforms.some(({ name }) => name === 'third_vzRow0')).toBe(true)
-        expect(data.uniforms.reduce((sum, { list }) => sum + Math.max(1, list), 0)).toBeLessThan(600)
+        expect(data.uniforms.reduce((sum, { list }) => sum + Math.max(1, list), 0)).toBeLessThan(960)
+        // Other long lists count too, and a texture is taken where one is free only.
+        const long = await dataOf([world({ uniforms: { list: Array.from({ length: 200 }, () => [1, 2, 3]) } }), ...parts.slice(1)]), full = await dataOf([world({ textures: Object.fromEntries(Array.from({ length: 14 }, (_, i) => [`at${i}`, [[0, 0, i]]])) }), ...parts.slice(1)])
+        expect(long.textures.map(({ name }) => name)).toEqual(['large_vzRows', 'next_vzRows', 'third_vzRows'])
+        expect(full.textures.filter(({ name }) => name.endsWith('vzRows'))).toHaveLength(1)
     })
 })
 

@@ -153,7 +153,7 @@ function check(part: ShaderPart): ShaderPart {
         if (given.filter((other) => other === one).length > 1) stop(`two of its values have the name ${one}. Give one of them another name`)
     }
     // A field of a struct is found by its name, so it cannot have a private one.
-    for (const [field, struct] of fieldsOf(glsl)) if (own.has(field) || given.includes(field)) stop(`the field ${field} of the struct ${struct} has the name of another thing of the part, which is private. Give one of them another name`)
+    for (const { field, struct } of fieldsOf(glsl)) if (own.has(field) || given.includes(field)) stop(`the field ${field} of the struct ${struct} has the name of another thing of the part, which is private. Give one of them another name`)
     for (const [, name_] of glsl.matchAll(/^[ \t]*uniform\s+\w+\s+(\w+)/gm)) if (!given.includes(name_!)) stop(`its GLSL declares the uniform ${name_}, and it has no value. Give it one: uniforms: { ${name_}: ... }`)
     const words = wordsIn(glsl)
     for (const one of ONE_MAP) if (words.has(one) && !own.has(one) && !given.includes(one) && new RegExp(`\\b${one}\\s*\\(`).test(glsl)) stop(`it calls ${one}, which looks at the one map of a film, and a picture of parts has many. ${/shadow/i.test(one) ? 'Call open(p, toLight, far, soft)' : one === 'occlusion' ? 'Call contact(p, n)' : 'Write the rays of the part in meet or in through'}`)
@@ -177,8 +177,15 @@ export function definePart(part: ShaderPart): ShaderPart {
 
 /** With more places than this, they are in a texture, which is read one time for a frame. */
 const MANY_PLACES = 32
-/** The places of all parts are not over this many vectors of uniforms. Then the largest are in a texture. A GPU has 1024 for all values of a picture. */
-const PLACE_VECTORS = 480
+/** The values of a picture are not over this many vectors. With more, the largest lists of places are in textures, where there is one. A GPU has 1024, and some are for the camera. */
+const MOST_VECTORS = 940
+/** How many vectors a value takes that does not move. */
+const vectorsOf = (value: unknown): number => {
+    if (value instanceof Float32Array) return value.length
+    if (!Array.isArray(value)) return 1
+    const rows = (one: unknown): number => (Array.isArray(one) && one.length === 16 ? 4 : Array.isArray(one) && one.length === 9 ? 3 : 1)
+    return value.every((one) => typeof one === 'number') ? (value.length <= 4 ? 1 : [9, 16].includes(value.length) ? rows(value) : value.length) : value.reduce((sum: number, one) => sum + rows(one), 0)
+}
 /** What the name of a list or of a texture gives besides. */
 const DERIVED = ['Count', 'Size', 'Box'] as const
 /** A number of `Hit.id` has room for this many. */
@@ -416,8 +423,14 @@ export function composeParts(who: string, options: ShaderOptions): Composed {
     // The numbers of the text of the film and of the composer are 1 and 0.
     const all: Placed[] = list.map((part, number) => ({ part, id: idOf(part.name), file: number + 2, found: functionsOf(part.glsl), places: part.kind === 'thing' && part.at !== undefined ? new Places(part) : null, number }))
     for (const [of, skin] of skins) all[of]!.skin = all[skin]!
-    const world = all.find(({ part }) => part.kind === 'world')!, listed = all.flatMap(({ places }) => (places && !places.texture ? [places] : [])).sort((a, b) => b.vectors - a.vectors)
-    for (let sum = listed.reduce((total, { vectors }) => total + vectors, 0); sum > PLACE_VECTORS;) { const largest = listed.shift()!; largest.texture = true; sum -= largest.vectors }
+    const world = all.find(({ part }) => part.kind === 'world')!, lamps = lampsOf(all), given = [options, ...list]
+    // Besides the textures of the parts and of the film, the library reads its noise.
+    const noise = new Set(GLSL_LIBRARY.filter(({ code }) => code.includes('vz_tileAt')).map(({ name }) => name)), ofLibrary = [film, ...list.map(({ glsl }) => glsl)].some((text) => [...wordsIn(text)].some((word) => noise.has(word))) ? 2 : 1
+    // With places in uniforms, a picture has motion blur of them. Where there is no room for all, the largest are in a texture that is free.
+    const listed = all.flatMap(({ places }) => (places && !places.texture ? [places] : [])).sort((a, b) => b.vectors - a.vectors)
+    let room = MOST_VECTORS - listed.reduce((sum, { vectors }) => sum + vectors, 0) - given.flatMap(({ uniforms: values = {} }) => Object.values(values)).reduce<number>((sum, value) => sum + vectorsOf(value), 0) - Object.values(lamps ?? {}).reduce<number>((sum, value) => sum + vectorsOf(read(value, clock.now)), 0)
+    let free = MOST_TEXTURES - ofLibrary - all.filter(({ places }) => places?.texture).length - given.reduce((sum, one) => sum + Object.keys(one.textures ?? {}).length + Object.keys(one.points ?? {}).length, 0)
+    for (; room < 0 && free > 0 && listed.length > 0; free--) { const largest = listed.shift()!; largest.texture = true; room += largest.vectors }
 
     const uniforms: Record<string, unknown> = {}, textures: Record<string, unknown> = {}, points: Record<string, ShaderPointsOptions> = {}, sources: GlslSource[] = []
     const texts = new Map<Placed, string>(), head: string[] = [], privates = new Set<string>()
@@ -446,7 +459,6 @@ export function composeParts(who: string, options: ShaderOptions): Composed {
             }
         }
     }
-    const lamps = lampsOf(all)
     if (lamps) Object.assign(uniforms, lamps)
     // A name of the film that a part, the composer or the library has too is another one inside, so that each has its own.
     const inside = new Map<string, string>(), meets = (name: string) => LIBRARY.has(name) || privates.has(name) || OF_COMPOSER.has(name) || /^vz[A-Z]/.test(name)
@@ -458,7 +470,7 @@ export function composeParts(who: string, options: ShaderOptions): Composed {
         ;(made as Record<string, unknown>)[own] = value
     }
     sources.unshift({ file: 1, name: '', prefix: inside.size > 0 ? FILM_NAMES : '', text: film })
-    const noise = new Set(GLSL_LIBRARY.filter(({ code }) => code.includes('vz_tileAt')).map(({ name }) => name)), reads = Object.keys(textures).length + 1 + (sources.some(({ text }) => [...wordsIn(text)].some((word) => noise.has(word))) ? 1 : 0)
+    const reads = Object.keys(textures).length + ofLibrary
     if (reads > MOST_TEXTURES) throw new Error(`${who}: the picture reads ${reads} textures with those of the library, and a GPU has ${MOST_TEXTURES} for one picture: ${bySource(Object.keys(textures).map((name) => [name, 1]), sources)}. Put words on one sheet with letters(['ADA', 'GRACE']), or draw some of the parts in a picture of their own`)
     // A skin that asks nothing needs no way back, and the program is shorter.
     const asks = all.some(({ part }) => ['thing', 'skin', 'tool'].includes(part.kind) && ['open', 'contact', 'near'].some((name) => wordsIn(part.glsl).has(name) && !topNames(part.glsl).has(name)))

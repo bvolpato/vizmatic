@@ -83,7 +83,7 @@ export default film({ bloom: 0 }, (s) => {
 - A place is `{ at: [x, y, z], turn, lean, roll, scale }`. `turn` goes around the line that is up, against the clock from above. `lean` leans it to the y of its own, and `roll` to its x. Angles are in radians.
 - A part can have more for each place, such as `word` and `paint` of a block, `swing` of a bell, and `look` and `walk` of a person.
 - A part can have 1,024 places. Their order does not matter: places that are near each other are in one group, which has a bound.
-- Up to 32 places have motion blur. More places are read one time for each frame. A picture with many parts reads all of them so, because the values of a picture have a limit.
+- A part with up to 32 places has motion blur of them. With more, they are in a texture, which is read one time for each frame. All values of a picture have room for about 940 vectors, and a block takes 11 of them for each place: past that, the parts with the most places go to textures too, as long as the picture has one of its 16 free.
 - `block(...).row` has the places of the row, and `block(...).widths` how wide each block is. Call a part with words inside of `film()`, because it measures them. A letter that the font does not have stops the film.
 
 ## A part of your own

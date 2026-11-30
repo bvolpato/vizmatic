@@ -30,9 +30,9 @@ const OF_ALL = { group: 'Parts', since: '0.12.0', module: 'vizmatic/parts', need
 
 export const PART_RECORDS: readonly PartRecord[] = [
     {
-        ...OF_ALL, name: 'studio', kind: 'world', title: 'Bright studio', call: "shader({ camera, parts: [studio({ light: 'day' }), block({ words: ['HELLO'] })] })",
+        ...OF_ALL, name: 'studio', kind: 'world', title: 'Bright room with a window', call: "shader({ camera, parts: [studio({ light: 'day' }), block({ words: ['HELLO'] })] })",
         summary: 'A bright, quiet product studio with a plaster wall, a soft floor and a window at the side: take it for explainers where things on a table must be clear.',
-        tags: 'product, room, white, table, plaster, window light, soft shadows, sun, morning, evening, explainer, infinity cove, table top',
+        tags: 'studio, product, room with a window, interior, indoors, white, table, plaster, window light, soft shadows, sun, morning, evening, explainer, infinity cove, table top',
         notes: ['The sun that comes through the middle of the window comes to the middle of the room, so stand the things there.', 'size: 3 is for a person, and 1 is for things of some decimeters.', 'sun: 0 is an overcast day, where all shadows are soft.', 'White things need a floor that is a little darker. The default is.', 'The wall is at y = 1.5 times the size. A view from the front is the best one, and from the side the room goes over into its light.'],
         related: ['block', 'castBell', 'coatFigure', 'stillWater', 'shader'],
     },

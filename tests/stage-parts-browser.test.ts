@@ -125,6 +125,7 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('parts in a browser',
         near(other.at(90, 45), [0, 250, 0])
         // A question that goes past the other places of the thing itself.
         near((await asks(' * (open(vec3(0.0), vec3(1.0, 0.0, 0.0), 20.0, 0.01) < 2.0 ? 1.0 : 0.0)')).at(50, 45), [121, 0, 0], 12)
+        for (const ask of ['contact(vec3(2.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0)) < 2.0', 'near(vec3(2.0, 0.0, 0.0)) < 2.0']) near((await asks(` * (${ask} ? 1.0 : 0.0)`)).at(50, 45), [121, 0, 0], 12)
         // Its place in the world.
         const here = await stillOf(() => [dark(), ball('here', '#ffffff', { at: [{ at: [4, 0, 0], turn: 1 }], glsl: 'float map(vec3 p) { return length(p) - 0.5; }\nSurface skin(vec3 p, float id, inout vec3 n) { return surface(vec3(here.x / 8.0), 1.0); }' })])
         near(here.at(120, 45), [185, 185, 185])
@@ -175,6 +176,9 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('parts in a browser',
         const own = (glsl: string, uniforms: ShaderOptions['uniforms'] = {}) => stillOf(() => [dark(), ball('red', '#ff0000', { glsl: `float map(vec3 p) { return smin(length(p) - 0.5, length(p) - 0.4, 0.01); }\n${SKIN}` })], { uniforms, glsl: `${glsl}\nvec3 light(Ray ray) { return see(ray) * own(); }` })
         for (const glsl of ['float smin(float a, float b, float k) { return 1.0; }\nfloat own() { return smin(0.0, 0.0, 0.0); }', 'float near(vec3 p) { return 1.0; }\nvec3 lit(vec3 c) { return c; }\nfloat own() { return near(lit(vec3(0.0))); }', 'float shade(vec3 n) { return 1.0; }\nfloat red_map(vec3 p) { return 1.0; }\nfloat own() { return shade(vec3(0.0)) * red_map(vec3(0.0)); }']) near((await own(glsl)).at(80, 45), [255, 0, 0])
         near((await own('float own() { return away * heat[heatCount - 1]; }', { away: 0.5, heat: [0, 0, 0, 0, 2] })).at(80, 45), [255, 0, 0])
+        // A field of a struct keeps its name, where a function has it too.
+        near((await own('struct Look { float shade; vec3 heat; };\nfloat shade(vec3 n) { return 1.0; }\nfloat own() { Look l = Look(shade(vec3(0.0)), heat[0] * vec3(1.0)); return l.shade * l.heat.x; }', { heat: ['#ffffff'] })).at(80, 45), [255, 0, 0])
+        near((await stillOf(() => [dark(), ball('red', '#ff0000', { glsl: `struct Span { highp float near, open[2]; float contact; };\nfloat map(vec3 p) { Span s; s.near = 0.5; s.open[1] = 0.0; s.contact = 0.0; return length(p) - s.near - s.open[1] - s.contact; }\nSurface skin(vec3 p, float id, inout vec3 n) { Span s; s.near = near(vec3(0.0, 0.0, 9.0)); return surface(tint * (s.near > 0.5 ? 1.0 : 0.0), 1.0); }` })])).at(80, 45), [255, 0, 0])
         await expect(own('float smin(float a) { return a; }\nfloat own() { return smin(1.0) * oops; }')).rejects.toThrow(/\n {2}line 2: oops: undeclared identifier/)
     }, 60_000)
 
@@ -184,6 +188,9 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('parts in a browser',
         // Many places are in textures before that.
         const many = (k: number) => ball(`set${k}`, '#ff0000', { at: Array.from({ length: 30 }, (_, i) => [i - 15, 0, k] as const), each: { a: Array.from({ length: 30 }, () => [1, 1, 1, 1]), b: Array.from({ length: 30 }, () => [1, 1, 1, 1]), c: Array.from({ length: 30 }, () => [1, 1, 1, 1]) }, glsl: `float map(vec3 p) { return length(p) - 0.4 * a.x * b.x * c.x; }\n${SKIN}` })
         near((await stillOf(() => [dark(), ...[0, 1, 2, 3, 4, 5, 6, 7].map(many)])).at(80, 45), [255, 0, 0])
+        // Where the parts have no texture left, their places stay values.
+        const reads = (k: number) => ball(`set${k}`, '#ff0000', { textures: { word: [[1, 2, 3]], edge: [[4, 5, 6]] }, at: Array.from({ length: 10 }, (_, i) => [i - 5, 0, k] as const), each: { a: Array.from({ length: 10 }, () => [1, 1, 1, 1]), b: Array.from({ length: 10 }, () => [1, 1, 1, 1]), c: Array.from({ length: 10 }, () => [1, 1, 1, 1]), d: Array.from({ length: 10 }, () => [1, 1, 1, 1]), e: Array.from({ length: 10 }, () => [1, 1, 1, 1]) }, glsl: `float map(vec3 p) { return length(p) - 0.4 * a.x * b.x * c.x * d.x * e.x + min(0.0, word(0).x + edge(0).x); }\n${SKIN}` })
+        near((await stillOf(() => [dark(), ...[0, 1, 2, 3, 4, 5, 6].map(reads)])).at(80, 45), [255, 0, 0])
     }, 60_000)
 
     it('has water that hides the sun behind things, with no edge at its horizon', async () => {
@@ -204,6 +211,16 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('parts in a browser',
         const low = { camera: { eye: [0, -7, 0.05], target: [0, 0, 0.05], lens: 250 }, tone: 'film' } as const, without = await stillOf(() => [stillWater({ swell: 1 })], low), under = await stillOf(() => [stillWater({ swell: 1 }), deep], low)
         for (const y of [52, 56, 60]) for (let x = 2; x < 160; x += 3) near(under.at(x, y), without.at(x, y), 12)
     }, 120_000)
+
+    it('has a studio where a thing before a far wall is not in fog, with no edge to its side', async () => {
+        const black = ball('black', '#000000', { at: [0, 7.5, 0.3], bound: 1.2, glsl: 'float map(vec3 p) { return length(p) - 1.0; }\nSurface skin(vec3 p, float id, inout vec3 n) { return surface(vec3(0.0), 1.0); }' })
+        const far = await stillOf(() => [studio({ back: 9 }), black], { camera: { eye: [0, -1, 1.2], target: [0, 7.5, 0], lens: 250 }, tone: 'film' })
+        expect(far.at(80, 43)[1]!).toBeLessThan(40)
+        expect(far.at(140, 35)[1]!).toBeLessThan(195)
+        // A dark floor in a view to the side goes over into the bright room in many rows.
+        const side = await stillOf(() => [studio({ sun: 0, floor: '#403830' })], { camera: { eye: [-3, -1, 0.4], target: [0, -1, 0.3], lens: 150 }, tone: 'film' })
+        for (let y = 20; y < 70; y++) near(side.at(80, y), side.at(80, y + 1), 35)
+    }, 60_000)
 
     it('draws the parts of the library in both worlds', async () => {
         const things = () => [block({ words: ['ONE', 'TWO'], edges: ['1', '2'], at: (_, row) => row.map((place) => ({ ...place, at: [place.at[0], place.at[1] - 0.5, 0.5] })) }), castBell({ words: ['AUBE'], height: 0.8, at: [-0.7, 0, 0.1] }), coatFigure({ at: [{ at: [0.6, 0, 0] }] })]

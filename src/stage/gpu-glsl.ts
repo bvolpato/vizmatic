@@ -118,11 +118,21 @@ export function topNames(text: string): Set<string> {
     return out
 }
 
-/** The fields of the structs of a text, with the name of the struct. */
-export const fieldsOf = (text: string): [field: string, struct: string][] => [...comments(text).matchAll(/\bstruct\s+(\w+)\s*\{([^}]*)\}/g)].flatMap(([, struct, body]) => body!.split(';').flatMap((one) => namesOf(one.trim().replace(/^\S+\s*/, '')).filter(Boolean).map((field): [string, string] => [field, struct!])))
+/** The fields of the structs of a text, with the name of the struct, and where each is. */
+export function fieldsOf(text: string): { field: string; struct: string; at: number }[] {
+    const plain = comments(text).replace(/^[ \t]*#.*$/gm, (line) => ' '.repeat(line.length))
+    return [...plain.matchAll(/\bstruct\b\s*(\w*)\s*\{([^}]*)\}/g)].flatMap((found) => {
+        const start = found.index + found[0].indexOf('{') + 1
+        // A declaration is a type, and then names with a comma between them.
+        return [...found[2]!.matchAll(/(?<=^|;)(\s*(?:(?:highp|mediump|lowp)\s+)?\w+(?:\s*\[[^\]]*\])?\s)([^;]*)/g)].flatMap((one) => [...one[2]!.replace(/\[[^\]]*\]/g, (size) => ' '.repeat(size.length)).matchAll(/\w+/g)].map((name) => ({ field: name[0], struct: found[1]!, at: start + one.index + one[1]!.length + name.index })))
+    })
+}
 
-/** A text where names are other ones. A field, such as that of `s.color`, keeps its name. */
-export const renamed = (text: string, names: ReadonlyMap<string, string>): string => text.replace(/(?<!\w|\.[ \t]*)[A-Za-z_]\w*/g, (word) => names.get(word) ?? word)
+/** A text where names are other ones. A field, such as that of `s.color` and of the struct itself, keeps its name. */
+export function renamed(text: string, names: ReadonlyMap<string, string>): string {
+    const fields = new Set(fieldsOf(text).map(({ at }) => at))
+    return text.replace(/(?<!\w|\.[ \t]*)[A-Za-z_]\w*/g, (word, at: number) => (fields.has(at) ? word : names.get(word) ?? word))
+}
 
 /** The words that a text has outside of its comments. */
 export const wordsIn = (text: string): Set<string> => new Set(comments(text).match(/(?<!\w|\.[ \t]*)[A-Za-z_]\w*/g) ?? [])

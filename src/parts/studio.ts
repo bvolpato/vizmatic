@@ -105,19 +105,6 @@ export function studio(options: StudioOptions = {}): ShaderPart {
             }
             return best;
         }
-        vec3 tone(float z) { return mix(floorColor, wallColor, smoothstep(0.0, 1.0, clamp(z / max(cove * 1.2, 0.02 * unit), 0.0, 1.0))); }
-        Surface skin(vec3 p, float t, inout vec3 n) {
-            vec2 q = p.yz - vec2(back - cove, cove);
-            n = q.y > 0.0 ? vec3(0.0, -1.0, 0.0) : q.x < 0.0 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, normalize(-q));
-            float wall_ = smoothstep(0.15, 0.85, -n.y), wide = footprint(t) / unit;
-            vec3 u = p / unit, side_ = vec3(1.0, 0.0, 0.0), other = cross(n, side_);
-            // Plaster has long soft waves from the hand, the ridges of a trowel, and grain. The floor has fine grain only.
-            vec4 big = tile(u * 1.7 + 3.0, wide * 1.7), mid = tile(u * vec3(7.0, 7.0, 10.0), wide * 10.0), small = tile(u * 46.0, wide * 46.0), grain = tile(u * 190.0, wide * 190.0);
-            vec2 g = wall_ * (0.045 * big.yw + 0.060 * mid.yw) + (0.015 + 0.035 * wall_) * small.yw * fine(t, 0.010 * unit) + 0.05 * grain.yw * fine(t, 0.003 * unit);
-            n = normalize(n + side_ * g.x + other * g.y);
-            vec3 c = tone(p.z) * (1.0 + 0.035 * big.x + wall_ * 0.07 * mid.x + 0.03 * small.x + 0.06 * grain.x);
-            return surface(c, mix(mix(0.92, 0.26, gloss), 0.9, wall_));
-        }
         // What a mirror sees of the room: the floor, the wall, the ceiling, a pale wall across from the window, and the window.
         vec3 env(vec3 p, vec3 d, float rough) {
             float wide = 0.06 + rough, down = smoothstep(wide, -wide, d.z), behind = smoothstep(-0.35 - rough, 0.2 + rough, d.y), t = max(p.z, 0.01 * unit) / max(-d.z, 0.06);
@@ -132,10 +119,21 @@ export function studio(options: StudioOptions = {}): ShaderPart {
             c = mix(c, lowLight, down);
             return c + windowSeen(windowAt(), p, d, rough);
         }
-        // The wall and the floor have no end: far away they go over into the light of the room, so that a view to the side has no edge.
-        vec4 air(Ray r, float t) {
-            float far_ = smoothstep(3.6, 9.0, length(r.origin.xy + r.direction.xy * t) / unit);
-            return vec4(far_ > 0.0 ? env(r.origin, r.direction, 0.0) * far_ : vec3(0.0), 1.0 - far_);
+        vec3 tone(float z) { return mix(floorColor, wallColor, smoothstep(0.0, 1.0, clamp(z / max(cove * 1.2, 0.02 * unit), 0.0, 1.0))); }
+        Surface skin(vec3 p, float t, inout vec3 n) {
+            vec2 q = p.yz - vec2(back - cove, cove);
+            n = q.y > 0.0 ? vec3(0.0, -1.0, 0.0) : q.x < 0.0 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, normalize(-q));
+            float wall_ = smoothstep(0.15, 0.85, -n.y), wide = footprint(t) / unit;
+            vec3 u = p / unit, side_ = vec3(1.0, 0.0, 0.0), other = cross(n, side_);
+            // Plaster has long soft waves from the hand, the ridges of a trowel, and grain. The floor has fine grain only.
+            vec4 big = tile(u * 1.7 + 3.0, wide * 1.7), mid = tile(u * vec3(7.0, 7.0, 10.0), wide * 10.0), small = tile(u * 46.0, wide * 46.0), grain = tile(u * 190.0, wide * 190.0);
+            vec2 g = wall_ * (0.045 * big.yw + 0.060 * mid.yw) + (0.015 + 0.035 * wall_) * small.yw * fine(t, 0.010 * unit) + 0.05 * grain.yw * fine(t, 0.003 * unit);
+            n = normalize(n + side_ * g.x + other * g.y);
+            vec3 c = tone(p.z) * (1.0 + 0.035 * big.x + wall_ * 0.07 * mid.x + 0.03 * small.x + 0.06 * grain.x);
+            // The wall and the floor have no end: far behind all that stands there they go over into the light of the room, so that a view to the side has no edge.
+            float most = max(3.6 * unit, 1.6 * back), far_ = smoothstep(most, 2.5 * most, length(p.xy)), rough = mix(mix(0.92, 0.26, gloss), 0.9, wall_);
+            if (far_ <= 0.0) return surface(c, rough);
+            return Surface(c * (1.0 - far_), mix(rough, 1.0, far_), far_, env(p + toEye * t, -toEye, 0.0) * far_);
         }`,
     })
 }
