@@ -6,7 +6,7 @@ const bars = definePart({
     name: 'bars', kind: 'thing', bound: [[-0.22, -0.09, 0], [0.22, 0.09, 0.13]],
     at: [{ at: [-0.18, 0.12, 0], turn: 0.5 }, { at: [0.22, 0.08, 0], turn: -0.25 }, { at: [0.02, 0.02, 0.125], turn: 0.12 }],
     each: { warm: [1, 0.10, 0.45] },
-    skins: { white: hotMetal({ heat: (t) => 0.92 - 0.02 * t, scale: 0.35 }), dark: hotMetal({ heat: (t) => 0.5 - 0.02 * t, scale: 0.55, seed: 3 }), orange: hotMetal({ heat: (t) => 0.72 - 0.02 * t, seed: 2 }) },
+    skins: { white: hotMetal({ heat: (t) => 0.92 - 0.02 * t, crust: 0.35 }), dark: hotMetal({ heat: (t) => 0.5 - 0.02 * t, crust: 0.55, seed: 3 }), orange: hotMetal({ heat: (t) => 0.72 - 0.02 * t, seed: 2 }) },
     glsl: `
     float map(vec3 p) { return sdRoundBox(p - vec3(0.0, 0.0, 0.06), vec3(0.20, 0.068 - 0.28 * (p.z - 0.06), 0.06), 0.014) * 0.9; }
     vec3 glowOn(vec3 p, vec3 n) {

@@ -152,10 +152,11 @@ export function block(options: BlockOptions): BlockPart {
         at: each((one): PartPlace => ({ at: one.at, ...(one.turn !== undefined ? { turn: one.turn } : {}), ...(one.lean !== undefined ? { lean: one.lean } : {}), ...(one.roll !== undefined ? { roll: one.roll } : {}), ...(one.scale !== undefined ? { scale: one.scale } : {}) }), true),
         bounds: each((one, i) => { const w = wideAt(one, i) / 2 + 0.002 * size; return [[-w, -depth / 2 - h * 1.1, -0.001 * size], [w, depth / 2 + 0.01 * size, high + h * 1.1]] as const }),
         each: {
-            tint: each((one, i) => color('color', one, i, base.color)), word: each((one, i) => numberIn(one.word, i, words, face.numbers, 'word')),
+            // With a skin, a block has no color of its own, and a place says if its front edge is painted.
+            ...(worn ? { coat: each((one, i) => (color('color', one, i, '') === '' && (one.edgeColor ?? edgeColor) !== undefined ? 1 : 0)) } : { tint: each((one, i) => color('color', one, i, base.color)) }), word: each((one, i) => numberIn(one.word, i, words, face.numbers, 'word')),
             ink: each((one, i) => color('ink', one, i, base.ink)), line: each((one, i) => numberIn(one.edge, i, edges, front.numbers, 'edge')),
             paint: each((one, i) => color('edgeColor', one, i, edgeColor ?? one.color ?? base.color)), wide: each(wideAt),
-            lineInk: each((one, i) => color('edgeInk', one, i, edgeInk ?? (one.edgeColor ?? edgeColor ? one.color ?? base.color : one.ink ?? base.ink))), relief: share('relief', 1),
+            lineInk: each((one, i) => (worn && (one.edgeInk ?? edgeInk) === undefined && (one.edgeColor ?? edgeColor) !== undefined ? ON_PAINT : color('edgeInk', one, i, edgeInk ?? (one.edgeColor ?? edgeColor ? one.color ?? base.color : one.ink ?? base.ink)))), relief: share('relief', 1),
             painted: share('paint', 1), lit: share('glow', 0),
         },
         textures: { ...(face.sheet ? { face: face.sheet } : {}), ...(front.sheet ? { front: front.sheet } : {}) },
@@ -205,9 +206,10 @@ export function block(options: BlockOptions): BlockPart {
             // The front edge is painted around its corners, and has its line.
             float at_ = smoothstep(w, -w, q.x - 0.55 * ROUND) * step(q.y, EDGE) * smoothstep(-w, w, EDGE - 0.35 * ROUND - q.y) * painted;
             ${front.sheet ? 'float k = line < -0.5 ? 1.0 : front(int(line + 0.5), vec2(p.x, q.y - 0.5 * EDGE)), num = smoothstep(w, -w, k) * step(q.x, 0.5 * ROUND) * painted;' : 'float num = 0.0;'}
-            s.color = mix(mix(s.color, ${worn ? 'mix(s.color, paint * clamp(luma(s.color) * 4.0, 0.75, 1.1), step(0.02, distance(paint, tint)))' : 's.color / max(tint, vec3(0.02)) * paint'}, at_), lineInk, num);
-            s.metal *= 1.0 - max(num, at_ * step(0.02, distance(paint, tint)));
-            s.rough = mix(s.rough, 0.34, num);
+            ${worn ? 'vec3 lineInk_ = lineInk.x < 0.0 ? mix(vec3(0.87, 0.83, 0.76), vec3(0.012, 0.010, 0.008), step(0.28, luma(paint))) : lineInk;\n            at_ *= coat;' : ''}
+            s.color = mix(mix(s.color, ${worn ? 'paint * clamp(luma(s.color) * 4.0, 0.75, 1.1)' : 's.color / max(tint, vec3(0.02)) * paint'}, at_), ${worn ? 'lineInk_' : 'lineInk'}, num);
+            s.metal *= 1.0 - max(num, ${worn ? 'at_' : 'at_ * step(0.02, distance(paint, tint))'});
+${worn ? '            s.glow *= 1.0 - max(num, at_);\n' : ''}            s.rough = mix(s.rough, 0.34, num);
             s.glow ${worn ? '+=' : '='} s.color * lit;
             return s;
         }`,
@@ -216,10 +218,12 @@ export function block(options: BlockOptions): BlockPart {
     return Object.defineProperties({ ...part }, { row: { value: row }, widths: { value: widths } }) as BlockPart
 }
 
+/** A line on the paint of a block that has a skin, with no ink of its own: it is light on dark paint, and dark on light paint. */
+const ON_PAINT = [-1, -1, -1] as const
 /** A skin of another part, and what the ink of a letter does to it. */
 const WORN = `
         Surface body_(vec3 p, inout vec3 n, float w) { return worn(p, n); }
-        Surface inked_(Surface s, vec3 p, vec3 n, vec3 m, float on) { s.color = mix(s.color, ink * (0.8 + 0.6 * luma(s.color)), on); s.rough = mix(s.rough, 0.5, on); s.metal *= 1.0 - on; return s; }`
+        Surface inked_(Surface s, vec3 p, vec3 n, vec3 m, float on) { s.color = mix(s.color, ink * (0.8 + 0.6 * luma(s.color)), on); s.rough = mix(s.rough, 0.5, on); s.metal *= 1.0 - on; s.glow *= 1.0 - on; return s; }`
 /** The skin of each material, and what the ink of a letter does to it. The grain of each block is its own. */
 const SKINS: Record<'porcelain' | 'wood' | 'metal', string> = {
     porcelain: `

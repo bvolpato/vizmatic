@@ -6,7 +6,7 @@
 export interface PartRecord {
     /** The export of `vizmatic/parts`. */
     readonly name: 'studio' | 'stillWater' | 'block' | 'castBell' | 'coatFigure' | 'woodSkin' | 'metalSkin' | 'hotMetal' | 'stoneSkin' | 'paperSkin' | 'burnEdge'
-    readonly kind: 'world' | 'thing' | 'person' | 'material'
+    readonly kind: 'world' | 'thing' | 'person' | 'skin'
     readonly group: string
     /** The version that it came with. */
     readonly since: string
@@ -27,7 +27,7 @@ export interface PartRecord {
 
 /** What all of them have. */
 const OF_ALL = { group: 'Parts', since: '0.12.0', module: 'vizmatic/parts', needs: ['gpu'], guide: ['parts', 'The parts of the library'] } as const
-const OF_SKINS = { ...OF_ALL, kind: 'material', guide: ['parts', 'Skins'] } as const
+const OF_SKINS = { ...OF_ALL, kind: 'skin', guide: ['parts', 'Skins'] } as const
 
 export const PART_RECORDS: readonly PartRecord[] = [
     {
@@ -83,7 +83,7 @@ export const PART_RECORDS: readonly PartRecord[] = [
         ...OF_SKINS, name: 'hotMetal', title: 'Hot metal', call: "castBell({ skin: hotMetal({ heat: (t) => 1 - t / 10 }) })",
         summary: 'Metal that glows from red to white, with dark scale that cracks while it cools, over the skin of the cold metal: take it for a forge, a casting, or a thing that was just made.',
         tags: 'hot, glow, glowing, molten, lava, forge, foundry, casting, ember, red hot, white hot, incandescent, heat, cool down, scale, crust, skin',
-        notes: ['heat can be a function: 0 is cold, 0.3 is dark red, 0.6 is orange, and 1 is white.', 'It lights nothing by itself. Give the thing a lamp in lights, or glowOn.', 'It looks best in a dark world.', 'Do not open two films with it.'],
+        notes: ['heat can be a function: 0 is cold, 0.3 is dark red, 0.6 is orange, and 1 is white.', 'A heat that moves past 0 or 1 stays there.', 'It lights nothing by itself. Give the thing a lamp in lights, or glowOn.', 'It looks best in a dark world.', 'Do not open two films with it.'],
         related: ['metalSkin', 'burnEdge', 'castBell', 'definePart', 'glsl/sparks'],
     },
     {
@@ -101,10 +101,10 @@ export const PART_RECORDS: readonly PartRecord[] = [
         related: ['burnEdge', 'woodSkin', 'definePart', 'material/old-paper', 'letters'],
     },
     {
-        ...OF_SKINS, name: 'burnEdge', title: 'Burning paper and brands', call: "definePart({ name: 'sheet', kind: 'thing', bound: 0.2, skins: { burn: burnEdge({ at: (t) => 0.02 * t }) }, glsl: `float map(vec3 p) { return max(sdBox(p, vec3(0.15, 0.1, 0.0005)), -burn_front(p)); } Surface skin(vec3 p, float id, inout vec3 n) { return burn(p, n); }` })",
+        ...OF_SKINS, name: 'burnEdge', title: 'Burning paper and brands', call: "definePart({ name: 'sheet', kind: 'thing', bound: 0.2, skins: { burn: burnEdge({ way: [1, 0, 0], gone: (t) => -0.15 + 0.03 * t }) }, glsl: `float map(vec3 p) { return max(sdBox(p, vec3(0.15, 0.1, 0.0005)), -burn_front(p)); } Surface skin(vec3 p, float id, inout vec3 n) { return burn(p, n); }` })",
         summary: 'The edge of a fire on another skin, brown, black and then a line that glows, as a front, as a hole that grows, or around the letters of a brand: take it for what burns away or is burnt in.',
         tags: 'burn, burning, fire, char, scorch, ember, brand, branding iron, burnt letters, hole, ash, smolder, letter that burns, destroy, dissolve, skin',
-        notes: ['A front moves with at. way is where it goes, from is the middle of a hole, and mark is the letters of a brand.', 'What is gone is cut by the map of the thing: max(sheet, -burn_front(p)).', 'ember: 0 is a burn that is out.', 'It can be on wood: burnEdge({ mark, skin: woodSkin() }).'],
+        notes: ['A front moves with gone. way is where it goes, and gone: 0 is in the middle of the thing: a sheet that is 0.3 wide burns from -0.15 to 0.15. from is the middle of a hole, and mark is the letters of a brand.', 'What is gone is cut by the map of the thing: max(sheet, -burn_front(p)).', 'ember: 0 is a burn that is out.', 'It can be on wood: burnEdge({ mark, skin: woodSkin() }).'],
         related: ['paperSkin', 'hotMetal', 'woodSkin', 'letters', 'definePart', 'glsl/sparks'],
     },
 ]

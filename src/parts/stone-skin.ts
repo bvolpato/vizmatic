@@ -34,7 +34,7 @@ export function stoneSkin(options: StoneSkinOptions = {}): ShaderPart {
     const one = options.block === 'one', block = one ? [1000, 1000] : options.block ?? BLOCK[kind]
     if (!Array.isArray(block) || block.length !== 2) throw new Error(`stoneSkin: block is ${JSON.stringify(block)}. Give how long and how high a block is, such as [0.6, 0.3], or 'one' for one piece`)
     block.forEach((v: unknown, i: number) => within('stoneSkin', i === 0 ? 'the length of block' : 'the height of block', v, 0.001, one ? 1000 : 100))
-    if (kind === 'concrete' && options.joint !== undefined) throw new Error('stoneSkin: concrete has no joint. Leave joint out')
+    for (const key of ['joint', 'mortar'] as const) if (options[key] !== undefined && (kind === 'concrete' || one)) throw new Error(`stoneSkin: there is a ${key}, and ${one ? 'one piece' : 'concrete'} has no joints. Leave ${key} out`)
     if (options.lime !== undefined && kind !== 'brick') throw new Error(`stoneSkin: lime is for brick, and this is ${kind}. Leave lime out`)
     const joint = within('stoneSkin', 'joint', options.joint ?? Math.min(JOINT[kind], block[1] * 0.2), 0, Math.min(block[0]!, block[1]!) * 0.5)
     return definePart({
@@ -72,12 +72,13 @@ export function stoneSkin(options: StoneSkinOptions = {}): ShaderPart {
         Surface skin(vec3 p, float id, inout vec3 n) {
             vec3 q = p / SIZE, o = own(), x, y;
             vec2 u = face(q, n, x, y);
-            float w = pixelOn(n), e = max(0.0006, 0.8 * w);
+            // Water runs down a wall, and not on a floor. Its relief is no wall.
+            float w = pixelOn(n), e = max(0.0006, 0.8 * w), upright = smoothstep(0.9, 0.75, abs(n.z));
             vec3 h = high(u, o, w), hx = high(u + vec2(e, 0.0), o, w), hy = high(u + vec2(0.0, e), o, w);
             vec2 slope = vec2(slopeOf(h.x, hx.x, e, 1.1), slopeOf(h.x, hy.x, e, 1.1));
             Surface s = look(q, u, h, n, x, y, o, w);
             n = normalize(n - (x * slope.x + y * slope.y) * BUMP);
-            float wet = wetAt(q, o, w) * step(abs(n.z), 0.9);
+            float wet = wetAt(q, o, w) * upright;
             s.color *= mix(1.0, 0.42, wet);
             s.rough = mix(s.rough, 0.14, 0.9 * wet);
             s.color = max(s.color, 0.004);

@@ -6,8 +6,8 @@ const boards = definePart({
     name: 'boards', kind: 'thing', bound: [[-0.13, -0.03, 0], [0.13, 0.03, 0.62]],
     at: [-0.45, -0.15, 0.15, 0.45].map((x, i) => ({ at: [x, 0.04 * Math.abs(i - 1.5), 0.003] as const, lean: 0.16, turn: -0.16 * (i - 1.5) })),
     skins: {
-        oak: woodSkin({ kind: 'oak', along: 'z' }), birch: woodSkin({ kind: 'birch', along: 'z' }),
-        grey: woodSkin({ kind: 'weathered', along: 'z', plank: 0.12 }), paint: woodSkin({ kind: 'painted', along: 'z', plank: 0.12 }),
+        oak: woodSkin({ kind: 'oak', along: 'z' }), birch: woodSkin({ kind: 'birch', along: 'z', seed: 3 }),
+        grey: woodSkin({ kind: 'weathered', along: 'z', plank: 0.12, seed: 4 }), paint: woodSkin({ kind: 'painted', along: 'z', plank: 0.12 }),
     },
     glsl: `
     float map(vec3 p) { return sdRoundBox(p - vec3(0.0, 0.0, 0.3), vec3(0.12, 0.014, 0.3), 0.004); }

@@ -5,9 +5,9 @@ import { paperSkin } from './paper-skin'
 import { glsl, groundOf, oneOf, share, SKIN_KEYS, within, type SkinOptions } from './skin'
 
 export interface BurnEdgeOptions extends SkinOptions {
-    /** How far the fire went, in meters. With `mark` it is how far the burn goes past the letters. Defaults to 0. */
-    at?: Moving<number> | Value
-    /** The way that a straight front goes. Defaults to [0, 0, 1], which is up. */
+    /** How far the fire went, in meters. 0 is a front through the middle of the thing, and less is before it: a sheet that is 0.3 wide starts to burn at -0.15. With `from` it is how large the hole is, and with `mark` how far the burn goes past the letters. Defaults to 0. */
+    gone?: Moving<number> | Value
+    /** The way that a straight front goes. Defaults to [1, 0, 0], which is to the right. */
     way?: Vec3
     /** For a hole that grows: its middle. In place of `way`. */
     from?: Vec3
@@ -15,7 +15,7 @@ export interface BurnEdgeOptions extends SkinOptions {
     mark?: ShaderShape
     /** The plane of the letters: 'xy' for a sheet that lies, and 'xz' for one that stands and looks to -y. Defaults to 'xy'. */
     plane?: 'xy' | 'xz'
-    /** How wide the brown is around the burn, in meters. Defaults to 0.03, and to 0.008 for a brand. */
+    /** How wide the brown is around the burn, in meters. Defaults to 0.03 times the size, and to 0.008 times the size for a brand. */
     wide?: number
     /** How bright the edge glows, from 0, which is out, to 1. Defaults to 1. */
     ember?: Moving<number> | Value
@@ -23,25 +23,25 @@ export interface BurnEdgeOptions extends SkinOptions {
     skin?: ShaderPart
 }
 
-const KEYS: readonly (keyof BurnEdgeOptions)[] = [...SKIN_KEYS, 'at', 'way', 'from', 'mark', 'plane', 'wide', 'ember', 'skin']
+const KEYS: readonly (keyof BurnEdgeOptions)[] = [...SKIN_KEYS, 'gone', 'way', 'from', 'mark', 'plane', 'wide', 'ember', 'skin']
 const isVec = (value: unknown): value is Vec3 => Array.isArray(value) && value.length === 3 && value.every((v) => typeof v === 'number' && Number.isFinite(v))
 
 /**
  * The edge of a fire on another skin: brown, then black char, and a line that glows. A thing cuts what is gone with
- * `max(sheet, -burn_front(p))`, from `skins: { burn: burnEdge({ at: (t) => 0.02 * t }) }`. With `mark` it is a brand.
+ * `max(sheet, -burn_front(p))`, from `skins: { burn: burnEdge({ gone: (t) => -0.15 + 0.03 * t }) }`. With `mark` it is a brand, on the side that the letters look to.
  */
 export function burnEdge(options: BurnEdgeOptions = {}): ShaderPart {
-    const ground = groundOf('burnEdge', options, KEYS), under = options.skin ?? paperSkin(options.size !== undefined ? { size: options.size } : {}), { way = [0, 0, 1], from, mark } = options
+    const ground = groundOf('burnEdge', options, KEYS), under = options.skin ?? paperSkin(options.size !== undefined ? { size: options.size } : {}), { way = [1, 0, 0], from, mark } = options
     if (!under || typeof under !== 'object' || under.kind !== 'skin') throw new Error(`burnEdge: skin is ${typeof under === 'function' ? 'a function' : JSON.stringify(under)?.slice(0, 60)}. Give a part of the kind skin, such as paperSkin()`)
     if ([options.way, from, mark].filter((one) => one !== undefined).length > 1) throw new Error('burnEdge: there is more than one of way, from and mark. Give one: the way of a front, the middle of a hole, or the letters of a brand')
     if (!isVec(way) || !(Math.hypot(...way) > 0)) throw new Error(`burnEdge: way is ${JSON.stringify(way)}. Give the way that the fire goes, such as [0, 0, 1]`)
     if (from !== undefined && !isVec(from)) throw new Error(`burnEdge: from is ${JSON.stringify(from)}. Give the middle of the hole, such as [0, 0, 0]`)
     if (mark !== undefined && (typeof mark !== 'object' || mark === null || mark.kind !== 'shape')) throw new Error(`burnEdge: mark is ${JSON.stringify(mark)?.slice(0, 40)}. Give letters, such as letters('HOT', { size: 0.1 })`)
     if (options.plane !== undefined && mark === undefined) throw new Error('burnEdge: plane is that of mark. Give a mark, or leave plane out')
-    const plane = oneOf('burnEdge', 'plane', options.plane ?? 'xy', ['xy', 'xz']), wide = within('burnEdge', 'wide', options.wide ?? (mark ? 0.008 : 0.03), 1e-4, 100), l = Math.hypot(...way), vec = (v: readonly number[]) => `vec3(${v.map(glsl).join(', ')})`
+    const plane = oneOf('burnEdge', 'plane', options.plane ?? 'xy', ['xy', 'xz']), wide = within('burnEdge', 'wide', options.wide ?? (mark ? 0.008 : 0.03) * (options.size ?? 1), 1e-6, 1e4), l = Math.hypot(...way), vec = (v: readonly number[]) => `vec3(${v.map(glsl).join(', ')})`
     return definePart({
         name: 'burnEdge', kind: 'skin', gives: ['front'], skins: { under },
-        uniforms: { gone: moving('burnEdge', 'at', options.at ?? 0, -1e6, 1e6), ember: share('burnEdge', 'ember', options.ember ?? 1) },
+        uniforms: { gone: moving('burnEdge', 'gone', options.gone ?? 0, -1e6, 1e6), ember: share('burnEdge', 'ember', options.ember ?? 1) },
         ...(mark ? { textures: { mark } } : {}),
         glsl: `${ground}
         const float WIDE = ${glsl(wide)};
@@ -54,7 +54,7 @@ export function burnEdge(options: BurnEdgeOptions = {}): ShaderPart {
         }
         Surface skin(vec3 p, float id, inout vec3 n) {
             vec3 r = p / SIZE + own(), flat_ = n;
-            float w = pixelOn(n) * SIZE, d = front(p);
+            float w = pixelOn(n) * SIZE, d = front(p)${mark ? ` + WIDE * 9.0 * smoothstep(0.6, 0.2, ${plane === 'xy' ? 'n.z' : '-n.y'})` : ''};
             Surface s = under(p, n);
             if (d > WIDE * 6.0) return s;
             vec4 mid = tile(r * 70.0, pixelOn(n) * 70.0), hi = tile(r * 320.0, pixelOn(n) * 320.0);

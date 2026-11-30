@@ -24,8 +24,8 @@
     "previews": 5
   },
   "material": {
-    "examples": 19,
-    "previews": 19
+    "examples": 13,
+    "previews": 13
   },
   "motion": {
     "examples": 62,
@@ -38,6 +38,10 @@
   "person": {
     "examples": 5,
     "previews": 5
+  },
+  "skin": {
+    "examples": 6,
+    "previews": 6
   },
   "template": {
     "examples": 6,

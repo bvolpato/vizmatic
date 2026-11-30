@@ -5,7 +5,7 @@ import { colorOf, glsl, known, moves, now, oneOf, within, type Moving } from './
 export interface SkinOptions {
     /** How large its pattern is, as a factor. 1 is the real size, in meters. Defaults to 1. */
     size?: number
-    /** Another piece of the same material, such as 2. Each place of a thing has a piece of its own too. Defaults to 1. */
+    /** Another piece of the same material, such as 2. Two things with one seed have the same piece, and the places of one thing have each their own. Defaults to 1. */
     seed?: number
     /** How much relief it has in the light, from 0 to 2. Defaults to 1. */
     bump?: number
@@ -28,12 +28,11 @@ export function groundOf(part: string, options: SkinOptions & { along?: string }
         const vec3 SEED = vec3(${[0.754878, 0.569840, 0.618034].map((k) => glsl(of(k))).join(', ')});
         // Along the grain, and back.
         vec3 along(vec3 v) { return ${ALONG[along]}; }
-        // Each place of a thing has a piece of its own.
-        vec3 own() { return SEED + float(nth) * vec3(3.71, 1.93, 5.37); }
+        // Each place of a thing has a piece of its own. Also the thousandth one is near 0, where a float is fine.
+        vec3 own() { return SEED + 7.1 * fract(float(nth) * vec3(0.754878, 0.569840, 0.618034)); }
         // How wide a sample is in the pattern: on a side that is seen from its edge, and out of focus, it is wider. The samples of a pixel share it. The lens is in the units of the world.
         float pixelOn(vec3 n) {
-            float far = max(distance(here, eye), 1e-6);
-            return 0.6 * max(footprint(away), 0.5 * aperture * abs(far / max(focus, 1e-6) - 1.0) * away / far) / SIZE * inversesqrt(clamp(dot(n, toEye), 0.12, 1.0));
+            return 0.6 * max(footprint(away), 0.5 * aperture * abs(vzAway / max(focus, 1e-6) - 1.0) * away / max(vzAway, 1e-6)) / SIZE * inversesqrt(clamp(dot(n, toEye), 0.12, 1.0));
         }
         // How much of a detail of this size is seen.
         float seen_(float d, float w) { return 1.0 - smoothstep(0.3, 1.1, w / d); }
@@ -42,10 +41,10 @@ export function groundOf(part: string, options: SkinOptions & { along?: string }
         float slopeOf(float a, float b, float e, float most) { return clamp((b - a) / e, -most, most); }`
 }
 
-/** A share from 0 to 1 that can move. A spring and an open shutter go a little past its ends. */
+/** A share from 0 to 1 that can move. What moves can go past the ends, as a spring and a thing that cools do, and stays there. */
 export function share(part: string, key: string, value: Moving<number> | Value): Moving<number> {
     if (!moves(value)) return within(part, key, value, 0, 1)
-    return (time) => Math.max(0, Math.min(1, within(part, `${key} at ${time.toFixed(2)} s`, now(value, time), -0.5, 1.5)))
+    return (time) => Math.max(0, Math.min(1, within(part, `${key} at ${time.toFixed(2)} s`, now(value, time), -1e9, 1e9)))
 }
 
 export { colorOf, glsl, oneOf, within }

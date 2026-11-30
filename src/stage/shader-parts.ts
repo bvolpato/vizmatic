@@ -115,10 +115,15 @@ const isSkin = (value: unknown): value is ShaderPart => typeof value === 'object
 /** What stands where a skin should be, such as the function woodSkin itself. */
 const saidPart = (value: unknown): string => (typeof value === 'object' && value !== null && typeof (value as ShaderPart).kind === 'string' ? `a ${(value as ShaderPart).kind}` : said(value))
 
+/** Stop where `skins` is not skins by their names. */
+function noSkins(skins: unknown, stop: (text: string) => never): void {
+    if (!skins || typeof skins !== 'object' || Array.isArray(skins) || isSkin(skins)) stop(`skins is ${Array.isArray(skins) ? 'a list' : isSkin(skins) ? 'a skin' : said(skins)}. Give skins by their names in the GLSL, such as skins: { oak: woodSkin() }`)
+}
+
 /** Check a part, and stop with a message that has its name. */
 function check(part: ShaderPart): ShaderPart {
     if (!part || typeof part !== 'object') throw new Error(`definePart: the part is ${said(part)}. Give { name: 'post', kind: 'thing', bound: 1, glsl: 'float map(vec3 p) { ... } Surface skin(vec3 p, float id, inout vec3 n) { ... }' }`)
-    const { name, kind, glsl, uniforms = {}, textures = {}, points = {}, each = {}, skins = {} } = part
+    const { name, kind, glsl, uniforms = {}, textures = {}, points = {}, each = {} } = part, skins = part.skins === undefined ? {} : part.skins
     if (typeof name !== 'string' || !/^[a-z][A-Za-z0-9]*$/.test(name) || ['gl', 'vz', 'film'].includes(name)) throw new Error(`definePart: the name of a part is ${said(name)}. Give letters and digits, with a small letter first, such as 'castBell'${['gl', 'vz', 'film'].includes(name) ? `. ${name} is the name of another thing` : ''}`)
     const stop = (text: string): never => { throw new Error(`part ${name}: ${text}`) }
     if (!Object.hasOwn(HOOKS, kind)) stop(`the kind is ${said(kind)}. Give 'world', 'thing', 'skin', 'air' or 'tool'`)
@@ -126,6 +131,7 @@ function check(part: ShaderPart): ShaderPart {
         if (!KEYS.includes(key as keyof ShaderPart)) stop(`there is no ${key}. A part has ${KEYS.join(', ')}`)
         if (part[key as keyof ShaderPart] !== undefined && (kind !== 'thing' && OF_THINGS.includes(key as keyof ShaderPart) || kind !== 'world' && OF_WORLDS.includes(key as keyof ShaderPart))) stop(`${key} is for a ${OF_WORLDS.includes(key as keyof ShaderPart) ? 'world' : 'thing'}, and this is ${kind === 'air' ? 'air' : `a ${kind}`}`)
     }
+    noSkins(skins, stop)
     if (typeof glsl !== 'string' || glsl.trim() === '' && !(kind === 'tool' && part.lights)) stop('there is no GLSL. Give the functions of its kind in glsl')
     const found = functionsOf(glsl), own = topNames(glsl), given = [...Object.keys(uniforms), ...Object.keys(textures), ...Object.keys(points), ...Object.keys(each), ...Object.keys(skins)]
     for (const [hook, { returns, takes, must }] of Object.entries(HOOKS[kind])) {
@@ -136,7 +142,7 @@ function check(part: ShaderPart): ShaderPart {
     }
     if (kind === 'thing') {
         if (found.has('map') === found.has('meet')) stop(found.has('map') ? 'it has map and meet. Write one of them' : 'a thing needs float map(vec3 p), the distance to it, or bool meet(Ray r, inout Hit h)')
-        if (!found.has('skin') && !part.skin) stop('a thing needs Surface skin(vec3 p, float id, inout vec3 n), or a part of the kind skin: skin: oak()')
+        if (!found.has('skin') && !part.skin) stop('a thing needs Surface skin(vec3 p, float id, inout vec3 n), or a part of the kind skin: skin: woodSkin()')
         if (part.skin !== undefined && !isSkin(part.skin)) stop(`skin is ${saidPart(part.skin)}. Give a part of the kind skin, such as woodSkin()`)
         if (part.bounds === undefined && !(typeof part.bound === 'number' && part.bound > 0 && Number.isFinite(part.bound)) && !isBox(part.bound)) stop(`bound is ${said(part.bound)}. Give how far it goes from its middle, such as 1.2, or two corners of a box that it is in, such as [[-1, -1, 0], [1, 1, 2]]`)
         if (isBox(part.bound) && part.bound[0].some((v, k) => !(v < (part.bound as Box)[1][k]!))) stop(`bound is ${said(part.bound)}. Give the low corner first, and then the high one`)
@@ -171,6 +177,7 @@ function check(part: ShaderPart): ShaderPart {
         if (!isSkin(skin)) stop(`skins.${key} is ${saidPart(skin)}. Give a part of the kind skin, such as woodSkin()`)
         for (const one of skin.gives ?? []) if (own.has(`${key}_${one}`) || given.includes(`${key}_${one}`)) stop(`${key}_${one} is a function of the skin ${key}, and another thing of the part has the same name. Give one of them another name`)
         check(skin)
+        for (const [, one] of glsl.matchAll(new RegExp(`(?<!\\w|\\.[ \\t]*)${key}_(\\w+)\\s*\\(`, 'g'))) if (!own.has(`${key}_${one}`) && !given.includes(`${key}_${one}`) && !(skin.gives ?? []).includes(one!)) stop(`it calls ${key}_${one}, and the skin ${key} has no such function. It gives ${(skin.gives ?? []).map((name) => `${key}_${name}`).join(', ') || 'none'}`)
     }
     for (const tool of part.needs ?? []) if (check(tool).kind !== 'tool') stop(`it needs ${tool.name}, which is a ${tool.kind}. Give a part of the kind tool`)
     if (part.skin) check(part.skin)
@@ -407,9 +414,10 @@ export const FILM_NAMES = 'film_'
  * and nothing of what holds parts together.
  */
 export function composeParts(who: string, options: ShaderOptions): Composed {
-    const { glsl: film = '', skins: worn = {} } = options, alone = options.parts === undefined, parts = options.parts ?? []
+    const { glsl: film = '' } = options, worn = options.skins === undefined ? {} : options.skins, alone = options.parts === undefined, parts = options.parts ?? []
     if (!Array.isArray(parts) || parts.length === 0 && !alone) throw new Error(`${who}: parts is ${said(parts)}. Give a list of parts, such as [studio(), block({ words: ['HELLO'] })]`)
     if (options.up === 'y') throw new Error(`${who}: ${alone ? 'skins' : 'parts'} have z up. Leave up out`)
+    noSkins(worn, (text) => { throw new Error(`${who}: ${text}`) })
     const list: ShaderPart[] = [], skinOf = new Map<number, number>(), calls: { of: number; key: string; skin: number }[] = []
     const put = (part: ShaderPart): number => {
         const before = part.kind === 'tool' ? list.findIndex((one) => one.kind === 'tool' && one.name === part.name) : part.kind === 'skin' ? list.findIndex((one) => one.kind === 'skin' && same(one, part)) : -1
@@ -427,6 +435,8 @@ export function composeParts(who: string, options: ShaderOptions): Composed {
     }
     parts.forEach((part, i) => {
         if (!part || typeof part !== 'object' || Array.isArray(part)) throw new Error(`${who}: part ${i} is ${said(part)}. Give a part, such as studio(), and not the function or a list`)
+        // A skin is worn by a thing, or called by the film.
+        if (part.kind === 'skin') throw new Error(`${who}: part ${i} is the skin ${part.name}, and nothing wears it. Give it to a thing: skin: ${part.name}(), or to the film: skins: { name: ${part.name}() }`)
         put(part)
     })
     const filmNames = topNames(film), filmCalls = Object.entries(worn).map(([key, skin]) => {
@@ -512,11 +522,12 @@ export function composeParts(who: string, options: ShaderOptions): Composed {
     // A skin that asks nothing needs no way back, and the program is shorter.
     const asks = all.some(({ part }) => ['thing', 'skin', 'tool'].includes(part.kind) && ['open', 'contact', 'near'].some((name) => wordsIn(part.glsl).has(name) && !topNames(part.glsl).has(name)))
     if (alone && asks) throw new Error(`${who}: the skin ${all.find(({ part }) => part.kind === 'skin' && ['open', 'contact', 'near'].some((name) => wordsIn(part.glsl).has(name)))?.part.name ?? ''} asks about all things with open, contact or near, and there are no parts. Give parts: [...]`)
+    const wears = all.some(({ part }) => part.kind === 'skin')
     const order: PartKind[] = ['tool', 'skin', 'world', 'thing', 'air'], seen = Object.keys(points).length > 0
     const glsl = [
-        ...(alone ? [ALONE] : [AHEAD, ...(asks ? [ASKING] : [])]), ...head,
+        ...(alone ? [ALONE] : [AHEAD, ...(asks ? [ASKING] : [])]), ...(wears ? [WEARS] : []), ...head,
         ...order.flatMap((kind) => all.filter(({ part }) => part.kind === kind).map((one) => `${wearing(one.id, one.skins ?? [], kind)}#line 1 ${one.file}\n${texts.get(one)!}\n#line 1 0`)),
-        ...(alone ? [] : [composer(all, world, { lamps: !!lamps, seen, asks }), ...(ownLight ? [] : ['vec3 light(Ray ray) { return see(ray); }'])]),
+        ...(alone ? [] : [composer(all, world, { lamps: !!lamps, seen, asks, wears }), ...(ownLight ? [] : ['vec3 light(Ray ray) { return see(ray); }'])]),
         ...(filmWears.length > 0 ? [wearing('', filmWears.map((one) => ({ ...one, key: inside.get(one.key) ?? one.key })), 'film')] : []),
         '#line 1 1', inside.size > 0 ? renamed(film, inside) : film,
     ].join('\n')
@@ -566,10 +577,13 @@ int nth = 0;
 float away = 1.0;
 vec3 toEye = vec3(0.0, 0.0, 1.0), here = vec3(0.0);`
 
+/** What a skin needs besides: how far the eye is in units of the world, and up to which roughness a mirror looks for things. A skin has rough and smooth places side by side, and with one hard end one of two places that are next to each other would have a wall in its mirror, and the other one the sky behind it. */
+const WEARS = 'float vzAway = 1.0, vzMirror = 0.5;'
+
 /** The skins that a part or a film calls, by the names that they have there. What is no thing has no number of a place, and a film says which hit it is. */
 const wearing = (id: string, skins: readonly Worn[], kind: PartKind | 'film'): string => skins.map(({ key, skin }) => {
     const name = id + key, set = kind === 'thing' || kind === 'skin' ? '' : 'nth = 0; '
-    return `${kind === 'film' ? `Surface ${name}(inout Hit h, Ray r) { ${set}away = h.t; toEye = -r.direction; here = r.origin + r.direction * h.t; return ${skin.id}skin(h.p, h.id, h.n); }` : `Surface ${name}(vec3 p, inout vec3 n) { ${set}return ${skin.id}skin(p, 0.0, n); }`}\n${(skin.part.gives ?? []).map((fn) => `#define ${name}_${fn} ${skin.id}${fn}\n`).join('')}`
+    return `${kind === 'film' ? `Surface ${name}(inout Hit h, Ray r) { ${set}away = vzAway = h.t; toEye = -r.direction; here = r.origin + r.direction * h.t; return ${skin.id}skin(h.p, h.id, h.n); }` : `Surface ${name}(vec3 p, inout vec3 n) { ${set}return ${skin.id}skin(p, 0.0, n); }`}\n${(skin.part.gives ?? []).map((fn) => `#define ${name}_${fn} ${skin.id}${fn}\n`).join('')}`
 }).join('')
 
 /** What a skin has that asks about all things: the thing that it is of, with its place, and the questions in the space of that thing. */
@@ -679,7 +693,7 @@ float ${X}vzNear(vec3 p, float most) { ${loop(`vec4 b = ${ball}; if (distance(p,
 ` : ''}bool ${X}is(Hit h) { return h.found && int(h.id / ${float(ID_PART)}) == ${number}; }`
 }
 
-function composer(all: readonly Placed[], world: Placed, has: { lamps: boolean; seen: boolean; asks: boolean }): string {
+function composer(all: readonly Placed[], world: Placed, has: { lamps: boolean; seen: boolean; asks: boolean; wears: boolean }): string {
     const things = all.filter(({ part }) => part.kind === 'thing'), airs = all.filter(({ part }) => part.kind === 'air'), W = world.id, can = (hook: string) => world.found.has(hook), soft = float(world.part.soft ?? 0.02), reach = float(world.part.reach ?? 0.3)
     const shape = things.filter(({ found }) => found.has('map') || found.has('shadowMap'))
     const pick = (say: (one: Placed) => string) => things.map((one) => `if (k == ${one.number}) { ${say(one)} }`).join('\n    else ')
@@ -716,7 +730,7 @@ Surface vzSkin(inout Hit h, Ray r) {
     float own = mod(h.id, ${float(ID_PLACE)});
     vec3 n;
 ${has.asks ? '    vzWho = k;\n    vzWhich = i;\n' : ''}    here = h.p;
-    ${pick(({ id, skin }) => `${id}vzSet(i); away = (h.t + vzFrom) / ${id}vzScale(i); toEye = ${id}vzIn(-r.direction, i); n = ${id}vzIn(h.n, i); s = ${skin?.id ?? id}skin(${id}vzTo(h.p, i), own, n); h.n = ${id}vzOut(normalize(n), i);`)}
+    ${pick((one_) => { const { id, skin } = one_; return  `${id}vzSet(i); ${has.wears ? `vzAway = h.t + vzFrom; vzMirror = ${one_.skin || one_.skins?.length ? '0.75' : '0.5'}; ` : ''}away = (h.t + vzFrom) / ${id}vzScale(i); toEye = ${id}vzIn(-r.direction, i); n = ${id}vzIn(h.n, i); s = ${skin?.id ?? id}skin(${id}vzTo(h.p, i), own, n); h.n = ${id}vzOut(normalize(n), i);` })}
 ${has.asks ? '    vzWho = -1;\n' : ''}    // A side that looks away from the eye, as a bump can, looks past it.
     h.n = normalize(h.n - min(dot(h.n, -r.direction) - 0.02, 0.0) * -r.direction);
     return s;
@@ -760,7 +774,7 @@ vec3 vzPath(Ray r, Hit given, bool is_) {
     vec3 sum = vec3(0.0), carry = vec3(1.0), less = vec3(0.0);
     for (int depth = 0; depth < 2; depth++) {
         bool first_ = depth == 0;
-        float t = ${can('meet') ? `first_ && !is_ ? ${W}meet(r) : -1.0` : '-1.0'}, shine = 0.0, room = 1.0;
+        ${has.wears ? 'float fade_ = 1.0;\n        ' : ''}float t = ${can('meet') ? `first_ && !is_ ? ${W}meet(r) : -1.0` : '-1.0'}, shine = 0.0, room = 1.0;
         Hit h = given;
         if (!first_ || !is_) h = meetAll(r, t > 0.0 ? t : 1e4);
         bool thing_ = h.found;
@@ -779,7 +793,9 @@ vec3 vzPath(Ray r, Hit given, bool is_) {
 ${can('meet') ? `        else if (!miss) {
             h = Hit(true, t, r.origin + r.direction * t, UP, -1.0);
 ${can('skin') ? `            away = t;
-            toEye = -r.direction;
+            ${has.wears ? `vzAway = t;
+            vzMirror = ${world.skins?.length ? '0.75' : '0.5'};
+            ` : ''}toEye = -r.direction;
             here = h.p;
             s = ${W}skin(h.p, t, h.n);
             h.n = normalize(h.n);
@@ -801,7 +817,7 @@ ${can('ground') ? `        else if (!miss) {
         if (miss) { sum = in_; vzLastT = -1.0; break; }
         if (lit_) {
             in_ *= mix(1.0, room, 0.7 * rough + 0.2);
-            if (rough < 0.5 && max(f.r, max(f.g, f.b)) > 0.06) { shine = 1.0; m = glossy(r.direction, h.n, rough, 3); }
+            if (rough < ${has.wears ? 'vzMirror' : '0.5'} && max(f.r, max(f.g, f.b)) > 0.06) { shine = 1.0; m = glossy(r.direction, h.n, rough, 3); }${has.wears ? '\n            fade_ = vzMirror > 0.5 ? smoothstep(0.75, 0.55, rough) : 1.0;' : ''}
             // A tiny mirror of the sun in a mirror is a speck that boils.
             if (!first_) c *= min(1.0, 1.6 / max(max(c.r, max(c.g, c.b)), 1e-4));
         }
@@ -810,9 +826,9 @@ ${can('ground') ? `        else if (!miss) {
 ${can('air') ? `        vec4 a = vec4(0.0, 0.0, 0.0, 1.0);
         if (!(first_ && is_)) a = ${W}air(r, h.t);
         sum += carry * (a.rgb + a.a * c - less);
-        carry *= a.a * f;
+        carry *= a.a * f${has.wears ? ' * fade_' : ''};
 ` : `        sum += carry * (c - less);
-        carry *= f;
+        carry *= f${has.wears ? ' * fade_' : ''};
 `}        // The mirror has the world in it. Where a thing is there, it has the thing in place of the world.
         if (!first_ || shine < 0.004) break;
         less = in_;

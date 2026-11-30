@@ -157,6 +157,6 @@ const KINDS: Record<'bronze' | 'brass' | 'steel' | 'lead' | 'iron', string> = {
             vec3 rust = mix(vec3(0.042, 0.018, 0.011), vec3(0.215, 0.080, 0.030), smoothstep(-0.42, 0.45, small.x + 0.7 * mid.y + 0.7 * micro.x));
             c = mix(c, rust, 0.88 * on) * (1.0 - 0.80 * hole);
             m = normalize(m + BUMP * mix(bump, bump * 1.1 + 0.12 * micro.ywx * seen_(0.0016, w), on));
-            return surface(c, mix(max(rough + 0.06 * thin, 0.515), 0.88, on), mix(0.85, 0.0, on) * (1.0 - hole));
+            return surface(c, mix(rough + 0.06 * thin, 0.88, on), mix(0.85, 0.0, on) * (1.0 - hole));
         }`,
 }

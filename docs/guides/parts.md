@@ -113,12 +113,12 @@ export default film({ fps: 30, bloom: 0 }, (s) => {
 |---|---|
 | `woodSkin({ kind, color, age, along, plank })` | `'oak'`, `'birch'`, `'weathered'` boards that are grey with age, and `'painted'` boards with paint that peels. It is cut from one trunk, so the sides and the ends of a thing fit. `along` is the way of the grain, and `plank` the width of a board. |
 | `metalSkin({ kind, color, age, green, brush, along })` | `'bronze'`, `'brass'`, `'steel'`, `'lead'` and cast `'iron'`. `green` is the green of old bronze and brass, and `age` is the brown of bronze or the rust of iron. `along: 'turned'` has the lines of a lathe, around z. |
-| `hotMetal({ heat, scale, skin })` | Metal that glows, from 0, which is cold, to 1, which is white, with scale that cracks. `skin` is the metal when it is cold. |
+| `hotMetal({ heat, crust, skin })` | Metal that glows, from 0, which is cold, to 1, which is white, with a crust that cracks. A heat that moves past an end stays there. `skin` is the metal when it is cold. |
 | `stoneSkin({ kind, color, mortar, block, joint, age, wet, lime })` | `'ashlar'`, which is cut stone, `'brick'`, `'concrete'` that was cast between boards, and glazed `'tile'`. Courses lie, and go around a corner. `block: 'one'` is one piece. |
 | `paperSkin({ color, age, fibers })` | Paper with fibers and a tooth. |
-| `burnEdge({ at, way, from, mark, ember, skin })` | The edge of a fire on another skin: brown, black, and a line that glows. It is a front, a hole that grows, or the burn around the letters of a brand. |
+| `burnEdge({ gone, way, from, mark, ember, skin })` | The edge of a fire on another skin: brown, black, and a line that glows. It is a front, a hole that grows, or the burn around the letters of a brand. |
 
-- All skins have `size`, `seed` and `bump`: how large the pattern is, which piece of the material it is, and how much relief it has. With the defaults, 1 is the real size in meters, and each place of a thing has a piece of its own. In a film whose unit is a centimeter, give `size: 100`.
+- All skins have `size`, `seed` and `bump`: how large the pattern is, which piece of the material it is, and how much relief it has. With the defaults, 1 is the real size in meters. Each place of a thing has a piece of its own, and two things with the same skin have the same piece: give one of them another `seed`. In a film whose unit is a centimeter, give `size: 100`.
 - Down is -z of the thing: rust, rain and dirt run there.
 - What is finer than a pixel fades, so a far wall does not boil in a slow move of the camera.
 - A metal is what it mirrors. What is round gets dark at its sides, as from the black cards of a photographer, so that it is metal also in a white room. In a dark world, give it a window.
@@ -155,8 +155,8 @@ export default film({ fps: 30, bloom: 0 }, (s) => {
 })
 ```
 
-- Functions of a skin have its name in front: `wall_relief(p, n)` of `skins: { wall: stoneSkin() }` is how deep the face of the stone is under the form, for a side that looks to `n`. A `map` that adds it, near the surface only, has joints that throw shadows: `if (d < 0.02) d += wall_relief(p, n)`. Give the skin `bump: 0.4` then, because the map has the relief too, and the part a `step` of 0.75.
-- `burn_front(p)` of `skins: { burn: burnEdge({ at: (t) => 0.02 * t }) }` is how far the fire is. `max(sheet, -burn_front(p))` cuts what is gone.
+- Functions of a skin have its name in front: `wall_relief(p, n)` of `skins: { wall: stoneSkin() }` is how deep the face of the stone is under the form, for a side that looks to `n`. A `map` that adds it, near the surface only, has joints that throw shadows: `if (d < 0.02) d += wall_relief(p, n)`. Give it the side of the form, such as `vec3(0.0, -1.0, 0.0)` for a wall that looks to -y, and not a side with bumps. Give the skin `bump: 0.4` then, because the map has the relief too, and the part a `step` of 0.75.
+- `burn_front(p)` of `skins: { burn: burnEdge({ way: [1, 0, 0], gone: (t) => -0.15 + 0.03 * t }) }` is how far the fire is from a place. `max(sheet, -burn_front(p))` cuts what is gone. `gone: 0` is a front through the middle of the thing, so a sheet that is 0.3 wide starts to burn at -0.15 and is gone at 0.15. With `from`, `gone` is how large the hole is.
 - `hot_glowing(heat)` of `skins: { hot: hotMetal() }` is the light of a heat, and `hot_heatAt(p)` how hot a place is.
 - A world, air and a skin can have `skins` too. The same skin of many things is in the program one time.
 
@@ -194,7 +194,7 @@ export default film({ bloom: 0 }, (s) => {
 })
 ```
 
-For a thing that moves, give the hit in its own space: `Hit own = Hit(true, hit.t, toThing(hit.p), toThingWay(hit.n), 0.0)`, and turn `own.n` back.
+For a thing that moves, give the hit and the ray in its own space, and turn the side back: `Hit own = Hit(true, hit.t, toThing(hit.p), toThingWay(hit.n), 0.0); s = steel(own, Ray(toThing(ray.origin), toThingWay(ray.direction))); hit.n = fromThingWay(own.n);`. A skin looks to the eye along the ray.
 
 ## A part of your own
 
@@ -283,7 +283,7 @@ On an Apple M5 Max, a frame of the examples of these parts takes 0.35 to 0.9 sec
 - Put many things of one kind into one part with many places. Three parts of `coatFigure` are three programs in one, which takes the GPU some seconds more to compile.
 - A GPU has 16 textures for one picture, and room for some values. The message for too many says how many each part has.
 - Metal, and a floor with much gloss, look for other things in their mirror, so they cost about two times as much.
-- A skin is cheap next to the form of a thing. A large thing near the eye takes 0.04 seconds in a plain color, 0.04 to 0.16 seconds in a skin, and 0.3 seconds in `woodSkin({ kind: 'painted' })`. The compiler takes 1.2 to 1.4 seconds one time for three skins in one picture, and 0.9 seconds for that picture in plain colors.
+- A skin is cheap next to the form of a thing. A large thing near the eye takes 0.04 seconds in a plain color, 0.04 to 0.2 seconds in a skin, and 0.3 seconds in `woodSkin({ kind: 'painted' })`. The compiler takes 1.2 to 1.4 seconds one time for three skins in one picture, and 0.9 seconds for that picture in plain colors.
 - `wall_relief(p, n)` in a `map` is called in each step of a ray, so call it near the surface only.
 
 ## Use them as a start
