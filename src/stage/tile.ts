@@ -1,6 +1,7 @@
 /**
  * A block of noise that is made one time and repeats with no seam. The GLSL of a picture reads it with `tile` and
- * `tileFbm`, in place of computing noise. Its random numbers are whole numbers, so each machine has the same block.
+ * `tileFbm`, in place of computing noise. Its random numbers are whole numbers, so another machine has the same bytes, but for
+ * one step here and there where its rounding is another one.
  */
 import type { Gpu } from './gpu-picture'
 
@@ -19,7 +20,8 @@ const ASKEW = [[-0.3216, 0.7568, -0.569], [-0.5691, 0.3259, 0.755], [0.7568, 0.5
 /** What a byte of each of the four numbers is: 0 is the first number, and 255 is the sum of the two. */
 const LEAST = [-0.6, -1, 0, -1], RANGE = [1.2, 2, 0.6, 2]
 
-const list = (numbers: readonly number[]) => numbers.map((v) => v.toFixed(6)).join(', ')
+// With few digits, a place far from 0 would be another one in the GLSL than in `tileAt`.
+const list = (numbers: readonly number[]) => numbers.map((v) => v.toFixed(10)).join(', ')
 /** The read of the block in GLSL, for a place and for how wide a pixel is there. A matrix of GLSL has columns. */
 export const TILE_READ = `textureLod(vz_volume, mat3(${list([0, 1, 2].flatMap((c) => ASKEW.map((row) => row[c]!)))}) * p, log2(max(wide * ${(SIDE / WAVES).toFixed(4)}, 1e-6))) * vec4(${list(RANGE)}) + vec4(${list(LEAST)})`
 

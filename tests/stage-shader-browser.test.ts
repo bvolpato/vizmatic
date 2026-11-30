@@ -133,6 +133,12 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('a shader in a browse
             expect(Math.abs(still.at(x * 4 + 2, y * 4 + 2)[0]! - want * 255), `${x} ${y}`).toBeLessThan(2)
         }
         for (let x = 2; x < 160; x += 4) near(still.at(x, 88), [188, 188, 188], 3)
+        // How strong the fine noise is, for pixels of some widths. A wave of it is a quarter of a unit.
+        const strength = async (wide: string) => { const still = await stillOf(paint(`vec4 paint(vec2 at) { vec2 c = floor(pixel / 2.0); return vec4(fromScreen(vec3(0.5 + 0.5 * tile(vec3(c * 1.37, 0.4), ${wide}).w)), 1.0); }`, { samples: 1, shutter: 0 }), 1, 160, { dither: false }); let sum = 0; for (let y = 1; y < 90; y += 2) for (let x = 1; x < 160; x += 2) sum += (still.at(x, y)[0]! / 255 - 0.5) ** 2; return Math.sqrt(sum) }
+        const all = await strength('0.0')
+        expect(await strength('0.03') / all).toBeGreaterThan(0.9)
+        expect(await strength('0.12') / all).toSatisfy((v: number) => v > 0.35 && v < 0.85)
+        expect(await strength('0.3') / all).toSatisfy((v: number) => v > 0.02 && v < 0.35)
     }, 60_000)
 
     it('keeps functions, structs and values of an author that have a new name of the library', async () => {
@@ -150,11 +156,11 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('a shader in a browse
     it('limits the light of one sample, also where the same GLSL has no limit', async () => {
         // One of 32 samples is a speck.
         const speck = 'vec3 paint(vec2 at) { return vec3(random(1) < 0.03 ? 900.0 : 0.1); }', options = { samples: { film: 64, least: 64 }, tone: 'plain' as const }
-        const light = async (most?: number) => { const still = await stillOf(paint(speck, { ...options, ...(most === undefined ? {} : { most }) })); let sum = 0; for (let y = 10; y < 80; y++) for (let x = 10; x < 150; x++) sum += lightOf(still.at(x, y)[0]!); return sum / 70 / 140 }
+        const light = async (most?: number) => { const still = await stillOf(paint(speck, { ...options, ...(most === undefined ? {} : { mostLight: most }) })); let sum = 0; for (let y = 10; y < 80; y++) for (let x = 10; x < 150; x++) sum += lightOf(still.at(x, y)[0]!); return sum / 70 / 140 }
         expect(await light()).toBeGreaterThan(0.6)
         expect(Math.abs(await light(2) - (0.97 * 0.1 + 0.03 * 2))).toBeLessThan(0.02)
         // A color keeps its hue.
-        near((await stillOf(paint('vec3 paint(vec2 at) { return vec3(8.0, 4.0, 0.0); }', { most: 1, tone: 'plain' }))).at(80, 45), [255, 188, 0])
+        near((await stillOf(paint('vec3 paint(vec2 at) { return vec3(8.0, 4.0, 0.0); }', { mostLight: 1, tone: 'plain' }))).at(80, 45), [255, 188, 0])
     }, 60_000)
 
     it('names the textures of a picture that has too many', async () => {
@@ -164,17 +170,22 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('a shader in a browse
         await expect(stillOf(paint(`vec3 paint(vec2 at) { return vec3(tile(vec3(at, 0.0)).x + ${sum(40)}); }`, { textures, name: 'many' }))).rejects.toThrow(/shader 'many': the GLSL reads 42 textures, and this GPU has \d+ for one picture: t0, t1, .*t39, the noise of tile, the noise of the library\. Put words on one sheet/)
     }, 60_000)
 
-    it('goes through the simpler map for shadows, and through the map for what is seen', async () => {
-        const of = async (block: string) => (await stillOf((s) => { s.add(shader({
+    it('goes through the map for shadows where there is one, and through the map for all else', async () => {
+        const of = async (map: string, shadowMap: string) => (await stillOf((s) => { s.add(shader({
             samples: 4, tone: 'plain', glare: 0, camera: { eye: [0, -10, 2], target: [0, 0, 1], lens: 400 },
-            glsl: `float map(vec3 p) { return min(p.z, sdSphere(p - vec3(0.0, 0.0, 1.0), 1.0)); }\n${block}
-                vec3 light(Ray ray) { Hit hit = march(ray); return hit.found ? vec3(shadow(vec3(0.0, 0.0, 0.01), UP), occlusion(vec3(0.0, 0.0, 0.01), UP), hit.n.z > 0.99 ? 0.0 : 1.0) : vec3(0.0); }`,
+            glsl: `${map}\n${shadowMap}\nvec3 light(Ray ray) { return vec3(shadow(vec3(0.0, 0.0, 0.01), UP), occlusion(vec3(0.0, 0.0, 0.01), UP), windowShadow(window(vec3(0.0, 0.0, 9.0), vec3(0.1, 0.0, 0.0), vec3(0.0, 0.1, 0.0), vec3(1.0)), vec3(0.0, 0.0, 0.01))); }`,
         })) })).at(80, 45)
-        const own = await of(''), simple = await of('float block(vec3 p) { return 10.0; }')
-        expect(own[0]).toBe(0)
-        expect(own[1]).toBeLessThan(150)
-        near(simple, [255, 255, 255])
-        expect(own[2]).toBe(255)
+        const BALL = '(vec3 p) { return min(p.z, sdSphere(p - vec3(0.0, 0.0, 1.0), 1.0)); }', FREE = '(vec3 p) { return 10.0; }'
+        const [shadow, occlusion, window] = await of(`float map${BALL}`, '')
+        expect([shadow, window]).toEqual([0, 0])
+        expect(occlusion).toBeLessThan(150)
+        // A helper of the film that is called something else changes nothing.
+        expect(await of(`float map${BALL}`, `float block${FREE}`)).toEqual([shadow, occlusion, window])
+        // What hides the light is in the map for shadows, and what is near is in the map.
+        expect(await of(`float map${BALL}`, `float shadowMap${FREE}`)).toEqual([255, occlusion, 255])
+        expect(await of(`float map${FREE}`, `float shadowMap${BALL}`)).toEqual([0, 255, 0])
+        // With no other map, it is for both.
+        expect(await of('', `float shadowMap${BALL}`)).toEqual([0, occlusion, 0])
     })
 
     it('has other random numbers in another stream', async () => {
@@ -343,6 +354,8 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('a shader in a browse
     }, 60_000)
 
     it.each([0, 1, 2])('has a library whose numbers are right: part %i', async (part) => {
+        /** The second read of `tileFbm(vec3(3.1, 0.2, 7.0), 9)`. */
+        const second = tileAt([[0, -0.8, -0.6], [0.8, 0.36, -0.48], [0.6, -0.48, 0.64]].map((row) => (row[0]! * 3.1 + row[1]! * 0.2 + row[2]! * 7) * 16.3 + 17.3) as unknown as [number, number, number])[0]
         /** How much of the light of all around comes from a rectangle in front of a place, with these half sides over its distance. */
         const form = (x: number, y: number) => 4 * (x / Math.hypot(1, x) * Math.atan(y / Math.hypot(1, x)) + y / Math.hypot(1, y) * Math.atan(x / Math.hypot(1, y))) / (2 * Math.PI)
         // Each value is a cell of 8 by 8 pixels, as the color of a screen.
@@ -380,7 +393,7 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('a shader in a browse
             ['0.5 + windowLight(window(vec3(0.0, 2.0, 0.0), vec3(1.5, 0.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(1.0)), vec3(0.0), UP).x - windowLight(window(vec3(0.0, 2.0, 0.5), vec3(1.5, 0.0, 0.0), vec3(0.0, 0.0, 0.5), vec3(1.0)), vec3(0.0), UP).x', 0.5], ['windowLight(window(vec3(0.0, 2.0, 0.0), vec3(1.5, 0.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(1.0), vec2(2.0, 1.0), 0.3), vec3(0.0), vec3(0.0, 1.0, 0.0)).x', form(0.75, 0.5) * 0.8 * 0.85],
             ['windowSeen(window(vec3(0.0, 2.0, 0.0), vec3(1.5, 0.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(1.0)), vec3(0.0), vec3(0.0, 1.0, 0.0), 0.5).x', form(1.5, 1)], ['windowSeen(window(vec3(0.0, 2.0, 0.0), vec3(1.5, 0.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(0.7)), vec3(0.0), vec3(0.0, 1.0, 0.0), 0.0).x', 0.7], ['windowSeen(window(vec3(0.0, 2.0, 0.0), vec3(1.5, 0.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(1.0)), vec3(0.0), normalize(vec3(2.0, 1.0, 0.0)), 0.0).x', 0], ['windowSeen(window(vec3(0.0, 2.0, 0.0), vec3(1.5, 0.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(1.0)), vec3(0.0), vec3(0.0, -1.0, 0.0), 0.1).x', 0],
             ['windowSeen(window(vec3(0.0, 2.0, 0.0), vec3(1.5, 0.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(1.0), vec2(2.0, 1.0), 0.3), vec3(0.0), vec3(0.0, 1.0, 0.0), 0.0).x', 0], ['windowSeen(window(vec3(0.0, 2.0, 0.0), vec3(0.2, 0.0, 0.0), vec3(0.0, 0.0, 0.2), vec3(1.0)), vec3(0.0), normalize(vec3(0.0, 1.0, 0.3)), 0.1, vec3(0.0, 0.0, 0.8)).x - windowSeen(window(vec3(0.0, 2.0, 0.0), vec3(0.2, 0.0, 0.0), vec3(0.0, 0.0, 0.2), vec3(1.0)), vec3(0.0), normalize(vec3(0.0, 1.0, 0.3)), 0.1, vec3(0.8, 0.0, 0.0)).x > 0.03 ? 1.0 : 0.0', 1],
-            ['windowShade(surface(vec3(0.6), 1.0, 0.0), Hit(true, 1.0, vec3(0.0), vec3(0.0, 1.0, 0.0), 0.0), Ray(vec3(0.0, 1.0, 0.0), vec3(0.0, -1.0, 0.0)), window(vec3(0.0, 0.5, 0.0), vec3(90.0, 0.0, 0.0), vec3(0.0, 0.0, 90.0), vec3(1.0))).x', 0.6, 0.03], ['windowShadow(window(vec3(8.0, 0.0, 9.0), vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(1.0)), vec3(8.0, 0.0, 0.01))', 1], ['windowShadow(window(vec3(5.0, 0.0, 9.0), vec3(0.2, 0.0, 0.0), vec3(0.0, 0.2, 0.0), vec3(1.0)), vec3(5.0, 0.0, 0.01))', 0], ['tileFbm(vec3(3.1, 0.2, 7.0), 4) - tile(vec3(3.1, 0.2, 7.0)).x + 0.5', 0.5],
+            ['windowShade(surface(vec3(0.6), 1.0, 0.0), Hit(true, 1.0, vec3(0.0), vec3(0.0, 1.0, 0.0), 0.0), Ray(vec3(0.0, 1.0, 0.0), vec3(0.0, -1.0, 0.0)), window(vec3(0.0, 0.5, 0.0), vec3(90.0, 0.0, 0.0), vec3(0.0, 0.0, 90.0), vec3(1.0))).x', 0.6, 0.03], ['windowShadow(window(vec3(8.0, 0.0, 9.0), vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(1.0)), vec3(8.0, 0.0, 0.01))', 1], ['windowShadow(window(vec3(5.0, 0.0, 9.0), vec3(0.2, 0.0, 0.0), vec3(0.0, 0.2, 0.0), vec3(1.0)), vec3(5.0, 0.0, 0.01))', 0], ...[0, 1, 4, 5].map((octaves) => [`10.0 * (tileFbm(vec3(3.1, 0.2, 7.0), ${octaves}) - tile(vec3(3.1, 0.2, 7.0)).x) + 0.5`, 0.5] as [string, number]), ...[6, 9].map((octaves) => [`10.0 * (tileFbm(vec3(3.1, 0.2, 7.0), ${octaves}) - tile(vec3(3.1, 0.2, 7.0)).x) + 0.5`, 0.5 + 10 * 0.0625 * second] as [string, number, number?]), ['hitTube(Ray(vec3(0.0, -5.0, 0.3), vec3(0.0, 1.0, 0.0)), vec3(0.0, 0.0, 0.3), vec3(0.0, 0.0, 0.3), 0.2).found ? 0.0 : 1.0', 1], ['hitTube(Ray(vec3(0.0, -5.0, 2.3), normalize(vec3(0.0, 1.0, 0.1))), vec3(0.0), vec3(0.0), 0.2).found ? 0.0 : 1.0', 1], ['hitBall(Ray(vec3(0.0, -5.0, 0.3), vec3(0.0, 1.0, 0.0)), vec3(0.0, 0.0, 0.3), 0.0).found ? 0.0 : 1.0', 1],
             ['ground(Ray(vec3(0.0, 0.0, 3.0), normalize(vec3(1.0, 0.0, -1.0))), 1.0).t / 4.0', Math.SQRT2 * 2 / 4], ['0.5 + spot(vec3(0.0)).x / 100.0', 0.5], ['height(vec3(0.0, 0.0, 0.7))', 0.7], ['0.1 * word(vec2(5.5, 0.0))', 0.5], ['0.5 + word(vec2(0.0))', 0, 0.01], ['ring(vec2(0.0, 0.0))', 0.5 * 48.5 / 51.5],
         ]
         // All of them in one program take a processor half a minute.
@@ -418,6 +431,8 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('a shader in a browse
 
     it('stops with the line of the GLSL that does not compile', async () => {
         await expect(stillOf(paint('vec3 paint(vec2 at) {\n    return vec3(fmb(at));\n}', { name: 'sea' }))).rejects.toThrow(/shader 'sea': the GLSL does not compile[\s\S]*line 2: fmb[\s\S]*Is it fbm\?[\s\S]*> +2 \|/)
+        const textures = { names: letters(['A', 'B']) }
+        for (const call of ['names(at)', 'names(1.0, at)']) await expect(stillOf(paint(`vec3 paint(vec2 at) { return vec3(${call}); }`, { textures }))).rejects.toThrow(/line 1: names: [^\n]*names is a sheet of words: float names\(int i, vec2 at\)/)
     })
 
     it('is found by the check of a film', async () => {

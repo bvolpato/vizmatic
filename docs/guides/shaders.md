@@ -177,7 +177,7 @@ export default film((s) => {
 
 ### Many words, and numbers from a file
 
-A GPU has 16 textures for one picture. Many words are one texture, on one sheet. Data of a script is a short text in a JSON file.
+A GPU has at least 16 textures for one picture, and most have no more. Many words are one texture, on one sheet. Data of a script is a short text in a JSON file.
 
 ```ts
 import { film, letters, numbers, shader } from 'vizmatic/stage'
@@ -205,8 +205,8 @@ export default film((s) => {
 })
 ```
 
-- `letters([...])` takes up to 256 words. Each has its middle at x = 0, and all stand on one line: at y = 0 is the middle of a capital. `nameSize(i)` is how wide and how high the ink of word `i` is, to make a plate for it or to make it fit. The letters are as large as the sheet allows. A word that is too long for the sheet stops the film, and the message says how many texels it needs.
-- `numbers.pack(values, { type })` gives `{ data, type, scale }`. The types are `u8`, `i8`, `u16`, `i16` and `f32`. Without a `scale`, it is as fine as the largest number allows. `data` is the base64 of the bytes of a list of numbers, so NumPy writes it too: `base64.b64encode(np.round(values / scale).astype("<i2").tobytes())`. `numbers.packed(...).array` is the list for the film.
+- `letters([...])` takes up to 256 words. Each has its middle at x = 0, and all stand on one line: at y = 0 is the middle of a capital. `nameSize(i)` is how wide and how high the ink of word `i` is, to make a plate for it or to make it fit. The letters are as large as the sheet allows, up to 128 texels for a capital. For a word that fills the picture, give `letters('word')`. A word that is too long for the sheet stops the film, and the message says what to give.
+- `numbers.pack(values, { type })` gives `{ data, type, scale }`, and `channels` for a list of vectors. The types are `u8`, `i8`, `u16`, `i16` and `f32`. Without a `scale`, it is as fine as the largest number allows. `data` is the base64 of the bytes of a list of numbers, so NumPy writes it too: `base64.b64encode(np.round(values / scale).astype("<i2").tobytes())`. `numbers.packed(...).array` is the list for the film.
 - A picture that reads more textures than the GPU has stops with a message that names each one.
 
 ## Many small lights
@@ -276,9 +276,10 @@ export default film({ bloom: 0 }, (s) => {
 })
 ```
 
-- `vec4 tile(vec3 p)` gives four kinds of noise: `x` is as `fbm(p, 4)`, `y` is noise with 2 waves in a unit, `z` is how far it is to the edge of one of 2 cells in a unit, and `w` is noise with 4 waves in a unit. `x`, `y` and `w` have 0 as their mean.
+- `vec4 tile(vec3 p)` gives four kinds of noise: `x` is as `fbm(p, 4)`, `y` is noise with 2 waves in a unit, `z` is how far it is to the edge of one of 2 cells in a unit, and `w` is noise with 4 waves in a unit. `x`, `y` and `w` have about 0 as their mean.
 - Give `tile(p, wide)` how wide a pixel is there, in units of `p`: `footprint(hit.t)` times the factor of the place. What is finer than a pixel is then smooth, so a far ground does not boil. Without it, the noise is as fine near and far.
 - `tileFbm(p, octaves)` and `tileFbm(p, octaves, wide)` are `fbm` from the block. Up to 5 octaves are one read, and each 4 more are one more read.
+- The block is 128 numbers for 6 units of `p`, and they are mixed in straight lines. Where one of them is wider than about 6 pixels, a shape from `tile` in a `map` has flat facets. Give it a wider normal there: with `tile(p * 2.0)` in the map, `hit.n = normal(hit.p, 0.04 / 2.0)` after `march`. Very near the eye, use `fbm`, or a second read with a larger factor. A color and a bump in a skin have no facets.
 - The block has 6 waves of `x` on a side, and then it repeats, askew. On a wide ground, mix two sizes, such as `tile(p).x + 0.6 * tile(p * 0.17).x`, so that nobody sees it.
 - `float fine(float t, float size)` is how much of a detail of this size a pixel still shows at the distance `t`: 1 near the eye, and 0 where it is finer than a pixel or out of focus. Multiply bumps, scratches and grain with it.
 - `tileAt([x, y, z])` is `tile(p)` in the film.
@@ -295,7 +296,7 @@ import { film, shader } from 'vizmatic/stage'
 export default film({ bloom: 0 }, (s) => {
     s.add(shader({
         camera: (t) => ({ eye: [0.4 - t * 0.1, -5, 1.9], target: [0, 0, 0.62], lens: 2300, aperture: 0.02 }),
-        samples: { film: 16, most: 48 }, most: 8,
+        samples: { film: 16, most: 48 }, mostLight: 8,
         glsl: `
         Window day() { return window(vec3(-3.0, 0.2, 2.2), vec3(0.5, 1.5, 0.0), vec3(0.0, 0.0, 1.7), vec3(6.4, 6.8, 7.6), vec2(3.0, 4.0), 0.12); }
         Window wall() { return window(vec3(1.5, -6.0, 2.4), vec3(4.5, 1.0, 0.0), vec3(0.0, 0.0, 2.2), vec3(0.42, 0.40, 0.37)); }
@@ -329,7 +330,7 @@ export default film({ bloom: 0 }, (s) => {
 - `vec3 windowLight(w, p, n)` is its light on a place that looks to `n`. Multiply it with the color. In front of a large window it is the color of the window.
 - `vec3 windowShade(s, hit, ray, w)` is both for a `Surface`, as `shade` is for a lamp.
 - `float windowShadow(w, p)` is how much of the window a place sees. Each sample looks at another place of the window, so the shadow is as soft as that of a large light.
-- `most: 8` is the most light that one sample gives, as a factor of white. A tiny mirror of a lamp is then no white speck that boils in the next frames. It is off by default, because it also takes the white core of a flame and of hot metal, and their glare.
+- `mostLight: 8` is the most light that one sample gives, as a factor of white. A tiny mirror of a lamp is then no white speck that boils in the next frames. It is off by default, because it also takes the white core of a flame and of hot metal, and their glare.
 
 ## Things with a formula
 
@@ -343,8 +344,8 @@ export default film({ bloom: 0 }, (s) => {
         camera: (t) => ({ eye: [-3 + t * 0.3, -9, 2.2], target: [0, 4, 0.8], lens: 1700 }),
         uniforms: { toSun: [-0.83, 0.47, 0.3] },
         glsl: `
-        float block(vec3 p) {
-            vec3 q = vec3(repeat(p.xy, vec2(2.0)), p.z);
+        float shadowMap(vec3 p) {
+            vec3 q = vec3(repeat(p.xy - vec2(0.0, 1.0), vec2(2.0)), p.z);
             return sdBox(p - vec3(0.0, 9.0, 0.6), vec3(7.2, 10.2, 0.8)) > 0.5 ? 0.5 : min(sdCapsule(q, vec3(0.0), vec3(0.0, 0.0, 1.0), 0.06), sdSphere(q - vec3(0.0, 0.0, 1.1), 0.12));
         }
         vec3 light(Ray ray) {
@@ -380,7 +381,7 @@ export default film({ bloom: 0 }, (s) => {
 - `hitBall(ray, at, r)`, `hitBox(ray, low, high)`, `hitCapsule(ray, a, b, r)`, `hitTube(ray, a, b, r)` and `hitRound(ray, a, b, r1, r2)` give a `Hit`: a ball, a box between two corners, a limb with round ends, a bar with flat ends, and a limb that gets thinner from `a` to `b`. From inside, a ball and a box are hit on their other side, as a room is.
 - `bool inBox(ray, low, high, t0, t1)` says if a ray goes through a box, and writes where it goes in and out. Use it around things that cost much.
 - `Hit nearer(a, b)` is the one of two hits that is nearer. `vec2 nearer(a, b)` is that for a `vec2 map`. GLSL has no `a ? b : c` for a `Hit`.
-- `float block(vec3 p)` of yours is a simpler map for `shadow`, `shadowTo`, `windowShadow` and `occlusion`, which then need no `map`. Leave out what casts no shadow of its own, such as carved letters. All that is seen stays in `map`.
+- `float shadowMap(vec3 p)` of yours is a map for `shadow`, `shadowTo` and `windowShadow`, which then need no `map`. Give what casts a shadow in a simple form, with no carved letters, and leave out a floor that casts none. `occlusion` takes `map`, where you have one, because it needs what is under a place too.
 - `random(k, stream)` has other numbers than `random(k)` for the same `k`, so a part of a picture can have a stream of its own.
 
 ## Samples, focus and motion blur
@@ -389,7 +390,7 @@ Each pixel is the mean of several samples. They differ in their place in the pix
 
 - `samples` defaults to 16, and to 4 in a draft. A large preview that plays has 1, and a preview at rest has 4. A part of the picture with little noise gets fewer, 4 at least: most pictures of 16 samples draw 5 to 12 on average, and look the same. Give 48 or more for a picture that is far out of focus, or that uses `random` and `glossy`. `{ film: 16, most: 64 }` gives the parts with much noise up to 64, which in many pictures takes the time of 16 for each and has two thirds of the noise. `{ film: 64, draft: 8, least: 64 }` gives all parts 64.
 - `shutter` is how long the shutter is open, in seconds. It is open around the time of the frame, so a label at `node.spot` stays on a thing that moves. It defaults to 1 / 96, and 0 is off. An export with motion blur of its own, as `high` and `master` have, gives each of its pictures a part of the samples, so it does not cost more.
-- `random(k)` in the GLSL is a random number of the pixel and of the sample, for a soft shadow or a rough mirror. Its noise is fine, and more samples make it smaller. White specks are samples that are far over white: give `most: 8` to limit each of them.
+- `random(k)` in the GLSL is a random number of the pixel and of the sample, for a soft shadow or a rough mirror. Its noise is fine, and more samples make it smaller. White specks can be samples that are far over white: give `mostLight: 8` to limit each of them.
 
 ### What each shader of a film has
 
@@ -401,7 +402,7 @@ A film gives the values of its lens and of its film stock one time: `film({ shad
 |---|---|
 | `tone` | `'film'` has the contrast of a film, keeps the hue of a bright light, and lets it go to white in the end. It is the default for `light`. `'neutral'` keeps the colors of what is not brighter than the screen. `'plain'` shows each color as it is, and is the default for `paint`. |
 | `exposure` | How much light there is. It can be a function of the time. |
-| `most` | The most light that one sample gives, as a factor of white. Off by default: a flame and hot metal need more than a limit that removes specks. |
+| `mostLight` | The most light that one sample gives, as a factor of white. Off by default: a flame and hot metal need more than a limit that removes specks. |
 | `glare` | How much light the lens spreads around bright things. Defaults to 0.04 for `light`, and 0 is off. |
 | `vignette`, `grain` | Dark corners, and film grain, from 0 to 1. Both are off. |
 
@@ -411,7 +412,7 @@ The bloom of the film comes after that, as for each picture. A picture with ligh
 
 Each function is there when the GLSL names it. A function of your own with the same name takes its place.
 
-`march`, `normal`, `shadow`, `shadowTo`, `occlusion` and `thin` need `float map(vec3 p)`: the distance from a place to the nearest thing. A map can return `vec2`, and then its y is in `hit.id`, so that one map has several materials. `marchLand` and `landShadow` need `float land(vec2 p)`, the height of a land. `throughAir` needs `float air(vec3 p)`, how thick the air is, and `vec3 airLight(vec3 p)`, the light at a place. `shadow`, `shadowTo`, `windowShadow` and `occlusion` take `float block(vec3 p)`, a simpler map, where you have one.
+`march`, `normal`, `shadow`, `shadowTo`, `occlusion` and `thin` need `float map(vec3 p)`: the distance from a place to the nearest thing. A map can return `vec2`, and then its y is in `hit.id`, so that one map has several materials. `marchLand` and `landShadow` need `float land(vec2 p)`, the height of a land. `throughAir` needs `float air(vec3 p)`, how thick the air is, and `vec3 airLight(vec3 p)`, the light at a place. `shadow`, `shadowTo` and `windowShadow` take `float shadowMap(vec3 p)`, where you have one, and `occlusion` takes it where there is no `map`.
 
 | The picture and the camera | |
 |---|---|

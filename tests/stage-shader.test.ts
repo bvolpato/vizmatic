@@ -137,10 +137,10 @@ describe('the node of a shader', () => {
 
     it('limits the light of one sample, as the exposure shows it', async () => {
         const of = async (options: Partial<ShaderOptions>) => pictureOf(await frameOf((s) => s.add(shader({ glsl: PAINT, ...options }))))
-        expect((await of({})).data.most).toBeUndefined()
-        expect((await of({ most: 8 })).data.most).toBe(8)
-        expect((await of({ most: 8, exposure: 2 })).data.most).toBe(4)
-        expect((await of({ most: 8 })).key).not.toBe((await of({ most: 9 })).key)
+        expect((await of({})).data.mostLight).toBeUndefined()
+        expect((await of({ mostLight: 8 })).data.mostLight).toBe(8)
+        expect((await of({ mostLight: 8, exposure: 2 })).data.mostLight).toBe(4)
+        expect((await of({ mostLight: 8 })).key).not.toBe((await of({ mostLight: 9 })).key)
     })
 
     it('says how many samples a part of a picture can have', async () => {
@@ -229,7 +229,7 @@ describe('the node of a shader', () => {
         [{ glsl: PAINT, glare: 'x' }, /glare is "x". Give a number from 0 to 1/],
         [{ glsl: PAINT, vignette: 5 }, /vignette is 5/],
         [{ glsl: PAINT, grain: Number.NaN }, /grain is NaN/],
-        [{ glsl: PAINT, most: 0 }, /most is 0. Give the most light of one sample/],
+        [{ glsl: PAINT, mostLight: 0 }, /mostLight is 0. Give the most light of one sample/],
         [{ glsl: PAINT, uniforms: { mix: 1 } }, /mix is a function of GLSL/],
         [{ glsl: 'vec4 paint() { return vec4(1.0); }' }, /paint takes \(\)\. Write vec4 paint\(vec2 at\)/],
         [{ glsl: 'vec3 light(vec3 ro, vec3 rd) { return rd; }', camera: CAMERA }, /light takes \(vec3 ro, vec3 rd\)\. Write vec3 light\(Ray ray\)/],
@@ -313,6 +313,10 @@ describe('textures of a shader', () => {
                 expect(at(i).y + at(i).deep).toBeLessThanOrEqual(sheet.texels[1])
                 for (let j = 0; j < i; j++) expect(at(i).y !== at(j).y || at(j).x + at(j).wide <= at(i).x).toBe(true)
             }
+            expect(() => letters([])).toThrow(/the list is empty\. Give words/)
+            expect(() => letters(['ANNA'], { detail: 100.5 })).toThrow(/detail is 100\.5/)
+            expect(() => letters(['ANNA'], { detail: 20000 })).toThrow(/not over 16384/)
+            expect(() => shader({ glsl: PAINT, uniforms: { tSize: 1 }, textures: { t: ['ANNA'] } }).pictureAt(0)).toThrow(/the texture t is a sheet of words, which gives tSize/)
             expect(() => letters(['ANNA', ' '])).toThrow(/word 1 is " "/)
             expect(() => letters(['ANNA', 'x'.repeat(400)])).toThrow(/"x+" is too long for a sheet of 2048 texels\. Its capitals would be \d+ texels high, and 24 are the least\. .*detail: 4096/)
             expect(() => letters(Array.from({ length: 200 }, (_, i) => `number ${i}`), { detail: 512 })).toThrow(/200 words do not fit on a sheet of 512 by 512 texels/)
@@ -335,7 +339,15 @@ describe('textures of a shader', () => {
         expect(numbers.packed(Buffer.from(Int16Array.of(-2, 300).buffer).toString('base64'), { type: 'i16', scale: 0.5 }).array).toEqual(Float32Array.of(-1, 150))
         expect(numbers.pack([0, 255], { type: 'u8', scale: 1 })).toEqual({ data: 'AP8=', type: 'u8', scale: 1 })
         expect(() => numbers.pack([-1], { type: 'u8' })).toThrow(/number 0 is -1\. The type u8 has no number under 0/)
-        expect(() => numbers.pack([300], { type: 'i8', scale: 1 })).toThrow(/the largest number is 300, and i8 with the scale 1 ends at 127/)
+        for (const [values, type] of [[[300], 'i8'], [[127.5], 'i8'], [[255.5], 'u8'], [[-129], 'i8']] as const) expect(() => numbers.pack(values, { type, scale: 1 }), `${values}`).toThrow(/number 0 is -?[\d.]+, and [iu]8 with the scale 1 goes from (-128 to 127|0 to 255)\. Give a larger scale/)
+        expect(() => numbers.pack([1e40], { type: 'f32' })).toThrow(/number 0 is 1e\+40/)
+        // Both ends of a type are in it.
+        expect(numbers.pack([-128, 127], { type: 'i8' })).toEqual({ data: 'gH8=', type: 'i8', scale: 1 })
+        // A list of vectors keeps how many numbers each has.
+        const points = numbers.pack([[1, 2, 3], [4, 5, 6]], { type: 'f32' })
+        expect(numbers.packed(points.data, points)).toEqual(numbers([[1, 2, 3], [4, 5, 6]]))
+        expect(() => numbers.pack([])).toThrow(/the list is empty/)
+        expect(() => numbers.packed(7 as never, { type: 'u8' })).toThrow(/the data is 7/)
         expect(() => numbers.packed('AP8=', { type: 'f32' })).toThrow(/has 2 bytes, and a number of the type f32 has 4/)
         expect(() => numbers.packed('AP8=', {} as never)).toThrow(/the type is undefined\. Give one of 'u8', 'i8'/)
         expect(() => numbers.packed('no base64!', { type: 'u8' })).toThrow(/is no base64/)
@@ -541,6 +553,8 @@ describe('the GLSL of an author', () => {
             expect(of(`${own}\nvec4 paint(vec2 at) { return vec4(focus); }`).names, own).toContain('focus vz_focus')
         expect(of('vec3 light(Ray ray) { return vec3(focus * aperture); }').names).toMatch(/focus vz_focus[^]*aperture vz_open/)
         expect(of('#define hash(p) fract(sin(p) * 43758.5453)\nvec4 paint(vec2 at) { return vec4(hash(at.x)); }').names).not.toContain('hash')
+        for (const own of ['const float Window = 0.5;', 'float Window = 0.5;', 'float[2] Window(vec2 p) { return float[2](1.0, 2.0); }', 'struct Window { float a; };']) expect(of(`${own}\nvec4 paint(vec2 at) { return vec4(Window); }`).names, own).not.toContain('Window')
+        expect(of('Window day() { return window(vec3(0.0), vec3(1.0), vec3(1.0), vec3(1.0)); }\nconst float a = 1.0;\nvec4 paint(vec2 at) { return vec4(day().color, a); }').names).toContain('#define Window vz_Window')
     })
 
     it('needs no scene for a variable, a parameter or a field with the name of a function', () => {
@@ -548,6 +562,8 @@ describe('the GLSL of an author', () => {
             'vec4 paint(vec2 at) { vec3 normal = vec3(1.0); float shadow = 0.5; return vec4(normal * shadow, 1.0); }',
             'vec3 lit(vec3 p, vec3 normal) { return normal; }\nvec4 paint(vec2 at) { return vec4(lit(vec3(at, 0.0), vec3(1.0)), 1.0); }',
             'struct Cell { vec3 normal; float thin; };\nvec4 paint(vec2 at) { Cell c; c.normal = vec3(1.0); c.thin = 1.0; return vec4(c.normal, c.thin); }',
+            '#define TWICE (shadow * 2.0)\n#define HALF(thin) (thin * 0.5)\nvec4 paint(vec2 at) { float shadow = 0.5; return vec4(TWICE, HALF(1.0), 0.0, 1.0); }',
+            'float[2] normal(vec2 p) { return float[2](1.0, 2.0); }\nvec4 paint(vec2 at) { return vec4(normal(at)[0]); }',
             '#define normal(p) normalize(p)\nvec4 paint(vec2 at) { return vec4(normal(vec3(at, 1.0)), 1.0); }',
         ]) expect(of(text).names).not.toMatch(/normal|shadow|thin/)
         // A macro can call a function of the library.
@@ -572,13 +588,13 @@ describe('the GLSL of an author', () => {
         expect(author.split('\n')).toEqual(['', '', '', '', 'vec4 paint(vec2 at) { return vec4(glow); }'])
     })
 
-    it('takes the simpler map of an author for shadows, and then needs no other one', () => {
+    it('takes the map of an author for shadows, and then needs no other one', () => {
         const LIT = 'vec3 light(Ray ray) { return vec3(shadow(ray.origin, UP) * occlusion(ray.origin, UP)); }'
-        expect(() => of(`float block(vec3 p) { return 1.0; }\n${LIT}`)).not.toThrow()
+        expect(() => of(`float shadowMap(vec3 p) { return 1.0; }\n${LIT}`)).not.toThrow()
         expect(() => of(LIT)).toThrow(/calls shadow, occlusion, which needs the distance of the scene/)
         // Another function with that name is not it.
-        for (const own of ['vec2 block(vec3 p) { return vec2(1.0); }', 'float block(vec2 p) { return 1.0; }', 'float block(vec3 p, float t) { return 1.0; }']) expect(() => of(`${own}\n${LIT}`)).toThrow(/Write float map\(vec3 p\)/)
-        expect(() => of('float block(vec3 p) { return 1.0; }\nvec3 light(Ray ray) { return march(ray).n; }')).toThrow(/calls march, which needs the distance of the scene/)
+        for (const own of ['float block(vec3 p) { return 1.0; }', 'vec2 shadowMap(vec3 p) { return vec2(1.0); }', 'float shadowMap(vec2 p) { return 1.0; }', 'float shadowMap(vec3 p, float t) { return 1.0; }', 'float shadowMap(vec3 p[2]) { return 1.0; }']) expect(() => of(`${own}\n${LIT}`)).toThrow(/Write float map\(vec3 p\)/)
+        expect(() => of('float shadowMap(vec3 p) { return 1.0; }\nvec3 light(Ray ray) { return march(ray).n; }')).toThrow(/calls march, which needs the distance of the scene/)
     })
 
     it('says which function the library needs', () => {

@@ -41,14 +41,14 @@ import { film, letters, shader } from 'vizmatic/stage'
 export default film({ bloom: 0 }, (s) => {
     s.add(shader({
         camera: (t) => ({ eye: [0.4 - t * 0.1, -5, 1.6], target: [0, 0, 0.5], lens: 2300, aperture: 0.02 }),
-        samples: { film: 16, most: 48 }, most: 8, // the most light of one sample: no white specks
+        samples: { film: 16, most: 48 }, mostLight: 8, // the most light of one sample: no white specks
         textures: { name: letters(['ANNA', 'MARIA'], { font: 'serif', size: 0.16 }) }, // many words in one texture
         glsl: `
         // A window with panes: its middle, two half sides, its light, how many panes, how wide the bars are.
         Window day() { return window(vec3(-3.0, 0.0, 2.2), vec3(0.4, 1.4, 0.0), vec3(0.0, 0.0, 1.5), vec3(6.4, 6.8, 7.6), vec2(3.0, 4.0), 0.10); }
         Window wall() { return window(vec3(0.4, -6.0, 1.4), vec3(4.0, 0.6, 0.0), vec3(0.0, 0.0, 2.2), vec3(0.50, 0.47, 0.42)); }
-        float block(vec3 p) { return sdRoundBox(vec3(abs(p.x) - 0.7, p.yz) - vec3(0.0, 0.0, 0.4), vec3(0.5, 0.2, 0.4), 0.06); } // a simpler map, for shadows
-        vec2 map(vec3 p) { int i = p.x < 0.0 ? 0 : 1; return nearer(vec2(p.z, 1.0), vec2(carve(block(p), name(i, vec2(p.x + (i == 0 ? 0.7 : -0.7), p.z - 0.42)), p.y + 0.2, 0.03), 2.0)); }
+        float shadowMap(vec3 p) { return sdRoundBox(vec3(abs(p.x) - 0.7, p.yz) - vec3(0.0, 0.0, 0.4), vec3(0.5, 0.2, 0.4), 0.06); } // what casts shadows, with no letters
+        vec2 map(vec3 p) { int i = p.x < 0.0 ? 0 : 1; return nearer(vec2(p.z, 1.0), vec2(carve(shadowMap(p), name(i, vec2(p.x + (i == 0 ? 0.7 : -0.7), p.z - 0.42)), p.y + 0.2, 0.03), 2.0)); }
         vec3 light(Ray ray) {
             Hit hit = hitBox(ray, vec3(-6.0, -8.0, 0.0), vec3(6.0, 6.0, 5.0)), thing; // a room from inside, with a formula
             float t0, t1, wide;
@@ -73,13 +73,13 @@ Rules:
 - Numbers are light: linear, with no limit at 1. A color uniform is light already. `fromScreen(vec3)` turns a color into light.
 - z is up. `up: 'y'` changes that.
 - `march`, `normal`, `shadow`, `shadowTo`, `occlusion`, `thin` need `float map(vec3 p)`, or `vec2 map(vec3 p)` with a number of the thing in y, which is `hit.id`. `marchLand`, `landShadow` need `float land(vec2 p)`. `throughAir` needs `float air(vec3 p)` and `vec3 airLight(vec3 p)`.
-- `shadow`, `shadowTo`, `windowShadow` and `occlusion` go through `float block(vec3 p)` when you have one, a simpler map with no letters and no fine detail. They then need no `map`.
+- `shadow`, `shadowTo` and `windowShadow` go through `float shadowMap(vec3 p)` when you have one, with no letters and no fine detail, and then need no `map`. `occlusion` goes through `map`, and through `shadowMap` where there is no `map`.
 - Your own function with a name of the library takes its place. GLSL has no `a ? b : c` for a `Hit`, a `Surface` or a `Window`: use `if`.
-- Metal needs something to mirror: give it two or three `window`s (a day window, a white wall at 0.3, a warm one), and `march` for what is near. Multiply bumps with `fine(hit.t, size)`, and give `tile` how wide a pixel is (`footprint(hit.t) * factor`), or far detail boils.
+- Metal needs something to mirror: give it two or three `window`s (a day window, a white wall at 0.3, a warm one), and `march` for what is near. Multiply bumps with `fine(hit.t, size)`, and give `tile` how wide a pixel is (`footprint(hit.t) * factor`), or far detail boils. A shape from `tile(p * k)` in a map has facets near the eye: `hit.n = normal(hit.p, 0.04 / k)`.
 - Uniforms: number, boolean, color, `[x, y]` to `[x, y, z, w]`, 9 or 16 numbers for a matrix, a list of those (with `nameCount`), a function of the time, or `s.value()`. Give a `Float32Array` for a list of floats, because `[a, b, c]` is a vec3.
-- Textures: `letters(text, node or path)` is `float name(vec2 at)`, less than 0 inside. `letters(['ANNA', 'MARIA'])` is `float name(int i, vec2 at)` and `vec2 nameSize(int i)`, with `nameCount`: many words in one of the 16 textures that a GPU has. `picture(node, { width })` or a node is `vec4 name(vec2 at)` with its alpha multiplied in. A list of points is `vec3 name(int i)` with `nameCount`. `numbers(list, { size: [w, h] })` is `float name(vec2 uv)`. For data of a script: `numbers.pack(values, { type: 'i16' })` is `{ data, type, scale }` for a JSON file, and `numbers.packed(file.data, { ...file, size })` reads it. `tileAt([x, y, z])` is `tile(p)` in the film.
+- Textures: `letters(text, node or path)` is `float name(vec2 at)`, less than 0 inside. `letters(['ANNA', 'MARIA'])` is `float name(int i, vec2 at)` and `vec2 nameSize(int i)`, with `nameCount`: many words in one of the 16 textures of a GPU. `picture(node, { width })` or a node is `vec4 name(vec2 at)` with its alpha multiplied in. A list of points is `vec3 name(int i)` with `nameCount`. `numbers(list, { size: [w, h] })` is `float name(vec2 uv)`. For data of a script: `numbers.pack(values, { type: 'i16' })` is `{ data, type, scale }` for a JSON file, and `numbers.packed(file.data, { ...file, size })` reads it. `tileAt([x, y, z])` is `tile(p)` in the film.
 - Points: `points: { flies: { at, color, strength, size, reach, fade } }` are small lights. Call `seen(hit, surface)` so that things hide them and they light things. `flies(spot(p))` is their picture, for a reflection.
-- `samples` is 16, and 4 in a draft. Flat parts get fewer. With a wide aperture, `random` or `glossy`, use `{ film: 16, most: 64 }`, or 48 and more. `shutter` is 1 / 96, around the time of the frame. `tone` is 'film' for light and 'plain' for paint, or 'neutral'. `exposure`, `glare` (0.04 for light), `vignette`, `grain`. `most: 8` limits the light of one sample against white specks. Leave it out where a flame, the sun or hot metal is in the picture.
+- `samples` is 16, and 4 in a draft. Flat parts get fewer. With a wide aperture, `random` or `glossy`, use `{ film: 16, most: 64 }`, or 48 and more. `shutter` is 1 / 96, around the time of the frame. `tone` is 'film' for light and 'plain' for paint, or 'neutral'. `exposure`, `glare` (0.04 for light), `vignette`, `grain`. `mostLight: 8` limits the light of one sample against white specks. Leave it out where a flame, the sun or hot metal is in the picture.
 - Camera moves: `camera: cameraPath([[0, wide], [c.cue('the bell'), near]], { shake: (t) => hit(t, 4, { size: 0.01 }) })`. A pose is `{ eye, target, lens, roll, center, focus, aperture }`, and what it leaves out is that of the pose before. No jump, no overshoot, no stop on the way, and a hand that breathes by a part of the distance (`hand: 0` is a tripod). Do not write a camera flight, a breath or a shake of your own. `solid3d({ camera })` takes the same camera.
 - Things that jump, swing or take a blow: `snap(t, at)`, `settle(t, at)`, `swing(t, at)`, `hit(t, at)` with `{ life, size }`. At rest they are exact, so the picture is drawn one time.
 - The same for each shader goes in the film: `film({ shader: { shutter: 1 / 60, grain: 0.06, vignette: 0.3 } })`, also in `narrated`.

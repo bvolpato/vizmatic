@@ -48,7 +48,7 @@ export interface ShaderData {
     /** The time of each moment. */
     readonly times: readonly number[]
     /** The most light of one sample. */
-    readonly most?: number
+    readonly mostLight?: number
 }
 
 /** The functions that read the textures of an author. */
@@ -66,6 +66,7 @@ function readers(data: ShaderData): string {
         if (texture.kind === 'words') {
             const { texels, unit, reach: [room, low, high], places, fat } = texture, count = places.length / 4
             return `const int ${name}Count = ${count};
+const vec4 vz_words_${name}[${count}] = vec4[${count}](${Array.from({ length: count }, (_, i) => `vec4(${[...places.subarray(i * 4, i * 4 + 4)].map(number).join(', ')})`).join(', ')});
 float vz_get_${name}(int i, vec2 p) {
     vec4 w = vz_words_${name}[clamp(i, 0, ${count - 1})];
     p.y = ${up}p.y;
@@ -96,7 +97,6 @@ vec4 vz_get_${name}(vec2 p) {
 
 const declared = (data: ShaderData) => data.uniforms.map(({ name, type, list, counts }) => `uniform ${type} ${name}${list > 0 ? `[${list}]` : ''};\n${list > 0 ? (counts ? `uniform int ${name}Count;\n` : `const int ${name}Count = ${list};\n`) : ''}`).join('')
     + data.textures.map((t) => `uniform highp ${t.kind === 'numbers' && t.size.length === 3 ? 'sampler3D' : 'sampler2D'} ${t.name};\n`).join('')
-    + data.textures.map((t) => (t.kind === 'words' ? `uniform vec4 vz_words_${t.name}[${t.places.length / 4}];\n` : '')).join('')
     + data.points.filter((p) => p.read).map(({ name }) => `uniform highp sampler2D vz_points_${name};\n`).join('')
 
 function main(data: ShaderData): string {
@@ -109,7 +109,7 @@ void main() {
     vec2 at = vec2(dot(vz_toX, vec3(vz_pixel, 1.0)), dot(vz_toY, vec3(vz_pixel, 1.0)));
     ${call}
     if (any(isnan(c)) || any(isinf(c))) c = vec4(0.0, 0.0, 0.0, 1.0);
-${data.most === undefined ? '' : '    c.rgb *= min(1.0, vz_most / max(max(c.r, max(c.g, c.b)), 1e-6));\n'}    c = vec4(clamp(c.rgb, 0.0, 65000.0), clamp(c.a, 0.0, 1.0));
+${data.mostLight === undefined ? '' : '    c.rgb *= min(1.0, vz_most / max(max(c.r, max(c.g, c.b)), 1e-6));\n'}    c = vec4(clamp(c.rgb, 0.0, 65000.0), clamp(c.a, 0.0, 1.0));
     vz_out = vec4(c.rgb * c.a, c.a);
 ${data.points.length > 0 ? '    vz_outPlace = vec4(vz_seenAt, vz_seenN);\n    vz_outTint = vec4(vz_seenTint, vz_seenLeft * c.a);\n' : ''}}
 `
@@ -123,7 +123,7 @@ function assemble(data: ShaderData, who: string): Assembled {
     const shadertoy = data.entry === 'mainImage' ? '#define iResolution vec3(vz_size, 1.0)\n#define iTime vz_time\n' : ''
     return {
         author,
-        fragment: `${SHADER_HEAD}${data.most === undefined ? '' : 'uniform float vz_most;\n'}${many ? 'layout(location = 0) out vec4 vz_out;\nlayout(location = 1) out vec4 vz_outPlace;\nlayout(location = 2) out vec4 vz_outTint;\n' : 'out vec4 vz_out;\n'}${SEEN_GLSL}${declared(data)}${readers(data)}${data.points.map(pointReader).join('')}${before}${names}${reads}${shadertoy}#line 1 1\n${author}\n#line 1 0\n${data.textures.map(({ name }) => `#undef ${name}\n`).join('')}${after}${main(data)}`,
+        fragment: `${SHADER_HEAD}${data.mostLight === undefined ? '' : 'uniform float vz_most;\n'}${many ? 'layout(location = 0) out vec4 vz_out;\nlayout(location = 1) out vec4 vz_outPlace;\nlayout(location = 2) out vec4 vz_outTint;\n' : 'out vec4 vz_out;\n'}${SEEN_GLSL}${declared(data)}${readers(data)}${data.points.map(pointReader).join('')}${before}${names}${reads}${shadertoy}#line 1 1\n${author}\n#line 1 0\n${data.textures.map(({ name }) => `#undef ${name}\n`).join('')}${after}${main(data)}`,
     }
 }
 
@@ -155,6 +155,9 @@ void main() {
     color = vec4(turns != 0 ? -sqrt(near) : sqrt(near), 0.0, 0.0, 1.0);
 }`
 
+/** A draw of a word looks at no more pieces of its outline than this, over all of its texels. */
+const STEPS = 100_000_000
+
 /** A texture of distances. Each part of it is a shape of its own. */
 function shapeTexture(gpu: Gpu, texture: Extract<ShaderTexture, { kind: 'shape' | 'words' }>): WebGLTexture {
     const { gl } = gpu, [width, height] = texture.texels, { segments } = texture
@@ -174,10 +177,21 @@ function shapeTexture(gpu: Gpu, texture: Extract<ShaderTexture, { kind: 'shape' 
         const program = gpu.program(SHAPE).use().textures({ segments: list })
         // What no word is on is far from all letters.
         if (texture.kind === 'words') gl.clearBufferfv(gl.COLOR, 0, [1e4, 0, 0, 1])
-        for (const part of parts) {
-            gl.viewport(part.corner[0]!, part.corner[1]!, part.texels[0]!, part.texels[1]!)
-            program.set(part)
-            gpu.fill(part.texels[0]!, part.texels[1]!, texture.kind === 'words')
+        for (const { corner, texels, ...part } of parts) {
+            gl.viewport(corner[0]!, corner[1]!, texels[0]!, texels[1]!)
+            program.set({ corner, texels, ...part })
+            if (texture.kind === 'shape') gpu.fill(texels[0]!, texels[1]!)
+            else {
+                // A long sentence is drawn in parts, so that no draw takes too long.
+                const wide = Math.max(8, Math.floor(STEPS / part.count / texels[1]!))
+                gl.enable(gl.SCISSOR_TEST)
+                for (let x = 0; x < texels[0]!; x += wide) {
+                    gl.scissor(corner[0]! + x, corner[1]!, Math.min(wide, texels[0]! - x), texels[1]!)
+                    gpu.fill(texels[0]!, texels[1]!, true)
+                    if (wide < texels[0]!) gl.flush()
+                }
+                gl.disable(gl.SCISSOR_TEST)
+            }
         }
         gl.deleteFramebuffer(framebuffer)
         return made
@@ -207,7 +221,7 @@ export const shaderPainter: GpuPainter<ShaderData> = {
     draw(gpu: Gpu, target: GpuTarget, view: GpuView, data: ShaderData): void {
         const { gl } = gpu
         const textures = data.textures.map((texture) => textureOf(gpu, texture, view))
-        const key = `${data.entry} ${data.returns} ${data.up} ${data.most !== undefined} ${declared(data)} ${readers(data)} ${data.points.map(pointReader).join('')} ${data.glsl}`
+        const key = `${data.entry} ${data.returns} ${data.up} ${data.mostLight !== undefined} ${declared(data)} ${readers(data)} ${data.points.map(pointReader).join('')} ${data.glsl}`
         const { fragment, author } = gpu.keep(key, 'glsl', () => assemble(data, view.name), 0, () => {})
         const program = gpu.program(fragment, undefined, (log) => tooMany(gpu, view.name, data, fragment, author, log) ?? authorError(view.name, log, author, data))
         const volume = program.has('vz_volume') ? tileTexture(gpu) : null
@@ -230,8 +244,7 @@ export const shaderPainter: GpuPainter<ShaderData> = {
             target.skip(seen)
         } else target.begin()
         program.use().set(common).textures({ vz_grain: gpu.noise })
-        if (data.most !== undefined) program.set({ vz_most: data.most })
-        for (const texture of data.textures) if (texture.kind === 'words') program.set({ [`vz_words_${texture.name}`]: texture.places })
+        if (data.mostLight !== undefined) program.set({ vz_most: data.mostLight })
         if (volume) program.textures({ vz_volume: volume }, gl.TEXTURE_3D)
         data.points.forEach(({ name }, i) => { if (pictures[i]) program.textures({ [`vz_points_${name}`]: pictures[i]! }) })
         for (const { name, values, moments: own, counts } of data.uniforms) {
