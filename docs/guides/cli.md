@@ -229,6 +229,26 @@ npx vizmatic narrated gallery videos --out review
 
 `gallery` takes `--out <folder>`, `--draft` for the drafts first, `--copy` to put the movies beside the page, and `--title <text>`.
 
+### vizmatic catalog
+
+Search everything that a film or a figure can use, by meaning, and read one entry with its parameters and an example that runs. It needs no network. [The catalog](catalog.md) has the details.
+
+```bash
+npx vizmatic catalog
+npx vizmatic catalog search "a queue that fills up" --limit 5
+npx vizmatic catalog show requestQueue --json
+npx vizmatic catalog example requestQueue --out queue.ts
+npx vizmatic catalog still requestQueue --out stills --width 1280
+```
+
+| Command | Options |
+|---|---|
+| `catalog` | `--json`. |
+| `catalog search <words>` | `--kind`, `--tag`, `--limit`, `--json`. With `--kind` or `--tag`, the words can be left out. |
+| `catalog show <id>` | `--json`. |
+| `catalog example <id>` | `--out <file>` writes a new file. Without it, the example is printed. |
+| `catalog still <id>` | `--out <folder>`, `stills` by default, and `--width`, 960 by default. |
+
 ### vizmatic looks and vizmatic objects
 
 List the looks and the object library. Use `--json` in scripts and agents.

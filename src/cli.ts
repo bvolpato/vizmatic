@@ -250,6 +250,7 @@ function usageText() {
   vizmatic sounds sheet [--out <folder>]
   vizmatic sounds bed --voice <recording|-> --out <bed.wav|-> [--seed N] [--palette warm|open|low] [--timing <file.json>] [--start-sample N] [--end-sample N]
   vizmatic objects [--json]
+  vizmatic catalog [search <words> [--kind <k>] [--tag <t>] [--limit <n>] | show <id> | example <id> [--out <file>] | still <id> [--out <dir>] [--width <n>]] [--json]
 
 Frames:
   vizmatic <file-or-directory...> [--out <dir>] [--theme dark,light] [--background transparent|theme|color] [--watermark Label] [--watermark-image path-or-url] [--watermark-position top-right] [--no-crop]
@@ -273,6 +274,7 @@ Frames:
   --empty-seconds <s> sets how long that rectangle must stay empty. Defaults to 4. Use with --empty-space.
   With --motion, text that leaves before a viewer can read it is a warning. --reading-speed sets the characters per second. The default is 20, and 0 turns the rule off.
   --stepped is for a deck, which waits at each chapter: text that is up there has time.
+  The catalog lists what a film or a figure can use, with parameters and an example that runs. Search it by meaning before you build an object.
 
 Examples:
   vizmatic new intro --template explainer
@@ -2390,6 +2392,12 @@ async function main() {
     } else if (command === 'objects') {
         const { runObjectsCommand } = await loadFilmCli()
         runObjectsCommand(rest)
+    } else if (command === 'catalog') {
+        const { runCatalogCommand } = await import('./catalog-cli')
+        await runCatalogCommand(rest, {
+            film: async (file, path, options) => (await loadFilmCli()).drawFilmStill(file, importFrame, path, options),
+            frame: (file, outDir) => renderCommand([file, '--out', outDir, '--theme', 'dark']),
+        })
     } else if (!command || command === 'help' || command === '--help' || command === '-h') {
         help()
     } else if (!command.startsWith('-')) {

@@ -10,12 +10,14 @@ description: Vizmatic suits coding agents. Sources are plain text, output is det
 
 Inspect the layout in stills and the timing in playback.
 
-1. Write the film as a TypeScript file.
+1. Search [the catalog](catalog.md) for each thing that the film must show, before you build one. Take its example as the start. Then write the film as a TypeScript file.
 2. Run `vizmatic check --json` and fix what it reports.
 3. Render stills with `--frame` at the moments that matter, and look at them.
 4. Export the MP4 when the stills are right.
 
 ```bash
+npx vizmatic catalog search "a queue that fills up"
+npx vizmatic catalog show requestQueue
 npx vizmatic check intro.ts --json
 npx vizmatic film intro.ts --frame 2,6,12 --width 1280 --out ./stills
 npx vizmatic film intro.ts --quality high --out ./out
@@ -45,12 +47,13 @@ npx skills add bvolpato/vizmatic --skill vizmatic -g -y
 |---|---|
 | [llms.txt](../llms.txt) | A short index with canonical links. |
 | [llms-full.txt](../llms-full.txt) | The prompt and the whole component catalog. |
+| [catalog.json](../catalog.json) | Everything that a film or a figure can use: parameters, notes, examples that run, and pictures. |
 | [components.json](../components.json) | Component metadata, source, and builder links. |
 | [PROMPT.md](../PROMPT.md) | The full task prompt and API guidance. |
 | [references/films.md](../references/films.md) | Engine rules, patterns, check codes, and common mistakes. |
 | [references/lessons.md](../references/lessons.md) | How to plan, narrate, scan, and deliver a film that teaches. |
 
-`vizmatic objects --json` and `vizmatic looks --json` list what is available in the installed version.
+`vizmatic catalog search <words> --json` finds what is available in the installed version, and `vizmatic catalog show <id> --json` has all of one entry. `vizmatic objects --json` and `vizmatic looks --json` are plain lists.
 
 ## Why the source suits an agent
 

@@ -45,7 +45,7 @@ await runAll([
     () => run('check-consumer', process.execPath, ['scripts/check-consumer.mjs']),
 ])
 
-// Phase 4: site build + docs verification and examples/films checks are independent.
+// Phase 4: site build + docs verification, examples/films checks, and the check of the catalog are independent.
 // check:examples recursively validates every file under examples/ (including all films in dark + light looks).
 await runAll([
     async () => {
@@ -53,4 +53,5 @@ await runAll([
         await run('docs:check', 'pnpm', ['docs:check'])
     },
     () => run('check:examples', 'pnpm', ['check:examples']),
+    () => run('catalog:check', 'pnpm', ['catalog:check']),
 ])

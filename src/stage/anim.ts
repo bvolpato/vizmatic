@@ -29,7 +29,9 @@ export interface Anim {
 }
 
 export interface AnimOptions {
+    /** How long it takes, in seconds. Each animation has its own default. */
     duration?: number
+    /** How it starts and lands, such as `smooth`, `linear` or `spring()`. Defaults to smooth. */
     ease?: Ease
     /** Fraction of one item's time between the starts of consecutive items. */
     lag?: number

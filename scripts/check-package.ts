@@ -8,10 +8,10 @@ interface PackResult {
     entryCount?: number
 }
 
-// Includes scientific plotting, the film catalog, lazy CLI chunks, and three private GPU bundles; excludes model tests.
+// Includes scientific plotting, the film catalog, the catalog of everything with its examples (150 KB), lazy CLI chunks, and three private GPU bundles; excludes model tests.
 const limits = {
-    size: 8_900_000,
-    unpackedSize: 26_000_000,
+    size: 9_200_000,
+    unpackedSize: 27_500_000,
     entryCount: 312,
 }
 

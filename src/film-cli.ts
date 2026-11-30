@@ -13,6 +13,7 @@ import { chooseSolids } from './stage/solids'
 import { LOOKS, type LookName } from './stage/look'
 import { FILM_TEMPLATES } from './stage/templates'
 import { FILM_OBJECTS } from './stage/catalog'
+import { LOOK_WORDS } from './catalog/families'
 import { isFilm, isSuspend, type CompiledFilm, type FilmDefinition } from './stage/stage'
 import * as stageApi from './stage/index'
 import { HARDWARE_H264_ENCODERS, probeAvailableH264Encoders, resolveH264Encoder, type VideoFrameInfo } from './video'
@@ -525,6 +526,19 @@ async function writeMarks(args: FilmArgs, file: string, load: FilmLoader): Promi
     console.log([...said, `${marks.length} mark${marks.length === 1 ? '' : 's'} in ${relative(process.cwd(), args.marks!)}`].join('\n'))
 }
 
+/** Draw one moment of a film as a PNG, for a look at it. Without a time, it is the moment of its poster. */
+export async function drawFilmStill(file: string, load: FilmLoader, path: string, { time, width }: { time?: number; width: number }): Promise<void> {
+    const compiled = await (await loadFilmDefinition(file, load)).compile({})
+    rememberGpuSource(compiled, file)
+    const pictures = new GpuPictures()
+    try {
+        await chooseSolids(compiled)
+        await renderFilmFrame(compiled, time ?? await posterTime(compiled), path, { width })
+    } finally {
+        await pictures.close()
+    }
+}
+
 /** Measure what the frames of films cost. With a budget, a film over it ends the command with an exit code. */
 async function runCost(args: FilmArgs, files: readonly string[], load: FilmLoader): Promise<void> {
     const { filmCost, printFilmCost } = await import('./film-cost')
@@ -792,14 +806,6 @@ Change the script and the scenes, and run it again: it runs only the steps that 
 The film must find the vizmatic package: create the folder inside a project that has it installed.`)
 }
 
-const LOOK_NOTES: Record<LookName, string> = {
-    midnight: 'Deep neutral black with luminous pigments. The default.',
-    paper: 'Warm paper and printed ink, for articles and print.',
-    blueprint: 'Drafting-table navy with cool cyan linework.',
-    chalk: 'Near-black green with warm chalk, for classroom-style lessons.',
-    neon: 'Saturated light on pure black, for trailers and hero loops.',
-}
-
 export function runLooksCommand(argv: readonly string[]): void {
     let json = false
     for (const arg of argv) {
@@ -808,7 +814,7 @@ export function runLooksCommand(argv: readonly string[]): void {
     }
     const looks = Object.values(LOOKS).map((look) => ({
         name: look.name, dark: look.dark, background: look.background, bloom: look.bloom,
-        note: LOOK_NOTES[look.name as LookName] ?? '', colors: look.colors,
+        note: LOOK_WORDS[look.name as LookName]?.[0] ?? '', colors: look.colors,
     }))
     if (json) {
         process.stdout.write(`${JSON.stringify({ looks }, null, 2)}\n`)
@@ -845,7 +851,7 @@ export function runObjectsCommand(argv: readonly string[]): void {
         for (const entry of entries) console.log(`  ${entry.name.padEnd(18)}${entry.usage}`)
         console.log('')
     }
-    console.log(`Import everything from 'vizmatic/stage'. Add --json for a machine-readable list.`)
+    console.log(`Import everything from 'vizmatic/stage'. Add --json for a machine-readable list.\nTo search this and more by meaning, with parameters and examples: vizmatic catalog search "a queue that fills up"`)
 }
 
 /** Report local CPU, FFmpeg, native hardware H.264 encoders, GPU browser, and uv readiness. */
