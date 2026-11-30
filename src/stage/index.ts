@@ -38,7 +38,7 @@ export { molecule3d, Molecule3D, type Molecule3DAtom, type Molecule3DBond, type 
 export { fromSvg, SvgNode, type FromSvgOptions } from './svg-import'
 export { resolveImageAsset, ImageAssetError, type ImageAsset, type ImageAssetOptions, type ImageFitOptions, type ImageCrop } from './image'
 export { narration, Narration, SceneClock, SceneTimes, captionLines, clockOf } from './narration'
-export type { SceneShot, ShotTime, VoiceClock, NarrationTiming, NarrationScene, NarrationBeat, NarrationWord, NarrationCue, DeclaredCue, CueTime, NarrationOptions, PlacedBeat, Cue, CueOptions, Showable, ShowWordsOptions, SpokenWord } from './narration'
+export type { SceneShot, ShotTime, VoiceClock, VoiceWordOptions, NarrationTiming, NarrationScene, NarrationBeat, NarrationWord, NarrationCue, DeclaredCue, CueTime, NarrationOptions, PlacedBeat, Cue, CueOptions, Showable, ShowWordsOptions, SpokenWord } from './narration'
 export type { MarkOptions, MarkPlace, MarkPoint, SoundMark } from './sound-marks'
 export { firstSceneTransitions, narrated } from './narrated'
 export type { NarratedOptions, TimingFile, FilmClock, SceneFunction, IntroFunction, TitleCard } from './narrated'

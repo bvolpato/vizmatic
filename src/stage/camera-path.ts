@@ -104,6 +104,8 @@ export function cameraPath(poses: readonly (readonly [at: Moment, pose: CameraPo
     const focusOf = ({ focus, eye, target }: CameraView): number[] => (typeof focus === 'number' ? [focus] : points ? [...focus] : [dot(sub(focus, eye), unit(sub(target, eye)))])
     const rows = views.map((view) => [...view.eye, ...view.target, view.lens, view.roll, ...view.center, view.aperture, ...focusOf(view)])
     const slopes = slopesOf(times, rows), last = rows.length - 1
+    // An ease that goes past a pose must not close the lens past zero, or turn it around.
+    const leastLens = Math.min(...views.map(({ lens }) => lens)) * 0.1, leastFocus = points ? 0 : Math.min(...rows.map((row) => row[11]!)) * 0.1
 
     /** The values at a time, with no hand. */
     const valuesAt = (t: number): readonly number[] => {
@@ -118,6 +120,7 @@ export function cameraPath(poses: readonly (readonly [at: Moment, pose: CameraPo
     }
 
     const path: CameraPath = (time) => {
+        if (!Number.isFinite(time)) throw new Error(`cameraPath: the time is ${shown(time)}. Give seconds of the film: a picture calls the path with its time`)
         const v = valuesAt(time), at = (c: number): Vec3 => [v[c]!, v[c + 1]!, v[c + 2]!]
         let eye = at(0), target = at(3), roll = v[7]!
         const size = shake ? shake(time) : 0
@@ -129,7 +132,7 @@ export function cameraPath(poses: readonly (readonly [at: Moment, pose: CameraPo
             target = along(target, [right, w * 0.6 * sin(time * 0.9 + 2) + k * sin(time * 53 + 2)], [up, w * 0.6 * sin(time * 1.27) + k * sin(time * 67)])
             roll += 0.4 * size * sin(time * 47 + 0.5)
         }
-        return { eye, target, lens: v[6]!, roll, center: [v[8]!, v[9]!], aperture: v[10]!, focus: points ? at(11) : v[11]! }
+        return { eye, target, lens: Math.max(leastLens, v[6]!), roll, center: [v[8]!, v[9]!], aperture: Math.max(0, v[10]!), focus: points ? at(11) : Math.max(leastFocus, v[11]!) }
     }
     if (views.every(({ aperture }) => aperture === 0)) sharp.add(path)
     return path

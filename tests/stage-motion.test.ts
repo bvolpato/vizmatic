@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { assert, cameraPath, compileFilm, film, hit, mesh3d, part3d, settle, shader, smoother, snap, solid3d, swing, type CameraPose, type CameraView, type ImageOp, type Solid3D, type Vec3 } from '../src/stage'
+import { assert, cameraPath, compileFilm, film, hit, mesh3d, overshoot, part3d, settle, shader, smoother, snap, solid3d, swing, type CameraPose, type CameraView, type ImageOp, type Solid3D, type Vec3 } from '../src/stage'
 import type { GpuPicture } from '../src/stage/gpu-picture'
 import type { ShaderData } from '../src/stage/gpu-shader'
 import { viewOf } from '../src/stage/three/solid-picture'
@@ -33,6 +33,10 @@ describe('springs', () => {
         expect(() => hit(1, 0, { life: 0 })).toThrow('hit: life is 0. Give the seconds until it is at rest')
         expect(() => snap(1, 0, { over: 1 })).toThrow('snap: over is 1')
         expect(() => swing(1, Number.NaN)).toThrow('such as swing(t, 2.5)')
+        // Films have helpers with a number in the third place.
+        expect(() => snap(1, 0, 0.16 as never)).toThrow('snap: the third argument is 0.16. Give its options, such as snap(t, 2.5, { life: 0.5 }). They are life, size, over')
+        expect(() => hit(1, 0, { decay: 3 } as never)).toThrow('hit: there is no option decay. The options are life, size')
+        expect(() => settle(1, 0, null as never)).toThrow('settle: the third argument is null')
     })
 })
 
@@ -66,6 +70,13 @@ describe('a path of the camera', () => {
         expect(speed(3)).toBeGreaterThan(1)
         expect(speed(3 - 0.002)).toBeCloseTo(speed(3 + 0.002), 1)
         // With an ease, the camera stops at each pose.
+        // An ease that goes past a pose closes the lens, and no more.
+        const past = cameraPath([[0, { ...A, focus: 6 }], [2, { ...C, aperture: 0, lens: 100, focus: 0.5 }]], { hand: 0, ease: overshoot(3) })
+        for (const t of times(0, 2)) {
+            expect(past(t).aperture).toBeGreaterThanOrEqual(0)
+            expect(past(t).lens).toBeGreaterThanOrEqual(10)
+            expect(past(t).focus).toBeGreaterThan(0)
+        }
         const legs = cameraPath(list, { hand: 0, ease: smoother })
         expect(far(legs(3 + 1e-3).eye, legs(3 - 1e-3).eye)).toBeLessThan(1e-6)
         expect(legs(2).eye[0]).toBe(0 + 4 * smoother(0.5))
@@ -103,6 +114,7 @@ describe('a path of the camera', () => {
         expect(() => cameraPath([[0, { eye: [0, 0, 1], target: [0, 0, 1] }]])).toThrow('the camera looks nowhere')
         expect(() => cameraPath([[0, A]], { hand: -1 })).toThrow('cameraPath: hand is -1')
         expect(() => cameraPath([[0, A]], { lens: 1 } as never)).toThrow('there is no option lens')
+        expect(() => cameraPath([[0, A]])(Number.NaN)).toThrow('cameraPath: the time is NaN')
         expect(() => cameraPath([])).toThrow('cameraPath: give a list of times and poses')
         // The time of a spoken phrase is a time.
         expect(cameraPath([[{ start: 2 }, A], [{ start: 4, end: 5 } as { start: number }, B]], { hand: 0 })(4).eye).toEqual(B.eye)
@@ -125,6 +137,15 @@ describe('a path of the camera', () => {
         expect(solid3d({ camera: cameraPath([[0, B]]) }).gpuOnly.may).toEqual([])
         expect(solid3d({ camera: (t): CameraPose => ({ eye: [t, -5, 1], target: [0, 0, 1] }) }).gpuOnly.may).toEqual([])
         expect(solid3d({ camera: A }).gpuOnly.may).toEqual(['aperture'])
+        // A camera that opens its lens later has its blur then.
+        let late!: Solid3D
+        const opening = await compileFilm(film({ width: 400, height: 300, fps: 10 }, (s) => {
+            late = s.add(solid3d({ camera: (t): CameraPose => (t < 2 ? B : { ...B, aperture: 0.05 }) }).add(part3d(mesh3d.ball(1), { color: '#888' })))
+            s.wait(4)
+        }))
+        const open = (t: number) => ((opening.frame(t).ops[0] as ImageOp).image.gpu!.data as { open: number }).open
+        expect([open(1), open(3)]).toEqual([0, 0.05])
+        expect(late.gpuOnly.may).toEqual(['aperture'])
         expect(() => solid3d({ camera: A, lens: 3 } as never)).toThrow('solid3d: there is a camera and also lens')
         expect(() => viewOf(solid3d({ camera: () => ({ ...A, zoom: 1 }) as CameraView }).options, 0)).toThrow('solid3d: the camera has no zoom')
     })

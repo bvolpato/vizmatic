@@ -140,10 +140,8 @@ export class Stage {
     readonly solids: FilmSolids = { by: 'auto', scenes: [], others: null, reason: null }
     /** What each shader of the film has when it does not say. */
     readonly shader: ShaderDefaults
-    /** The shots of the film, in the order of the calls. */
-    readonly shots: ShotNode[] = []
-    /** The shot whose nodes are made now, as a message names it. Its function must not change the timeline. */
-    making: string | null = null
+    /** The shots of the film, in the order of the calls. `compiled.shots` has their names and their times. */
+    readonly shotNodes: ShotNode[] = []
     /** True while the compiler looks at some frames of the film. It makes no shot for that. */
     holdsShots = false
     /** True when the callback of the film is done and its checks ran. */
@@ -189,8 +187,8 @@ export class Stage {
      * since the last call. A stage whose callback does not run leaves the clock alone.
      */
     private claim(): void {
-        if (this.making !== null) {
-            throw new Error(`${this.making} calls the stage while its nodes are made. The nodes of a shot are made when a frame needs them, so its function gives nodes and puts nothing on the timeline. Move the call out of the function, beside the list of shots, or make the nodes before and give them in place of the function: [3, nodes]`)
+        if (clock.making !== null) {
+            throw new Error(`${clock.making} calls the stage while its nodes are made. The nodes of a shot are made when a frame needs them, so its function gives nodes and puts nothing on the timeline. Move the call out of the function, beside the list of shots, or make the nodes before and give them in place of the function: [3, nodes]`)
         }
         if (building(this)) {
             setColorTokens(this.look.colors)
@@ -334,6 +332,11 @@ export class Stage {
         this.claim()
         this.chapters.push({ title, time: this.time })
         return this
+    }
+
+    /** There is no such call: the message says what to write. */
+    shots(..._list: readonly unknown[]): never {
+        throw new Error("s.shots: cuts are a function that takes the stage: import { shots } from 'vizmatic/stage', and shots(s, [[0, () => wide()], [3, () => near()]], { end: 6 }). In a scene of a narrated film, use c.shots([...])")
     }
 
     /** Show a caption until its duration ends or the next caption starts. Also exports as VTT. */
@@ -488,12 +491,12 @@ export class CompiledFilm {
 
     /** A frame of it had a picture that a GPU draws, or a shot of it that is not made can have one. */
     get drawsOnGpu(): boolean {
-        return this.drewOnGpu || this.stage.shots.some((shot) => !shot.made)
+        return this.drewOnGpu || this.stage.shotNodes.some((shot) => !shot.made)
     }
 
     /** The shots of the film, in the order of their times. */
     get shots(): readonly FilmShot[] {
-        return this.stage.shots.map(({ name, start, end, scene }): FilmShot => ({ name, start, end: Math.min(end, this.duration), ...(scene === undefined ? {} : { scene }) }))
+        return this.stage.shotNodes.map(({ name, start, end, scene }): FilmShot => ({ name, start, end: Math.min(end, this.duration), ...(scene === undefined ? {} : { scene }) }))
             .filter(({ start }) => start < this.duration).sort((a, b) => a.start - b.start)
     }
 
@@ -503,11 +506,14 @@ export class CompiledFilm {
      */
     async prepare(shown: readonly number[] | { readonly from?: number; readonly to?: number } = {}): Promise<void> {
         const { from = 0, to = this.duration } = Array.isArray(shown) ? {} : shown as { from?: number; to?: number }
-        for (const shot of this.stage.shots) {
-            const first = Array.isArray(shown) ? (shown as readonly number[]).find((time) => time >= shot.start && time < shot.end) : shot.start < to && shot.end > from && shot.start < this.duration ? Math.max(from, shot.start) : undefined
-            while (!shot.made && first !== undefined) {
+        for (const shot of this.stage.shotNodes) {
+            if (shot.made) continue
+            // The middle of what shows of it: at its start, the first shot of a film can be clear.
+            const time = Array.isArray(shown) ? (shown as readonly number[]).find((time) => time >= shot.start && time < shot.end) : shot.start < to && shot.end > from ? (Math.max(from, shot.start) + Math.min(to, shot.end, this.duration)) / 2 : undefined
+            while (time !== undefined) {
                 try {
-                    this.frame(first)
+                    shot.make()
+                    this.frame(time)
                     break
                 } catch (error) {
                     if (!(error instanceof Suspend)) throw error
@@ -577,7 +583,7 @@ export class CompiledFilm {
             let last = 0
             const place = (moment: number): number => {
                 // The thing that a function follows can be in a shot.
-                if (typeof at === 'function') for (const shot of stage.shots) if (shot.start <= moment && moment < shot.end) shot.make()
+                if (typeof at === 'function') for (const shot of stage.shotNodes) if (shot.start <= moment && moment < shot.end) shot.make()
                 stage.at(moment, () => {
                     const point = typeof at === 'function' ? at(moment) : at
                     // A thing that goes behind the camera keeps the place that it had.
@@ -801,6 +807,7 @@ export async function compileFilm(definition: FilmDefinition, overrides: Compile
             setColorTokens(stage.look.colors)
             // The timeline is complete, so each check and each light can ask what was on the stage at a time.
             for (const check of stage.checks) check()
+            for (const shot of stage.shotNodes) shot.finish()
             stage.complete = true
             settleLights(stage)
             const compiled = new CompiledFilm(stage, options, overrides)

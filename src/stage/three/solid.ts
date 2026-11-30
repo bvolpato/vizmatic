@@ -7,7 +7,7 @@ import { Node, objectName } from '../node'
 import type { Block } from '../layout'
 import type { ColorInput } from '../color'
 import { apply, matScale, rectPath, type Vec } from '../geometry'
-import { clock, standsIn } from '../track'
+import { clock, notInShot, standsIn } from '../track'
 import type { ShaderCamera } from '../shader'
 import { isSharp } from '../camera-path'
 import { sub } from './solid-geometry'
@@ -107,8 +107,8 @@ function withCamera(given: Solid3DOptions | Solid3DCameraOptions): Solid3DOption
         for (const key of Object.keys(view)) if (!CAMERA.includes(key as typeof CAMERA[number])) throw new Error(`solid3d: the camera has no ${key}. It has ${CAMERA.join(', ')}`)
         return view
     }
-    // What nothing blurs, the CPU can draw as well.
-    const opens = typeof camera === 'function' ? !isSharp(camera) && mayOpen(camera) : camera.aperture !== undefined
+    // A camera that is a function can open its lens at any time.
+    const opens = typeof camera === 'function' ? !isSharp(camera) : camera.aperture !== undefined
     return {
         ...rest, eye: (time) => read(at(time).eye, time), target: (time) => read(at(time).target, time), roll: (time) => read(at(time).roll ?? 0, time), lens: (time) => read(at(time).lens ?? 1680, time),
         center: (time) => read(at(time).center ?? ([0, 0] as const), time),
@@ -116,9 +116,12 @@ function withCamera(given: Solid3DOptions | Solid3DCameraOptions): Solid3DOption
     }
 }
 
-/** A function that gives a camera with no aperture has a lens that is never open. */
-function mayOpen(camera: (time: number) => ShaderCamera): boolean {
-    try { return 'aperture' in camera(clock.now) } catch { return true }
+/** What is known of a lens before a frame is drawn: what nothing blurs, the CPU can draw as well. A function says what it has now. */
+function opensAtFirst({ aperture, camera }: Solid3DOptions | (Solid3DCameraOptions & { aperture?: undefined })): boolean {
+    if (camera === undefined) return aperture !== undefined
+    if (typeof camera !== 'function') return camera.aperture !== undefined
+    if (isSharp(camera)) return false
+    try { return camera(clock.now).aperture !== undefined } catch { return true }
 }
 
 /**
@@ -161,6 +164,8 @@ export class Solid3D extends Node {
     private last: { time: number; picture: Picture3D | null } | null = null
     private shown: { time: number; part: typeof clock.part; by: SolidsBy; made: ReturnType<typeof solidImage> } | null = null
     private shadows = 0
+    /** The lens blurs what is out of focus, as far as it is known. */
+    private opens: boolean
     private number: number | null
 
     readonly options: Solid3DOptions
@@ -171,6 +176,7 @@ export class Solid3D extends Node {
         const width = options.width ?? clock.canvas?.width ?? 1920, height = options.height ?? clock.canvas?.height ?? 1080
         super(rectPath(-width / 2, -height / 2, width, height))
         this.options = options
+        this.opens = opensAtFirst(given)
         this.size = [width, height]
         this.number = numberOf(this)
         objectName(this, 'solids')
@@ -190,6 +196,7 @@ export class Solid3D extends Node {
 
     /** Add parts and rigs to the scene. A node, such as a label, is drawn over the picture. */
     override add(...items: (Part3D | Node | Block)[]): this {
+        if (this.mounted) notInShot(() => 'solids that are on the stage')
         for (const item of items) {
             if (item instanceof Node || (item && typeof item === 'object' && 'nodes' in item)) super.add(item)
             else {
@@ -217,6 +224,7 @@ export class Solid3D extends Node {
             const { must, may } = this.gpuOnly, { number = null } = this
             this.shown = { time, part: clock.part, by, made: solidImage(number ?? otherOf(), this.parts, this.options, this.size[0], this.size[1], time, by, must.length + may.length === 0) }
             this.shadows = Math.max(this.shadows, this.shown.made?.shadows ?? 0)
+            if (!this.opens && this.options.aperture !== undefined) this.opens = read(this.options.aperture, time) > 0
             if (number === null && clock.canvas?.solids && clock.canvas.solids.reason === null) noteSolids(clock.canvas.solids, this)
         }
         return this.shown.made
@@ -227,7 +235,7 @@ export class Solid3D extends Node {
         const fields = (parts: readonly Part3D[]): boolean => parts.some((part) => part instanceof Field3D || fields(part.parts))
         return {
             must: [...(fields(this.parts) ? ['field3d'] : []), ...(this.shadows > 1 ? ['two lamps with a shadow'] : [])],
-            may: [...(this.options.aperture === undefined ? [] : ['aperture']), ...(this.options.air ? ['air'] : [])],
+            may: [...(this.opens ? ['aperture'] : []), ...(this.options.air ? ['air'] : [])],
         }
     }
 

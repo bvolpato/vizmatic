@@ -370,7 +370,7 @@ export function bell(s: Stage, c: SceneClock) {
 - The first shot is there when the picture of the scene opens, so give it 0. It takes over from the scene before with a cut, and the last shot waits for the next scene, also in a film whose scenes fade. Only the start and the end of the film do what `firstSceneTransition` and `lastSceneTransition` say.
 - The name of a shot is its phrase, or the id of the scene and the number of the shot. A third value is a name of your own.
 - The function of a shot makes nodes and calls nothing of the stage, and it runs when a frame needs the shot: see [Cuts](camera.md#cuts). `c.cue`, `c.words` and the times of `c` are free to use in it.
-- Call `c.shots` before `c.show` and `s.add`, so that the text is over the pictures.
+- Call `c.shots` before `c.show` and `s.add`, so that the text is over the pictures. A text of the scene that comes before the call stops the film.
 
 ### The voice outside of a scene
 
@@ -385,14 +385,15 @@ const { word, beat, scene } = clockOf(timing)
 /** The camera of the fall: it is at the stone when the voice says "stone" for the second time. */
 export const fall = cameraPath([
     [scene('bell').opens, { eye: [0, -20, 8], target: [0, 0, 6] }],
-    [word('bell', 2, 'stone', 1), { eye: [0, -6, 2], target: [0, 0, 1] }],
+    [word('bell', 2, 'stone', { nth: 1 }), { eye: [0, -6, 2], target: [0, 0, 1] }],
     [beat('bell', 3).end, { eye: [1, -5, 2], target: [0, 0, 1] }],
 ])
 ```
 
-- `word(scene, beat, words)` is when the voice starts to say the words in that beat. When the beat has them more than one time, the next argument says which one: 0 is the first. With `'end'` after it, when the voice has said them.
+- `word(scene, beat, words)` is when the voice starts to say the words in that beat. When the beat has them more than one time, `{ nth: 1 }` is the second one: 0 is the first. `{ edge: 'end' }` is when the voice has said them.
 - `beat(scene, index)` has `start`, `end` and `until`. `scene(id)` has `start`, `end`, `next`, `opens` and `beats`, with `cue` and `words` as in the scene.
 - A word that the voice does not say stops the film, with the message that `c.on` has. So does a word that the beat has two times, when the call does not say which.
+- A narration with a lead or a gap of its own, as `narration(s, timing, { lead: 3 })` has, gives the same to the clock: `clockOf(timing, { lead: 3 })`. Without that, the film stops.
 
 ### A text that comes with the voice
 

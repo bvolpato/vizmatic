@@ -385,6 +385,7 @@ export function narrated(options: NarratedOptions): FilmDefinition {
             if (sceneFade === 'cut') scene.handover = { from: opens, to: leaves, cut: true }
             // Shots come and go with cuts, also where the rest of the scene fades. The last shot of the film stays as the rest does.
             scene.cuts = { from: opens, to: id === last ? Infinity : sceneFade === 'cut' ? leaves : Math.max(0, scene.end - OPEN_BEFORE) }
+            scene.nodesBefore = s.root.children.length
             const firstPlay = s.clips.length
             const nodes = named(`scene "${id}"`, () => addedBy(s, opens, () => scenes[id]!(s, scene, clock)))
             left?.(opens)

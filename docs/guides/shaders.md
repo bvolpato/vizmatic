@@ -66,7 +66,7 @@ The camera, and each of its values, can be a function of the time. `node.spot([x
 
 ### A camera through poses
 
-`cameraPath` is a camera that goes through poses at times. It starts and ends at rest, it does not stop at a pose on its way, and no value goes past a pose.
+`cameraPath` is a camera that goes through poses at times. It starts and ends at rest, and it goes through the poses between on one smooth line. Each value goes from pose to pose with no overshoot: it does not stop where it goes on in the same direction, and it stops where it turns around or comes to a rest. So a way with a corner is slow at the corner. For a round way, give more poses.
 
 ```film paired label="The camera goes to a brass ball, past it, and shakes when a blow comes"
 import { cameraPath, film, hit, shader, type CameraPose } from 'vizmatic/stage'
@@ -98,10 +98,10 @@ export default film({ fps: 30, bloom: 0, shader: { shutter: 1 / 60, grain: 0.05,
 ```
 
 - A pose has the values of a camera. `lens`, `roll`, `center` and `aperture` default to those of the pose before. `focus` is a point or a distance, and defaults to the target, which then stays sharp while the camera moves.
-- A time is seconds of the film, or what the voice says: `[c.cue('the bell'), near]`. Before the first time the camera is at the first pose, and after the last time at the last one. One pose is a shot that does not move.
+- A time is seconds of the film, or what the voice says: `[c.cue('the bell'), near]`. Before the first time the camera is at the first pose, and after the last time at the last one. One pose is a camera that stays in its place.
 - A hand holds the camera. `hand` is how much it breathes, as a part of the distance to the target, so a wide shot and a macro shot breathe the same on the screen. It defaults to 0.0016, and 0 is a tripod.
 - `shake: (t) => size` is a tremble, also as a part of the distance. `hit(t, at, { size: 0.01 })` is a blow.
-- `ease` makes the camera stop at each pose, and goes from one to the next with that ease: `{ ease: smoother }`.
+- `ease` makes the camera stop at each pose, and goes from one to the next on a straight way with that ease: `{ ease: smoother }`.
 - The path is a function of the time. For another focus, change what it gives: `camera: (t) => ({ ...path(t), focus: rack(t) })`.
 - `solid3d({ camera: path })` takes the same camera, so solids and a shader are in one world.
 

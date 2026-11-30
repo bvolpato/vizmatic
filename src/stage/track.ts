@@ -37,6 +37,8 @@ export const clock = {
      * motion itself takes only its part of the samples and of the time.
      */
     part: null as { readonly index: number; readonly of: number; readonly open: number } | null,
+    /** The shot whose nodes are made now, as a message names it, or null. Its function makes nodes and changes nothing else. */
+    making: null as string | null,
     /** The seconds that the picture of a shader or of solids may be late, for one who looks at what is drawn over it. */
     late: 0,
 }
@@ -44,6 +46,11 @@ export const clock = {
 /** True when a picture of a time before can stand for the picture of this time. */
 export const standsIn = (time: number): boolean => time < clock.now && clock.now - time <= clock.late
 
+
+/** Stop when the function of a shot changes what is on the stage: then a frame would not be the same for each order of the frames. */
+export function notInShot(what: () => string): void {
+    if (clock.making !== null) throw new Error(`${clock.making} changes ${what()} while its nodes are made. The nodes of a shot are made when a frame needs them, so its function changes nothing that is on the stage. Make the thing in the function, or change it beside the list of shots, with s.at(time, () => ...)`)
+}
 
 export interface Overlayable {
     overlay: Map<string, unknown> | null

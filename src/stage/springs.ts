@@ -32,8 +32,12 @@ const DYING = 5
 /** A spring with no overshoot needs more of it, so that it is in its place at the end of its life. */
 const HEAVY = 9
 
+const OPTIONS: Readonly<Record<string, readonly string[]>> = { snap: ['life', 'size', 'over'], settle: ['life', 'size'], swing: ['life', 'size', 'rate'], hit: ['life', 'size'] }
+
 /** The share of the life that is over: under 0 before the start, and over 1 at rest. */
-function age(what: string, t: number, at: Moment, life: number, size: number): number {
+function age(what: string, t: number, at: Moment, options: object, life: number, size: number): number {
+    if (typeof options !== 'object' || options === null) throw new Error(`${what}: the third argument is ${String(options)}. Give its options, such as ${what}(t, 2.5, { life: 0.5 }). They are ${OPTIONS[what]!.join(', ')}`)
+    for (const key in options) if (!OPTIONS[what]!.includes(key)) throw new Error(`${what}: there is no option ${key}. The options are ${OPTIONS[what]!.join(', ')}`)
     if (!(life > 0) || !Number.isFinite(life)) throw new Error(`${what}: life is ${String(life)}. Give the seconds until it is at rest, such as 0.5`)
     if (!Number.isFinite(size)) throw new Error(`${what}: size is ${String(size)}. Give how far it goes, such as 1`)
     const from = secondsOf(at)
@@ -45,9 +49,9 @@ function age(what: string, t: number, at: Moment, life: number, size: number): n
 const left = (u: number, rate: number): number => Math.exp(-rate * u) * (1 - u ** 4)
 
 /** 0, and then 1: a thing with weight jumps into its place, goes a little past it, and comes back. */
-export function snap(t: number, at: Moment, { life = 0.5, size = 1, over = 0.12 }: SnapOptions = {}): number {
+export function snap(t: number, at: Moment, options: SnapOptions = {}): number {
+    const { life = 0.5, size = 1, over = 0.12 } = options ?? {}, u = age('snap', t, at, options, life, size)
     if (!(over >= 0 && over <= 0.8)) throw new Error(`snap: over is ${String(over)}. Give how far it goes past its place, as a part of its way, from 0 to 0.8`)
-    const u = age('snap', t, at, life, size)
     if (u <= 0) return 0
     if (u >= 1) return size
     if (over === 0) return size * heavy(u)
@@ -59,15 +63,15 @@ export function snap(t: number, at: Moment, { life = 0.5, size = 1, over = 0.12 
 const heavy = (u: number): number => 1 - left(u, HEAVY) * (1 + HEAVY * u)
 
 /** 0, and then 1: a heavy thing comes to its place, fast and then slow, and does not go past it. */
-export function settle(t: number, at: Moment, { life = 1, size = 1 }: SpringOptions = {}): number {
-    const u = age('settle', t, at, life, size)
+export function settle(t: number, at: Moment, options: SpringOptions = {}): number {
+    const { life = 1, size = 1 } = options ?? {}, u = age('settle', t, at, options, life, size)
     return u <= 0 ? 0 : u >= 1 ? size : size * heavy(u)
 }
 
 /** A swing around 0 that starts with a blow and dies: a lamp, a bell, a sign, a body on a rope. A size under 0 goes to the other side first. */
-export function swing(t: number, at: Moment, { life = 8, size = 1, rate = 0.5 }: SwingOptions = {}): number {
+export function swing(t: number, at: Moment, options: SwingOptions = {}): number {
+    const { life = 8, size = 1, rate = 0.5 } = options ?? {}, u = age('swing', t, at, options, life, size)
     if (!(rate > 0) || !Number.isFinite(rate)) throw new Error(`swing: rate is ${String(rate)}. Give how many times it goes there and back in one second, such as 0.5`)
-    const u = age('swing', t, at, life, size)
     if (u <= 0 || u >= 1) return 0
     // The first swing goes as far as the size.
     const turn = 2 * Math.PI * rate * life, far = Math.atan(turn / DYING), first = Math.exp(-DYING * far / turn) * Math.sin(far)
@@ -75,7 +79,7 @@ export function swing(t: number, at: Moment, { life = 8, size = 1, rate = 0.5 }:
 }
 
 /** A blow: all of it at once, and then it dies. For a flash, a shake of the camera, a glow, or a sound that rings. */
-export function hit(t: number, at: Moment, { life = 1, size = 1 }: SpringOptions = {}): number {
-    const u = age('hit', t, at, life, size)
+export function hit(t: number, at: Moment, options: SpringOptions = {}): number {
+    const { life = 1, size = 1 } = options ?? {}, u = age('hit', t, at, options, life, size)
     return u < 0 || u >= 1 ? 0 : size * left(u, DYING)
 }

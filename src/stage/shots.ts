@@ -42,10 +42,10 @@ export class ShotNode extends Node {
     private picture: (() => LayoutItem) | null = null
     private readonly number: number
 
-    constructor(private readonly stage: Stage, private readonly where: string, readonly name: string, readonly start: number, private readonly until: number, picture: ShotPicture, readonly scene?: string) {
+    constructor(private readonly stage: Stage, private readonly where: string, readonly name: string, readonly start: number, private readonly until: number, readonly arrives: number, picture: ShotPicture, readonly scene?: string) {
         super()
         this.label = name
-        this.number = stage.shots.push(this) * NUMBERS
+        this.number = stage.shotNodes.push(this) * NUMBERS
         if (typeof picture !== 'function') {
             this.add(...this.nodesOf(picture))
             return
@@ -55,11 +55,6 @@ export class ShotNode extends Node {
             if (!this.stage.holdsShots) this.make()
             return null
         }
-    }
-
-    /** When the timeline shows it: a moment before its frame. */
-    get arrives(): number {
-        return Math.max(0, this.start - EARLY)
     }
 
     /** True when the nodes of the shot are there. */
@@ -94,11 +89,11 @@ export class ShotNode extends Node {
         clock.font = stage.font
         clock.canvas = stage
         clock.capture = null
-        stage.making = `${this.where}: the shot "${this.name}"`
+        clock.making = `${this.where}: the shot "${this.name}"`
         solids.shot = { first: scenes, number: this.number }
         try {
             const nodes = this.nodesOf(picture())
-            stage.making = null
+            clock.making = null
             clock.now = this.arrives
             this.add(...nodes)
             // The checks of the film ran before these nodes were there.
@@ -106,6 +101,7 @@ export class ShotNode extends Node {
             this.picture = this.draw = null
         } catch (error) {
             // A font that loads stops this, and the next call starts again.
+            clock.making = null
             solids.scenes.length = scenes
             checks.length = before
             for (const child of [...this.children]) this.drop(child)
@@ -113,7 +109,7 @@ export class ShotNode extends Node {
             throw error
         } finally {
             solids.shot = null
-            stage.making = null
+            clock.making = null
             stage.time = time
             setColorTokens(found.colors)
             clock.mode = found.mode
@@ -122,6 +118,17 @@ export class ShotNode extends Node {
             clock.canvas = found.canvas
             clock.capture = found.capture
         }
+    }
+
+    /** When the timeline is complete: a shot that no frame shows stops the film, and one that ends with the film stays in its last picture. */
+    finish(): void {
+        const { duration, fps } = this.stage, seconds = (time: number) => Math.round(time * 100) / 100
+        if (this.start > duration - 0.5 / fps) {
+            throw new Error(`${this.where}: the shot "${this.name}" starts at ${seconds(this.start)} s, and the film ends at ${seconds(duration)} s, so no frame shows it. Say how long it stays: give the end of the last shot, such as { end: ${seconds(this.start + 3)} }, or wait after the list with s.wait(3)`)
+        }
+        if (this.until < duration - EARLY) return
+        const keys = this.tracks?.get('visible')?.keys ?? [], hides = keys.findIndex((key) => key.t0 === this.until && key.to === false)
+        if (hides >= 0) keys.splice(hides, 1)
     }
 
     override clone(): this {
@@ -149,10 +156,12 @@ export function placeShots(stage: Stage, where: string, list: readonly Shot[], e
     const last = shots[shots.length - 1]!
     if (last.at >= end) throw new Error(`${where}: the shot "${last.name}" starts at ${seconds(last.asked)} s, and the last shot ends at ${seconds(end)} s. Give it an earlier time`)
     return shots.map(({ at, picture, name }, k) => {
-        const until = shots[k + 1]?.at ?? end, node = new ShotNode(stage, where, name, at, until, picture, scene)
+        // Nodes that the film gave can have a play at the cut, so they come at its time and not before. So does what comes
+        // after the last shot, which can be a picture of another kind.
+        const arrival = (shot: { at: number; picture: ShotPicture }) => Math.max(0, typeof shot.picture === 'function' ? shot.at - EARLY : shot.at)
+        const next = shots[k + 1], until = next?.at ?? end, node = new ShotNode(stage, where, name, at, until, arrival({ at, picture }), picture, scene)
         stage.at(node.arrives, () => stage.add(node))
-        // What comes after the last shot can be a picture of another kind, which is there at its time and not before.
-        if (Number.isFinite(until)) stage.at(shots[k + 1] ? until - EARLY : until, () => stage.remove(node))
+        if (Number.isFinite(until)) stage.at(next ? arrival(next) : until, () => stage.remove(node))
         return node
     })
 }

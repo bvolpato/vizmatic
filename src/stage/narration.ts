@@ -530,6 +530,8 @@ export class SceneClock extends SceneTimes {
     window: { from: number; to: number }
     /** When the first shot of the scene comes, and when the last one goes: at the opening of the next scene. `narrated()` sets it. */
     cuts: { from: number; to: number }
+    /** How many nodes the stage had before the scene. `narrated()` sets it. */
+    nodesBefore: number | null = null
     /** When a picture that the scene before kept changes places with its copy here, and when a picture that this scene keeps goes. */
     handover: { from: number; to: number; cut?: boolean }
     /** What `show`, `hide` and `swap` did to each node, in the order of the calls. A second change of a node is checked against it. */
@@ -565,6 +567,9 @@ export class SceneClock extends SceneTimes {
     shots(list: readonly SceneShot[]): this {
         const where = `narration: scene "${this.id}": shots`
         if (this.cutShots.length > 0) throw new Error(`${where}: the scene has shots already. Give all shots of a scene in one list`)
+        // What comes after the call is over the pictures, so a text that comes before it is behind them, where nobody sees it.
+        const words = this.nodesBefore === null ? undefined : this.stage.root.children.slice(this.nodesBefore).flatMap((node) => node.all()).find((node) => typeof (node as { source?: unknown }).source === 'string')
+        if (words) throw new Error(`${where}: ${describe(words)} is in the scene before its shots, so the pictures are over it. Call c.shots first, and then s.add and c.show`)
         if (!Array.isArray(list)) throw new Error(`${where}: give a list of shots, each with its time or a spoken phrase and a function that makes its nodes, such as [[0, () => wide()], ['the bell', () => near()]]`)
         const seconds = (at: ShotTime): number => (typeof at === 'string' ? this.cue(at).start - CUT_LEAD : typeof at === 'object' && at !== null ? at.start - CUT_LEAD : at)
         const placed = list.map((shot: SceneShot, k): readonly [number, ShotPicture, string] => {
@@ -1076,18 +1081,20 @@ export class Narration {
     readonly gap: number
 
     private readonly requested = new Set<SceneClock>()
-    /** The declared cues that the film uses outside of a scene. */
-    private readonly outside = new Set<string>()
+    /** The scenes of the timing, for the declared cues that the film uses outside of a scene. */
+    private readonly outside = new Map<string, NarrationScene>()
 
     constructor(private readonly stage: Stage, timing: NarrationTiming, options: NarrationOptions = {}) {
         const { lead, gap, scenes: placed } = placedScenes(timing, options)
         this.lead = lead
         this.gap = gap
+        for (const clock of clocks.get(timing) ?? []) clock.agree(lead, gap)
+        laid.set(timing, { lead, gap })
         const scenes: SceneClock[] = []
         for (const { scene, start, end, beats, next, opens, last } of placed) {
             const clock = new SceneClock(stage, scene.id, start, end, beats, next, opens, declaredCues(scene), scene.title)
             if (last) clock.cuts.to = Infinity
-            for (const id of usedOutside.get(scene) ?? []) this.outside.add(`${scene.id} ${id}`)
+            this.outside.set(scene.id, scene)
             scenes.push(clock)
             checkCues(clock)
             if (options.chapters !== false && scene.title) stage.chapters.push({ title: scene.title, time: scenes.length === 1 ? 0 : start })
@@ -1116,11 +1123,10 @@ export class Narration {
         const scenes = this.scenes.filter((scene) => this.requested.has(scene) || scene.usedCues.size > 0)
         const find = () => scenes.map((scene) => ({
             id: scene.id,
-            cues: scene.cues.filter((cue) => !scene.usedCues.has(cue.id) && !this.outside.has(`${scene.id} ${cue.id}`)).map((cue) => cue.id),
+            cues: scene.cues.filter((cue) => !scene.usedCues.has(cue.id) && !usedOutside.get(this.outside.get(scene.id)!)?.has(cue.id)).map((cue) => cue.id),
         })).filter((scene) => scene.cues.length > 0)
-        if (find().length === 0) return
         // The function of a shot can use a cue, and it runs when a frame needs the shot. So the shots of these scenes are made now.
-        for (const { id } of find()) for (const shot of this.stage.shots) if (shot.scene === id) shot.make()
+        for (const { id } of find()) for (const shot of this.stage.shotNodes) if (shot.scene === id) shot.make()
         const unused = find()
         if (unused.length === 0) return
         const count = unused.reduce((sum, scene) => sum + scene.cues.length, 0)
@@ -1150,33 +1156,58 @@ export function narration(stage: Stage, timing: NarrationTiming, options: Narrat
     return new Narration(stage, timing, options)
 }
 
+export interface VoiceWordOptions {
+    /** Which one, when the beat has the words more than one time. 0 is the first. */
+    nth?: number
+    /** 'end' is when the voice has said them. Defaults to 'start'. */
+    edge?: 'start' | 'end'
+}
+
 /** When the voice says things, for the code outside of a scene. Every time is in film seconds. */
 export interface VoiceClock {
     /** The times of a scene: `start`, `end`, `opens`, `next`, `beats`, and `cue` and `words` as the clock of the scene has them. */
     scene(id: string): SceneTimes
     /** A beat of a scene, from 0: its `start`, its `end`, and `until`, the end of the silence after it. */
     beat(scene: string, index: number): PlacedBeat
-    /** When the voice starts to say a word or some words in a beat. When the beat has them more than one time, `nth` says which one: 0 is the first. With 'end', when the voice has said them. */
-    word(scene: string, beat: number, words: string, nth?: number, edge?: 'start' | 'end'): number
+    /** When the voice starts to say a word or some words in a beat: `word('hook', 2, 'bell', { nth: 1 })` is the second one. */
+    word(scene: string, beat: number, words: string, options?: VoiceWordOptions): number
 }
 
-const voiceClocks = new WeakMap<NarrationTiming, VoiceClock>()
+/** A clock and the lead and the gap that it has. */
+interface LaidClock {
+    readonly clock: VoiceClock
+    readonly lead: number
+    readonly gap: number
+    agree(lead: number, gap: number): void
+}
+
+/** The clocks of a timing, and the lead and the gap of the last narration of it. A film with other ones would hear its words at other times. */
+const clocks = new WeakMap<NarrationTiming, LaidClock[]>(), laid = new WeakMap<NarrationTiming, { lead: number; gap: number }>()
 
 /**
  * The clock of the voice for the top of a module: `const { word, beat, scene } = clockOf(timing)`. `word('hook', 2, 'bell')`
  * is the film time at which the voice says it, as a scene gets it from `c.cue`. A word that the voice does not say stops the
- * film, and so does one that the beat has two times, when the call does not say which.
+ * film, and so does one that the beat has two times, when the call does not say which. A film whose narration has a lead or a
+ * gap of its own gives them here too.
  */
-export function clockOf(timing: NarrationTiming): VoiceClock {
+export function clockOf(timing: NarrationTiming, options: Pick<NarrationOptions, 'lead' | 'gap'> = {}): VoiceClock {
     if (!Array.isArray((timing as NarrationTiming | null)?.scenes)) throw new Error("clockOf: give the timing of the film, the content of timing.json: import timing from './timing.json'")
-    const known = voiceClocks.get(timing)
-    if (known) return known
-    const scenes = new Map(placedScenes(timing, {}).scenes.map(({ scene, start, end, beats, next, opens }) => {
-        const used = usedOutside.get(scene) ?? new Set<string>()
-        usedOutside.set(scene, used)
-        return [scene.id, new OutsideTimes(scene.id, start, end, beats, next, opens, declaredCues(scene), scene.title, used)]
+    const { lead, gap, scenes: placed } = placedScenes(timing, options), known = clocks.get(timing)?.find((one) => one.lead === lead && one.gap === gap)
+    if (known) return known.clock
+    let used = false
+    const agree = (filmLead: number, filmGap: number): void => {
+        if (!used || (filmLead === lead && filmGap === gap)) return
+        throw new Error(`clockOf: the clock has a lead of ${lead} and a gap of ${gap}, and the narration of the film has a lead of ${filmLead} and a gap of ${filmGap}, so its words come at other times. Give both the same: clockOf(timing, { lead: ${filmLead}, gap: ${filmGap} })`)
+    }
+    const scenes = new Map(placed.map(({ scene, start, end, beats, next, opens }) => {
+        const cues = usedOutside.get(scene) ?? new Set<string>()
+        usedOutside.set(scene, cues)
+        return [scene.id, new OutsideTimes(scene.id, start, end, beats, next, opens, declaredCues(scene), scene.title, cues)]
     }))
     const scene = (id: string): OutsideTimes => {
+        used = true
+        const film = laid.get(timing)
+        if (film) agree(film.lead, film.gap)
         const found = scenes.get(id)
         if (!found) throw new Error(`narration: no scene "${id}". The scenes are: ${[...scenes.keys()].join(', ')}`)
         return found
@@ -1188,12 +1219,15 @@ export function clockOf(timing: NarrationTiming): VoiceClock {
             if (!beats[index]) throw new Error(`narration: scene "${id}" has no beat ${index}. Its beats are 0 to ${beats.length - 1}`)
             return beats[index]!
         },
-        word: (id, beat, words, nth, edge = 'start') => {
+        word: (id, beat, words, options = {}) => {
+            if (typeof options !== 'object' || options === null) throw new Error(`clockOf: word: the last argument is ${JSON.stringify(options)}. Give options, such as { nth: 1 } for the second one, or { edge: 'end' }`)
+            for (const key of Object.keys(options)) if (key !== 'nth' && key !== 'edge') throw new Error(`clockOf: word: there is no option ${key}. The options are nth and edge`)
+            const { nth, edge = 'start' } = options
             if (edge !== 'start' && edge !== 'end') throw new Error(`clockOf: word: the edge is ${JSON.stringify(edge)}. Give 'start' or 'end'`)
             return scene(id).nth(beat, words, nth)[edge]
         },
     }
-    voiceClocks.set(timing, clock)
+    clocks.set(timing, [...(clocks.get(timing) ?? []), { clock, lead, gap, agree }])
     return clock
 }
 
@@ -1201,7 +1235,7 @@ export function clockOf(timing: NarrationTiming): VoiceClock {
 class OutsideTimes extends SceneTimes {
     /** The time of some words in a beat. `nth` picks one when the beat has them more than one time. */
     nth(beat: number, words: string, nth?: number): { start: number; end: number } {
-        if (nth !== undefined && !(Number.isInteger(nth) && nth >= 0)) throw new Error(`narration: scene "${this.id}": word: the number of "${words}" in beat ${beat} is ${String(nth)}. Give 0 for the first one, 1 for the second one`)
+        if (nth !== undefined && !(Number.isInteger(nth) && nth >= 0)) throw new Error(`narration: scene "${this.id}": word: the number of "${words}" in beat ${beat} is ${String(nth)}. Give { nth: 0 } for the first one, { nth: 1 } for the second one`)
         const want = tokens(words), said = this.beats[beat] ? this.said()[beat]! : []
         const found = said.flatMap((_, at) => (want.length > 0 && want.every((token, j) => said[at + j]?.token === token) ? [at] : []))
         if (nth === undefined || found.length === 0) {
@@ -1209,7 +1243,7 @@ class OutsideTimes extends SceneTimes {
             try {
                 return this.spoken(words, beat)
             } catch (error) {
-                if (found.length > 1 && error instanceof Error) error.message += `. Or say which one after the words: 0 is the first, and ${found.length - 1} is the last`
+                if (found.length > 1 && error instanceof Error) error.message += `. Or say which one: { nth: 0 } is the first, and { nth: ${found.length - 1} } is the last`
                 throw error
             }
         }

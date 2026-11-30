@@ -1950,8 +1950,6 @@ function samePair(a: Finding, b: Finding): boolean {
 
 async function inspectFilm(film: FilmDefinition | CompiledFilm, options: FilmCheckOptions): Promise<FilmCheckReport> {
     const compiled = isFilm(film) ? await film.compile(options) : film
-    // Each shot is made before the first look, so that a fault in one stops the check, and so that all marks are known.
-    await compiled.prepare?.(options.times)
     const times = options.times ? [...options.times] : restingMoments(compiled, options.samples ?? 0)
     const { textSize = 0, emptySpace: emptyLimit = 0, emptySeconds = SPACE_SECONDS } = options
     if (!(Number.isFinite(textSize) && textSize >= 0)) throw new Error('checkFilm: textSize is the least size of text in pixels of a frame that is 1080 high, such as 26. 0 turns the rule off')

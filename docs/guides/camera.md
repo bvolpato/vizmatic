@@ -72,10 +72,10 @@ export default film({ fps: 30 }, (s) => {
 ```
 
 - A shot is a time, a function that makes its nodes, and a name. Without a name, it has its number.
-- The function runs when a frame needs the shot, and one time only. A shot that is not on the screen costs nothing: a still of a film with a hundred shots makes one of them. A render makes the shots that it shows before its first frame, so a fault stops it then.
-- The function makes nodes and puts nothing on the timeline. What moves in a shot is a function of the time, as the camera and the uniforms of a [shader](shaders.md) are. For nodes that a play moves, give the nodes in place of the function, and play beside the list: `shots(s, [[0, wide], [3, near]])`, and then `s.at(3, () => s.play(draw(near)))`.
-- The last shot stays until `end`, or to the end of the film.
-- The marks of the film that come after the call are over the pictures.
+- The function runs when a frame needs the shot, so a shot that no frame shows costs nothing: a still of a film with a hundred shots makes one of them. A render makes the shots that it shows before its first frame, so a fault stops it then. The function can run again, after a font that it needs is loaded.
+- The function makes nodes. It puts nothing on the timeline, and it changes nothing that is on the stage: a call that does stops the film. What moves in a shot is a function of the time, as the camera and the uniforms of a [shader](shaders.md) are. For nodes that a play moves, give the nodes in place of the function, and play beside the list: `shots(s, [[0, wide], [3, near]], { end: 6 })`, and then `s.at(3, () => s.play(draw(near)))`.
+- The last shot stays until `end`, or to the end of the film. Without `end`, something else must make the film long enough, such as `s.wait(3)`. A shot that no frame shows stops the film.
+- What the film puts on the stage after the call is over the pictures, and what it puts there before is behind them.
 - The shots have their names in the [check](cli.md#vizmatic-check), in the manifest of a render, and on a [contact sheet](cli.md#vizmatic-film). `--every shot` writes a still of each one. In a program, `compiled.shots` is the list: `{ name, start, end }`.
 
 In a narrated film, a scene has `c.shots`, with the [spoken phrases as times](narrated-films.md#shots).
