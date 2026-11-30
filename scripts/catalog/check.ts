@@ -2,8 +2,9 @@ import { readdir, readFile } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
 import { DRAWN_KINDS, type Catalog, type CatalogKind } from '../../src/catalog/types'
 import { buildCatalog, catalogJson, type CatalogBuild } from './build'
+import { defaultPoolSize, framesToJob, RasterPool } from '../../src/stage/raster'
 import { compileExample } from './draw'
-import { EXAMPLE_DIR, hasPreview, PREVIEW_DIR, PREVIEWS_FILE } from './examples'
+import { type Example, EXAMPLE_DIR, hasPreview, pictureHash, PREVIEW_DIR, PREVIEWS_FILE } from './examples'
 
 /** How many entries of a kind have an example and a picture, at the least. `pnpm catalog:update` raises the numbers. */
 export const COVERAGE_FILE = 'catalog/coverage.json'
@@ -32,14 +33,16 @@ export function catalogProblems({ catalog, examples, previews, problems }: Catal
         }
     }
     const listed = (ids: readonly string[]) => `${ids.slice(0, 5).join(', ')}${ids.length > 5 ? ` and ${ids.length - 5} more` : ''}`
-    const none: string[] = [], old: string[] = []
+    const none: string[] = [], old: string[] = [], other: string[] = []
     for (const { id, hash } of examples.values()) {
         const record = previews.previews[id]
         if (!record || !hasPreview(id)) none.push(id)
         else if (record.source !== hash) old.push(id)
+        else if (record.picture !== pictureHash(id)) other.push(id)
     }
     if (none.length > 0) found.push(`These examples of ${EXAMPLE_DIR} have no picture: ${listed(none)}. Run pnpm catalog:update, and look at them.`)
     if (old.length > 0) found.push(`These pictures are older than their example in ${EXAMPLE_DIR}: ${listed(old)}. Run pnpm catalog:update, and look at them.`)
+    if (other.length > 0) found.push(`These pictures are not the ones that were drawn from their example in ${EXAMPLE_DIR}: ${listed(other)}. Run pnpm catalog:update, and look at them.`)
     for (const id of Object.keys(previews.previews)) if (!examples.has(id)) found.push(`${PREVIEWS_FILE} has a picture of ${id}, and there is no such example. Run pnpm catalog:update.`)
     const now = coverageOf(catalog)
     for (const [kind, least] of Object.entries(floor) as [CatalogKind, { examples: number; previews: number }][]) {
@@ -67,9 +70,41 @@ export async function staleFile(path: string, catalog: Catalog, run: string): Pr
 export interface CatalogCheck {
     build: CatalogBuild
     problems: string[]
+    /** How many examples ran as a film, and how many of them were drawn. */
+    compiled: number
+    drawn: number
 }
 
-/** All checks but the drawing: the records, the hashes, the coverage, the built files, and each example as a film. */
+/** The width at which an example is drawn for the check. */
+const DRAWN_WIDTH = 160
+
+/**
+ * Run each example as a film, and draw a small frame of those that the processor draws fast: text, charts, systems, light.
+ * A frame of the rest takes seconds on a processor (solids, materials) or needs a GPU (GLSL), so only its film runs.
+ */
+async function runExamples(examples: readonly Example[], problems: string[]): Promise<{ compiled: number; drawn: number }> {
+    const pool = new RasterPool(Math.min(4, defaultPoolSize())), drawings: Promise<void>[] = []
+    let compiled = 0
+    const broken = ({ id, path }: Example, error: unknown) => { problems.push(`${path} does not run: ${(error as Error).message} Change the example, then run pnpm catalog:update ${id}.`) }
+    try {
+        for (const example of examples) {
+            try {
+                const { film, gpu, solid, time } = await compileExample(example)
+                compiled++
+                if (gpu || solid || /\bmaterial\(/.test(example.source)) continue
+                const frame = film.frame(time), height = Math.round(DRAWN_WIDTH * film.height / film.width)
+                if (frame.ops.length === 0) throw new Error(`Its still at ${time} s is empty.`)
+                drawings.push(pool.run(framesToJob([frame], DRAWN_WIDTH, () => [0, 0, 0], height, false)).then(() => undefined, (error: unknown) => broken(example, error)))
+            } catch (error) { broken(example, error) }
+        }
+        await Promise.all(drawings)
+    } finally {
+        await pool.close()
+    }
+    return { compiled, drawn: drawings.length }
+}
+
+/** All that can be checked with no GPU: the records, the hashes, the coverage, the built files, and each example as a film. */
 export async function checkCatalog(files: Readonly<Record<string, string>> = { 'dist/catalog.json': 'pnpm build' }): Promise<CatalogCheck> {
     const build = await buildCatalog()
     const problems = catalogProblems(build, await readCoverage())
@@ -78,12 +113,8 @@ export async function checkCatalog(files: Readonly<Record<string, string>> = { '
         const stale = await staleFile(path, build.catalog, run)
         if (stale) problems.push(stale)
     }
-    for (const example of build.examples.values()) {
-        try { await compileExample(example) } catch (error) {
-            problems.push(`${example.path} does not run: ${(error as Error).message} Change the example, then run pnpm catalog:update ${example.id}.`)
-        }
-    }
-    return { build, problems }
+    const { compiled, drawn } = await runExamples([...build.examples.values()], problems)
+    return { build, problems, compiled, drawn }
 }
 
 /** The coverage as a table. */

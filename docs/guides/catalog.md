@@ -21,7 +21,7 @@ npx vizmatic catalog example requestQueue --out queue.ts
 npx vizmatic catalog still requestQueue --out stills    # Draw the example, to look at it.
 ```
 
-A search prints few lines: the id, the kind, and one sentence. Hits that fit much less than the best one are left out, unless you give `--limit`. `--kind` keeps to a kind and `--tag` to a tag. With a kind and no words, the search lists the kind.
+A search prints few lines: the id, the kind, and one sentence. The first four hits are always there. After them, hits that fit much less than the best one are left out, unless you give `--limit`. A picture comes before a sound, unless the words ask for a sound. `--kind` keeps to a kind and `--tag` to a tag. With a kind and no words, the search lists the kind.
 
 `show` prints the line that imports the entry, its shortest use, its arguments and options with their types, defaults and ranges, notes and traps, what it needs, what a frame of it costs, its guide, and its example. `example` prints the example alone, or writes it to a file. `still` draws it. A TSX component is drawn in the dark theme.
 
@@ -29,7 +29,7 @@ A name of another export leads to its entry: `show overshoot` is the entry of th
 
 ## Read it as JSON
 
-`vizmatic catalog search`, `vizmatic catalog show` and `vizmatic catalog` take `--json`. The whole catalog is one file: `catalog.json` on the site, and `dist/catalog.json` in the package.
+`vizmatic catalog search`, `vizmatic catalog show` and `vizmatic catalog` take `--json`. A hit of a search has `hasExample` in the place of the example. The whole catalog is one file: `catalog.json` on the site, and `dist/catalog.json` in the package.
 
 ```json
 {
@@ -43,13 +43,13 @@ A name of another export leads to its entry: `show overshoot` is the entry of th
 
 | Field of an entry | What it is |
 |---|---|
-| `id`, `kind`, `title` | An id stays the same from one version to the next. It is an export of `vizmatic/stage`, or a kind and a name, such as `sound/rain`, `prop3d.laptop` or `component/BarChart`. |
+| `id`, `kind`, `title` | An id stays the same from one version to the next, and no two differ only by large and small letters. It is an export of `vizmatic/stage`, or a kind and a name, such as `sound/rain`, `prop3d.laptop` or `component/BarChart`. |
 | `summary`, `tags`, `notes` | One sentence that says what it is and when to take it, other words for it, and more of what it does. |
 | `import`, `call` | The line that imports it, and its shortest use. |
 | `params`, `sets` | `name`, `type`, `default`, `range` and `about`. An argument has `argument: true`. `sets` names lists of `paramSets` that the entry takes too. |
 | `example` | A whole film file, or a whole TSX frame, that runs as it is. Null when there is none yet. |
 | `preview` | The still of the example, from the root of the site, with its size and its time in the film. Null when there is none. |
-| `cost` | Seconds for one frame of the example at 1920 by 1080, who drew it, and on which machine. Null when it is not measured. |
+| `cost` | Seconds for one frame of the example at 1920 by 1080, who draws it, and on which machine. Null when the frame takes hardly longer than an empty one. |
 | `needs` | `gpu`, `uv`, `font` or `node`. |
 | `since`, `related`, `covers`, `guide` | The first version that has it, ids of other entries, other exports that it is about, and its guide. |
 
@@ -57,11 +57,11 @@ A name of another export leads to its entry: `show overshoot` is the entry of th
 
 ## Where the data comes from
 
-The catalog is made from the code and from the examples, so it says what is there. The parameters, their defaults and their ranges come from the types and the comments of the code. The guides give the links. The sounds and the moods come from the narration tools, the GLSL from its library, and the TSX components from their own catalog. The rest is a short record beside the code.
+The catalog is made from the code and from the examples, so it says what is there. The parameters, their defaults and their ranges come from the types and the comments of the code. A link to a guide is there where a heading names the entry, or where its record names the section. The sounds and the moods come from the narration tools, the GLSL from its library, and the TSX components from their own catalog. The rest is a short record beside the code.
 
 | Entry | Its record |
 |---|---|
-| An export of `vizmatic/stage` | `FILM_RECORDS` in `src/stage/catalog.ts`, which `vizmatic objects` prints too |
+| An export of `vizmatic/stage` | `FILM_RECORDS` in `src/stage/catalog.ts`, which `vizmatic objects` prints too. `RECORD_SETS` in `scripts/catalog/records.ts` lists the modules that have records |
 | A prop, a material, a preset of particles, a look | The code says what there is, and `src/catalog/families.ts` has other words for it |
 | A function of GLSL | `src/stage/gpu-glsl-library.ts` |
 | A sound, a mood | `tools/narration/checks.py`, and the table of moods in the guide |
@@ -86,10 +86,10 @@ export default film((s) => {
 })
 ```
 
-`pnpm catalog:check` runs in CI. It draws nothing, and it prints how many entries of each kind have an example and a picture. It fails, with what to run, on each of these:
+`pnpm catalog:check` runs in CI. It runs each example as a film, and it draws a small frame of those that a processor draws fast: text, charts, systems and light. Solids and materials take seconds on a processor, and GLSL needs a GPU, so only their films run there. It prints how many entries of each kind have an example and a picture. It fails, with what to run, on each of these:
 
 - An export of `vizmatic/stage` has no record, and no other record covers it.
 - An entry of a kind that is drawn has no example: objects, charts, text, layout, materials, worlds, things and people.
-- An example does not run, has no picture, or has changed after its picture was drawn.
+- An example does not run or does not draw, has no picture, or has changed after its picture was drawn. Or the picture is not the one that was drawn from it.
 - Fewer entries of a kind have examples or pictures than `catalog/coverage.json` says. `pnpm catalog:update` raises these numbers, and nothing lowers them by itself.
 - `dist/catalog.json` is not what the sources say. `pnpm docs:check` looks at `docs/catalog.json`.

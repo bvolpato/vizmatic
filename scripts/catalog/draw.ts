@@ -2,11 +2,13 @@ import { execFile } from 'node:child_process'
 import { copyFile, mkdir } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { cpus, loadavg } from 'node:os'
 import { promisify } from 'node:util'
-import { checkFilm, isFilm, type CompiledFilm, type FilmDefinition } from '../../src/stage/index'
+import { checkFilm, film, isFilm, shader, type CompiledFilm, type FilmDefinition } from '../../src/stage/index'
 import { renderFilmFrame } from '../../src/stage/export'
 import { gpuPage, GpuPictures } from '../../src/stage/gpu-pictures'
 import { RasterPool } from '../../src/stage/raster'
+import type { CatalogCost } from '../../src/catalog/types'
 import { PREVIEW_WIDTH, type Example, type PreviewRecord } from './examples'
 
 const run = promisify(execFile)
@@ -16,6 +18,18 @@ const SCRATCH = '.cache/catalog'
 const COST_WIDTH = 1920
 /** How many times a frame is drawn for its cost. The shortest time counts, because other programs only add to it. */
 const COST_RUNS = 4
+/** A frame that takes less than this many empty ones says nothing about what is in it. */
+const NEARLY_EMPTY = 1.5
+
+/** A machine that has much other work measures too much, and it says so. */
+const isBusy = (): boolean => loadavg()[0]! > cpus().length / 4
+
+/** The name of the machine, without the names of the driver. */
+async function machine(by: 'cpu' | 'gpu'): Promise<string> {
+    if (by === 'cpu') return `${cpus()[0]!.model}, one thread`
+    const page = await gpuPage(), device = page.missing === undefined ? page.device : ''
+    return /Apple M\d+(?: (?:Pro|Max|Ultra))?|NVIDIA [^,()/]+|AMD [^,()/]+|Intel[^,()/]*/.exec(device)?.[0].trim() ?? device
+}
 
 export async function loadExample(example: Example): Promise<FilmDefinition> {
     const module = await import(pathToFileURL(resolve(example.path)).href) as { default?: unknown }
@@ -39,6 +53,7 @@ export class Drawer {
     private readonly pool = new RasterPool(1)
     /** The page for GLSL and for solids stays open from one picture to the next one. */
     private page: GpuPictures | null = null
+    private readonly empty: Partial<Record<'cpu' | 'gpu', Promise<CompiledFilm>>> = {}
 
     async still(example: Example, target: string, width = PREVIEW_WIDTH): Promise<Pick<PreviewRecord, 'source' | 'time'>> {
         const { film, gpu, solid, time } = await compileExample(example), png = join(SCRATCH, 'still.png')
@@ -55,24 +70,38 @@ export class Drawer {
         return { source: example.hash, time }
     }
 
-    /** Seconds for one frame, by what draws it in a render: the GPU draws solids where there is one. */
-    async cost(example: Example): Promise<Pick<PreviewRecord, 'cost' | 'by'>> {
+    /** One frame of 1920 by 1080, in seconds, by what draws it in a render: the GPU draws solids where there is one. Null is nearly an empty frame. */
+    async cost(example: Example): Promise<CatalogCost | null> {
         let made = await compileExample(example)
         if (made.solid || made.gpu) {
             this.page ??= new GpuPictures()
             const page = await gpuPage()
             if (made.solid && page.missing === undefined && !page.software) made = await compileExample(example, 'gpu')
         }
-        const { film, solid, gpu, time } = made
-        let seconds = Infinity
-        for (let run = 0; run < COST_RUNS; run++) {
-            const started = performance.now()
-            // Another time in each run, so that no picture of the last one is used again.
-            await renderFilmFrame(film, Math.min(film.duration, time + (run + 1) / 600), join(SCRATCH, 'cost.png'), { width: COST_WIDTH, pool: this.pool })
-            seconds = Math.min(seconds, (performance.now() - started) / 1000)
+        // A film with shots can need a GPU. A frame says if it did.
+        await this.seconds(made.film, made.time)
+        const by = (made.solid ? made.gpu : made.film.frame(made.time).gpu) ? 'gpu' : 'cpu', empty = await this.emptyFilm(by)
+        // An empty frame beside each one, so that a moment in which the machine has other work counts for both.
+        let seconds = Infinity, least = Infinity
+        for (let run = 1; run <= COST_RUNS; run++) {
+            least = Math.min(least, await this.seconds(empty, 0.5 + run / 600))
+            seconds = Math.min(seconds, await this.seconds(made.film, Math.min(made.film.duration, made.time + run / 600)))
         }
-        // A film with shots can need a GPU. This frame says if it did.
-        return { cost: Math.round(seconds * 1000) / 1000, by: (solid ? gpu : film.frame(time).gpu) ? 'gpu' : 'cpu' }
+        return seconds < NEARLY_EMPTY * least ? null : { seconds: Math.round(seconds * 100) / 100, by, on: `${await machine(by)}${isBusy() ? ', with other load' : ''}` }
+    }
+
+    private async seconds(film: CompiledFilm, time: number): Promise<number> {
+        const started = performance.now()
+        await renderFilmFrame(film, time, join(SCRATCH, 'cost.png'), { width: COST_WIDTH, pool: this.pool })
+        return (performance.now() - started) / 1000
+    }
+
+    /** A film with nothing in it, or with a shader of one color. Each frame differs, so that each one is drawn. */
+    private emptyFilm(by: 'cpu' | 'gpu'): Promise<CompiledFilm> {
+        return (this.empty[by] ??= film((s) => {
+            if (by === 'gpu') s.add(shader({ glsl: 'vec4 paint(vec2 at) { return vec4(0.1, 0.1, 0.1 + 0.01 * sin(time), 1.0); }' }))
+            s.wait(1)
+        }).compile())
     }
 
     async close(): Promise<void> {

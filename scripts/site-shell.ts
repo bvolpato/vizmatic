@@ -14,7 +14,7 @@ export const sitePages: SitePage[] = [
     { file: 'index.html', title: 'Vizmatic | Moving pictures of ideas, written as code', description: 'A vector animation engine and diagram library for TypeScript. Films play live in the browser, seek instantly, and export to exact MP4.' },
     { file: 'films.html', title: 'Films | Vizmatic', description: 'Short mathematical and technical films made with Vizmatic. Each one plays live in your browser, with its full source.' },
     { file: 'examples.html', title: 'Examples | Vizmatic', description: 'Rendered diagrams, charts, dashboards, and lessons with their editable TSX source, in dark and light.' },
-    { file: 'catalog.html', title: 'Catalog | Vizmatic', description: 'Everything that a film or a figure can use, with pictures, parameters, and examples that run. Search it by meaning, or read it as JSON.' },
+    { file: 'catalog.html', title: 'Catalog | Vizmatic', description: 'What a film or a figure can use, with parameters, pictures, and examples that run. Search it by meaning, or read it as JSON.' },
     { file: 'components.html', title: 'Components | Vizmatic', description: 'Choose a Vizmatic component and see it render. Explore live examples, change visual settings, edit the TSX, and download the result.' },
     { file: 'playground.html', title: 'Diagram builder | Vizmatic', description: 'Build diagrams and charts on an editable canvas. Arrange components, edit data, route connectors, save projects, and export PNG, SVG, or GIF.' },
     { file: 'agents.html', title: 'For agents | Vizmatic', description: 'Install the Vizmatic skill, use a verified render workflow, and discover machine-readable instructions and runnable component examples.' },

@@ -4,8 +4,7 @@ import { buildComponentPropMetadata, type ComponentPropMetadataBundle } from '..
 import { preparePlaygroundSource } from '../../src/playground-source'
 import { FEATURED } from '../../src/catalog/featured'
 import { GLSL_SUMMARIES, GLSL_TAGS, LOOK_WORDS, MATERIAL_WORDS, MOOD_TAGS, PALETTE_WORDS, PARTICLE_WORDS, PROP_TAGS, SOUND_OPTIONS, SOUND_TAGS } from '../../src/catalog/families'
-import { CATALOG_KINDS, CATALOG_SCHEMA, type Catalog, type CatalogEntry, type CatalogKind, type CatalogNeed, type CatalogParam } from '../../src/catalog/types'
-import { ENGINE_EXPORTS, FILM_RECORDS, type FilmRecord } from '../../src/stage/catalog'
+import { CATALOG_KINDS, CATALOG_SCHEMA, type Catalog, type CatalogEntry, type CatalogKind, type CatalogNeed, type CatalogParam, type CatalogRecord } from '../../src/catalog/types'
 import { GLSL_LIBRARY } from '../../src/stage/gpu-glsl-library'
 import { LOOKS, type LookName } from '../../src/stage/look'
 import { FILM_TEMPLATES } from '../../src/stage/templates'
@@ -13,6 +12,7 @@ import { propSizes3d } from '../../src/stage/three/props/sizes'
 import { hasPreview, PREVIEW_HEIGHT, PREVIEW_WIDTH, previewFile, readExamples, readPreviews, SINCE_FILE, type Example, type PreviewsFile } from './examples'
 import { GuideLinks } from './guides'
 import { StageTypes } from './params'
+import { RECORD_SETS } from './records'
 import { readMoods, readPalettes, readSounds } from './sounds'
 
 /** Props that a figure takes from its parent, and that say nothing about a component. */
@@ -27,8 +27,11 @@ const title = (name: string): string => { const said = words(name); return said[
 const sentence = (text: string): string => { const said = text.trim(); const first = said[0]!.toUpperCase() + said.slice(1); return /[.!?]$/.test(first) ? first : `${first}.` }
 const tagsOf = (...lists: readonly string[]): string[] => [...new Set(lists.flatMap((list) => list.split(',')).map((tag) => tag.trim().toLowerCase()).filter(Boolean))]
 
-/** The exports of `vizmatic/stage` that have neither a record nor a reason to have none. */
-export function missingExports(values: readonly string[], records: readonly FilmRecord[] = FILM_RECORDS, engine: readonly string[] = ENGINE_EXPORTS): string[] {
+/** Ids differ by more than their large letters, because a file name does not. A struct of the library has a name like its maker. */
+const glslId = (name: string): string => (/^[A-Z][a-z]/.test(name) ? `${name.toLowerCase()}-struct` : name)
+
+/** The exports of a module that have neither a record nor a reason to have none. */
+export function missingExports(values: readonly string[], records: readonly CatalogRecord[], engine: readonly string[]): string[] {
     const known = new Set<string>([...records.flatMap(({ name, covers = [] }) => [name, ...covers]), ...engine])
     return values.filter((name) => !known.has(name)).sort()
 }
@@ -51,23 +54,34 @@ export async function buildCatalog(): Promise<CatalogBuild> {
     ])
     const { name, version, homepage } = JSON.parse(packageText) as { name: string; version: string; homepage: string }
     const since = new Map(Object.entries(JSON.parse(sinceText) as Record<string, string[]>).flatMap(([at, ids]) => ids.map((id) => [id, at] as const)))
-    const types = new StageTypes(), problems: string[] = []
+    const problems: string[] = [], modules = RECORD_SETS.map((set) => ({ ...set, types: new StageTypes(set.module, set.entries) }))
+    const types = modules[0]!.types
     const drafts: Draft[] = []
     const add = (kind: CatalogKind, id: string, rest: Partial<Draft> & Pick<Draft, 'summary' | 'call' | 'import'>) => {
         drafts.push({ id, kind, title: title(id.split(/[/.]/).pop()!), tags: [], params: [], sets: [], needs: [], related: [], notes: [], covers: [], guide: '', ...rest })
     }
 
-    for (const name of missingExports([...types.values(), 'fromComponent'])) {
-        problems.push(`vizmatic/stage exports ${name}, and the catalog has no entry for it. Add a record to FILM_RECORDS in src/stage/catalog.ts, name it in the covers of one, or add it to ENGINE_EXPORTS when a film does not use it.`)
+    const guideOf = ({ name, guide }: CatalogRecord): string => {
+        if (!guide) return guides.of(name)
+        try { return guides.section(...guide, name) } catch (error) {
+            problems.push((error as Error).message)
+            return ''
+        }
     }
-    for (const record of FILM_RECORDS) {
-        const { params, sets } = types.of(record.name)
-        add(record.kind, record.name, {
-            ...(record.title ? { title: record.title } : {}), since: record.since, summary: record.summary, tags: tagsOf(record.tags, GROUP_TAGS[record.group] ?? ''), call: record.call, params, sets,
+    for (const { module, types, records, engine, file } of modules) {
+        for (const name of missingExports(types.values(), records, engine)) {
+            problems.push(`${module} exports ${name}, and the catalog has no entry for it. Add a record in ${file}, name it in the covers of one, or add it to the exports there that a film does not use.`)
+        }
+        for (const record of records) {
+            const { params, sets } = types.of(record.name)
             // What the call names beside the record itself, such as an easing.
-            import: `import { ${[record.name, ...(record.covers ?? []).filter((name) => new RegExp(`(?<![\\w.])${name}(?!\\w)`).test(record.call))].sort((a, b) => a.localeCompare(b, 'en')).join(', ')} } from 'vizmatic/stage${record.name === 'fromComponent' ? '/export' : ''}'`,
-            needs: [...record.needs ?? []], related: [...record.related ?? []], notes: [...record.notes ?? []], covers: [...record.covers ?? []], guide: record.guide ? guides.section(...record.guide) : guides.of(record.name),
-        })
+            const also = (record.covers ?? []).filter((name) => new RegExp(`(?<![\\w.])${name}(?!\\w)`).test(record.call))
+            add(record.kind, record.name, {
+                ...(record.title ? { title: record.title } : {}), since: record.since, summary: record.summary, tags: tagsOf(record.tags, GROUP_TAGS[record.group] ?? ''), call: record.call, params: record.params ? [...record.params] : params, sets: record.params ? [] : sets,
+                import: `import { ${[record.name, ...also].sort((a, b) => a.localeCompare(b, 'en')).join(', ')} } from '${record.module ?? module}'`,
+                needs: [...record.needs ?? []], related: [...record.related ?? []], notes: [...record.notes ?? []], covers: [...record.covers ?? []], guide: guideOf(record),
+            })
+        }
     }
 
     const props = types.members('prop3d'), sizes = propSizes3d as Readonly<Record<string, { size: readonly number[]; spots: readonly string[] }>>
@@ -103,7 +117,7 @@ export async function buildCatalog(): Promise<CatalogBuild> {
     }
     for (const part of GLSL_LIBRARY.filter(({ hidden }) => !hidden)) {
         const [call, about = ''] = part.usage.split(/: (.*)/s) as [string, string?], own = GLSL_SUMMARIES[part.name], [first = '', ...more] = about.split(/(?<=\.) /)
-        add('glsl', `glsl/${part.name}`, {
+        add('glsl', `glsl/${glslId(part.name)}`, {
             title: part.name, summary: own ?? (first ? sentence(first) : `${sentence(part.group)} ${call}`), tags: tagsOf(GLSL_TAGS[part.name] ?? '', part.group.replace(/ and /g, ', '), 'shader'), call, import: '', related: ['shader'], needs: ['gpu'],
             guide: guides.section('shaders', 'The library of GLSL'), notes: [...(own && first ? [sentence(first)] : []), ...more.map(sentence), ...(part.calls?.length ? [`It calls ${part.calls.map((name) => `${name}()`).join(' and ')} of yours.`] : [])],
         })
@@ -146,12 +160,12 @@ export async function buildCatalog(): Promise<CatalogBuild> {
             id: draft.id, kind: draft.kind, title: draft.title, summary: draft.summary, tags: draft.tags, import: draft.import, call: draft.call, params: draft.params, sets: draft.sets,
             example: example?.source ?? draft.example ?? null,
             preview: record && hasPreview(draft.id) ? { file: previewFile(draft.id), width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT, time: record.time } : draft.preview ?? null,
-            cost: record ? { seconds: record.cost, by: record.by, on: previews.on[record.by] } : null,
+            cost: record?.cost ?? null,
             needs: needsOf(draft.needs, example), since: dated ?? version, related: draft.related, notes: draft.notes, covers: draft.covers, guide: draft.guide,
         }
     })
-    const twice = drafts.map(({ id }) => id).filter((id, index, all) => all.indexOf(id) !== index)
-    for (const id of new Set(twice)) problems.push(`Two entries of the catalog have the id ${id}. Give one of them another name.`)
+    const small = drafts.map(({ id }) => id.toLowerCase()), twice = drafts.filter((_draft, index) => small.indexOf(small[index]!) !== index)
+    for (const { id } of twice) problems.push(`Two entries of the catalog have the id ${id}, where large and small letters are one. Give one of them another name.`)
     for (const id of examples.keys()) if (!ids.has(id)) problems.push(`${examples.get(id)!.path} is an example of ${id}, and there is no such entry. Name the file by the id of its entry.`)
     if (undated.length > 0) problems.push(`These entries have no version in ${SINCE_FILE}: ${undated.slice(0, 6).join(', ')}${undated.length > 6 ? ` and ${undated.length - 6} more` : ''}. Run pnpm catalog:update.`)
 

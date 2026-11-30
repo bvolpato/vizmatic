@@ -48,10 +48,11 @@ export class StageTypes {
     /** Options that not all forms of a call need. */
     private readonly loose = new Set<ts.Symbol>()
 
-    constructor() {
+    /** The types of one module, such as `src/stage/index.ts`. The first file that exports a name has it. */
+    constructor(private readonly module: string, entries: readonly string[]) {
         const config = ts.readConfigFile('tsconfig.json', ts.sys.readFile)
         const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, process.cwd(), {}, 'tsconfig.json')
-        const roots = [resolve('src/stage/index.ts'), resolve('src/stage/objects/from-component.ts')]
+        const roots = entries.map((entry) => resolve(entry))
         const program = ts.createProgram({ rootNames: roots, options: parsed.options })
         this.checker = program.getTypeChecker()
         for (const root of roots) {
@@ -83,7 +84,7 @@ export class StageTypes {
 
     private symbol(name: string): ts.Symbol {
         const symbol = this.exported.get(name)
-        if (!symbol) throw new Error(`The catalog has a record for ${name}, and vizmatic/stage does not export it. Remove the record in src/stage/catalog.ts, or export it.`)
+        if (!symbol) throw new Error(`The catalog has a record for ${name}, and ${this.module} does not export it. Remove the record, or export it.`)
         return this.target(symbol)
     }
 

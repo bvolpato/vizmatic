@@ -3,37 +3,14 @@
  * use. The parameters, the guide and the example of an entry come from the code, from the guides and from
  * `catalog/examples`, so they are not here. The guide "The catalog" says how to add a record.
  */
-import type { CatalogKind, CatalogNeed } from '../catalog/types'
+import type { CatalogRecord } from '../catalog/types'
 import type * as stage from './index'
 
 /** An export of `vizmatic/stage`, or the one of `vizmatic/stage/export` that films use. */
 export type StageExport = keyof typeof stage | 'fromComponent'
 
-export interface FilmRecord {
-    readonly name: StageExport
-    readonly kind: CatalogKind
-    /** Where `vizmatic objects` lists it. */
-    readonly group: string
-    /** The version that it came with. */
-    readonly since: string
-    /** Defaults to the name in words. */
-    readonly title?: string
-    /** The shortest use that shows its shape. */
-    readonly call: string
-    /** One sentence: what it is, and when to take it. */
-    readonly summary: string
-    /** Other words that a person would search for, with commas. */
-    readonly tags: string
-    /** More of what it does, and traps. One fact for each. */
-    readonly notes?: readonly string[]
-    /** Ids of entries that a reader of this one may want. */
-    readonly related?: readonly string[]
-    /** Other exports that this record is about. */
-    readonly covers?: readonly StageExport[]
-    readonly needs?: readonly CatalogNeed[]
-    /** The guide and the heading of its section, where the one that names it the most is not the one to read first. */
-    readonly guide?: readonly [page: string, heading: string]
-}
+/** A record of an export of `vizmatic/stage`. */
+export type FilmRecord = CatalogRecord<StageExport>
 
 /** A short usage line for each public name, printed by `vizmatic objects`. */
 export interface FilmObjectEntry {
@@ -86,7 +63,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         covers: ['textWidth', 'capHeight'],
     },
     {
-        name: 'tex', kind: 'text', group: TEXT, since: '0.5.0',
+        name: 'tex', kind: 'text', group: TEXT, since: '0.5.0', guide: ['text-and-math', 'Equations'],
         call: "tex('e^{i\\\\pi} + 1 = 0', { size: 64 })",
         summary: 'Typeset math from TeX, with terms that a film selects, colors and morphs.',
         tags: 'equation, formula, latex, math, symbols, derivation, integral, fraction',
@@ -96,7 +73,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['morphMatching', 'write'],
     },
     {
-        name: 'registerFont', kind: 'text', group: TEXT, since: '0.11.0', needs: ['font'],
+        name: 'registerFont', kind: 'text', group: TEXT, since: '0.11.0', needs: ['font'], guide: ['text-and-math', 'A font of your own'],
         call: "const poster = registerFont('poster', new URL('./fonts/Anton-Regular.ttf', import.meta.url))",
         summary: 'A font of your own for the texts of a film, from a .ttf or an .otf file.',
         tags: 'typeface, custom font, brand font, ttf, otf, lettering',
@@ -107,7 +84,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['text', 'handwriting'],
     },
     {
-        name: 'decimal', kind: 'text', group: TEXT, since: '0.5.0',
+        name: 'decimal', kind: 'text', group: TEXT, since: '0.5.0', guide: ['text-and-math', 'Readouts'],
         call: "decimal(() => v.value, { digits: 2, prefix: 'm = ' })",
         summary: 'A number that follows a value of the timeline, drawn fresh on each frame.',
         tags: 'live readout, counter, digits, value, percent, number',
@@ -124,10 +101,10 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['quotePair', 'passage', 'tag'],
     },
     {
-        name: 'quotePair', kind: 'text', group: TEXT, since: '0.8.2',
+        name: 'quotePair', kind: 'text', group: TEXT, since: '0.8.2', guide: ['objects', 'Quotes'],
         call: "quotePair({ words: 'it is a security issue', by: 'the researchers' }, { words: 'a limit of the monitors', by: 'the maintainer', color: 'green' }, { width: 1700, versus: 'but' })",
         summary: 'Two quotes side by side, for two sources that disagree.',
-        tags: 'versus, debate, compare claims, disagreement, two opinions',
+        tags: 'versus, debate, compare claims, disagreement, two opinions, before and after',
         related: ['quote'],
     },
     {
@@ -140,11 +117,12 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
             'note.hold(dipPen()) puts a pen at its point.',
             "note.range('some words') is the part of the writing { from, to } that the words are.",
             's.play(note.progress.to(range.to)) follows a voice.',
+            'A script font comes with registerFont.',
         ],
         related: ['dipPen', 'write', 'registerFont'],
     },
     {
-        name: 'dipPen', kind: 'text', group: TEXT, since: '0.11.0',
+        name: 'dipPen', kind: 'text', group: TEXT, since: '0.11.0', guide: ['text-and-math', 'Handwriting'],
         call: 'dipPen({ length: 420, angle: -0.95 })',
         summary: 'A pen with a steel nib and a wooden holder, which holds its nib at the point of a writing.',
         tags: 'quill, fountain pen, nib, ink, writing hand, letter',
@@ -170,11 +148,14 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         name: 'titleCard', kind: 'text', group: TEXT, since: '0.10.0',
         call: "titleCard('Zero-Copy Pipelines', { eyebrow: 'Architecture', subtitle: 'How GPU frames bypass CPU readback', accent: 'teal' })",
         summary: 'An opening or a chapter card with an eyebrow, a title and a subtitle, and its own entrance and exit.',
-        tags: 'opening, intro, heading, chapter, hero, name of the film, cinematic title',
+        tags: 'opening, intro, heading, chapter, hero, name of the film, cinematic title, logo reveal',
+        notes: [
+            'card.enter() brings it in, and card.exit() takes it away.',
+        ],
         related: ['sceneKit', 'text'],
     },
     {
-        name: 'sceneKit', kind: 'text', group: TEXT, since: '0.8.2',
+        name: 'sceneKit', kind: 'text', group: TEXT, since: '0.8.2', guide: ['narrated-films', 'The kit'],
         call: 'const { area, heading, source, label, note, display, chip, claimTag } = sceneKit({ size: 36 })',
         summary: 'The frame and the labels that all scenes of one film share, in one font and one size.',
         tags: 'heading, source line, note, label, chips, style, consistent, lesson, narrated, claim',
@@ -185,7 +166,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['sceneArea', 'row', 'narrated'],
     },
     {
-        name: 'fitSize', kind: 'text', group: TEXT, since: '0.8.2',
+        name: 'fitSize', kind: 'text', group: TEXT, since: '0.8.2', guide: ['narrated-films', 'The kit'],
         call: "fitSize('Toto-2.0-2.5b', 220, 40, { font: 'text-serif' })",
         summary: 'The largest font size at which a text is no wider than a width.',
         tags: 'fit text, shrink, measure, overflow, width of a text, too wide',
@@ -206,7 +187,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         name: 'counter', kind: 'text', group: TEXT, since: '0.5.0',
         call: 'counter(0, { digits: 1 })',
         summary: 'A number on the stage that countUp moves to another number.',
-        tags: 'count up, number, score, odometer, statistic, digits',
+        tags: 'count up, number, score, odometer, statistic, digits, countdown',
         related: ['countUp', 'decimal', 'metricTile'],
     },
     {
@@ -220,7 +201,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         name: 'line', kind: 'object', group: SHAPES, since: '0.5.0',
         call: "line([x0, y0], [x1, y1], { stroke: 'blue', width: 3 })",
         summary: 'A straight line between two points.',
-        tags: 'segment, rule, stroke, divider, edge',
+        tags: 'segment, rule, stroke, divider, edge, dashed line, dotted line',
         related: ['arrow', 'polyline', 'segments'],
     },
     {
@@ -248,7 +229,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         name: 'arc', kind: 'object', group: SHAPES, since: '0.5.0',
         call: 'arc(radius, fromAngle, toAngle, style)',
         summary: 'A part of a circle between two angles.',
-        tags: 'angle, curve, gauge, sector, part of a ring',
+        tags: 'angle, curve, gauge, sector, part of a ring, progress ring, progress, percent, gauge, loading',
         related: ['angleMark', 'circle', 'pie'],
     },
     {
@@ -276,7 +257,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         name: 'polyline', kind: 'object', group: SHAPES, since: '0.5.0',
         call: 'polyline(points, style)',
         summary: 'Straight segments through a list of points.',
-        tags: 'zigzag, path, trace, jagged line, open shape',
+        tags: 'zigzag, path, trace, jagged line, open shape, lightning bolt',
         related: ['curve', 'polygon', 'lineChart'],
     },
     {
@@ -297,7 +278,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         name: 'svgPath', kind: 'object', group: SHAPES, since: '0.5.0',
         call: "svgPath('M0 0C...', style)",
         summary: 'A shape from SVG path data.',
-        tags: 'path data, d attribute, icon, outline, vector shape',
+        tags: 'path data, d attribute, icon, outline, vector shape, heart, icon',
         related: ['fromSvg', 'pictogram'],
         covers: ['shape'],
     },
@@ -332,14 +313,14 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         covers: ['MATERIAL_KINDS'],
     },
     {
-        name: 'contactShadow', kind: 'object', group: SHAPES, since: '0.11.0',
+        name: 'contactShadow', kind: 'object', group: SHAPES, since: '0.11.0', guide: ['objects', 'A shape of a material'],
         call: "s.add(contactShadow(card, { from: 'top-left', height: 12 }), card)",
         summary: 'The soft shadow of an object on the surface under it, which follows the object.',
         tags: 'drop shadow, depth, lift, floating, paper on a desk',
         related: ['innerShadow', 'material', 'card'],
     },
     {
-        name: 'innerShadow', kind: 'object', group: SHAPES, since: '0.11.0',
+        name: 'innerShadow', kind: 'object', group: SHAPES, since: '0.11.0', guide: ['objects', 'A shape of a material'],
         call: 'innerShadow(rectPath(-200, -100, 400, 200, 20), { depth: 14 })',
         summary: 'The shadow in a hollow: a slot, a cut, a pressed button.',
         tags: 'inset, recess, hole, depth, engraved',
@@ -356,7 +337,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['group', 'fade'],
     },
     {
-        name: 'dynamic', kind: 'object', group: SHAPES, since: '0.5.0',
+        name: 'dynamic', kind: 'object', group: SHAPES, since: '0.5.0', guide: ['concepts', 'Values and dynamic drawings'],
         call: 'dynamic(() => line(p(v.value), q))',
         summary: 'Marks that are built again on each frame from values of the timeline.',
         tags: 'reactive, live, follow a value, updater, driven by a value, interactive',
@@ -380,6 +361,9 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         call: 'plane({ unit: 120 })',
         summary: 'A grid of the plane that bends under a matrix or a map.',
         tags: 'coordinate grid, linear map, transformation, linear algebra, space',
+        notes: [
+            'It bends under applyMatrix and warp.',
+        ],
         related: ['applyMatrix', 'warp', 'complexPlane'],
     },
     {
@@ -393,7 +377,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['axes', 'dotChart', 'dateLine'],
     },
     {
-        name: 'complexPlane', kind: 'object', group: MATH, since: '0.5.0',
+        name: 'complexPlane', kind: 'object', group: MATH, since: '0.5.0', guide: ['objects', 'Planes and fields'],
         call: 'complexPlane({ unit: 120 })',
         summary: 'A grid of the complex plane, to bend with applyComplex.',
         tags: 'complex numbers, imaginary, conformal map, complex function',
@@ -401,21 +385,21 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         covers: ['complex'],
     },
     {
-        name: 'applyComplex', kind: 'motion', group: MATH, since: '0.5.0',
+        name: 'applyComplex', kind: 'motion', group: MATH, since: '0.5.0', guide: ['objects', 'Planes and fields'],
         call: 'applyComplex(plane, (x, y) => complex.mul([x, y], [x, y]))',
         summary: 'Bend a complex plane through a complex function, such as a square or an exponential.',
         tags: 'conformal map, complex function, transform, warp the plane',
         related: ['complexPlane', 'warp'],
     },
     {
-        name: 'vectorField', kind: 'object', group: MATH, since: '0.5.0',
+        name: 'vectorField', kind: 'object', group: MATH, since: '0.5.0', guide: ['objects', 'Planes and fields'],
         call: 'vectorField((x, y) => [u, v])',
         summary: 'Arrows on a grid that show a field of vectors.',
         tags: 'field, flow, gradient, force, wind map, arrows, slope field',
         related: ['streamLines', 'scalarField'],
     },
     {
-        name: 'streamLines', kind: 'object', group: MATH, since: '0.5.0',
+        name: 'streamLines', kind: 'object', group: MATH, since: '0.5.0', guide: ['objects', 'Planes and fields'],
         call: 'streamLines((x, y) => [u, v])',
         summary: 'Lines along a steady field, with light that flows on them.',
         tags: 'flow, fluid, wind, current, field lines, magnetic field',
@@ -425,42 +409,45 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['vectorField', 'integrateTrajectory'],
     },
     {
-        name: 'integrateTrajectory', kind: 'object', group: MATH, since: '0.9.0',
+        name: 'integrateTrajectory', kind: 'object', group: MATH, since: '0.9.0', guide: ['objects', 'Scientific scales and fields'],
         call: 'integrateTrajectory((t, state) => derivative, { initial: [1, 0], to: 10, step: 0.01 })',
         summary: 'The path of a system of differential equations, with RK4, to sample at any time.',
         tags: 'ode, simulation, physics, differential equation, orbit, pendulum, dynamics, lorenz',
+        notes: [
+            'path.sample(t) is the state at a time. The sampled states and the bounds of each component are there too, also for playing back in reverse.',
+        ],
         related: ['traced', 'trail3d', 'streamLines'],
     },
     {
-        name: 'contourPaths', kind: 'object', group: MATH, since: '0.9.0',
+        name: 'contourPaths', kind: 'object', group: MATH, since: '0.9.0', guide: ['objects', 'Scientific scales and fields'],
         call: 'contourPaths((x, y) => x*x + y*y, { x: [-2, 2], y: [-2, 2], levels: [0.5, 1, 2] })',
         summary: 'The level lines of a function of two variables, as polylines.',
         tags: 'contour map, level curves, isolines, loss landscape, topographic',
         related: ['scalarField', 'surface', 'isosurface'],
     },
     {
-        name: 'scalarField', kind: 'chart', group: CHARTS, since: '0.9.0',
+        name: 'scalarField', kind: 'chart', group: CHARTS, since: '0.9.0', guide: ['objects', 'Scientific scales and fields'],
         call: "scalarField((x, y, t) => value, { x: [-2, 2], y: [-2, 2], domain: [0, 1], colors: ['bg', 'blue', 'yellow'], scale: 'linear' })",
         summary: 'A picture of a function of two variables as colors: a density, a temperature, a concentration.',
         tags: 'heat map, density, temperature, diffusion, color map, field, loss landscape',
         related: ['colorBar', 'contourPaths', 'heatmap'],
     },
     {
-        name: 'colorBar', kind: 'chart', group: CHARTS, since: '0.9.0',
+        name: 'colorBar', kind: 'chart', group: CHARTS, since: '0.9.0', guide: ['objects', 'Scientific scales and fields'],
         call: "colorBar({ domain: [0, 1], colors: ['bg', 'blue', 'yellow'], label: 'Density' })",
         summary: 'The numbers that the colors of a field stand for.',
         tags: 'legend, color scale, key, gradient scale',
         related: ['scalarField', 'heatmap', 'legend'],
     },
     {
-        name: 'riemann', kind: 'object', group: MATH, since: '0.5.0',
+        name: 'riemann', kind: 'object', group: MATH, since: '0.5.0', guide: ['objects', 'Axes and plots'],
         call: 'riemann(axes, f, { n: 12 })',
         summary: 'The rectangles of a Riemann sum under a curve.',
         tags: 'integral, calculus, area, rectangles, sum, limit',
         related: ['areaUnder', 'axes'],
     },
     {
-        name: 'areaUnder', kind: 'object', group: MATH, since: '0.5.0',
+        name: 'areaUnder', kind: 'object', group: MATH, since: '0.5.0', guide: ['objects', 'Bands'],
         call: 'areaUnder(axes, f, { from: 0, to: 2 })',
         summary: 'The filled area under a curve between two values.',
         tags: 'integral, fill, calculus, shaded area, probability',
@@ -481,42 +468,42 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['axes', 'areaUnder'],
     },
     {
-        name: 'tangentLine', kind: 'object', group: MATH, since: '0.5.0',
+        name: 'tangentLine', kind: 'object', group: MATH, since: '0.5.0', guide: ['objects', 'Axes and plots'],
         call: 'tangentLine(axes, f, () => x.value)',
         summary: 'A tangent of a curve that follows a value.',
         tags: 'derivative, slope, calculus, gradient, touch',
         related: ['secantLine', 'axes'],
     },
     {
-        name: 'secantLine', kind: 'object', group: MATH, since: '0.5.0',
+        name: 'secantLine', kind: 'object', group: MATH, since: '0.5.0', guide: ['objects', 'Axes and plots'],
         call: 'secantLine(axes, f, a, b)',
         summary: 'A line through two points of a curve that follows two values.',
         tags: 'derivative, slope, calculus, difference quotient',
         related: ['tangentLine', 'axes'],
     },
     {
-        name: 'dashedGuides', kind: 'object', group: MATH, since: '0.5.0',
+        name: 'dashedGuides', kind: 'object', group: MATH, since: '0.5.0', guide: ['objects', 'Axes and plots'],
         call: 'dashedGuides(axes, x, y)',
         summary: 'Dashed lines from a point of a plot down to both axes.',
         tags: 'guides, coordinates, projection, drop lines',
         related: ['axes', 'dynamic'],
     },
     {
-        name: 'angleMark', kind: 'object', group: MATH, since: '0.5.0',
+        name: 'angleMark', kind: 'object', group: MATH, since: '0.5.0', guide: ['objects', 'Marks'],
         call: 'angleMark(vertex, from, to)',
         summary: 'An arc that marks the angle between two rays.',
         tags: 'angle, geometry, theta, triangle, degrees',
         related: ['rightAngle', 'arc'],
     },
     {
-        name: 'rightAngle', kind: 'object', group: MATH, since: '0.5.0',
+        name: 'rightAngle', kind: 'object', group: MATH, since: '0.5.0', guide: ['objects', 'Marks'],
         call: 'rightAngle(vertex, a, b)',
         summary: 'The square corner that marks a right angle.',
         tags: 'perpendicular, 90 degrees, geometry, triangle, pythagoras',
         related: ['angleMark', 'projectionMark'],
     },
     {
-        name: 'projectionMark', kind: 'object', group: MATH, since: '0.8.2',
+        name: 'projectionMark', kind: 'object', group: MATH, since: '0.8.2', guide: ['objects', 'Marks'],
         call: 'projectionMark(point, origin, towards)',
         summary: 'The perpendicular from a point to a line, with its foot.',
         tags: 'projection, distance, perpendicular, dot product, geometry',
@@ -524,7 +511,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         covers: ['projectToLine'],
     },
     {
-        name: 'matrix', kind: 'object', group: MATH, since: '0.5.0',
+        name: 'matrix', kind: 'object', group: MATH, since: '0.5.0', guide: ['objects', 'Marks'],
         call: 'matrix([[1, 2], [3, 4]])',
         summary: 'A matrix in brackets, of numbers or TeX, for a formula.',
         tags: 'linear algebra, array, brackets, vector, rows and columns',
@@ -546,28 +533,28 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['matrix', 'heatmap'],
     },
     {
-        name: 'braceLabel', kind: 'object', group: MATH, since: '0.5.0',
+        name: 'braceLabel', kind: 'object', group: MATH, since: '0.5.0', guide: ['objects', 'Marks'],
         call: "braceLabel(node, 'x^2')",
         summary: 'A curly brace beside a node, with a label.',
         tags: 'bracket, annotation, span, note',
         related: ['brace', 'callout'],
     },
     {
-        name: 'surroundingBox', kind: 'object', group: MATH, since: '0.5.0',
+        name: 'surroundingBox', kind: 'object', group: MATH, since: '0.5.0', guide: ['objects', 'Marks'],
         call: 'surroundingBox(node)',
         summary: 'A rounded box around a node.',
         tags: 'highlight, frame, outline, border, box in',
         related: ['circumscribe', 'zone'],
     },
     {
-        name: 'labeledDot', kind: 'object', group: MATH, since: '0.5.0',
+        name: 'labeledDot', kind: 'object', group: MATH, since: '0.5.0', guide: ['objects', 'Marks'],
         call: "labeledDot('A')",
         summary: 'A dot with a letter in it, for a point of a figure.',
         tags: 'point, vertex, name, geometry',
         related: ['dot'],
     },
     {
-        name: 'traced', kind: 'object', group: MATH, since: '0.5.0',
+        name: 'traced', kind: 'object', group: MATH, since: '0.5.0', guide: ['objects', 'Marks'],
         call: 'traced(() => point, t0, t1)',
         summary: 'The path that a moving point leaves.',
         tags: 'trail, trace, orbit, follow, history of a point, cycloid',
@@ -581,18 +568,21 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['epicycles'],
     },
     {
-        name: 'epicycles', kind: 'object', group: MATH, since: '0.5.0',
+        name: 'epicycles', kind: 'object', group: MATH, since: '0.5.0', guide: ['objects', 'Fourier'],
         call: 'epicycles(terms, { u: () => u.value })',
         summary: 'Rotating circles that draw a curve, one on the end of another.',
         tags: 'fourier series, rotating vectors, circles, drawing machine',
+        notes: [
+            '{ u } is a function from 0 to 1: one trip around the shape.',
+        ],
         related: ['fourier'],
         covers: ['fourierPoint'],
     },
     {
-        name: 'barChart', kind: 'chart', group: CHARTS, since: '0.5.0',
+        name: 'barChart', kind: 'chart', group: CHARTS, since: '0.5.0', guide: ['objects', 'Charts'],
         call: "barChart([{ label: 'sat', value: 0.6 }, { label: 'ran', value: 0.4 }], { max: 1, ticks: [0, 0.5, 1], labelSize: 30, states: true })",
         summary: 'Bars that grow, move and sort, for amounts by name or for a small distribution.',
-        tags: 'bar graph, ranking, compare, probabilities, softmax, distribution, histogram of categories, sampling, column chart',
+        tags: 'bar graph, ranking, compare, probabilities, softmax, distribution, histogram of categories, sampling, column chart, bars',
         notes: [
             'With max: 1 it is a small distribution on a fixed scale.',
             'chart.enter() and chart.update(values) move the bars.',
@@ -606,7 +596,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         covers: ['BAR_STATES'],
     },
     {
-        name: 'histogram', kind: 'chart', group: CHARTS, since: '0.5.0',
+        name: 'histogram', kind: 'chart', group: CHARTS, since: '0.5.0', guide: ['objects', 'Charts'],
         call: 'histogram(samples, { bins: 20, range: [0, 1], labelSize: 30 })',
         summary: 'How many samples fall in each bin, with samples that drop in and a threshold that counts.',
         tags: 'distribution, bins, frequency, samples, bell curve, threshold',
@@ -618,7 +608,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['barChart', 'unitChart'],
     },
     {
-        name: 'scatter', kind: 'chart', group: CHARTS, since: '0.5.0',
+        name: 'scatter', kind: 'chart', group: CHARTS, since: '0.5.0', guide: ['objects', 'Scatter planes'],
         call: "scatter([{ x: 1, y: 2, name: 'A', group: 'fruit' }, { x: 4, y: 5, name: 'q', query: true }])",
         summary: 'Points on two axes, with names, groups, nearest neighbors and areas.',
         tags: 'scatter plot, embeddings, clusters, k-means, nearest neighbor, correlation, similarity, vector search',
@@ -628,28 +618,28 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['axes', 'unitChart'],
     },
     {
-        name: 'lineChart', kind: 'chart', group: CHARTS, since: '0.5.0',
+        name: 'lineChart', kind: 'chart', group: CHARTS, since: '0.5.0', guide: ['objects', 'Charts'],
         call: "lineChart([{ name: 'p95', values: [...] }])",
         summary: 'Series as lines with their names at the end.',
         tags: 'time series, trend, latency, over time, line graph, p95',
         related: ['axes', 'sparkline'],
     },
     {
-        name: 'pie', kind: 'chart', group: CHARTS, since: '0.5.0',
+        name: 'pie', kind: 'chart', group: CHARTS, since: '0.5.0', guide: ['objects', 'Charts'],
         call: "pie([{ label: 'A', value: 3 }])",
         summary: 'A pie of shares that add up to one whole.',
-        tags: 'share, proportion, percent, parts of a whole',
+        tags: 'share, proportion, percent, parts of a whole, percentage',
         related: ['donut', 'segmentedBar'],
     },
     {
-        name: 'donut', kind: 'chart', group: CHARTS, since: '0.5.0',
+        name: 'donut', kind: 'chart', group: CHARTS, since: '0.5.0', guide: ['objects', 'Charts'],
         call: "donut([{ label: 'A', value: 3 }])",
         summary: 'A ring of shares, with room for a number in the middle.',
-        tags: 'share, proportion, percent, ring chart',
+        tags: 'share, proportion, percent, ring chart, percentage, progress ring',
         related: ['pie', 'segmentedBar'],
     },
     {
-        name: 'heatmap', kind: 'chart', group: CHARTS, since: '0.5.0',
+        name: 'heatmap', kind: 'chart', group: CHARTS, since: '0.5.0', guide: ['objects', 'Tensor grids'],
         call: "heatmap(rows, { size: 32, values: true, axes: ['seq', 'd'] })",
         summary: 'A grid of cells with colors, for a tensor, an image, a kernel or a table of values.',
         tags: 'tensor, matrix, grid, weights, activations, convolution, cells, correlation, color grid',
@@ -661,14 +651,14 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         covers: ['CELL_STATES'],
     },
     {
-        name: 'sparkline', kind: 'chart', group: CHARTS, since: '0.5.0',
+        name: 'sparkline', kind: 'chart', group: CHARTS, since: '0.5.0', guide: ['objects', 'Pictograms'],
         call: 'sparkline(values)',
         summary: 'A trend as small as a word, beside a number.',
         tags: 'mini chart, inline trend, tiny graph',
         related: ['lineChart', 'metricTile'],
     },
     {
-        name: 'dotChart', kind: 'chart', group: CHARTS, since: '0.8.2',
+        name: 'dotChart', kind: 'chart', group: CHARTS, since: '0.8.2', guide: ['objects', 'Charts'],
         call: "dotChart([{ label: 'blocks', value: 0.89, low: 0.87, high: 0.91 }], { domain: [0, 1] })",
         summary: 'One row for each item, with a dot on a shared axis and a line for its interval.',
         tags: 'confidence interval, estimate, forest plot, error bars, benchmark results, compare scores, log scale',
@@ -679,10 +669,10 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['barChart', 'numberLine'],
     },
     {
-        name: 'unitChart', kind: 'chart', group: CHARTS, since: '0.8.2',
+        name: 'unitChart', kind: 'chart', group: CHARTS, since: '0.8.2', guide: ['objects', 'Charts'],
         call: "unitChart([{ count: 262 }, { count: 39, color: 'green', label: '39 better' }], { rows: 11, mixed: true, plain: true })",
         summary: 'One mark for each unit, in groups that a film colors and moves.',
-        tags: 'waffle, people, dots, counts, one in ten, population, icon array, survey',
+        tags: 'waffle, people, dots, counts, one in ten, population, icon array, survey, percent',
         notes: [
             'chart.enter(), chart.paint() and chart.rearrange({ split: true }) animate it.',
         ],
@@ -692,7 +682,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         name: 'segmentedBar', kind: 'chart', group: CHARTS, since: '0.8.2',
         call: "segmentedBar([{ name: 'system', value: 1200 }, { name: 'history', value: 8200 }], { capacity: 16000, title: 'context window', free: 'free' })",
         summary: 'One bar in named parts to scale, for a budget against a capacity or for shares.',
-        tags: 'stacked bar, context window, tokens, memory budget, capacity, over the limit, allocation, overflow',
+        tags: 'stacked bar, context window, tokens, memory budget, capacity, over the limit, allocation, overflow, percentages',
         notes: [
             'Each part has its name and its amount under it, and the readout counts the total.',
             "bar.resize('history', 186) grows or shrinks a part.",
@@ -709,6 +699,9 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         call: "metricTile({ label: 'Throughput', value: 32.1, digits: 1, suffix: ' fps', delta: '+2.1x faster', color: 'green' })",
         summary: 'A tile with one large number that counts, its label and its change.',
         tags: 'kpi, statistic, dashboard, number card, delta, throughput',
+        notes: [
+            'tile.enter() traces the frame and counts up, and tile.countTo(next) counts to another value.',
+        ],
         related: ['counter', 'sparkline', 'card'],
     },
     {
@@ -719,7 +712,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['namedBox', 'card', 'connector'],
     },
     {
-        name: 'connector', kind: 'object', group: SYSTEMS, since: '0.5.0',
+        name: 'connector', kind: 'object', group: SYSTEMS, since: '0.5.0', guide: ['objects', 'Messages on a line'],
         call: 'connector(a, b, { label })',
         summary: 'A line between two things that goes around what is in the way, and sends messages along it.',
         tags: 'edge, link, arrow, wire, request, response, packet, network, message, signal, architecture',
@@ -744,14 +737,14 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         name: 'callout', kind: 'object', group: SYSTEMS, since: '0.5.0',
         call: "callout(node, 'Why this matters')",
         summary: 'A note with a line to what it is about.',
-        tags: 'annotation, label, pointer, comment, explain',
+        tags: 'annotation, label, pointer, comment, explain, speech bubble',
         related: ['braceLabel', 'beside', 'tag'],
     },
     {
         name: 'pictogram', kind: 'object', group: SYSTEMS, since: '0.8.2',
         call: "pictogram('graph', { size: 96, accent: 'teal' })",
         summary: 'A small line picture of a concept by its name: database, chip, lock, user, model, workflow.',
-        tags: 'icon, symbol, sign, glyph, logo, emoji',
+        tags: 'icon, symbol, sign, glyph, logo, emoji, database, clock, cloud, warning, truck',
         notes: [
             'PICTOGRAMS lists every name.',
         ],
@@ -800,7 +793,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['crossThrough', 'zone', 'lanes'],
     },
     {
-        name: 'crossThrough', kind: 'motion', group: SYSTEMS, since: '0.8.2',
+        name: 'crossThrough', kind: 'motion', group: SYSTEMS, since: '0.8.2', guide: ['objects', 'Boundaries'],
         call: "crossThrough([calls, wall], calls.x(0.5), { direction: 'round' })",
         summary: 'One mark goes through several boundary lines, and each line counts it.',
         tags: 'cross, pass, layers, system call, boundary',
@@ -817,7 +810,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['tagTrack', 'chip'],
     },
     {
-        name: 'tagTrack', kind: 'object', group: SYSTEMS, since: '0.8.2',
+        name: 'tagTrack', kind: 'object', group: SYSTEMS, since: '0.8.2', guide: ['objects', 'Tags'],
         call: "tagTrack([{ at: 0, word: 'PLAN' }, { at: 12, word: 'MEASURED', color: 'green' }], { until: 30 }).at(-912, -490)",
         summary: 'A tag that changes with the time, at one place of the screen.',
         tags: 'badge, status, changing label, phase',
@@ -875,7 +868,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         name: 'dateLine', kind: 'object', group: SYSTEMS, since: '0.8.2',
         call: "dateLine([{ at: 2020, label: 'the first paper' }, { at: '2025-06-10', label: 'the newsletter', color: 'orange' }, { at: '2026-03-24', label: 'the technical report', note: 'names the system' }], { width: 1600, from: 2020, to: 2027 })",
         summary: 'A line of time with events at their dates and labels that do not meet.',
-        tags: 'timeline, history, years, milestones, releases, chronology, roadmap, versions',
+        tags: 'timeline of events, timeline, history, years, milestones, releases, chronology, roadmap, versions',
         notes: [
             'The object places the labels over the line and under it so that no two meet.',
             "An event with no label is a mark only (mark: 'dot', 'star' or 'ring'), marks that are near take rows, and record.light(index) gives one event the accent color and a ring.",
@@ -907,7 +900,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         name: 'table', kind: 'object', group: SYSTEMS, since: '0.8.2',
         call: "table(['case', { key: 'old', label: 'old prompt', align: 'center' }, { key: 'score', total: 'sum' }], [{ id: 'overdue', case: 'page is overdue', old: { state: 'pending' }, score: 0.4 }], { maxRows: 6 })",
         summary: 'A table with rows that have an identity, cells with states, totals, and sorting that moves the rows.',
-        tags: 'rows, columns, spreadsheet, results, evaluation, ledger, database, records, cells, sort, scoreboard',
+        tags: 'rows, columns, spreadsheet, results, evaluation, ledger, database, records, cells, sort, scoreboard, database',
         notes: [
             'A cell holds a text or a number, and a state gives it a color and a mark (pass, fail, warn, pending, skip).',
             "results.light('overdue', 'old') moves one marker to a row, a column or a cell.",
@@ -932,7 +925,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['chipRow', 'tag', 'namedBox'],
     },
     {
-        name: 'chipRow', kind: 'object', group: SYSTEMS, since: '0.8.2',
+        name: 'chipRow', kind: 'object', group: SYSTEMS, since: '0.8.2', guide: ['objects', 'Chips and named boxes'],
         call: "chipRow(['KVM', 'seccomp', 'cgroups'], { maxWidth: 600 }).at(-900, 300)",
         summary: 'Chips in a row, which start a new line at a width.',
         tags: 'badges, keywords, tags, list of names, technologies',
@@ -968,7 +961,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['tree', 'connector', 'neuralNet'],
     },
     {
-        name: 'tree', kind: 'object', group: SYSTEMS, since: '0.5.0',
+        name: 'tree', kind: 'object', group: SYSTEMS, since: '0.5.0', guide: ['objects', 'Graphs and networks'],
         call: "tree({ id: 'the', label: 'The dog', children: [{ id: 'ran', label: 'ran', weight: 0.6 }, { id: 'slept', label: 'slept', weight: 0.4 }] }, { score: 'product', shown: 0, width: 1400 })",
         summary: 'A layered tree that grows, lights a path and prunes, for search, continuations or decisions.',
         tags: 'hierarchy, beam search, decision tree, branches, search tree, mcts, parse tree, recursion, root and leaves',
@@ -983,7 +976,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['graph', 'layerStack'],
     },
     {
-        name: 'arrayCells', kind: 'object', group: SYSTEMS, since: '0.5.0',
+        name: 'arrayCells', kind: 'object', group: SYSTEMS, since: '0.5.0', guide: ['objects', 'Code and tokens'],
         call: 'arrayCells([3, 1, 4])',
         summary: 'A row of boxes for an array or a buffer.',
         tags: 'list, memory, buffer, stack, index, algorithm, sorting, cells',
@@ -1050,25 +1043,26 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         covers: ['STACK_STATES'],
     },
     {
-        name: 'codeBlock', kind: 'object', group: SYSTEMS, since: '0.5.0',
+        name: 'codeBlock', kind: 'object', group: SYSTEMS, since: '0.5.0', guide: ['objects', 'Code and tokens'],
         call: 'codeBlock(source, { language })',
         summary: 'Highlighted code or data as glyphs, with parts that a film selects.',
         tags: 'source code, snippet, program, json, yaml, python, syntax, listing, config',
         notes: [
             "block.find('a + b') selects a part.",
+            "{ language: 'json' } or 'yaml' colors data, with its keys in one color.",
         ],
         related: ['morphCode', 'terminal'],
         covers: ['CODE_LANGUAGES', 'tokenize'],
     },
     {
-        name: 'morphCode', kind: 'motion', group: SYSTEMS, since: '0.5.0',
+        name: 'morphCode', kind: 'motion', group: SYSTEMS, since: '0.5.0', guide: ['objects', 'Code and tokens'],
         call: 'morphCode(before, after)',
         summary: 'Change one code block to the next version, with the tokens that stay moving to their place.',
         tags: 'edit code, refactor, diff, transition, code change',
         related: ['codeBlock', 'morphMatching'],
     },
     {
-        name: 'terminal', kind: 'object', group: SYSTEMS, since: '0.8.2',
+        name: 'terminal', kind: 'object', group: SYSTEMS, since: '0.8.2', guide: ['objects', 'Terminal output'],
         call: "terminal([{ text: './one-byte', kind: 'command' }, 'minor faults:              1'], { title: 'runs/01-one-byte.txt', note: 'Linux 7.0, arm64, 2026-11-08' })",
         summary: 'The output of a real program in a panel, with commands that are typed and lines that print.',
         tags: 'console, shell, command line, cli, bash, prompt, output, log',
@@ -1079,14 +1073,14 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['codeBlock', 'typewriter', 'eventLog'],
     },
     {
-        name: 'neuralNet', kind: 'object', group: SYSTEMS, since: '0.5.0',
+        name: 'neuralNet', kind: 'object', group: SYSTEMS, since: '0.5.0', guide: ['objects', 'Code and tokens'],
         call: 'neuralNet([3, 4, 2])',
         summary: 'Layers of neurons with their edges.',
         tags: 'neural network, perceptron, mlp, deep learning, layers, weights',
         related: ['layerStack', 'graph'],
     },
     {
-        name: 'tokens', kind: 'object', group: SYSTEMS, since: '0.5.0',
+        name: 'tokens', kind: 'object', group: SYSTEMS, since: '0.5.0', guide: ['objects', 'Token strips'],
         call: "tokens(['The', ' cat', ' sat'], { size: 40, rows: { id: [464, 3797, 3332] }, spans: [{ from: 1, to: 2, label: 'words' }] })",
         summary: 'A strip of token cells with rows of values, states, splits and merges, for a tokenizer or a decoder.',
         tags: 'tokenizer, words, bytes, bpe, llm, text pieces, masking, context window, sequence, decoding',
@@ -1105,7 +1099,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         covers: ['TOKEN_STATES'],
     },
     {
-        name: 'attentionMatrix', kind: 'object', group: SYSTEMS, since: '0.5.0',
+        name: 'attentionMatrix', kind: 'object', group: SYSTEMS, since: '0.5.0', guide: ['objects', 'Attention matrices'],
         call: "attentionMatrix(queries, keys, weights, { mask: 'causal' })",
         summary: 'A heatmap of attention weights with queries and keys, and a causal mask.',
         tags: 'transformer, self-attention, softmax, weights, query key value, llm, causal mask',
@@ -1116,7 +1110,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['heatmap', 'layerStack', 'tokens'],
     },
     {
-        name: 'scene3d', kind: 'object', group: THREE, since: '0.5.0',
+        name: 'scene3d', kind: 'object', group: THREE, since: '0.5.0', guide: ['three-d', 'A scene and a camera'],
         call: 'scene3d({ phi, theta }) or scene3d({ eye, target, lens })',
         summary: 'A 3D view that draws vector marks: curves, surfaces, points and panels, with a camera that turns.',
         tags: '3d scene, space, camera, orbit, perspective, view, rotate',
@@ -1127,7 +1121,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['axes3d', 'surface', 'solid3d'],
     },
     {
-        name: 'axes3d', kind: 'object', group: THREE, since: '0.5.0',
+        name: 'axes3d', kind: 'object', group: THREE, since: '0.5.0', guide: ['three-d', 'A scene and a camera'],
         call: 'axes3d({ x, y, z })',
         summary: 'Three axes in space.',
         tags: '3d coordinates, x y z, plot, space',
@@ -1141,7 +1135,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['parametricSurface', 'contourPaths', 'scene3d'],
     },
     {
-        name: 'isosurface', kind: 'object', group: THREE, since: '0.9.0',
+        name: 'isosurface', kind: 'object', group: THREE, since: '0.9.0', guide: ['objects', 'Scientific scales and fields'],
         call: 'isosurface((x, y, z) => x*x + y*y + z*z, { x: [-2, 2], y: [-2, 2], z: [-2, 2], level: 1 })',
         summary: 'A mesh of the places where a function of x, y and z has one value.',
         tags: 'implicit surface, orbital, density, level set, blob, electron cloud',
@@ -1151,66 +1145,67 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['surface', 'contourPaths', 'field3d'],
     },
     {
-        name: 'molecule3d', kind: 'object', group: THREE, since: '0.9.0',
+        name: 'molecule3d', kind: 'object', group: THREE, since: '0.9.0', guide: ['objects', 'Scientific scales and fields'],
         call: 'molecule3d({ atoms: [{ id, element, position }], bonds: [{ from, to, order }] })',
         summary: 'A molecule of balls and sticks from coordinates that you supply.',
         tags: 'chemistry, atoms, bonds, structure, protein, compound',
         notes: [
             'Also accepts one supported V2000 MOL/SDF record, without inferring geometry.',
+            'atom(id) and bond(from, to) give its parts. It is a Scene3D, so orbit and fly work on it.',
         ],
         related: ['scene3d', 'sphere'],
     },
     {
-        name: 'parametricSurface', kind: 'object', group: THREE, since: '0.5.0',
+        name: 'parametricSurface', kind: 'object', group: THREE, since: '0.5.0', guide: ['three-d', 'Surfaces'],
         call: 'parametricSurface((u, v) => [x, y, z], [0, 1], [0, 1])',
         summary: 'A surface from a function of u and v, such as a torus or a Mobius band.',
         tags: 'torus, mobius, 3d plot, manifold, tube, shape',
         related: ['surface', 'mesh3d'],
     },
     {
-        name: 'sphere', kind: 'object', group: THREE, since: '0.5.0',
+        name: 'sphere', kind: 'object', group: THREE, since: '0.5.0', guide: ['three-d', 'Surfaces'],
         call: 'sphere(radius)',
         summary: 'A shaded sphere in a 3D view.',
         tags: 'ball, globe, planet, earth, round, 3d',
         related: ['scene3d', 'mesh3d'],
     },
     {
-        name: 'curve3d', kind: 'object', group: THREE, since: '0.5.0',
+        name: 'curve3d', kind: 'object', group: THREE, since: '0.5.0', guide: ['three-d', 'Curves, points, and trails'],
         call: 'curve3d((t) => [x, y, z], t0, t1)',
         summary: 'A curve in space from a function.',
         tags: 'helix, spiral, knot, trajectory, 3d line, orbit',
         related: ['trail3d', 'parametric'],
     },
     {
-        name: 'line3d', kind: 'object', group: THREE, since: '0.5.0',
+        name: 'line3d', kind: 'object', group: THREE, since: '0.5.0', guide: ['three-d', 'Curves, points, and trails'],
         call: 'line3d(a, b)',
         summary: 'A straight line in space between two points.',
         tags: 'segment, 3d edge, axis',
         related: ['vector3d', 'curve3d'],
     },
     {
-        name: 'vector3d', kind: 'object', group: THREE, since: '0.5.0',
+        name: 'vector3d', kind: 'object', group: THREE, since: '0.5.0', guide: ['three-d', 'Curves, points, and trails'],
         call: 'vector3d(from, to)',
         summary: 'An arrow in space.',
         tags: '3d arrow, direction, force, velocity, normal',
         related: ['line3d', 'arrow'],
     },
     {
-        name: 'points3d', kind: 'object', group: THREE, since: '0.5.0',
+        name: 'points3d', kind: 'object', group: THREE, since: '0.5.0', guide: ['three-d', 'Curves, points, and trails'],
         call: 'points3d(points)',
         summary: 'Many points in space, from a list or from a function of the time.',
         tags: 'point cloud, scatter, stars, embeddings, particles, 3d data, swarm',
         related: ['point3d', 'dots', 'instances3d'],
     },
     {
-        name: 'point3d', kind: 'object', group: THREE, since: '0.5.0',
+        name: 'point3d', kind: 'object', group: THREE, since: '0.5.0', guide: ['three-d', 'Curves, points, and trails'],
         call: 'point3d(() => [x, y, z])',
         summary: 'One point in space that can move.',
         tags: '3d dot, particle, marker',
         related: ['points3d', 'trail3d'],
     },
     {
-        name: 'trail3d', kind: 'object', group: THREE, since: '0.5.0',
+        name: 'trail3d', kind: 'object', group: THREE, since: '0.5.0', guide: ['three-d', 'Curves, points, and trails'],
         call: 'trail3d(() => point, t0, t1, { tail })',
         summary: 'The trace behind a point that moves in space.',
         tags: 'orbit, path, lorenz, attractor, tail, comet',
@@ -1224,7 +1219,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['axes3d', 'floor3d'],
     },
     {
-        name: 'label3d', kind: 'object', group: THREE, since: '0.5.0',
+        name: 'label3d', kind: 'object', group: THREE, since: '0.5.0', guide: ['three-d', 'Curves, points, and trails'],
         call: "label3d('x', [1, 0, 0])",
         summary: 'A label at a point in space that looks to the screen.',
         tags: 'text in 3d, name, annotation, axis label',
@@ -1241,7 +1236,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['label3d', 'solid3d', 'prop3d'],
     },
     {
-        name: 'cameraPath', kind: 'motion', group: CAMERA, since: '0.11.0',
+        name: 'cameraPath', kind: 'motion', group: CAMERA, since: '0.11.0', guide: ['shaders', 'A camera through poses'],
         call: "shader({ camera: cameraPath([[0, { eye: [0, -9, 3], target: [0, 0, 1], aperture: 0.02 }], [c.cue('the bell'), { eye: [0, -3, 1.2], target: [0, 0, 1] }]], { shake: (t) => hit(t, 4, { size: 0.01 }) }) })",
         summary: 'A film camera that goes through poses at times, with no jump and no overshoot, for a shader or a scene of solids.',
         tags: 'camera move, fly, dolly, orbit, push in, crane, handheld, breath of a hand, shake, rack focus, poses, keyframes of a camera',
@@ -1253,7 +1248,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['shader', 'solid3d', 'hit', 'focusOn', 'shots'],
     },
     {
-        name: 'tileAt', kind: 'helper', group: THREE, since: '0.11.0',
+        name: 'tileAt', kind: 'helper', group: THREE, since: '0.11.0', guide: ['shaders', 'Noise that is read'],
         call: 'const [fbm] = tileAt([x, y, 0])',
         summary: 'What tile(p) of the GLSL of a shader is at a place, to stand a thing of the film on a ground from that noise.',
         tags: 'noise, terrain, ground height, shader, place on the ground',
@@ -1266,10 +1261,10 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         name: 'shader', kind: 'object', group: THREE, since: '0.11.0', needs: ['gpu'], guide: ['shaders', 'A first picture'],
         call: "shader({ camera: { eye: [0, -6, 2], target: [0, 0, 1], aperture: 0.02 }, uniforms: { warm: '#ffc890' }, glsl: `float map(vec3 p) { ... } vec3 light(Ray ray) { Hit hit = march(ray); ... }` })",
         summary: 'A picture from a few lines of GLSL that a GPU draws, with focus, motion blur and a library of functions.',
-        tags: 'glsl, ray marching, realistic, fog, sea, sky, water, cinematic, fragment shader, shadertoy, macro shot, landscape',
+        tags: 'glsl, ray marching, realistic, fog, sea, sky, water, cinematic, fragment shader, shadertoy, macro shot, landscape, lightning',
         notes: [
             'vec3 light(Ray ray) is a scene in space, and vec4 paint(vec2 at) is a drawing on the stage.',
-            'A library of GLSL is there by name: noise, fbm, tile (noise that is read, so it costs little), sdBox, smin, march, hitBall, shadow, shade, the light of a window, lamp, sky, stars, fog, waves, snowfall, sparks. Search it: vizmatic catalog search fog --kind glsl.',
+            'A library of GLSL is there by name: noise, fbm, tile (noise that is read, so it costs little), sdBox, smin, march, hitBall, shadow, shade, the light of a window, lamp, around, sky, stars, fog, lampAir, throughAir, waves, snowfall, sparks. Search it: vizmatic catalog search fog --kind glsl.',
             'points: { flies: { at, color, size, reach } } is many small lights, and node.spot([x, y, z]) is a point of the scene on the stage.',
         ],
         related: ['letters', 'picture', 'numbers', 'field3d'],
@@ -1298,7 +1293,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['shader', 'letters', 'picture'],
     },
     {
-        name: 'picture', kind: 'object', group: THREE, since: '0.11.0', needs: ['gpu'],
+        name: 'picture', kind: 'object', group: THREE, since: '0.11.0', needs: ['gpu'], guide: ['shaders', 'Letters, drawings and lists'],
         call: 'shader({ textures: { page: picture(sheet, { width: 2 }) }, glsl })',
         summary: 'A drawing of the stage or an image as a texture for a shader.',
         tags: 'texture, image on a wall, page in a scene, screen, poster',
@@ -1327,7 +1322,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['solid3d', 'isosurface', 'glsl/smin'],
     },
     {
-        name: 'part3d', kind: 'object', group: THREE, since: '0.11.0',
+        name: 'part3d', kind: 'object', group: THREE, since: '0.11.0', guide: ['three-d', 'Solids'],
         call: 'part3d(mesh, { color, rough, metal, through, texture }, pose3d({ at, turn }))',
         summary: 'A mesh with a material and a place, for a scene of solids.',
         tags: 'mesh, color, metal, glass, rough, 3d object, texture, plastic',
@@ -1337,14 +1332,14 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['mesh3d', 'rig3d', 'solid3d'],
     },
     {
-        name: 'instances3d', kind: 'object', group: THREE, since: '0.11.0',
+        name: 'instances3d', kind: 'object', group: THREE, since: '0.11.0', guide: ['three-d', 'Many things'],
         call: "instances3d(mesh3d.box(0.1, 0.1, 0.1), { color: '#4af' }, 4000, (i, t) => ({ at: [i % 64, Math.floor(i / 64), 0], color, glow }))",
         summary: 'Thousands of small things in a scene of solids, each with a place, a color and a glow.',
-        tags: 'many, thousands, cubes, voxels, tensor, wafer, swarm, crowd of blocks, data center, grid of lights',
+        tags: 'many, thousands, cubes, voxels, tensor, wafer, swarm, crowd of blocks, data center, grid of lights, audience, people in rows',
         related: ['points3d', 'dots', 'solid3d'],
     },
     {
-        name: 'floor3d', kind: 'object', group: THREE, since: '0.11.0',
+        name: 'floor3d', kind: 'object', group: THREE, since: '0.11.0', guide: ['three-d', 'A product shot'],
         call: 'solid3d({ ...studio3d({ size: 4 }), eye, target }).add(floor3d(), chip)',
         summary: 'A dark floor that shows the scene as a soft mirror, for a picture of a product.',
         tags: 'reflection, mirror, ground, stage, product shot, studio',
@@ -1354,7 +1349,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['studio3d', 'solid3d'],
     },
     {
-        name: 'mesh3d', kind: 'object', group: THREE, since: '0.11.0',
+        name: 'mesh3d', kind: 'object', group: THREE, since: '0.11.0', guide: ['three-d', 'Solids'],
         call: 'mesh3d.sheet((u, v) => [x, y, z], nu, nv)',
         summary: 'Meshes to build things from: box, ball, capsule, tube, lathe, loft, extrude, sheet, merge and paint.',
         tags: 'geometry, model, cylinder, vase, cube, cloth, custom 3d shape, build an object',
@@ -1364,10 +1359,10 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['part3d', 'solid3d', 'parametricSurface'],
     },
     {
-        name: 'figure3d', kind: 'person', group: THREE, since: '0.11.0',
+        name: 'figure3d', kind: 'person', group: THREE, since: '0.11.0', guide: ['three-d', 'People'],
         call: "figure3d({ wear: 'suit', hair: 'side', pose: 'stand', at: [0, 0, 0] })",
         summary: 'A person for a scene of solids, with clothes, a face, hands, and poses such as walk, sit, type and point.',
-        tags: 'human, man, woman, child, people, character, body, worker, engineer, teacher, presenter, crowd, actor, walking, sitting, standing, typing, pointing, reading, waving, running',
+        tags: 'human, man, woman, child, people, character, body, worker, engineer, teacher, presenter, crowd, actor, walking, sitting, standing, typing, pointing, reading, waving, running, audience',
         notes: [
             'pose is a name such as walk, sit, type, point or carry, joints, or a function of the time.',
             "hands: { right: (t) => lever.spot('grip', t) } and look: [x, y, z] take points of the scene, and walk: { path } walks with feet that do not slide.",
@@ -1376,20 +1371,24 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['walk3d', 'figurePoses', 'prop3d', 'solid3d'],
     },
     {
-        name: 'walk3d', kind: 'person', group: THREE, since: '0.11.0',
+        name: 'walk3d', kind: 'person', group: THREE, since: '0.11.0', guide: ['three-d', 'People'],
         call: 'walk3d([[-2, 0, 0], [1, 0.5, 0]], { from: 1 })',
         summary: 'A walk of a person along points of the floor, with feet that do not slide.',
         tags: 'person who walks, walking, stroll, steps, path, pedestrian',
         notes: [
             'walk.to is when it ends.',
+            'figure3d({ walk }) takes it.',
         ],
         related: ['figure3d', 'figurePoses'],
     },
     {
-        name: 'figurePoses', kind: 'person', group: THREE, since: '0.11.0',
+        name: 'figurePoses', kind: 'person', group: THREE, since: '0.11.0', guide: ['three-d', 'People'],
         call: "figurePoses([[0, 'stand'], [1, 'point'], [2, 'point'], [2.8, 'stand']])",
         summary: 'A person that goes from pose to pose over the time.',
         tags: 'acting, gesture, keyframes, animation of a person, choreography',
+        notes: [
+            'figure3d({ pose }) takes it.',
+        ],
         related: ['figure3d', 'walk3d', 'blendPoses'],
     },
     {
@@ -1408,19 +1407,19 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         name: 'fromSvg', kind: 'object', group: BRIDGE, since: '0.5.0',
         call: 'fromSvg(svgText)',
         summary: 'An SVG as shapes that a film can animate.',
-        tags: 'logo, import, icon, illustration, svg file, trace',
+        tags: 'logo, import, icon, illustration, svg file, trace, map, logo reveal',
         related: ['svgPath', 'image', 'fromComponent'],
     },
     {
         name: 'image', kind: 'object', group: BRIDGE, since: '0.7.2',
         call: 'image(dataUrl, { width: 400 })',
         summary: 'A picture file on the stage: a logo, a photo or a screenshot, that fades and moves as a node.',
-        tags: 'photo, png, jpeg, screenshot, logo, bitmap, figure, picture',
+        tags: 'photo, png, jpeg, screenshot, logo, bitmap, figure, picture, video still, map',
         related: ['fromSvg', 'picture', 'layer'],
         covers: ['resolveImageAsset'],
     },
     {
-        name: 'fromComponent', kind: 'object', group: BRIDGE, since: '0.5.0', needs: ['node'],
+        name: 'fromComponent', kind: 'object', group: BRIDGE, since: '0.5.0', needs: ['node'], module: 'vizmatic/stage/export',
         call: 'await fromComponent(<Flow ... />, { width, height })',
         summary: 'A TSX figure as shapes that a film can animate.',
         tags: 'react, figure, diagram, import, component, jsx',
@@ -1431,7 +1430,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['fromSvg'],
     },
     {
-        name: 'narration', kind: 'motion', group: TIMING, since: '0.7.2',
+        name: 'narration', kind: 'motion', group: TIMING, since: '0.7.2', guide: ['narrated-films', 'The film'],
         call: "narration(s, timing).scene('intro').on('a spoken phrase', () => s.play(...))",
         summary: 'Place changes of the picture on the measured words of a voice.',
         tags: 'voice over, captions, sync, cue, speech, timing, subtitles',
@@ -1439,7 +1438,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         covers: ['captionLines'],
     },
     {
-        name: 'narrated', kind: 'template', group: TIMING, since: '0.8.2',
+        name: 'narrated', kind: 'template', group: TIMING, since: '0.8.2', guide: ['narrated-films', 'The film'],
         call: 'export default narrated({ title, timing, scenes: { hook, close } })',
         summary: 'A whole film that follows a recorded voice: title card, scenes, fades and cues on spoken phrases.',
         tags: 'voice over, lesson, scenes, explainer, narration, film shell, documentary',
@@ -1453,20 +1452,20 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         covers: ['firstSceneTransitions'],
     },
     {
-        name: 'sceneArea', kind: 'layout', group: LAYOUT, since: '0.8.2',
+        name: 'sceneArea', kind: 'layout', group: LAYOUT, since: '0.8.2', guide: ['layout', 'The pieces'],
         call: 'sceneArea()',
         summary: 'The area for content as a region, to cut into columns, rows and insets with no pixel numbers.',
         tags: 'region, columns, split screen, margins, safe area, two columns, grid',
         notes: [
-            'A region is a Box. area.columns([2, 1]) and area.rows(3) cut it, and area.inset, area.beside and area.point give its parts, with no pixel numbers.',
+            "A region is a Box: area.columns([2, 1]), area.rows(3), area.inset('normal'), area.beside(picture, 'under') and area.point('top right') cut it with no pixel numbers.",
         ],
         related: ['sceneKit', 'place', 'fitted'],
     },
     {
-        name: 'row', kind: 'layout', group: LAYOUT, since: '0.8.2',
+        name: 'row', kind: 'layout', group: LAYOUT, since: '0.8.2', guide: ['layout', 'The pieces'],
         call: "row([icon, name, chip('virtio')], { gap: 'tight' })",
         summary: 'Lay items out from left to right by their measures.',
-        tags: 'horizontal, side by side, flex, inline, align, icons in a line',
+        tags: 'horizontal, side by side, flex, inline, align, icons in a line, before and after',
         notes: [
             'It moves the nodes, leaves each one its own, and returns a block: s.add(block) puts its nodes on the stage.',
             'A gap is tight, normal, wide or loose, or none, or a number.',
@@ -1475,7 +1474,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         covers: ['GAP'],
     },
     {
-        name: 'column', kind: 'layout', group: LAYOUT, since: '0.8.2',
+        name: 'column', kind: 'layout', group: LAYOUT, since: '0.8.2', guide: ['layout', 'The pieces'],
         call: "column([title, rows, note], { gap: 'wide' })",
         summary: 'Lay items out from top to bottom by their measures.',
         tags: 'vertical, stack, list, bullet list, under each other, align',
@@ -1485,7 +1484,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['row', 'grid', 'place'],
     },
     {
-        name: 'grid', kind: 'layout', group: LAYOUT, since: '0.8.2',
+        name: 'grid', kind: 'layout', group: LAYOUT, since: '0.8.2', guide: ['layout', 'The pieces'],
         call: "grid([icon, name, null, note], { columns: 2, gap: 'tight', even: true })",
         summary: 'Lay items out as a table, row by row, with columns as wide as their widest item.',
         tags: 'rows and columns, table of items, matrix of cards, gallery, align',
@@ -1495,7 +1494,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['row', 'column', 'table'],
     },
     {
-        name: 'place', kind: 'layout', group: LAYOUT, since: '0.8.2',
+        name: 'place', kind: 'layout', group: LAYOUT, since: '0.8.2', guide: ['layout', 'The pieces'],
         call: "place(block, region, 'top left')",
         summary: 'Put an item at the middle, an edge or a corner of a region.',
         tags: 'position, align, center, corner, anchor, middle',
@@ -1505,7 +1504,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['beside', 'sceneArea', 'fitted'],
     },
     {
-        name: 'beside', kind: 'layout', group: LAYOUT, since: '0.8.2',
+        name: 'beside', kind: 'layout', group: LAYOUT, since: '0.8.2', guide: ['layout', 'The pieces'],
         call: "beside(note, chip, 'right', 'tight')",
         summary: 'Put an item left, right, above or under another thing, by their measures.',
         tags: 'next to, relative position, note, label, adjacent, under, above',
@@ -1515,26 +1514,27 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['place', 'between', 'callout'],
     },
     {
-        name: 'between', kind: 'layout', group: LAYOUT, since: '0.8.2',
+        name: 'between', kind: 'layout', group: LAYOUT, since: '0.8.2', guide: ['layout', 'The pieces'],
         call: 'between(upper, lower)',
         summary: 'The room between two things, as a region.',
         tags: 'gap, space, middle, region',
         related: ['beside', 'place'],
     },
     {
-        name: 'fitted', kind: 'layout', group: LAYOUT, since: '0.8.2',
+        name: 'fitted', kind: 'layout', group: LAYOUT, since: '0.8.2', guide: ['layout', 'The pieces'],
         call: 'fitted(region, (width) => lanes(names, events, { width }))',
         summary: 'Build an object so that all of it is as wide as a region.',
         tags: 'fit, full width, scale to fit, fill, responsive',
         related: ['sceneArea', 'fitSize'],
     },
     {
-        name: 'boxOf', kind: 'layout', group: LAYOUT, since: '0.8.2',
+        name: 'boxOf', kind: 'layout', group: LAYOUT, since: '0.8.2', guide: ['layout', 'The pieces'],
         call: 'boxOf(node)',
         summary: 'The measure of a node, a block or a list, with its edges, its middle and its corners.',
         tags: 'bounds, bounding box, size, width, height, measure',
         notes: [
             'A text measures as its line box, and hidden parts count.',
+            "It is a Box with left, right, top, bottom, cx, cy, and point('bottom').",
         ],
         related: ['place', 'beside'],
     },
@@ -1549,7 +1549,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         name: 'draw', kind: 'motion', group: REVEAL, since: '0.5.0',
         call: 'draw(node)',
         summary: 'Trace the strokes of a shape in order, then fill it.',
-        tags: 'reveal, sketch, outline, stroke by stroke, line drawing, appear',
+        tags: 'reveal, sketch, outline, stroke by stroke, line drawing, appear, logo reveal',
         related: ['write', 'erase'],
     },
     {
@@ -1570,7 +1570,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         name: 'fadeOut', kind: 'motion', group: REVEAL, since: '0.5.0',
         call: 'fadeOut(nodes, { shift: [0, -16] })',
         summary: 'Fade nodes out.',
-        tags: 'disappear, hide, exit, remove, dissolve',
+        tags: 'disappear, hide, exit, remove, dissolve, fade to black',
         related: ['fadeIn', 'crossfade'],
     },
     {
@@ -1605,7 +1605,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         name: 'crossfade', kind: 'motion', group: REVEAL, since: '0.10.0',
         call: 'crossfade(oldNodes, newNodes, { overlap: 0.45, shift: [0, -18] })',
         summary: 'Go from one picture to the next in one line.',
-        tags: 'transition, scene change, swap, dissolve, cut',
+        tags: 'transition, scene change, swap, dissolve, cut, before and after',
         related: ['fadeIn', 'fadeOut', 'morph'],
     },
     {
@@ -1619,7 +1619,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         name: 'typewriter', kind: 'motion', group: REVEAL, since: '0.5.0',
         call: 'typewriter(text)',
         summary: 'Reveal the characters of a text in order, as a typewriter does.',
-        tags: 'typing, letter by letter, type text, terminal, chat, code, character by character',
+        tags: 'typing, letter by letter, type text, terminal, chat, code, character by character, text that types itself',
         related: ['write', 'terminal', 'sound/typewriter', 'sound/keyboard'],
     },
     {
@@ -1630,14 +1630,14 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['fadeIn', 'highlightSweep'],
     },
     {
-        name: 'appear', kind: 'motion', group: REVEAL, since: '0.5.0',
+        name: 'appear', kind: 'motion', group: REVEAL, since: '0.5.0', guide: ['animations', 'erase'],
         call: 'appear(node)',
         summary: 'Show a node at once.',
         tags: 'instant, cut, show',
         related: ['vanish', 'fadeIn'],
     },
     {
-        name: 'vanish', kind: 'motion', group: REVEAL, since: '0.5.0',
+        name: 'vanish', kind: 'motion', group: REVEAL, since: '0.5.0', guide: ['animations', 'erase'],
         call: 'vanish(node)',
         summary: 'Hide a node at once.',
         tags: 'instant, cut, hide',
@@ -1661,7 +1661,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['morphMatching', 'crossfade', 'to'],
     },
     {
-        name: 'morphMatching', kind: 'motion', group: CHANGE, since: '0.5.0',
+        name: 'morphMatching', kind: 'motion', group: CHANGE, since: '0.5.0', guide: ['text-and-math', 'Derivations'],
         call: 'morphMatching(eqA, eqB)',
         summary: 'Turn one equation or text into another, with the shared glyphs moving to their place.',
         tags: 'derivation, equation step, transform, algebra, rearrange, text change',
@@ -1734,14 +1734,14 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         name: 'countUp', kind: 'motion', group: CHANGE, since: '0.5.0',
         call: 'countUp(counter, 100)',
         summary: 'Move a counter or a value to a number.',
-        tags: 'number, count, odometer, statistic, increase',
+        tags: 'number, count, odometer, statistic, increase, countdown, count down, progress',
         related: ['counter', 'decimal', 'metricTile'],
     },
     {
         name: 'spin', kind: 'motion', group: CHANGE, since: '0.5.0',
         call: 'spin(node, rate)',
         summary: 'Keep a node turning.',
-        tags: 'rotate, loop, wheel, gear, loading, fan',
+        tags: 'rotate, loop, wheel, gear, loading, fan, loading spinner',
         related: ['rotate', 'orbit'],
     },
     {
@@ -1755,7 +1755,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         name: 'breathe', kind: 'motion', group: CHANGE, since: '0.10.0',
         call: 'breathe(node, { scale: 1.04, cycles: 1 })',
         summary: 'Swell a node and let it return in a smooth loop.',
-        tags: 'pulse, idle, loop, alive, heartbeat',
+        tags: 'pulse, idle, loop, alive, heartbeat, a heart that beats',
         related: ['float', 'indicate'],
     },
     {
@@ -1811,7 +1811,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         name: 'retime', kind: 'motion', group: TIMING, since: '0.5.0',
         call: 'retime(anim, { duration: 2, ease: smoother })',
         summary: 'Give an animation another length or another easing.',
-        tags: 'duration, speed, ease, slow, fast',
+        tags: 'duration, speed, ease, slow, fast, slow motion',
         related: ['delay', 'smooth'],
     },
     {
@@ -1866,7 +1866,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['impact', 'cameraPath', 'snap', 'sound/impact'],
     },
     {
-        name: 'clockOf', kind: 'motion', group: TIMING, since: '0.11.0',
+        name: 'clockOf', kind: 'motion', group: TIMING, since: '0.11.0', guide: ['narrated-films', 'The voice outside of a scene'],
         call: 'const { word, beat, scene } = clockOf(timing)',
         summary: 'When the voice says things, at the top of a module, for a camera or a shot in a file of its own.',
         tags: 'voice over, sync, cue, word time, narration, timing, speech, beat',
@@ -1877,25 +1877,25 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['narration', 'narrated', 'cameraPath', 'shots'],
     },
     {
-        name: 'sky', kind: 'world', group: AIR, since: '0.11.0',
+        name: 'sky', kind: 'object', group: AIR, since: '0.11.0', guide: ['objects', 'Light'],
         call: "sky('night')",
         summary: 'A backdrop of the whole frame with no bands: night, dusk, dawn, day, or your colors.',
-        tags: 'night sky, background, gradient, sunset, sunrise, evening, atmosphere, backdrop',
+        tags: 'night sky, background, gradient, sunset, sunrise, evening, atmosphere, backdrop, backdrop',
         notes: [
-            "The names are night, dusk, dawn and day. sky(['#05070f', '#1b2740']) takes colors from top to bottom.",
+            "The names are 'night', 'dusk', 'dawn' and 'day'. sky(['#05070f', '#1b2740']) takes colors from top to bottom.",
             'sky() is the background of the look with a little depth.',
         ],
         related: ['horizon', 'particles/stars', 'glsl/sky', 'vignette'],
     },
     {
-        name: 'horizon', kind: 'world', group: AIR, since: '0.11.0',
+        name: 'horizon', kind: 'object', group: AIR, since: '0.11.0', guide: ['objects', 'Light'],
         call: "horizon({ color: 'orange' }).at(0, 300)",
         summary: 'The light along a horizon, for a planet, a sunrise or the edge of a floor.',
-        tags: 'sunrise, sunset, planet, glow, atmosphere, dawn, landscape',
+        tags: 'sunrise, sunset, planet, glow, atmosphere, dawn, landscape, backdrop',
         related: ['sky', 'halo', 'rays'],
     },
     {
-        name: 'halo', kind: 'object', group: AIR, since: '0.11.0',
+        name: 'halo', kind: 'object', group: AIR, since: '0.11.0', guide: ['objects', 'Light'],
         call: "halo({ radius: 420, color: 'gold' }).at(x, y)",
         summary: 'Soft light around a point, with no edge and no bands.',
         tags: 'glow, light, aura, lamp, moon, sun, pool of light',
@@ -1906,7 +1906,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['spark', 'beam', 'rays'],
     },
     {
-        name: 'spark', kind: 'object', group: AIR, since: '0.11.0',
+        name: 'spark', kind: 'object', group: AIR, since: '0.11.0', guide: ['objects', 'Light'],
         call: 'spark({ size: 14 }).at(x, y)',
         summary: 'A point of light with a white core and the flare of a lens.',
         tags: 'star, light point, lens flare, signal, firefly, glint',
@@ -1916,7 +1916,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['halo', 'particles/sparks', 'along'],
     },
     {
-        name: 'rays', kind: 'object', group: AIR, since: '0.11.0',
+        name: 'rays', kind: 'object', group: AIR, since: '0.11.0', guide: ['objects', 'Light'],
         call: 'rays({ radius: 900 })',
         summary: 'Rays of light from a point, which drift on their own.',
         tags: 'sunburst, god rays, sunrise, light shafts, glory, reveal',
@@ -1926,17 +1926,17 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['beam', 'halo', 'impact'],
     },
     {
-        name: 'beam', kind: 'object', group: AIR, since: '0.11.0',
+        name: 'beam', kind: 'object', group: AIR, since: '0.11.0', guide: ['objects', 'Light'],
         call: 'beam({ length: 900, angle: 0.55 }).at(0, -500)',
         summary: 'A cone of light from a lamp, for a stage, a projector or a lighthouse.',
-        tags: 'spotlight, projector, lamp, flashlight, headlight, light cone',
+        tags: 'spotlight, projector, lamp, flashlight, headlight, light cone, lightning',
         notes: [
             "particles('dust', { lit: lamp }) puts dust in it.",
         ],
         related: ['rays', 'particles/dust', 'prop3d.lamp'],
     },
     {
-        name: 'vignette', kind: 'object', group: AIR, since: '0.11.0',
+        name: 'vignette', kind: 'object', group: AIR, since: '0.11.0', guide: ['objects', 'Light'],
         call: 'vignette()',
         summary: 'A soft shade at the edges of the frame, over everything.',
         tags: 'dark corners, frame, cinematic, focus, mood',
@@ -1958,7 +1958,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         name: 'impact', kind: 'motion', group: AIR, since: '0.11.0',
         call: 'impact([x, y])',
         summary: 'A white flash, rays, a shockwave and sparks in one call, for a hit or an arrival.',
-        tags: 'explosion, blast, hit, collision, landing, burst, crash',
+        tags: 'explosion, blast, hit, collision, landing, burst, crash, lightning',
         related: ['shockwave', 'flash', 'sound/impact'],
     },
     {
@@ -1972,7 +1972,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['impact', 'ripple'],
     },
     {
-        name: 'dots', kind: 'object', group: AIR, since: '0.11.0',
+        name: 'dots', kind: 'object', group: AIR, since: '0.11.0', guide: ['objects', 'Many marks'],
         call: "dots([[x, y], [x, y, 0.5]], { radius: 4, fill: 'yellow' })",
         summary: 'Thousands of points as one node.',
         tags: 'many points, swarm, star field, scatter, data, crowd, fast',
@@ -1982,14 +1982,14 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['segments', 'polygons', 'points3d', 'particles'],
     },
     {
-        name: 'segments', kind: 'object', group: AIR, since: '0.11.0',
+        name: 'segments', kind: 'object', group: AIR, since: '0.11.0', guide: ['objects', 'Many marks'],
         call: "segments([[a, b], [c, d]], { stroke: 'blue', width: 2 })",
         summary: 'Thousands of lines as one node.',
         tags: 'many lines, hatching, network, mesh, rain, fast',
         related: ['dots', 'polygons', 'line'],
     },
     {
-        name: 'polygons', kind: 'object', group: AIR, since: '0.11.0',
+        name: 'polygons', kind: 'object', group: AIR, since: '0.11.0', guide: ['objects', 'Many marks'],
         call: "polygons([[a, b, c], [d, e, f]], { fill: 'teal' })",
         summary: 'Many closed shapes of one color as one node.',
         tags: 'many shapes, tiles, map, facets, cells, fast',
@@ -2114,14 +2114,14 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['narrated', 'template/explainer', 'focusOn'],
     },
     {
-        name: 'rig3d', kind: 'object', group: THREE, since: '0.11.0',
+        name: 'rig3d', kind: 'object', group: THREE, since: '0.11.0', guide: ['three-d', 'Solids'],
         call: 'rig3d([body, lid], (t) => pose3d({ turn: [0, 0, t] }), { shutter: 1 / 50 })',
         summary: 'Parts that move together in a scene of solids, with a blur when they are fast.',
         tags: 'assembly, machine, joint, moving parts, hinge, mechanism, motion blur',
         related: ['part3d', 'pose3d', 'solid3d'],
     },
     {
-        name: 'pose3d', kind: 'helper', group: THREE, since: '0.11.0',
+        name: 'pose3d', kind: 'helper', group: THREE, since: '0.11.0', guide: ['three-d', 'Solids'],
         call: 'pose3d({ at: [0, 0, 1], turn: [0, 0, Math.PI / 2], scale: 2 })',
         summary: 'A place in space for a part, a rig or a person: turns, a scale and a move.',
         tags: 'transform, position, rotation, matrix, orientation',
@@ -2131,7 +2131,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['rig3d', 'part3d'],
     },
     {
-        name: 'studio3d', kind: 'world', group: THREE, since: '0.11.0',
+        name: 'studio3d', kind: 'world', group: THREE, since: '0.11.0', guide: ['three-d', 'A product shot'],
         call: 'solid3d({ ...studio3d({ size: 4 }), eye: [0, -6, 3], target: [0, 0, 1] })',
         summary: 'The light of a dark studio for a scene of solids: a key light, a rim light and a dark sky.',
         tags: 'product shot, lighting, showroom, key light, rim light, black background, hero shot',
@@ -2141,14 +2141,14 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['floor3d', 'solid3d'],
     },
     {
-        name: 'blendPoses', kind: 'person', group: THREE, since: '0.11.0',
+        name: 'blendPoses', kind: 'person', group: THREE, since: '0.11.0', guide: ['three-d', 'People'],
         call: "figure3d({ pose: (t) => blendPoses('stand', 'wave', smoothstep(t)) })",
         summary: 'A pose of a person that is between two poses.',
         tags: 'gesture, transition, mix poses, in between',
         related: ['figurePoses', 'figure3d'],
     },
     {
-        name: 'smooth', kind: 'helper', group: EASING, since: '0.5.0', title: 'Easings',
+        name: 'smooth', kind: 'helper', group: EASING, since: '0.5.0', title: 'Easings', guide: ['animations', 'Easing'],
         call: 's.play(to(node, (n) => n.moveTo([400, 0]), { ease: overshoot(1.4) }))',
         summary: 'How a motion starts and lands: smooth, spring, bounce, overshoot, linear and more.',
         tags: 'easing, ease in, ease out, timing function, bounce, spring, acceleration, anticipation, linear',
@@ -2162,7 +2162,7 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         covers: ['smoother', 'smoothBy', 'spring', 'bounce', 'overshoot', 'linear', 'slowInto', 'rushInto', 'rushFrom', 'runningStart', 'lingering', 'notQuiteThere', 'thereAndBack', 'thereAndBackWithPause', 'wiggle', 'during', 'cubicBezier', 'easeInQuad', 'easeOutQuad', 'easeInCubic', 'easeOutCubic', 'easeInOutCubic', 'easeOutQuint', 'easeInOutQuint', 'easeInExpo', 'easeOutExpo'],
     },
     {
-        name: 'linearGradient', kind: 'helper', group: COLOR, since: '0.5.0', title: 'Gradients',
+        name: 'linearGradient', kind: 'helper', group: COLOR, since: '0.5.0', title: 'Gradients', guide: ['looks', 'Gradients'],
         call: "rect(400, 200, { fill: linearGradient([0, -100], [0, 100], ['blue', 'bg']) })",
         summary: 'A fill or a stroke that goes from color to color along a line.',
         tags: 'gradient, color blend, fade of color, shading, radial, background',

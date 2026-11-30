@@ -97,7 +97,7 @@ Commit the rendered examples when a source change affects them. Do not commit th
 ```bash
 pnpm catalog:update   # Draw the pictures that are missing or old. Look at each one.
 pnpm build
-pnpm catalog:check    # What CI checks, and the coverage. It draws nothing.
+pnpm catalog:check    # What CI checks, and the coverage. It needs no GPU.
 ```
 
 Commit `catalog/` and `docs/assets/catalog/`. Give an option a comment with its default (`Defaults to 4.`) and its range (`from 0 to 1`): the catalog reads them.
@@ -180,7 +180,7 @@ Rendered examples are committed. The website is not: see [Generated files](#gene
 | `pnpm test` | Render pipeline behavior, watermark options, and output validation |
 | `pnpm render:examples` | Dark/light PNGs, animated GIFs, source snippets, and website HTML |
 | `pnpm check:examples` | Every example renders in both themes without errors or visual warnings |
-| `pnpm catalog:check` | An entry, an example that runs, and a current picture for each thing that a film can use, and the coverage by kind |
+| `pnpm catalog:check` | An entry, an example that runs and draws, and a current picture for each thing that a film can use, and the coverage by kind |
 | `pnpm docs:check` | Local asset references, `PROMPT.md` sync, source modal themes, and homepage affordances |
 | `pnpm deps:check` | npm audit plus package tarball contents, size, and file-count budgets before release |
 | `./test.sh` drift check | Confirms that the build changes no committed file and writes no file that `.gitignore` does not name |

@@ -31,6 +31,37 @@ export type CatalogNeed = 'gpu' | 'uv' | 'font' | 'node'
 /** The kinds whose entries must each have an example that runs, and a preview of it. */
 export const DRAWN_KINDS: readonly CatalogKind[] = ['object', 'chart', 'text', 'layout', 'material', 'world', 'thing', 'person']
 
+/** What a person writes about an export. The parameters, the guide and the example come from the code and the examples. */
+export interface CatalogRecord<Name extends string = string> {
+    readonly name: Name
+    readonly kind: CatalogKind
+    /** Where `vizmatic objects` lists it. */
+    readonly group: string
+    /** The version that it came with. */
+    readonly since: string
+    /** Where a film imports it from. Defaults to the module of its list of records. */
+    readonly module?: string
+    /** Defaults to the name in words. */
+    readonly title?: string
+    /** The shortest use that shows its shape. */
+    readonly call: string
+    /** One sentence: what it is, and when to take it. */
+    readonly summary: string
+    /** Other words that a person would search for, with commas. */
+    readonly tags: string
+    /** More of what it does, and traps. One fact for each. */
+    readonly notes?: readonly string[]
+    /** Ids of entries that a reader of this one may want. */
+    readonly related?: readonly string[]
+    /** Other exports that this record is about. */
+    readonly covers?: readonly Name[]
+    readonly needs?: readonly CatalogNeed[]
+    /** A guide and the heading of one of its sections, where no heading has the name. */
+    readonly guide?: readonly [page: string, heading: string]
+    /** The parameters, where the types do not say them. */
+    readonly params?: readonly CatalogParam[]
+}
+
 export interface CatalogParam {
     name: string
     /** TypeScript text, or GLSL text. */
@@ -57,7 +88,7 @@ export interface CatalogCost {
     /** Seconds for one frame of 1920 by 1080. */
     seconds: number
     by: 'cpu' | 'gpu'
-    /** The machine that was measured. */
+    /** The machine that was measured, and that it had other work, when it had. */
     on: string
 }
 

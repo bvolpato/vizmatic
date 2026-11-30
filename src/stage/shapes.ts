@@ -5,12 +5,19 @@ import { imageFromAsset, type ImageAsset, type ImageFitOptions } from './image'
 import { adaptivePath, continuousSpans, type AdaptiveSampling } from './sampling'
 
 export interface ShapeStyle {
+    /** The color inside: a name of the look, a CSS color, or a gradient. Null is none. */
     fill?: ColorInput | null
+    /** The color of the line. Null is none. */
     stroke?: ColorInput | null
+    /** The width of the line, in stage pixels. Defaults to 3. */
     width?: number
+    /** From 0 to 1. Defaults to 1. */
     opacity?: number
+    /** How far the light around the shape goes, in stage pixels. Defaults to 0. */
     glow?: number
+    /** Dashes and gaps along the line, in stage pixels, such as `[18, 12]`. */
     dash?: readonly number[]
+    /** What has a larger number is drawn over the rest. Defaults to 0. */
     z?: number
 }
 

@@ -11,7 +11,10 @@ interface Section {
     weight: number
 }
 
-const WEIGHT: Readonly<Record<string, number>> = { objects: 3, animations: 3, 'three-d': 3, shaders: 3, layout: 3, 'text-and-math': 3, looks: 2, camera: 2, 'narrated-films': 2, concepts: 1 }
+/** A heading or a name in small letters, in the singular: Boundaries and boundary, namedBox and named boxes. */
+const plain = (text: string): string => text.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().replace(/[^a-z0-9 ]/g, '').trim().replace(/ies$/, 'y').replace(/(x|ch|sh)es$/, '$1').replace(/(?<!s)s$/, '')
+
+const WEIGHT: Readonly<Record<string, number>> = { objects: 3, animations: 3, 'three-d': 3, shaders: 3, parts: 3, layout: 3, 'text-and-math': 3, looks: 2, camera: 2, 'narrated-films': 2, concepts: 1 }
 
 /** Where the guides tell about an export. */
 export class GuideLinks {
@@ -37,24 +40,25 @@ export class GuideLinks {
         return new GuideLinks(sections)
     }
 
-    /** The section that says the most about a name, or an empty string. */
+    /**
+     * The section whose heading names an export, or an empty string. A heading can name some: "par, seq, and lagged". A
+     * page that only uses a thing says nothing about it, so what a text names does not count.
+     */
     of(name: string): string {
-        const call = new RegExp(`(?<![\\w.])${name}\\(`, 'g'), code = new RegExp(`\`${name}(?:\\(|\`)`, 'g'), said = new RegExp(`(?<![\\w.])${name}(?!\\w)`)
-        const words = name.replace(/3d$/, '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()
-        let best: Section | undefined, most = 0
+        const wanted = new Set([plain(name), plain(name.replace(/3d$/, ''))])
+        let best: Section | undefined
         for (const section of this.sections) {
-            const uses = (section.text.match(call)?.length ?? 0) + 2 * (section.text.match(code)?.length ?? 0)
-            const title = said.test(section.heading) ? 24 : section.heading.toLowerCase().replace(/s\b/g, '') === words.replace(/s\b/g, '') ? 24 : 0
-            const score = (Math.min(uses, 12) + (uses > 0 || title === 24 ? title : 0)) * section.weight
-            if (score > most) { most = score; best = section }
+            const names = [section.heading, ...section.heading.split(/, and |, | and /)].map(plain)
+            if (names.some((heading) => wanted.has(heading)) && (!best || section.weight > best.weight)) best = section
         }
         return best ? `${best.page}#${best.id}` : ''
     }
 
-    /** A section by its page and its heading, for a family. */
-    section(page: string, heading: string): string {
+    /** A section by its page and its heading. With a name, the section must say it. */
+    section(page: string, heading: string, name?: string): string {
         const found = this.sections.find((section) => section.page === `docs/${page}.html` && section.heading === heading)
-        if (!found) throw new Error(`The catalog links to the section "${heading}" of docs/guides/${page}.md, and the guide has no such section. Change the link in scripts/catalog/build.ts.`)
+        if (!found) throw new Error(`The catalog links to the section "${heading}" of docs/guides/${page}.md, and the guide has no such section. Change the link${name ? ` of ${name} in src/stage/catalog.ts` : ' in scripts/catalog/build.ts'}.`)
+        if (name && !new RegExp(`(?<![\\w.])${name}(?!\\w)`).test(found.heading + found.text)) throw new Error(`The entry ${name} links to the section "${heading}" of docs/guides/${page}.md, and the section does not name it. Change "guide" in its record in src/stage/catalog.ts.`)
         return `${found.page}#${found.id}`
     }
 }

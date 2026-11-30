@@ -17,6 +17,8 @@ export interface SearchOptions {
 export interface SearchHit<T extends Searchable = Searchable> {
     entry: T
     score: number
+    /** The score by its words alone, with nothing for a name that is the search itself. */
+    strength: number
 }
 
 /** Words that say nothing about a thing. */
@@ -30,34 +32,43 @@ const SAME: readonly string[] = [
     'queue line wait waiting backlog buffer', 'fill full overflow', 'request call message', 'worker thread process actor', 'server machine host node rack', 'computer laptop pc desktop', 'phone smartphone mobile', 'datacenter cluster cloud',
     'text word sentence', 'title heading headline', 'letter glyph character', 'type typing typewriter keyboard', 'write writing handwriting pen', 'caption subtitle', 'quote citation cite saying', 'font typeface',
     'sound audio noise sfx', 'music score soundtrack song melody', 'bell chime ring', 'hit impact slam crash', 'whoosh swoosh swish',
-    'chart graph plot diagram', 'bar column', 'pie donut share proportion', 'line series trend', 'heatmap heat matrix', 'table spreadsheet grid', 'distribution histogram', 'interval uncertainty confidence error', 'compare comparison versus',
+    'chart graph plot diagram', 'bar column', 'pie donut share proportion percent percentage ratio', 'line series trend', 'heatmap heat matrix', 'table spreadsheet grid', 'distribution histogram', 'interval uncertainty confidence error', 'compare comparison versus',
     'timeline history date chronology roadmap', 'sequence protocol handshake swimlane', 'flow pipeline stage', 'tree hierarchy branch', 'network graph edge', 'list row item', 'grid cell',
     'appear reveal enter entrance show intro', 'disappear hide leave exit remove', 'move travel slide translate', 'zoom camera pan closeup', 'turn rotate spin', 'grow scale enlarge', 'fade dissolve opacity', 'change transform become morph transition',
     'shake vibrate wobble tremble', 'follow track trace trail', 'highlight emphasis emphasize attention point', 'blur focus defocus bokeh', 'glow light halo shine lamp', 'shadow shade', 'reflection mirror', 'bounce spring elastic', 'random noise seed jitter',
-    'crowd many thousand swarm', 'picture image photo screenshot', 'icon pictogram symbol logo', 'arrow pointer', 'circle ring disc', 'ball sphere globe planet', 'box cube crate', 'curve spline path', 'grid plane',
-    'equation formula math latex tex', 'number digit count counter', 'vector direction', 'derivative slope tangent', 'integral area', 'probability chance random dice', 'neural network model', 'attention transformer', 'token word', 'code program source snippet', 'terminal console shell',
+    'crowd many thousand swarm audience public', 'picture image photo screenshot', 'icon pictogram symbol logo', 'arrow pointer', 'circle ring disc', 'ball sphere globe planet', 'box cube crate', 'curve spline path', 'grid plane',
+    'equation formula math latex tex', 'number digit count counter', 'vector direction', 'derivative slope tangent', 'integral area', 'probability chance random dice', 'countdown countup counter', 'heart heartbeat', 'neural network model', 'attention transformer', 'token word', 'code program source snippet', 'terminal console shell',
     'wood plank timber', 'stone rock slate', 'metal steel iron', 'paper page sheet', 'cloth fabric', 'wall brick facade', 'glass transparent',
     'money coin payment', 'package parcel box', 'door entrance', 'security lock key', 'idea bulb', 'search magnifier inspect', 'factory conveyor machine', 'robot android', 'book read reading library', 'document paper file',
-    'success correct win done pass', 'failure error wrong fail', 'alarm alert warning', 'clock time deadline', 'background backdrop', 'presentation slide deck', 'kpi metric statistic', 'boundary border', 'camera lens',
+    'success correct win done pass', 'failure error wrong fail', 'alarm alert warning', 'clock time deadline watch', 'background backdrop', 'presentation slide deck', 'kpi metric statistic', 'boundary border', 'camera lens',
 ]
 
 const FIELDS = { id: 6, title: 5, tags: 4, kind: 2, summary: 2.6, covers: 2, notes: 0.8, params: 0.5 } as const
 type Field = keyof typeof FIELDS
 const FIELD_NAMES = Object.keys(FIELDS) as Field[]
-/** Of two entries that fit the same, a film takes the one that needs no shader and no figure. */
-const LATER: Readonly<Record<string, number>> = { glsl: 0.92, component: 0.92, helper: 0.95 }
+/** Of two entries that fit the same, a film takes a picture before a sound, and what needs no shader and no figure. */
+const LATER: Readonly<Record<string, number>> = { glsl: 0.92, helper: 0.95, component: 0.8, sound: 0.72, music: 0.72 }
+/** A search that says one of these words asks for the kind itself. */
+const ASKS: Readonly<Record<string, readonly string[]>> = { glsl: ['glsl', 'shader'], component: ['component', 'tsx', 'react', 'figure'], sound: ['sound', 'noise', 'audio', 'sfx', 'effect'], music: ['music', 'score', 'soundtrack', 'song', 'mood', 'melody'] }
+/** What a search gets that is exactly the name of an entry, or exactly one of its tags or of the values that it takes. */
+const NAME_BONUS = 6, TAG_BONUS = 1.5
 const K1 = 1.3, B = 0.55
 /** How much a word counts that is not the word of the search: another word for it, a wrong letter, a beginning. */
 const OTHER_WORD = 0.42, WRONG_LETTER = 0.5, BEGINNING = 0.6
 
-/** The hits that fit nearly as well as the best one. The rest has one of the words and not its meaning. */
-export function strongHits<T extends Searchable>(hits: readonly SearchHit<T>[], share = 0.4): SearchHit<T>[] {
-    return hits.filter(({ score }) => score >= share * (hits[0]?.score ?? 0))
+/**
+ * The hits that fit nearly as well as the best one, and the first four in any case. The rest has one of the words and not
+ * its meaning. The words alone count here: a name that is the search itself must not hide the others.
+ */
+export function strongHits<T extends Searchable>(hits: readonly SearchHit<T>[], share = 0.4, least = 4): SearchHit<T>[] {
+    const best = Math.max(0, ...hits.map(({ strength }) => strength))
+    return hits.filter(({ strength }, index) => index < least || strength >= share * best)
 }
 
 /** The words of a text, in small letters. `barChart` and `bar-chart` are two words, and `prop3d` is prop and 3d. */
 export function wordsOf(text: string): string[] {
-    return (text.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Za-z])(\dd)\b/gi, '$1 $2').toLowerCase().match(/[a-z0-9]+/g) ?? [])
+    // A letter with a mark is the letter: "cliché" is "cliche".
+    return (text.normalize('NFKD').replace(/\p{M}/gu, '').replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Za-z])(\dd)\b/gi, '$1 $2').toLowerCase().match(/[a-z0-9]+/g) ?? [])
 }
 
 /** A word without its ending, so that walks, walking and walked are one. */
@@ -112,8 +123,9 @@ interface Document<T> {
     /** How often each word is in each field. */
     counts: Map<string, Partial<Record<Field, number>>>
     lengths: Record<Field, number>
-    /** The id, the title and the tags in plain words, for a search of exactly that. */
+    /** The id, the title and what it covers in plain words, and its tags and values, for a search of exactly that. */
     names: Set<string>
+    values: Set<string>
 }
 
 
@@ -140,7 +152,7 @@ export class CatalogSearch<T extends Searchable> {
                 }
             }
             for (const term of counts.keys()) this.holders.set(term, [...this.holders.get(term) ?? [], order])
-            return { entry, order, counts, lengths, names: new Set([entry.id, entry.id.replace(/^[a-z0-9]+[/.]/i, ''), entry.title, ...entry.tags, ...entry.covers].map(plain)) }
+            return { entry, order, counts, lengths, names: new Set([entry.id, entry.id.replace(/^[a-z0-9]+[/.]/i, ''), entry.title, ...entry.covers].map(plain)), values: new Set([...entry.tags, ...entry.params.flatMap(({ type }) => [...type.matchAll(/'([^']+)'/g)].map(([, value]) => value!))].map(plain)) }
         })
         this.mean = Object.fromEntries(FIELD_NAMES.map((field) => [field, this.documents.reduce((sum, { lengths }) => sum + lengths[field], 0) / Math.max(1, entries.length) || 1])) as Record<Field, number>
     }
@@ -150,13 +162,15 @@ export class CatalogSearch<T extends Searchable> {
         const allowed = (entry: T) => (!options.kind || entry.kind === options.kind) && (!options.tag || entry.tags.includes(options.tag.toLowerCase()))
         const asked = wordsOf(query), said = [...new Set(asked.map(stem))].filter((term) => !STOP.has(term))
         const hits: SearchHit<T>[] = []
-        if (said.length === 0 && asked.length === 0) {
-            for (const { entry } of this.documents) if (allowed(entry)) hits.push({ entry, score: 0 })
+        // A text with no letter of the catalog is a search with no hit. It is not the list of all.
+        if (query.trim() !== '' && !/[a-z0-9]/i.test(query)) return hits
+        if (asked.length === 0) {
+            for (const { entry } of this.documents) if (allowed(entry)) hits.push({ entry, score: 0, strength: 0 })
             return hits.slice(0, options.limit ?? hits.length)
         }
         // A search of small words only, such as "up", is a search of them.
         const wanted = (said.length > 0 ? said : asked.map(stem)).map((term) => this.alternatives(term))
-        const whole = plain(query)
+        const whole = plain(query), kinds = new Set(Object.entries(ASKS).filter(([, words]) => words.some((word) => asked.includes(word) || asked.includes(`${word}s`))).map(([kind]) => kind))
         for (const document of this.documents) {
             if (!allowed(document.entry)) continue
             let score = 0, found = 0
@@ -166,11 +180,12 @@ export class CatalogSearch<T extends Searchable> {
                 if (best > 0) found++
                 score += best
             }
-            if (document.names.has(whole)) score = score * 1.3 + 6
-            score *= LATER[document.entry.kind] ?? 1
-            if (score === 0) continue
+            const named = document.names.has(whole), valued = document.values.has(whole)
+            if (score === 0 && !named && !valued) continue
+            const later = kinds.has(document.entry.kind) ? 1 : LATER[document.entry.kind] ?? 1
             // An entry that has all the words comes before one that has one of them often.
-            hits.push({ entry: document.entry, score: score * (0.35 + 0.65 * found / wanted.length) })
+            const strength = score * later * (0.35 + 0.65 * found / wanted.length)
+            hits.push({ entry: document.entry, strength, score: strength + later * (named ? NAME_BONUS : valued ? TAG_BONUS : 0) })
         }
         const order = new Map(this.documents.map(({ entry, order }) => [entry, order]))
         hits.sort((a, b) => b.score - a.score || order.get(a.entry)! - order.get(b.entry)!)
@@ -202,11 +217,13 @@ export class CatalogSearch<T extends Searchable> {
     private alternatives(term: string): [string, number][] {
         const list = new Map<string, number>([[term, 1]]), put = (word: string, weight: number) => { if (!list.has(word)) list.set(word, weight) }
         for (const word of this.other.get(term) ?? []) put(word, OTHER_WORD)
-        if (term.length >= 3) for (const word of this.holders.keys()) if (word !== term && word.startsWith(term)) put(word, BEGINNING * term.length / word.length)
+        if (term.length >= 4) for (const word of this.holders.keys()) if (word !== term && word.startsWith(term)) put(word, BEGINNING * term.length / word.length)
         // A wrong letter is looked for only where the word is in no entry.
         if (!this.holders.has(term) && term.length >= 4) {
             const limit = term.length >= 8 ? 2 : 1
             for (const word of this.holders.keys()) {
+                // The first letter is nearly always right: a brain is not a train.
+                if (word[0] !== term[0] && !(word[0] === term[1] && word[1] === term[0])) continue
                 const far = distance(term, word, limit)
                 if (far > limit) continue
                 put(word, WRONG_LETTER / far)

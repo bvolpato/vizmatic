@@ -108,7 +108,7 @@ Search it by meaning, then read one entry:
 }
 
 /** What one hit says in `--json`: enough to choose, and `show` has the rest. */
-const brief = ({ entry, score }: SearchHit<CatalogEntry>) => ({ id: entry.id, kind: entry.kind, title: entry.title, summary: entry.summary, import: entry.import, call: entry.call, needs: entry.needs, example: entry.example !== null, score: Math.round(score * 100) / 100 })
+const brief = ({ entry, score }: SearchHit<CatalogEntry>) => ({ id: entry.id, kind: entry.kind, title: entry.title, summary: entry.summary, import: entry.import, call: entry.call, needs: entry.needs, hasExample: entry.example !== null, score: Math.round(score * 100) / 100 })
 
 function runSearch(argv: readonly string[]): void {
     const { words, json, kind, tag, limit } = parse('search', argv, ['--kind', '--tag', '--limit', '--json'])
@@ -147,7 +147,7 @@ function printEntry(entry: CatalogEntry, catalog: Catalog): void {
     const options = params.filter(({ argument }) => !argument)
     printParams('Arguments', params.filter(({ argument }) => argument))
     printParams(kind === 'component' ? 'Props' : 'Options', options)
-    for (const set of sets) console.log(`${options.length > 0 ? '  ' : '\nOptions:\n  '}and ${set}: ${(catalog.paramSets[set] ?? []).map(({ name }) => name).join(', ')}`)
+    for (const set of sets) printParams(`${options.length > 0 ? 'And the options' : 'Options'} of ${set}`, catalog.paramSets[set] ?? [])
     if (notes.length > 0) console.log(`\nNotes:\n${notes.map((note) => `- ${note}`).join('\n')}`)
     const facts = [
         needs.length > 0 ? `Needs: ${needs.join(', ')}` : '', covers.length > 0 ? `Also here: ${covers.join(', ')}` : '', related.length > 0 ? `Related: ${related.join(', ')}` : '',

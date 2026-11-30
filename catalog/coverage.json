@@ -32,8 +32,8 @@
     "previews": 62
   },
   "object": {
-    "examples": 125,
-    "previews": 125
+    "examples": 127,
+    "previews": 127
   },
   "person": {
     "examples": 4,
@@ -52,7 +52,7 @@
     "previews": 43
   },
   "world": {
-    "examples": 3,
-    "previews": 3
+    "examples": 1,
+    "previews": 1
   }
 }

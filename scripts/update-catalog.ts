@@ -4,17 +4,15 @@
  *   pnpm catalog:update                    each picture that is missing, or older than its example
  *   pnpm catalog:update barChart prop3d.*  these ones, in any case
  *   pnpm catalog:update --all              all of them
- *   pnpm catalog:update --costs            measure the costs again, and draw only what changed. It takes names too
+ *   pnpm catalog:update --costs --all      measure the costs again, and draw only what changed. It takes names too
  *   pnpm catalog:update --no-cost          keep the measured costs, on a machine that is busy
  */
-import { cpus, loadavg } from 'node:os'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import { gpuPage } from '../src/stage/gpu-pictures'
 import { buildCatalog } from './catalog/build'
 import { COVERAGE_FILE, coverageOf, orphanPictures, readCoverage, type Coverage } from './catalog/check'
 import { Drawer } from './catalog/draw'
-import { hasPreview, previewPath, PREVIEWS_FILE, SINCE_FILE, type PreviewsFile } from './catalog/examples'
+import { pictureHash, previewPath, PREVIEWS_FILE, SINCE_FILE, type PreviewsFile } from './catalog/examples'
 
 const asked = process.argv.slice(2).filter((arg) => !arg.startsWith('--')), all = process.argv.includes('--all'), costs = process.argv.includes('--costs'), cost = !process.argv.includes('--no-cost')
 const build = await buildCatalog(), previews: PreviewsFile = { ...build.previews, previews: { ...build.previews.previews } }
@@ -26,32 +24,24 @@ async function save(): Promise<void> {
     const sorted = Object.fromEntries(Object.entries(previews.previews).sort(([a], [b]) => (a < b ? -1 : 1)))
     const lines = Object.entries(sorted).map(([id, record]) => `    ${JSON.stringify(id)}: ${JSON.stringify(record)}`)
     await mkdir(dirname(PREVIEWS_FILE), { recursive: true })
-    await writeFile(PREVIEWS_FILE, `{\n  "note": ${JSON.stringify(previews.note)},\n  "on": ${JSON.stringify(previews.on)},\n  "previews": {\n${lines.join(',\n')}\n  }\n}\n`)
+    await writeFile(PREVIEWS_FILE, `{\n  "note": ${JSON.stringify(previews.note)},\n  "previews": {\n${lines.join(',\n')}\n  }\n}\n`)
 }
 
-// A cost on a machine that is busy says so.
-const load = loadavg()[0]! > cpus().length / 4 ? ', with other load' : ''
-if (all && cost) previews.on = { cpu: '', gpu: '' }
 const drawer = new Drawer()
 let drawn = 0, done = 0
 const failed: string[] = []
 try {
     for (const example of build.examples.values()) {
-        const known = previews.previews[example.id], old = !known || known.source !== example.hash || !hasPreview(example.id)
-        if (!(asked.length > 0 ? wanted(example.id) : all || old || (costs && known.cost === 0))) continue
+        const { id } = example, known = previews.previews[id], old = !known || known.source !== example.hash || known.picture !== pictureHash(id)
+        if (!(asked.length > 0 ? wanted(id) : all || old)) continue
         try {
-            const still = costs && !old ? { source: known.source, time: known.time } : await drawer.still(example, previewPath(example.id))
-            const measured = cost ? await drawer.cost(example) : { cost: known?.cost ?? 0, by: known?.by ?? 'cpu' as const }
-            if (measured.by === 'gpu' && !previews.on.gpu) {
-                const page = await gpuPage()
-                // The name of the machine, without the names of the driver.
-                previews.on.gpu = page.missing === undefined ? /Apple M\d+(?: (?:Pro|Max|Ultra))?|NVIDIA [^,()/]+|AMD [^,()/]+|Intel[^,()/]*/.exec(page.device)?.[0].trim() ?? page.device : ''
-                if (previews.on.gpu) previews.on.gpu += load
-            }
-            if (measured.by === 'cpu') previews.on.cpu ||= `${cpus()[0]!.model}, one thread${load}`
-            previews.previews[example.id] = { ...still, ...measured }
+            const still = costs && !old ? { source: known.source, time: known.time } : await drawer.still(example, previewPath(id))
+            let price = cost ? await drawer.cost(example) : known?.cost ?? null
+            // Other programs only add to a time, so the least one that was measured of one example is the best one.
+            if (price && !old && known.cost?.by === price.by && known.cost.seconds < price.seconds) price = known.cost
+            previews.previews[id] = { ...still, picture: pictureHash(id), cost: price }
             if (!costs || old) drawn++
-            console.log(`${costs && !old ? 'measured' : 'drew'} ${previewPath(example.id)}${cost ? ` (${measured.cost.toFixed(2)} s for a frame, ${measured.by})` : ''}`)
+            console.log(`${costs && !old ? 'measured' : 'drew'} ${previewPath(id)}${price && cost ? ` (${price.seconds} s for a frame, ${price.by})` : ''}`)
             if (++done % 20 === 0) await save()
         } catch (error) {
             failed.push(`${example.path} does not draw: ${(error as Error).message}`)
