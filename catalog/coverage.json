@@ -36,8 +36,8 @@
     "previews": 127
   },
   "person": {
-    "examples": 4,
-    "previews": 4
+    "examples": 5,
+    "previews": 5
   },
   "template": {
     "examples": 6,
@@ -48,11 +48,11 @@
     "previews": 13
   },
   "thing": {
-    "examples": 43,
-    "previews": 43
+    "examples": 45,
+    "previews": 45
   },
   "world": {
-    "examples": 1,
-    "previews": 1
+    "examples": 3,
+    "previews": 3
   }
 }

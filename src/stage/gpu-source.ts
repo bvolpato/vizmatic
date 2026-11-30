@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import type { CompiledFilm, CompileOverrides } from './stage'
+import { withParts } from './parts-entry'
 
 export interface GpuFilmSource {
     file: string
@@ -40,8 +41,9 @@ export async function bundleGpuFilm(source: GpuFilmSource): Promise<Uint8Array> 
             name: 'vizmatic-gpu-film',
             setup(build) {
                 build.onResolve({ filter: /^vizmatic\/stage$/ }, () => ({ path: './engine/stage.js', external: true }))
+                withParts(build, './engine/stage.js')
                 build.onResolve({ filter: /^vizmatic(?:\/stage\/export)?$/ }, ({ path }) => ({
-                    errors: [{ text: `GPU films import vizmatic/stage; ${path} requires the CPU backend.` }],
+                    errors: [{ text: `GPU films import vizmatic/stage and vizmatic/parts; ${path} requires the CPU backend.` }],
                 }))
             },
         }],

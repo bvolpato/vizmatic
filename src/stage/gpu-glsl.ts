@@ -107,6 +107,51 @@ function globals(text: string): string {
     return rest.replace(/=[^,;]*/g, ' ')
 }
 
+/** The names that a text has at its top: functions, structs, macros, constants and variables. */
+export function topNames(text: string): Set<string> {
+    const plain = comments(text), out = new Set(functionsOf(text).keys())
+    for (const [, name] of plain.matchAll(/(?:\bstruct\s+|^[ \t]*#[ \t]*define[ \t]+)(\w+)/gm)) out.add(name!)
+    for (const one of globals(plain.replace(/\\\n/g, ' ')).split(';')) {
+        const [, type, list] = /^\s*(?:const\s+)?(?:(?:highp|mediump|lowp)\s+)?(\w+)\s+([^]+)$/.exec(one) ?? []
+        if (type && !['struct', 'precision', 'uniform', 'return'].includes(type)) for (const name of list!.split(',')) if (/^\s*\w+\s*$/.test(name)) out.add(name.trim())
+    }
+    return out
+}
+
+/** The fields of the structs of a text, with the name of the struct, and where each is. */
+export function fieldsOf(text: string): { field: string; struct: string; at: number }[] {
+    const plain = comments(text).replace(/^[ \t]*#.*$/gm, (line) => ' '.repeat(line.length))
+    return [...plain.matchAll(/\bstruct\b\s*(\w*)\s*\{([^}]*)\}/g)].flatMap((found) => {
+        const start = found.index + found[0].indexOf('{') + 1
+        // A declaration is a type, and then names with a comma between them.
+        return [...found[2]!.matchAll(/(?<=^|;)(\s*(?:(?:highp|mediump|lowp)\s+)?\w+(?:\s*\[[^\]]*\])?\s)([^;]*)/g)].flatMap((one) => [...one[2]!.replace(/\[[^\]]*\]/g, (size) => ' '.repeat(size.length)).matchAll(/\w+/g)].map((name) => ({ field: name[0], struct: found[1]!, at: start + one.index + one[1]!.length + name.index })))
+    })
+}
+
+/** A text where names are other ones. A field, such as that of `s.color` and of the struct itself, keeps its name. */
+export function renamed(text: string, names: ReadonlyMap<string, string>): string {
+    const fields = new Set(fieldsOf(text).map(({ at }) => at))
+    return text.replace(/(?<!\w|\.[ \t]*)[A-Za-z_]\w*/g, (word, at: number) => (fields.has(at) ? word : names.get(word) ?? word))
+}
+
+/** The words that a text has outside of its comments. */
+export const wordsIn = (text: string): Set<string> => new Set(comments(text).match(/(?<!\w|\.[ \t]*)[A-Za-z_]\w*/g) ?? [])
+
+/** What each function of a text calls, by its name. Functions with one name are one. */
+export function callsOf(text: string): Map<string, string[]> {
+    const plain = comments(text), out = new Map<string, string[]>()
+    for (const found of plain.matchAll(FUNCTION)) {
+        const start = found.index + found[0].length
+        let depth = 1, end = start
+        while (end < plain.length && depth > 0) { const c = plain[end++]; depth += c === '{' ? 1 : c === '}' ? -1 : 0 }
+        out.set(found[2]!, [...out.get(found[2]!) ?? [], ...[...plain.slice(start, end).matchAll(/(?<!\w|\.[ \t]*)([A-Za-z_]\w*)\s*\(/g)].map(([, name]) => name!)])
+    }
+    return out
+}
+
+/** The arguments of each function of a text that has a name. */
+export const formsIn = (text: string, name: string): string[][] => [...comments(text).matchAll(FUNCTION)].filter(([, , found]) => found === name).map(([, , , list]) => list!.split(',').map((one) => one.trim().replace(/^(?:const\s+|in\s+)*/, '').split(/\s+/)[0]!).filter((one) => one !== '' && one !== 'void'))
+
 /** The parts of the library that are no functions. */
 const THINGS = new Set(['time', 'size', 'eye', 'focus', 'aperture', 'pixel', 'UP', 'Ray', 'Hit', 'Surface', 'Window'])
 
@@ -217,7 +262,20 @@ function wrongNumber(token: string, line: string, author: string): string {
     return forms.some((form) => given.some((text, i) => form[i] !== 'int' && whole(text))) ? WHOLE : ''
 }
 
-interface Names { readonly uniforms?: readonly { name: string; type?: string; list?: number }[]; readonly textures?: readonly { name: string; kind?: string }[]; readonly points?: readonly { name: string }[] }
+/** A text that is in a program with others, such as a part. Its number is in the log of the compiler. Its names have a prefix there. */
+export interface GlslSource { readonly file: number; readonly name: string; readonly prefix: string; readonly text: string }
+
+/** How much of something each part has, for a message: the names that have it, with how much. */
+export function bySource(names: readonly (readonly [name: string, much: number])[], sources: readonly GlslSource[]): string {
+    const count = new Map<string, number>()
+    for (const [name, much] of names) {
+        const owner = sources.find(({ prefix }) => prefix && name.startsWith(prefix))?.name || 'the film'
+        count.set(owner, (count.get(owner) ?? 0) + much)
+    }
+    return [...count].sort((a, b) => b[1] - a[1]).map(([name, n]) => `${name} ${n}`).join(', ')
+}
+
+interface Names { readonly sources?: readonly GlslSource[]; readonly uniforms?: readonly { name: string; type?: string; list?: number }[]; readonly textures?: readonly { name: string; kind?: string }[]; readonly points?: readonly { name: string }[] }
 
 function hintFor(message: string, token: string, line: string, names: readonly string[], author: string, own: Names): string {
     if (/ternary operator is not allowed for structures/.test(message)) return 'GLSL has no a ? b : c for a Ray, a Hit, a Surface or a Window: write if (...) x = a; else x = b;'
@@ -253,26 +311,32 @@ function hintFor(message: string, token: string, line: string, names: readonly s
 
 /** The error for GLSL of an author that does not compile: each line of the log with the line of the author. */
 export function authorError(who: string, log: string, author: string, names: Names = {}): GpuPictureError {
-    const lines = author.split('\n'), shown: string[] = [], told = new Set<number>()
+    const shown: string[] = [], told = new Set<string>()
     const own = [...names.uniforms ?? [], ...names.textures ?? [], ...names.points ?? []].map(({ name }) => name)
     const known = [...own, ...functionsOf(author).keys(), ...GLSL_LIBRARY.filter(({ hidden }) => !hidden).map(({ name }) => name)]
+    const sources: readonly GlslSource[] = names.sources ?? [{ file: 1, name: '', prefix: '', text: author }]
     for (const found of log.split('\n')) {
         const match = /^ERROR:\s*(\d+):(\d+):\s*(?:'([^']*)'\s*:\s*)?(.*)$/.exec(found.replace(/\0/g, ''))
         if (!match || shown.length >= 4) continue
-        const [, file, at, rawToken, rawMessage] = match, line = Number(at), clean = (value: string) => value.replace(/\bvz_(get_)?/g, '')
+        const [, file, at, rawToken, rawMessage] = match, line = Number(at), source = sources.find((one) => one.file === Number(file))
+        const clean = (value: string) => value.replace(/\bvz_(get_)?/g, '').replace(source?.prefix ? new RegExp(`\\b${source.prefix}`, 'g') : /(?!)/, '')
         const token = clean(rawToken ?? ''), message = clean(rawMessage ?? '').trim()
-        if (file !== '1') {
+        if (!source) {
             shown.push(`  ${token ? `${token}: ` : ''}${message}`)
             continue
         }
         // One error makes others on its line.
-        if (told.has(line)) continue
-        told.add(line)
+        if (told.has(`${file}:${line}`)) continue
+        told.add(`${file}:${line}`)
+        const lines = source.text.split('\n')
         const around = [line - 1, line, line + 1].filter((n) => n >= 1 && n <= lines.length).map((n) => `  ${n === line ? '>' : ' '} ${String(n).padStart(4)} | ${lines[n - 1]}`)
-        const hint = hintFor(message, token, lines[line - 1] ?? '', known, author, names)
-        shown.push(`  line ${line}: ${token ? `${token}: ` : ''}${message}${hint ? `. ${hint}` : ''}\n${around.join('\n')}`)
+        const short = <T extends { name: string }>(list: readonly T[] = []): T[] => list.map((one) => (source.prefix && one.name.startsWith(source.prefix) ? { ...one, name: one.name.slice(source.prefix.length) } : one))
+        const hint = hintFor(message, token, lines[line - 1] ?? '', source.prefix ? [...known.filter((name) => name.startsWith(source.prefix)).map((name) => name.slice(source.prefix.length)), ...known] : known, source.text, { uniforms: short(names.uniforms), textures: short(names.textures), points: short(names.points) })
+        shown.push(`  ${source.name ? `${source.name}, ` : ''}line ${line}: ${token ? `${token}: ` : ''}${message}${hint ? `. ${hint}` : ''}\n${around.join('\n')}`)
     }
-    const many = (what: string) => comments(author).split(what).length - 1
-    if (told.size === 0 && many('{') !== many('}')) shown.unshift(`  It has ${many('{')} { and ${many('}')} }`)
+    if (told.size === 0) for (const { name, text } of sources) {
+        const many = (what: string) => comments(text).split(what).length - 1
+        if (many('{') !== many('}')) shown.unshift(`  ${name || 'It'} has ${many('{')} { and ${many('}')} }`)
+    }
     return new GpuPictureError(`${who}: the GLSL does not compile.\n${shown.join('\n') || log}`)
 }

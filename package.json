@@ -98,6 +98,16 @@
         "default": "./dist/stage.cjs"
       }
     },
+    "./parts": {
+      "import": {
+        "types": "./dist/parts.d.ts",
+        "default": "./dist/parts.js"
+      },
+      "require": {
+        "types": "./dist/parts.d.cts",
+        "default": "./dist/parts.cjs"
+      }
+    },
     "./stage/export": {
       "import": {
         "types": "./dist/stage-export.d.ts",

@@ -33,7 +33,7 @@ async function copyFilmCatalog(): Promise<number> {
         if (!stem) return null
         const file = entry.file ?? `${stem}.ts`
         const source = await readFile(`examples/films/${file}`, 'utf8').catch(() => null)
-        // The sandbox only provides vizmatic/stage, so films with other imports stay out of the list.
+        // The sandbox only provides vizmatic/stage and vizmatic/parts, so films with other imports stay out of the list.
         if (source === null) return null
         const module = createSourceFile(file, source, ScriptTarget.Latest)
         const imports = module.statements.flatMap((statement) => {
@@ -41,7 +41,7 @@ async function copyFilmCatalog(): Promise<number> {
             const specifier = statement.moduleSpecifier
             return specifier && isStringLiteral(specifier) ? [specifier.text] : []
         })
-        const externalImports = imports.filter((name) => name !== 'vizmatic/stage' && !name.startsWith('./') && !name.startsWith('../'))
+        const externalImports = imports.filter((name) => name !== 'vizmatic/stage' && name !== 'vizmatic/parts' && !name.startsWith('./') && !name.startsWith('../'))
         if (externalImports.length > 0) return null
         let studioSource = source
         if (imports.some((name) => name.startsWith('./') || name.startsWith('../'))) {
@@ -52,7 +52,7 @@ async function copyFilmCatalog(): Promise<number> {
                 write: false,
                 format: 'esm',
                 target: 'es2022',
-                external: ['vizmatic/stage'],
+                external: ['vizmatic/stage', 'vizmatic/parts'],
                 minify: false,
                 logLevel: 'warning',
             })
@@ -96,7 +96,7 @@ export async function buildStudio(): Promise<{ films: number }> {
             outdir: out,
             minify: true,
             chunkNames: '[name]-[hash]',
-            alias: { 'vizmatic/stage': './src/stage/index.ts' },
+            alias: { 'vizmatic/stage': './src/stage/index.ts', 'vizmatic/parts': './src/parts.ts' },
             logLevel: 'warning',
         }),
         // The sandbox receives this file as text and has no way to load chunks, so it is a single script.
@@ -108,7 +108,7 @@ export async function buildStudio(): Promise<{ films: number }> {
             platform: 'browser',
             outdir: out,
             minify: true,
-            alias: { 'vizmatic/stage': './src/stage/index.ts' },
+            alias: { 'vizmatic/stage': './src/stage/index.ts', 'vizmatic/parts': './src/parts.ts' },
             // The asset base is set explicitly at start up, so the module URL is never read here.
             define: { 'import.meta.url': 'undefined' },
             logLevel: 'warning',

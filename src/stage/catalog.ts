@@ -1267,7 +1267,15 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
             'A library of GLSL is there by name: noise, fbm, tile (noise that is read, so it costs little), sdBox, smin, march, hitBall, shadow, shade, the light of a window, lamp, around, sky, stars, fog, lampAir, throughAir, waves, snowfall, sparks. Search it: vizmatic catalog search fog --kind glsl.',
             'points: { flies: { at, color, size, reach } } is many small lights, and node.spot([x, y, z]) is a point of the scene on the stage.',
         ],
-        related: ['letters', 'picture', 'numbers', 'field3d'],
+        related: ['letters', 'picture', 'numbers', 'field3d', 'definePart', 'studio'],
+    },
+    {
+        name: 'definePart', kind: 'helper', group: THREE, since: '0.12.0', needs: ['gpu'], guide: ['parts', 'A part of your own'],
+        call: "definePart({ name: 'post', kind: 'thing', at: [[0, 0, 0], [1, 0, 0]], bound: [[-0.1, -0.1, 0], [0.1, 0.1, 1]], glsl: `float map(vec3 p) { ... } Surface skin(vec3 p, float id, inout vec3 n) { ... }` })",
+        summary: "A world, a thing, a skin, air or a tool of your own for shader({ parts: [studio(), post] }), checked.",
+        tags: 'composable, plug in, sdf, scene, world, prop, reuse, glsl',
+        notes: ["All names at the top of its GLSL are its own. The parts of the library are in 'vizmatic/parts'."],
+        related: ['shader', 'studio', 'block'],
     },
     {
         name: 'letters', kind: 'object', group: THREE, since: '0.11.0', needs: ['gpu'], guide: ['shaders', 'Letters, drawings and lists'],
