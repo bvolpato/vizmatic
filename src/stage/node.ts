@@ -3,7 +3,7 @@ import {
     type Bounds, type Mat, type Path, type Vec,
 } from './geometry'
 import { isGradient, mixColor, mixPaint, toPaint, type ColorInput, type Paint, type Rgba } from './color'
-import { clock, Track, type Key } from './track'
+import { clock, notInShot, Track, type Key } from './track'
 import type { Ease } from './ease'
 import { pathMixer } from './morph'
 import type { DrawOp, Surroundings } from './display'
@@ -242,6 +242,7 @@ export class Node {
     }
 
     track<K extends PropName>(prop: K): Track<NodeProps[K]> {
+        if (this.mounted) this.notInShot()
         this.tracks ??= new Map()
         let track = this.tracks.get(prop) as Track<NodeProps[K]> | undefined
         if (!track) {
@@ -262,9 +263,14 @@ export class Node {
         this.track(prop).add(key)
     }
 
+    private notInShot(): void {
+        notInShot(() => `${this.label ? `the node "${this.label}"` : 'a node'} that is on the stage`)
+    }
+
     // ── Tree ──────────────────────────────────────────────────────────────
 
     add(...nodes: (Node | Block)[]): this {
+        if (this.mounted) this.notInShot()
         // A block of the layout stands for its nodes.
         for (const child of nodes.flatMap((item) => (isBlock(item) ? item.nodes : [item]))) {
             if (!(child instanceof Node)) throw new Error(`add: a child is ${notNode(child)}. Give nodes, or blocks of the layout`)
@@ -278,6 +284,7 @@ export class Node {
     }
 
     drop(child: Node): this {
+        if (this.mounted) this.notInShot()
         const index = this.children.indexOf(child)
         if (index >= 0) this.children.splice(index, 1)
         if (this.matteNode === child) this.matteNode = null

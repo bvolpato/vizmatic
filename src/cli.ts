@@ -174,7 +174,7 @@ interface CheckFileReport {
     diagnostics: Array<CheckDiagnostic | FilmCheckFileReport['diagnostics'][number]>
     themes: CheckThemeReport[]
     /** Present when the file is a film. Diagnostics carry times and bounding boxes. */
-    film?: Pick<FilmCheckFileReport, 'title' | 'width' | 'height' | 'duration' | 'sampled' | 'frames'> & { look?: string }
+    film?: Pick<FilmCheckFileReport, 'title' | 'width' | 'height' | 'duration' | 'sampled' | 'frames' | 'shots'> & { look?: string }
 }
 
 const RENDER_EXTENSIONS = new Set(['.js', '.jsx', '.mjs', '.ts', '.tsx'])
@@ -240,7 +240,7 @@ function usageText() {
   vizmatic check <file> [--look midnight,paper] [--motion] [--content-top <px>] [--text-margin <px>] [--text-gap <part>] [--text-size <px>] [--empty-space <part>] [--empty-seconds <s>] [--reading-speed <n>] [--stepped] [--solids cpu|gpu] [--json]
   vizmatic film <file...> [--out <dir>] [--look midnight,paper] [--format mp4,webm,gif,png,svg] [--quality draft|standard|high|master]
                 [--backend auto|cpu|gpu] [--solids cpu|gpu] [--encoder auto|libx264|nvenc|videotoolbox|vaapi|qsv|amf]
-                [--dither|--no-dither] [--fps <n>] [--width <n>] [--motion-blur <n>] [--shutter <0-1>] [--range a:b] [--frame t[,t]] [--every <seconds>]
+                [--dither|--no-dither] [--fps <n>] [--width <n>] [--motion-blur <n>] [--shutter <0-1>] [--range a:b] [--frame t[,t]] [--every <seconds>|shot]
                 [--sheet] [--columns <n>] [--poster] [--marks <file.json>] [--workers <n>] [--jobs <n>|auto] [--audio <file>] [--audio-peak <dBFS>] [--name <output name>] [--background <color|none>]
                 [--ffmpeg <path>] [--json]
   vizmatic doctor [--probe-gpu] [--ffmpeg <path>] [--json]
@@ -2007,6 +2007,7 @@ async function checkCommandWithArgs(args: CheckArgs) {
                             title: filmReport.title, width: filmReport.width, height: filmReport.height,
                             duration: filmReport.duration, sampled: filmReport.sampled,
                             ...(filmReport.frames === undefined ? {} : { frames: filmReport.frames }),
+                            ...(filmReport.shots ? { shots: filmReport.shots } : {}),
                             ...(looks[index] ? { look: looks[index] } : {}),
                         },
                     })

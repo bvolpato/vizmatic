@@ -56,6 +56,15 @@ function sameContent(a: unknown, b: unknown): boolean {
 }
 
 /**
+ * Stop the film with a message when a fact of it is not so: `assert(facts.swaps === 132, 'the swaps are not 132')`. Use it at
+ * the top of a module for the data that a picture shows. For two values that must be equal, `assertEqual` names both.
+ */
+export function assert(ok: unknown, message: string): asserts ok {
+    if (typeof message !== 'string' || message.trim() === '') throw new Error("assert: give a message that says what is wrong, such as assert(count === 12, 'there are not 12 names')")
+    if (!ok) throw new Error(message)
+}
+
+/**
  * Stop the build when a value is not the value that the film counts on: `assertEqual(N.clients, 100, 'the clients')`.
  * A scene asserts each number that the voice says before it draws, so the data cannot change under the
  * narration in silence. Lists and plain objects are compared by their content. It needs nothing of Node, so

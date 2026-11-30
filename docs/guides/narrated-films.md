@@ -167,7 +167,7 @@ More about the film:
 - The film lasts one gap and the tail past the last word.
 - The film is as long as its narration, and no longer. A play that ends after its scene stops the build. The message names the scene and the play, and says by how much: `narrated: scene "question": the play of fadeIn that starts at 2.9 seconds ends at 22.9, and the scene ends at 5 seconds, with the hold of its last beat. That is 17.9 seconds too late, so the film would run past its narration.` Give the play a shorter duration, start it on an earlier cue, or give the last beat of the scene a longer `hold` in the script. The last scene may hold its picture for the gap and the tail.
 - The film file always holds every scene. For a movie of some scenes, build a draft with `--scene`.
-- The other options are the options of `film()`, such as `bloom` and `bleed`.
+- The other options are the options of `film()`, such as `bloom`, `bleed`, and [`shader`](shaders.md#what-each-shader-of-a-film-has), which is what each shader of the film has.
 
 This is a complete film in one file, which passes `vizmatic check --motion` with no finding. The timing is written by hand here. In a film folder, the build measures it.
 
@@ -338,17 +338,62 @@ export function answer(s: Stage, c: SceneClock) {
 | `c.cues` | The cues that the script declares for the scene, each with its `beat`. |
 | `c.title` | The chapter title from the timing, when the scene has one. |
 | `c.beats` | The beats of the scene, each with `start`, `end` and `until`. |
-| `c.start`, `c.end`, `c.next` | The start of the first take, the end of the last hold, and the start of the next scene's first take. |
+| `c.start`, `c.end`, `c.next`, `c.opens` | The start of the first take, the end of the last hold, the start of the next scene's first take, and the time at which the scene before is gone. |
 | `c.mark('lands', { at: die })` | Names this moment of the picture for a [sound](#a-sound-on-a-mark-of-the-picture). It draws nothing. |
+| `c.shots([[0, make], ['a phrase', make]])` | Cuts from one picture to the next inside of the scene. See [Shots](#shots). |
 | `c.keep(nodes)`, `c.take(nodes)` | Hands a picture to the next scene with no fade. |
 | `c.clear([title, alpha])` | Fades nodes out just before the scene ends, and brings values to zero in the same time. |
 | `film.intro`, `film.gap`, `film.tail`, `film.end` | The time of the title card, the silence between scenes, the picture after the last gap, and the last moment of the film. |
 
-- A cue ignores case and punctuation. A phrase that the voice does not say stops the build, with the name of the scene and the phrase. So does a phrase that the voice says two times in the scene: the message names the beats. Use a longer phrase, or name the beat: the last argument of `on` and `after`, and the option `beat` of `show`, `showWords`, `hide` and `swap`.
+- A cue ignores case and punctuation. A phrase that the voice does not say stops the build, with the name of the scene and the phrase. So does a phrase that the voice says two times in the scene: the message names the beats. Use a longer phrase, or name the beat: the last argument of `on`, `after` and `cue`, and the option `beat` of `show`, `showWords`, `hide` and `swap`.
 - The cue of `show`, `hide` and `swap` is a phrase, the id of a cue that the script declares, or the index of a beat for the start of that beat: `c.swap(1, firstList, secondList)`. Their options are `{ beat, lead, fade, stagger, skipShown, after }`, for the one cue that differs.
 - A node shows one time. `c.show` brings a node that is not on the screen, so a node of `s.add`, of another cue or of a second list stops the build. `{ skipShown: true }` leaves such a node as it is and brings the rest of a block. It sees only what the scene did in the lines above the call. The fade of a node ends before its scene starts to leave, 0.24 seconds before the end of the scene, or the build stops.
 - A cue is in the words that the voice says. When `pronounce` turns "800" into "eight hundred", the cue is `c.on('eight hundred', ...)`. `npx vizmatic narrated beats . --words question` prints the spoken words of a scene with their times.
 - A cue is letters and digits, in any script: `c.cue('café')`, `c.cue('東京')` and `c.cue('3.5 stars')` work. A cue with no letter and no digit, such as `'%'`, stops the build: write the words that the voice says for the symbol, such as `'percent'`.
+
+### Shots
+
+A film with a camera cuts inside of a scene. `c.shots` is the list of the pictures of the scene, each with its time.
+
+```typescript
+export function bell(s: Stage, c: SceneClock) {
+    c.shots([
+        [0, () => tower({ camera: cameraPath([[c.opens, far], [c.cue('it falls'), high]]) })],
+        ['the rope', () => [rope(), dust()]],
+        [c.cue('it lands', 2), () => stones(), 'the blow'],
+    ])
+    c.show('three tons', display('3 t'))
+}
+```
+
+- A time is seconds of the film, or a spoken phrase. For a phrase, and for what `c.cue` gives, the cut is 0.15 seconds before the word, because the eye needs a moment for a new picture. A number is exact: `c.cue('the rope').start + 0.2`, or `c.beats[2].start` for the start of a beat.
+- The first shot is there when the picture of the scene opens, so give it 0. It takes over from the scene before with a cut, and the last shot waits for the next scene, also in a film whose scenes fade. Only the start and the end of the film do what `firstSceneTransition` and `lastSceneTransition` say.
+- The name of a shot is its phrase, or the id of the scene and the number of the shot. A third value is a name of your own.
+- The function of a shot makes nodes and calls nothing of the stage, and it runs when a frame needs the shot: see [Cuts](camera.md#cuts). `c.cue`, `c.words` and the times of `c` are free to use in it.
+- Call `c.shots` before `c.show` and `s.add`, so that the text is over the pictures. A text of the scene that comes before the call stops the film.
+
+### The voice outside of a scene
+
+A shot and a camera in a file of their own need the times of the voice too. `clockOf(timing)` has them at the top of a module, with no scene and no stage.
+
+```ts
+import { cameraPath, clockOf, type TimingFile } from 'vizmatic/stage'
+
+declare const timing: TimingFile // import timing from '../timing.json'
+const { word, beat, scene } = clockOf(timing)
+
+/** The camera of the fall: it is at the stone when the voice says "stone" for the second time. */
+export const fall = cameraPath([
+    [scene('bell').opens, { eye: [0, -20, 8], target: [0, 0, 6] }],
+    [word('bell', 2, 'stone', { nth: 1 }), { eye: [0, -6, 2], target: [0, 0, 1] }],
+    [beat('bell', 3).end, { eye: [1, -5, 2], target: [0, 0, 1] }],
+])
+```
+
+- `word(scene, beat, words)` is when the voice starts to say the words in that beat. When the beat has them more than one time, `{ nth: 1 }` is the second one: 0 is the first. `{ edge: 'end' }` is when the voice has said them.
+- `beat(scene, index)` has `start`, `end` and `until`. `scene(id)` has `start`, `end`, `next`, `opens` and `beats`, with `cue` and `words` as in the scene.
+- A word that the voice does not say stops the film, with the message that `c.on` has. So does a word that the beat has two times, when the call does not say which.
+- A narration with a lead or a gap of its own, as `narration(s, timing, { lead: 3 })` has, gives the same to the clock: `clockOf(timing, { lead: 3 })`. Without that, the film stops.
 
 ### A text that comes with the voice
 
@@ -470,7 +515,7 @@ import { N } from './kit'
 assertEqual(N.database.ms / N.cache.ms, 160, 'how many times faster the cache is')
 ```
 
-`assertEqual` stops the build when the data and the narration do not agree. It compares lists and plain objects by their content. It is a part of the library, so the film also runs in `vizmatic preview`, which runs in a browser. Do not import a part of Node in a scene.
+`assertEqual` stops the build when the data and the narration do not agree. It compares lists and plain objects by their content. It is a part of the library, so the film also runs in `vizmatic preview`, which runs in a browser. Do not import a part of Node in a scene. For another fact of the data, `assert(swaps.length > 100, 'there are not enough swaps')` stops the build with a message of your own.
 
 ## The build
 

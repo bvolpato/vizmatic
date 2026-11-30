@@ -167,7 +167,7 @@ A part is a mesh with a material and a place: `part3d(mesh, material, pose)`. A 
 
 The color and the numbers of a material can be functions of the time: `{ color: (t) => mix(t), glow: (t) => t }`.
 
-- `eye`, `target`, `lens`, `roll` and `center` are the camera. `sun`, `sky`, `fog` and `exposure` are the light. Each of them can be a function of the time.
+- `eye`, `target`, `lens`, `roll` and `center` are the camera, with `focus` and `aperture`. Or give one camera: `solid3d({ camera })` takes what `shader({ camera })` takes, such as a [`cameraPath`](shaders.md#a-camera-through-poses) with the breath of a hand. `sun`, `sky`, `fog` and `exposure` are the light. Each of them can be a function of the time.
 - A surface that looks to the sun has the color that you give it. With `tone: 'film'`, the scene has the contrast of a film, and takes a stronger sun.
 - Give the light the direction and the color of the picture behind the solids. Without that, they look pasted in.
 - `soft` is how soft the edge of a shadow is, and `corners` is how dark corners are and how far that reaches. Both are in units of the scene, so set them for a scene that is very large or very small.

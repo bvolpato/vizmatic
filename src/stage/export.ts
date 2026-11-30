@@ -111,9 +111,12 @@ const GIF_PALETTE_FRAMES = 12
 const GIF_PALETTE_PIXELS = 1 << 19
 const MAX_GIF_DELAY = 655_350
 
-async function resolveFilm(film: FilmDefinition | CompiledFilm, overrides: CompileOverrides): Promise<CompiledFilm> {
+/** The compiled film, with the shots that it shows at some times, or in a range. */
+async function resolveFilm(film: FilmDefinition | CompiledFilm, overrides: CompileOverrides, shown: Parameters<CompiledFilm['prepare']>[0]): Promise<CompiledFilm> {
     // The definition compiles itself, so this works even if a tool bundles its own engine.
     const compiled = isFilm(film) ? await film.compile(overrides) : film
+    // A film of an older engine has no shots.
+    await compiled.prepare?.(shown)
     await chooseSolids(compiled)
     return compiled
 }
@@ -501,7 +504,7 @@ export async function renderFilmVideo(
     outputPath: string,
     options: FilmVideoOptions = {},
 ): Promise<FilmVideoOutput> {
-    const compiled = await resolveFilm(film, options)
+    const compiled = await resolveFilm(film, options, options)
     return renderChosenFilmMovie(compiled, await chooseFilmMovie(compiled, options), outputPath, options)
 }
 
@@ -629,7 +632,7 @@ function cropRegion(pixels: Uint8Array, canvasWidth: number, region: { x: number
  * rectangle of each frame is stored. FFmpeg is not needed.
  */
 export async function renderFilmGif(film: FilmDefinition | CompiledFilm, outputPath: string, options: FilmRenderOptions & { loop?: boolean } = {}): Promise<FilmGifOutput> {
-    const compiled = await resolveFilm(film, { ...options, fps: undefined })
+    const compiled = await resolveFilm(film, { ...options, fps: undefined }, options)
     const size = outputSize(compiled, options.width ?? Math.min(DEFAULT_GIF_WIDTH, compiled.width))
     const fps = Math.min(options.fps ?? DEFAULT_GIF_FPS, 50)
     const { from, to } = timeRange(compiled, options)
@@ -729,7 +732,7 @@ export async function renderFilmFrame(
     outputPath: string,
     options: FilmRenderOptions & { pool?: RasterPool } = {},
 ): Promise<{ width: number; height: number; outputPath: string }> {
-    const compiled = await resolveFilm(film, options)
+    const compiled = await resolveFilm(film, options, [time])
     const { width, height } = outputSize(compiled, options.width)
     const ownsPool = !options.pool
     const pool = options.pool ?? new RasterPool(1), pictures = new GpuPictures(undefined, options.dither !== false)
@@ -749,7 +752,7 @@ export async function renderFilmFrame(
 
 /** Render many moments as PNG files, for review strips and posters. */
 export async function renderFilmFrames(film: FilmDefinition | CompiledFilm, times: readonly number[], outputPrefix: string, options: FilmRenderOptions = {}): Promise<string[]> {
-    const compiled = await resolveFilm(film, options)
+    const compiled = await resolveFilm(film, options, times)
     const { width, height } = outputSize(compiled, options.width)
     const plan = planRender(width, height, 1, options)
     const pool = new RasterPool(plan.workers), pictures = new GpuPictures(undefined, options.dither !== false)
@@ -807,7 +810,7 @@ export function sheetStamp(time: number): string {
  */
 export async function renderFilmSheet(film: FilmDefinition | CompiledFilm, times: readonly number[], outputPath: string, options: FilmSheetOptions = {}): Promise<FilmSheetOutput> {
     if (times.length === 0) throw new Error('A contact sheet needs at least one time.')
-    const compiled = await resolveFilm(film, options)
+    const compiled = await resolveFilm(film, options, times)
     const tile = outputSize(compiled, options.width ?? 480)
     const requested = options.columns ?? (times.length <= 9 ? 3 : 4)
     if (!Number.isInteger(requested) || requested < 1) throw new Error(`A contact sheet needs a whole number of columns, at least 1, but received ${requested}.`)
@@ -826,11 +829,17 @@ export async function renderFilmSheet(film: FilmDefinition | CompiledFilm, times
         const frames: Frame[] = []
         for (const time of times) frames.push(await pictures.frame(await frameAt(compiled, time), tile.width, gpuQuality(options.quality)))
         const tiles = await Promise.all(frames.map((frame) => pool.run(framesToJob([frame], tile.width, backgroundBytes, tile.height, options.dither !== false))))
+        // A film with shots has the name of the shot beside the time, as much of it as there is room for.
+        const room = Math.floor(tile.width / (band * 0.36)) - 10
+        const stampOf = (time: number): string => {
+            const name = compiled.shots?.find(({ start, end }) => start <= time && time < end)?.name ?? ''
+            return `${sheetStamp(time)}${name && room > 3 ? `  ${name.length > room ? `${name.slice(0, room - 1).trimEnd()}…` : name}` : ''}`
+        }
         // The times are a film frame of their own, so they use the film's look and its fonts.
         const labels = await defineFilm({ width, height, look: compiled.look, background: 'surface', bloom: 0 }, (stage) => {
             times.forEach((time, index) => {
                 const at = corner(index)
-                stage.add(text(sheetStamp(time), { font: 'mono', size: band * 0.6, color: 'dim' }).at(at.x + tile.width / 2 - width / 2, at.y + tile.height + band / 2 - height / 2))
+                stage.add(text(stampOf(time), { font: 'mono', size: band * 0.6, color: 'dim' }).at(at.x + tile.width / 2 - width / 2, at.y + tile.height + band / 2 - height / 2))
             })
         }).compile({})
         const sheet = await pool.run(framesToJob([await frameAt(labels, 0)], width, backgroundBytes, height))
@@ -852,7 +861,7 @@ export async function renderFilmSheet(film: FilmDefinition | CompiledFilm, times
 
 /** Write one moment as standalone SVG. Text is outlines, so no fonts are needed to view it. */
 export async function renderFilmSvg(film: FilmDefinition | CompiledFilm, time: number, outputPath: string, options: FilmRenderOptions = {}): Promise<{ width: number; height: number; outputPath: string }> {
-    const compiled = await resolveFilm(film, options)
+    const compiled = await resolveFilm(film, options, [time])
     const path = resolve(outputPath)
     await mkdir(dirname(path), { recursive: true })
     const scale = (options.width ?? compiled.width) / compiled.width, pictures = new GpuPictures()
