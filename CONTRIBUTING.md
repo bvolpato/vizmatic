@@ -141,14 +141,15 @@ GPU commands run asynchronously. Low JavaScript time alone does not establish sm
 Before you add a part, look if an object of the library is that already. If so, improve the object.
 
 1. Take it from a film where it looked right at full size, and make it general. No word, number or color of that film stays in it: they are options. Units are meters, and z is up.
-2. Write `src/parts/<name>.ts` with one function that returns `definePart({ ... })`. Import from `'../stage'` only, so that the package and the preview share one engine. Check each option with the functions of `src/parts/options.ts`: a wrong value stops with the name of the part, the option, and what to give.
+2. Write `src/parts/<name>.ts` with one function that returns `definePart({ ... })`. Import from `'../stage'` only, so that the package and the preview share one engine. Check each option with the functions of `src/parts/options.ts`: a wrong value stops with the name of the part, the option, and what to give. `at` is a point, a place, or a list of both, and the JSDoc of each option has its range and its default, because the catalog reads them from the types.
 3. The first call with no options must look professional. All options have good defaults.
 4. It is a pure function of the time and of a seed. It does not read the clock of the machine or `Math.random`. Use `random(k)` and `hash` in the GLSL. A part that does not move must not have the word `time` in its GLSL, so that a picture at rest is drawn one time.
-5. Give a thing a tight `bound`, and a `block` with no detail for its shadows. Let detail fade with `fine(away, size)`, and give `tile` how wide a pixel is. The GLSL has no comments for the film: they cost room in the package.
+5. Give a thing a tight `bound`, and a `shadowMap` with no detail for its shadows. Let detail fade with `fine(away, size)`, and give `tile` how wide a pixel is. The GLSL has no comments for the film: they cost room in the package.
 6. Many of one kind are places of one part (`at` and `each`), and not many parts.
-7. Export it in `src/parts/index.ts`, and write its record in `src/parts/records.ts`: the kind, one sentence that says what it is and when to take it, tags, each option with its default and its range, the cost, and traps.
-8. Write a whole, short film in `examples/parts/<name>.ts`. Render it at 1920 by 1080, and look at it at full size and at a 2x crop, in a bright and in a dark world. Measure a frame on an idle machine: a world with three things takes 1.2 seconds or less with 16 samples.
-9. Add it to the table of `docs/guides/parts.md` and to the skill, and run `pnpm exec vitest run tests/stage-parts.test.ts` and `VIZMATIC_BROWSER_TESTS=1 pnpm exec vitest run tests/stage-parts-browser.test.ts`.
+7. Export it in `src/parts/index.ts`, and write its record in `src/parts/records.ts`, in the shape of a record of the catalog: the kind, one sentence that says what it is and when to take it, tags, and notes with the traps.
+8. Write a whole, short film in `catalog/examples/<name>.ts`. Render it at 1920 by 1080, and look at it at full size and at a 2x crop, in a bright and in a dark world. Measure a frame on an idle machine: a world with three things takes 1.2 seconds or less with 16 samples.
+9. Render one still of it some times, at 2560 wide, with a world and with two other parts. All files must have the same bytes. A very long program can give a GPU other pixels each time: call a function with much in it from one place only, as `vzPath` calls `env`.
+10. Add it to the table of `docs/guides/parts.md` and to the skill, and run `pnpm exec vitest run tests/stage-parts.test.ts` and `VIZMATIC_BROWSER_TESTS=1 pnpm exec vitest run tests/stage-parts-browser.test.ts`.
 
 A part brings no asset with no free license, and nothing internal: no name of an employer, no path of a machine.
 

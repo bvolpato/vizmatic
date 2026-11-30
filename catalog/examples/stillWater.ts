@@ -26,7 +26,7 @@ export default film({ fps: 30, bloom: 0, background: '#101418', shader: { grain:
         ]),
         parts: [
             stillWater({ light: 'gold', fog: 0.75, sun: [0.30, 0.94, 0.125] }),
-            castBell({ words: ['ANNA', 'MARIA', 'CLARA'], height: 0.72, at: (t) => [-1.5, 0, 1.5].map((x, i) => ({ at: [x, 0, 1.0], swing: swing(t, 1.2 + i * 0.9, { size: 0.16, life: 4 }), green: [0.5, 0.9, 0.2][i]! })) }),
+            castBell({ words: ['AUBE', 'MIDI', 'SOIR'], height: 0.72, at: (t) => [-1.5, 0, 1.5].map((x, i) => ({ at: [x, 0, 1.0], swing: swing(t, 1.2 + i * 0.9, { size: 0.16, life: 4 }), green: [0.5, 0.9, 0.2][i]! })) }),
             beam,
             coatFigure({ at: [{ at: [-0.5, -1.3, -0.14], turn: -0.2 }] }),
         ],

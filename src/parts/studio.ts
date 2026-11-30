@@ -1,13 +1,13 @@
 /** A bright, quiet studio for things on a floor: a plaster wall, a soft floor, and a window at the side. */
 import { definePart, type ShaderPart } from '../stage'
-import { known, oneOf, within } from './options'
+import { colorOf, known, oneOf, within } from './options'
 
 export interface StudioOptions {
     /** The light. Defaults to 'day'. */
     light?: 'day' | 'evening'
-    /** The color of the wall. */
+    /** The color of the wall. Defaults to that of the light. */
     wall?: string
-    /** The color of the floor. */
+    /** The color of the floor. Defaults to that of the light. */
     floor?: string
     /** The side of the window. Defaults to 'left'. */
     side?: 'left' | 'right'
@@ -15,7 +15,7 @@ export interface StudioOptions {
     sun?: number
     /** How many panes the window has across and up. Defaults to [3, 4]. */
     panes?: readonly [number, number]
-    /** How far the wall is behind the middle, in meters. Defaults to 1.5. */
+    /** How far the wall is behind the middle, in sizes of the room. Defaults to 1.5. */
     back?: number
     /** How much the floor mirrors, from 0, which is felt, to 1, which is polished stone. Defaults to 0.3. */
     gloss?: number
@@ -40,6 +40,8 @@ export function studio(options: StudioOptions = {}): ShaderPart {
     known('studio', options, KEYS)
     const light = LIGHT[oneOf('studio', 'light', options.light ?? 'day', ['day', 'evening'])], side = oneOf('studio', 'side', options.side ?? 'left', ['left', 'right']) === 'left' ? 1 : -1
     const { wall = light.wall, floor = light.floor, panes = [3, 4] } = options, size = within('studio', 'size', options.size ?? 1, 0.01, 100), sun = within('studio', 'sun', options.sun ?? 1, 0, 1), back = within('studio', 'back', options.back ?? 1.5, 0.2, 50) * size
+    colorOf('studio', 'wall', wall)
+    colorOf('studio', 'floor', floor)
     if (!Array.isArray(panes) || panes.length !== 2) throw new Error(`studio: panes is ${JSON.stringify(panes)}. Give how many there are across and up, such as [2, 3]`)
     for (const n of panes) if (!Number.isInteger(n) || n < 1 || n > 12) throw new Error(`studio: panes is ${JSON.stringify(panes)}. Give whole numbers from 1 to 12`)
     const n = Math.hypot(...light.to), to = light.to.map((v) => v / n), far = AWAY / -to[0]!
@@ -118,17 +120,22 @@ export function studio(options: StudioOptions = {}): ShaderPart {
         }
         // What a mirror sees of the room: the floor, the wall, the ceiling, a pale wall across from the window, and the window.
         vec3 env(vec3 p, vec3 d, float rough) {
-            float wide = 0.06 + rough, down = smoothstep(wide, -wide, d.z), behind = smoothstep(-wide, wide, d.y), t = max(p.z, 0.01 * unit) / max(-d.z, 0.06);
+            float wide = 0.06 + rough, down = smoothstep(wide, -wide, d.z), behind = smoothstep(-0.35 - rough, 0.2 + rough, d.y), t = max(p.z, 0.01 * unit) / max(-d.z, 0.06);
             vec3 q = p + d * min(t, 2.5 * unit), w = p + d * min(max(back - p.y, 0.05 * unit) / max(d.y, 0.08), 4.0 * unit);
             float soft = 0.15 * unit + rough * 0.6 * unit;
             vec3 lowLight = floorColor * (below * 1.05 + 0.12 * skyLight + sunLight * sunWay.z * patch(vec3(q.xy, 0.0), soft));
             vec3 wallLight = wallColor * (0.8 * above + 0.12 * skyLight + sunLight * max(-sunWay.y, 0.0) * patch(w, soft));
-            vec3 far_ = mix(above * 0.95, above * 0.62, smoothstep(-0.2, 0.9, d.x * -side));
+            vec3 far_ = mix(vec3(1.0), wallColor * 1.25, 0.8) * mix(above * 0.95, above * 0.66, smoothstep(-0.2, 0.9, d.x * -side));
             // A card across from the window gives a soft light to the dark side.
             far_ += above * 0.55 * smoothstep(0.35, 0.95, d.x * side) * smoothstep(-0.3, 0.3, d.z);
             vec3 c = mix(mix(far_, wallLight, behind), above * 1.15, smoothstep(0.35, 0.95, d.z));
             c = mix(c, lowLight, down);
             return c + windowSeen(windowAt(), p, d, rough);
+        }
+        // The wall and the floor have no end: far away they go over into the light of the room, so that a view to the side has no edge.
+        vec4 air(Ray r, float t) {
+            float far_ = smoothstep(3.6, 9.0, length(r.origin.xy + r.direction.xy * t) / unit);
+            return vec4(far_ > 0.0 ? env(r.origin, r.direction, 0.0) * far_ : vec3(0.0), 1.0 - far_);
         }`,
     })
 }

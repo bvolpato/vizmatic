@@ -1,9 +1,15 @@
 import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import { resolve } from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
+import { runObjectsCommand } from '../src/film-cli'
 import * as parts from '../src/parts'
-import { block, castBell, coatFigure, definePart, PARTS, stillWater, studio, type ShaderPart } from '../src/parts'
-import { compileFilm, film, letters, shader, type ImageOp, type ShaderOptions, type Stage, type Value } from '../src/stage'
+import { block, castBell, coatFigure, stillWater, studio } from '../src/parts'
+import { PART_RECORDS } from '../src/parts/records'
+import * as stage from '../src/stage'
+import { compileFilm, definePart, film, letters, shader, type ImageOp, type ShaderOptions, type ShaderPart, type Stage, type Value } from '../src/stage'
 import { authorError, functionsOf } from '../src/stage/gpu-glsl'
+import { bundleGpuFilm, type GpuFilmSource } from '../src/stage/gpu-source'
+import { startPreview } from '../src/stage/preview/server'
 import type { GpuPicture } from '../src/stage/gpu-picture'
 import type { ShaderData } from '../src/stage/gpu-shader'
 
@@ -13,12 +19,13 @@ const WORLD = 'vec3 env(vec3 p, vec3 d, float rough) { return vec3(0.1); }\nvec3
 const world = (more: Partial<ShaderPart> = {}): ShaderPart => ({ name: 'room', kind: 'world', glsl: WORLD, ...more })
 const thing = (more: Partial<ShaderPart> = {}): ShaderPart => ({ name: 'post', kind: 'thing', bound: 1, glsl: `float map(vec3 p) { return length(p) - 0.5; }\n${SKIN}`, ...more })
 const of = (list: readonly ShaderPart[], more: Partial<ShaderOptions> = {}) => shader({ camera: CAMERA, parts: list, ...more })
-/** The data of a picture of parts at a time. `after` runs when the picture is on the stage. */
-async function dataOf(list: readonly ShaderPart[] | ((s: Stage) => readonly ShaderPart[]), time = 0.5, more: Partial<ShaderOptions> = {}, after: (s: Stage) => void = () => {}): Promise<ShaderData> {
+/** A picture of parts at a time. `after` runs when the picture is on the stage. */
+async function pictureOf(list: readonly ShaderPart[] | ((s: Stage) => readonly ShaderPart[]), time = 0.5, more: Partial<ShaderOptions> = {}, after: (s: Stage) => void = () => {}): Promise<GpuPicture<ShaderData>> {
     const compiled = await compileFilm(film({ width: 400, height: 300, fps: 10 }, (s) => { s.add(of(typeof list === 'function' ? list(s) : list, { shutter: 0, ...more })); after(s); s.wait(4) }))
     const op = compiled.frame(time).ops.find((one): one is ImageOp => one.kind === 'image' && !!one.image.gpu)!
-    return (op.image.gpu as GpuPicture<ShaderData>).data
+    return op.image.gpu as GpuPicture<ShaderData>
 }
+const dataOf = async (...args: Parameters<typeof pictureOf>): Promise<ShaderData> => (await pictureOf(...args)).data
 /** What a function gives in a film, where the fonts are. */
 async function inFilm<T>(make: () => T): Promise<T> {
     let made!: T
@@ -26,7 +33,7 @@ async function inFilm<T>(make: () => T): Promise<T> {
     return made
 }
 const uniform = (data: ShaderData, name: string) => data.uniforms.find((one) => one.name === name)!
-const rows = (data: ShaderData, name: string, size = 4) => { const { values, list } = uniform(data, name); return Array.from({ length: list }, (_, i) => [...values.subarray(i * size, (i + 1) * size)].map((v) => Math.round(v * 1e4) / 1e4)) }
+const rows = (data: ShaderData, name: string, size = 4) => { const { values, list, counts } = uniform(data, name); return Array.from({ length: counts?.[0] ?? list }, (_, i) => [...values.subarray(i * size, (i + 1) * size)].map((v) => Math.round(v * 1e4) / 1e4)) }
 
 describe('parts of a picture', () => {
     it('give each part names of its own, and leave fields, the library and the film alone', async () => {
@@ -48,6 +55,31 @@ describe('parts of a picture', () => {
         expect(functionsOf(glsl).get('map')).toBe('float')
     })
 
+    it('keep a field that has a space before it, and the number of a part that has the name of another one', () => {
+        const paint = thing({ glsl: `vec3 color(vec3 p) { return p; }\nfloat map(vec3 p) { return length(p); }\nSurface skin(vec3 p, float id, inout vec3 n) { Surface s = surface(p, 0.5); s . color = color(p); return s; }` })
+        expect(of([world(), paint]).options.glsl).toContain('s . color = post_color(p)')
+        // The second of a name has the next number that no other part has as its name.
+        const { uniforms } = of([world(), thing({ uniforms: { a: 1 } }), thing({ uniforms: { a: 2 } }), thing({ name: 'post2', uniforms: { a: 3 } }), thing({ uniforms: { a: 4 } })]).options
+        expect(Object.fromEntries(Object.entries(uniforms!).filter(([name]) => name.endsWith('_a')))).toEqual({ post_a: 1, post3_a: 2, post2_a: 3, post4_a: 4 })
+    })
+
+    it('have their library where a film has a function or a value of that name', () => {
+        const names = (glsl: string, values: Partial<ShaderOptions> = {}) => of([world(), thing({ uniforms: { tint: 1 }, glsl: `float shape(vec3 p) { return smin(length(p), heat(1.0).x, 0.1); }\nfloat map(vec3 p) { return shape(p); }\n${SKIN}` })], { glsl: `${glsl}\nvec3 light(Ray ray) { return see(ray); }`, ...values }).options
+        expect(names('float smin(float a, float b, float k) { return a; }').glsl).toContain('float film_smin(float a, float b, float k) { return a; }')
+        expect(names('#define heat(x) (x)\nfloat own(float x) { return heat(x); }').glsl).toContain('return film_heat(x); }')
+        // A value of the film has its name inside too, and so has its count.
+        const { glsl, uniforms } = names('float last() { return away[awayCount - 1] * noise; }', { uniforms: { away: [1, 2, 3, 4, 5], noise: 2, tint: 3 } })
+        expect(glsl).toContain('return film_away[film_awayCount - 1] * film_noise; }')
+        expect(Object.keys(uniforms!)).toEqual(expect.arrayContaining(['film_away', 'film_noise', 'tint', 'post_tint']))
+        // What a picture calls by its name, and what has other arguments than the function of the composer, stay.
+        const kept = names('float map(vec3 p) { return 1.0; }\nvec3 lit(vec3 c) { return c; }\nfloat near(vec3 p) { return 1.0; }\nfloat post_shape(vec3 p) { return 1.0; }').glsl
+        expect(kept).toContain('float map(vec3 p) { return 1.0; }')
+        expect(kept).toContain('vec3 lit(vec3 c)')
+        expect(kept).toContain('float film_near(vec3 p)')
+        expect(kept).toContain('float film_post_shape(vec3 p)')
+        expect(() => names('float own() { return heat(2.0).x; }', { uniforms: { heat: 1 } })).toThrow(/heat is a function of the library, and a uniform has the same name/)
+    })
+
     it('draw other random numbers in each part', () => {
         const one = (name: string) => thing({ name, glsl: `float map(vec3 p) { return length(p) - random(5) - random(5, 2); }\n${SKIN}` })
         const { glsl } = of([world(), one('a'), one('b')]).options, of_ = (id: string) => /random\(k, ([^)]+)\)/g[Symbol.matchAll](new RegExp(`float ${id}_random[^\\n]*\\n[^\\n]*`).exec(glsl)![0])
@@ -60,6 +92,7 @@ describe('parts of a picture', () => {
         const wrong = (part: unknown, say: RegExp) => expect(() => definePart(part as ShaderPart)).toThrow(say)
         wrong(null, /the part is null\. Give \{ name/)
         wrong(thing({ name: 'a_b' }), /the name of a part is "a_b"\. Give letters and digits/)
+        for (const name of ['gl', 'vz', 'film']) wrong(thing({ name }), new RegExp(`the name of a part is "${name}".*is the name of another thing`))
         wrong({ ...thing(), kind: 'prop' }, /part post: the kind is "prop"\. Give 'world'/)
         wrong({ ...thing(), colour: 1 }, /part post: there is no colour\. A part has/)
         wrong(world({ at: [0, 0, 0] }), /part room: at is for a thing, and this is a world/)
@@ -81,7 +114,12 @@ describe('parts of a picture', () => {
         wrong(thing({ glsl: `float map(vec3 p) { return 1.0; }\n${SKIN}\nfloat mix(float a) { return a; }` }), /mix cannot be a name of its own/)
         wrong(thing({ uniforms: { time: 1 } }), /time cannot be a name of its own/)
         wrong(thing({ glsl: `struct Hit { float t; };\nfloat map(vec3 p) { return 1.0; }\n${SKIN}` }), /Hit cannot be a name of its own/)
-        wrong(thing({ glsl: `float map(vec3 p) { return vz_x(p); }\nfloat vz_x(vec3 p) { return 1.0; }\n${SKIN}` }), /names with vz_, gl_ or __ are for the library/)
+        wrong(thing({ glsl: `float map(vec3 p) { return vz_x(p); }\nfloat vz_x(vec3 p) { return 1.0; }\n${SKIN}` }), /names that start with _, vz_ or gl_, or have __, are for the library/)
+        wrong(thing({ glsl: `float _form(vec3 p) { return 1.0; }\nfloat map(vec3 p) { return _form(p); }\n${SKIN}` }), /_form cannot be a name of its own/)
+        // A map that asks about all maps asks itself, also through a function of its own.
+        wrong(thing({ glsl: `float around(vec3 p) { return near(p); }\nfloat map(vec3 p) { return around(p); }\n${SKIN}` }), /its map calls near, which looks at the maps of all things/)
+        wrong(thing({ glsl: `float shadowMap(vec3 p) { return open(p, p); }\nfloat map(vec3 p) { return 1.0; }\n${SKIN}` }), /its shadowMap calls open/)
+        expect(definePart(thing({ glsl: `float map(in highp vec3 p) { return 1.0; }\nSurface skin(const vec3 p, float i, inout vec3 nn) { return surface(p, contact(p, nn)); }` })).name).toBe('post')
         wrong(thing({ uniforms: { tint: 1 }, glsl: `struct Form { vec3 tint; };\nfloat map(vec3 p) { return 1.0; }\n${SKIN}` }), /the field tint of the struct Form/)
         wrong(thing({ uniforms: { map: 1 } }), /its GLSL and its values both have the name map/)
         wrong(thing({ uniforms: { a: 1 }, textures: { a: [1, 2] } }), /two of its values have the name a/)
@@ -97,14 +135,18 @@ describe('parts of a picture', () => {
     it('stop at a list of parts that cannot work', () => {
         expect(() => of([])).toThrow(/parts is \[\]\. Give a list of parts/)
         expect(() => of([studio as never])).toThrow(/part 0 is a function\. Give a part, such as studio\(\)/)
+        expect(() => of([world(), [thing()] as never])).toThrow(/part 1 is \[.*Give a part, such as studio\(\), and not the function or a list/)
         expect(() => of([thing()])).toThrow(/there is no world among the parts/)
         expect(() => of([world(), world({ name: 'hall' })])).toThrow(/there are 2 worlds, room and hall/)
         expect(() => of([world()], { up: 'y' })).toThrow(/parts have z up/)
         expect(() => of([world()], { glsl: 'vec4 paint(vec2 at) { return vec4(1.0); }' })).toThrow(/parts are in space, and the GLSL has paint/)
-        expect(() => of([world(), thing({ uniforms: { tint: 1 } })], { uniforms: { post_tint: 2 } })).toThrow(/post_tint has the name of a value of a part/)
-        const tool = (text: string): ShaderPart => ({ name: 'wave', kind: 'tool', glsl: `float rise(float x) { return ${text}; }` })
-        expect(() => of([world(), thing({ needs: [tool('x')] }), thing({ name: 'other', needs: [tool('x * 2.0')] })])).toThrow(/there are two tools wave/)
-        expect(() => of([world(), thing({ needs: [tool('x')] }), thing({ name: 'other', needs: [tool('x')] })])).not.toThrow()
+        const tool = (text: string, uniforms: ShaderPart['uniforms'] = { ink: ['#ff0000', '#00ff00'] }): ShaderPart => ({ name: 'wave', kind: 'tool', uniforms, glsl: `float rise(float x) { return ${text}; }` })
+        const two = (a: ShaderPart, b: ShaderPart) => of([world(), thing({ needs: [a] }), thing({ name: 'other', needs: [b] })])
+        expect(() => two(tool('x'), tool('x * 2.0'))).toThrow(/there are two tools wave, and their GLSL or their values are not the same/)
+        expect(() => two(tool('x'), tool('x', { ink: ['#ff0000', '#0000ff'] }))).toThrow(/there are two tools wave/)
+        expect(() => two(tool('x', { ink: () => 1 }), tool('x', { ink: () => 1 }))).toThrow(/there are two tools wave/)
+        // The same tool two times is there one time.
+        expect(Object.keys(two(tool('x'), tool('x')).options.uniforms!).filter((name) => name.startsWith('wave'))).toEqual(['wave_ink'])
         // A film that writes the light needs no world.
         expect(() => of([thing()], { glsl: 'vec3 light(Ray ray) { return lit(meetAll(ray, 100.0), ray); }' })).not.toThrow()
         const many = Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`t${i}`, [1, 2]]))
@@ -122,12 +164,39 @@ describe('parts of a picture', () => {
     })
 })
 
+describe('a picture of parts', () => {
+    it('has samples and a limit of light of its own, and those of the film where it says', async () => {
+        const own = await pictureOf([world()]), said = await pictureOf([world()], 0.5, { samples: 8, mostLight: 3 })
+        expect(own).toMatchObject({ samples: { film: 16 }, adapts: { most: 32 } })
+        expect(own.data.mostLight).toBe(12)
+        expect(said).toMatchObject({ samples: { film: 8 } })
+        expect(said.data.mostLight).toBe(3)
+    })
+
+    it('has the points of a part, and no values of a picture without parts', async () => {
+        const data = await dataOf([world(), thing({ points: { flies: { at: [[0, 0, 1]] } } })])
+        expect(data.points.map(({ name }) => name)).toEqual(['post_flies'])
+        expect((await pictureOf([world()])).data.sources).toBeDefined()
+    })
+
+    it('has the places of the largest things in textures where all of them are too many values', async () => {
+        const many = (name: string, n: number) => thing({ name, at: (t) => Array.from({ length: n }, (_, i) => [i, t, 0] as const), each: { a: () => Array.from({ length: n }, () => [1, 2, 3, 4]), b: () => Array.from({ length: n }, () => [1, 2, 3, 4]) } })
+        const data = await dataOf([world(), many('small', 6), many('large', 32), many('next', 30), many('third', 30), many('fourth', 28)])
+        expect(data.textures.map(({ name }) => name)).toEqual(['large_vzRows', 'next_vzRows'])
+        expect(data.uniforms.some(({ name }) => name === 'third_vzRow0')).toBe(true)
+        expect(data.uniforms.reduce((sum, { list }) => sum + Math.max(1, list), 0)).toBeLessThan(600)
+    })
+})
+
 describe('the places of a thing', () => {
     it('turn, scale and move it, and have a ball around what is in its bound', async () => {
         const data = await dataOf([world(), thing({ bound: [[0, -0.1, 0], [2, 0.1, 1]], at: [[1, 2, 3], { at: [0, 0, 1], turn: Math.PI / 2, scale: 2 }, { at: [5, 5, 5], scale: 0 }], each: { tint: ['#ffffff', '#000000', '#ff0000'], word: [4, 5, 6], size2: [[1, 2], [3, 4], [5, 6]] } })])
         expect(rows(data, 'post_vzRow0')).toEqual([[1, 2, 3, 1], [0, 0, 1, 2], [5, 5, -99995, 0.001]])
         // Three numbers of its turn, and its own number.
         expect(rows(data, 'post_vzRow1')[1]).toEqual([0, 0, 0.7071, 1])
+        // It leans to its back, which is +y, and rolls to its right.
+        const leans = rows(await dataOf([world(), thing({ at: [{ at: [0, 0, 0], lean: 0.4 }, { at: [0, 0, 0], roll: 0.4 }] })]), 'post_vzRow1').map((row) => row.slice(0, 3))
+        expect(leans).toEqual([[-0.1987, 0, 0], [0, 0.1987, 0]])
         // The middle of the box is at x = 1 of the thing, which is y = 2 of the world after a turn to the left.
         expect(rows(data, 'post_vzRow2')[1]).toEqual([0, 2, 2, 2.245])
         // A color and a number share a row.
@@ -181,23 +250,41 @@ describe('the places of a thing', () => {
 })
 
 describe('the parts of the library', () => {
-    it('have a record whose options are those that they take, and a film', async () => {
+    it('have a record and a film each, and nothing of the stage', async () => {
         const made = parts as unknown as Record<string, (options: object) => ShaderPart>
-        expect(PARTS.map(({ id }) => id).sort()).toEqual(Object.keys(parts).filter((name) => typeof made[name] === 'function' && name !== 'definePart').sort())
-        for (const { id, kind, params, example, still, cost, related } of PARTS) {
-            let said = ''
-            try { made[id]!({ wrong: 1 }) } catch (error) { said = (error as Error).message }
-            expect(said, id).toMatch(/there is no option wrong\. The options are /)
-            expect(said.split('The options are ')[1]!.split(', ').sort(), id).toEqual(params.map(({ name }) => name).sort())
-            const part = await inFilm(() => made[id]!(id === 'block' ? { words: ['A'] } : {}))
-            expect(part.kind, id).toBe(kind === 'person' ? 'thing' : kind)
-            expect(part.name, id).toBe(id)
-            expect(readFileSync(example, 'utf8'), id).toContain(`${id}(`)
-            expect(still).toBeGreaterThan(0)
-            expect(cost.seconds, id).toBeLessThan(1.2)
-            for (const other of related) expect(PARTS.some((one) => one.id === other), `${id} ${other}`).toBe(true)
+        expect(PART_RECORDS.map(({ name }) => name).sort()).toEqual(Object.keys(parts).sort())
+        expect(Object.keys(parts).filter((name) => Object.hasOwn(stage, name))).toEqual([])
+        for (const { name, kind, call, tags, related, module, summary } of PART_RECORDS) {
+            const part = await inFilm(() => made[name]!(name === 'block' ? { words: ['A'] } : {}))
+            expect(part.kind, name).toBe(kind === 'person' ? 'thing' : kind)
+            expect(part.name, name).toBe(name)
+            expect(call, name).toContain(`${name}(`)
+            expect(module).toBe('vizmatic/parts')
+            expect(tags.split(', ').length, name).toBeGreaterThan(5)
+            expect(summary, name).toMatch(/: take (it|them) for .*\.$/)
+            expect(readFileSync(`catalog/examples/${name}.ts`, 'utf8'), name).toContain(`${name}(`)
+            for (const other of related) expect(PART_RECORDS.some((one) => one.name === other) || Object.hasOwn(stage, other), `${name} ${other}`).toBe(true)
+            expect(() => made[name]!({ wrong: 1 })).toThrow(/there is no option wrong\. The options are /)
         }
     })
+
+    it('are in the list of the objects', () => {
+        let text = ''
+        const write = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => { text += String(chunk); return true })
+        try { runObjectsCommand(['--json']) } finally { write.mockRestore() }
+        expect(JSON.parse(text).parts.map(({ name }: { name: string }) => name)).toEqual(PART_RECORDS.map(({ name }) => name))
+    })
+
+    it('are in a film that a browser draws, with the one engine of its page', async () => {
+        const file = resolve('catalog/examples/block.ts'), gpu = new TextDecoder().decode(await bundleGpuFilm({ file } as GpuFilmSource))
+        expect(gpu).toMatch(/from"\.\/engine\/stage\.js"/)
+        const preview = await startPreview({ file, port: 0 })
+        let page: string
+        try { page = await (await fetch(new URL('/film.js', preview.url))).text() } finally { await preview.close() }
+        expect(page).toMatch(/from "\/stage\/stage\.js"/)
+        // The part is in the bundle, and the engine is not.
+        for (const text of [gpu, page]) { expect(text).toContain('float outline(vec2 q)'); expect(text.length).toBeLessThan(200_000); expect(text).not.toContain('definePart: the part is') }
+    }, 60_000)
 
     it('are drawn one time where nothing moves', async () => {
         const rests = async (make: () => readonly ShaderPart[]) => (await dataOf(() => make(), 0.5, { shutter: 1 / 60 })).times.every((time) => time === 0)
@@ -208,15 +295,53 @@ describe('the parts of the library', () => {
     it('stop at options that cannot be', async () => {
         await inFilm(() => letters(['A'], { weight: 700 }))
         await inFilm(() => letters(['A'], { font: 'serif', weight: 700 }))
-        expect(() => studio({ light: 'noon' as never })).toThrow(/studio: light is "noon"\. Give 'day' or 'evening'/)
-        expect(() => studio({ panes: [0, 2] })).toThrow(/studio: panes is \[0,2\]/)
-        expect(() => studio({ sun: 2 })).toThrow(/studio: sun is 2\. Give a number from 0 to 1/)
-        expect(() => stillWater({ sun: [0, 1, -1] })).toThrow(/stillWater: the height of the sun is/)
-        expect(() => block({ words: [] })).toThrow(/block: words is \[\]/)
-        expect(() => block({ words: ['A'], at: [{ at: [0, 0, 0], word: 'B' }] })).toThrow(/block: word of place 0 is "B", which is not in words/)
-        expect(() => block({ words: ['A'], at: [{ at: [0, 0, 0], text: 'B' } as never] })).toThrow(/block: place 0 has no text/)
-        expect(() => castBell({ words: ['A'], at: [{ at: [0, 0, 0], word: 3 }] })).toThrow(/castBell: word of place 0 is 3, and there are 1 words/)
-        expect(() => coatFigure({ at: [{ at: [0, 0, 0], head: 'crown' as never }] })).toThrow(/coatFigure: head of place 0 is "crown"/)
+        const wrong: [() => unknown, RegExp][] = [
+            [() => studio({ light: 'noon' as never }), /studio: light is "noon"\. Give 'day' or 'evening'/], [() => studio({ panes: [0, 2] }), /studio: panes is \[0,2\]/], [() => studio({ sun: 2 }), /studio: sun is 2\. Give a number from 0 to 1/], [() => studio({ wall: 5 as never }), /studio: wall is 5\. Give a color/],
+            [() => stillWater({ sun: [0, 1, -1] }), /stillWater: the height of the sun is/], [() => stillWater({ water: 5 as never }), /stillWater: water is 5/], [() => stillWater({ fog: 9 }), /stillWater: fog is 9/],
+            [() => block({ words: [] }), /block: words is \[\]/], [() => block({ words: ['A', ['B']] as never }), /block: word 1 is \["B"\].*a list of lists for rows/], [() => block({ words: ['A'], width: -1 }), /block: width is -1/], [() => block({ words: ['A'], at: null as never }), /block: at is null\. Give a point/], [() => block({ words: ['A'], at: [] }), /block: at is an empty list/],
+            [() => block({ words: ['A'], at: [{ at: [0, 0, 0], width: -1 }] }), /block: width of place 0 is -1/], [() => block({ words: ['A'], at: [{ at: [0, 0, 0], word: 'B' }] }), /block: word of place 0 is "B", which is not in words/], [() => block({ words: ['A'], at: [{ at: [0, 0, 0], text: 'B' } as never] }), /block: place 0 has no text/], [() => block({ words: ['A'], at: { at: [0, 0, 0], turn: 'left' as never } }), /block: turn of at is "left"/], [() => block({ words: ['A'], ink: [1, 0, 0] as never }), /block: ink is \[1,0,0\]\. Give a color/],
+            [() => castBell({ words: ['A'], at: [{ at: [0, 0, 0], word: 3 }] }), /castBell: word of place 0 is 3, and there are 1 words/], [() => castBell({ at: [{ at: [0, 0, 0], green: 3 }] }), /castBell: green of place 0 is 3/], [() => castBell({ at: [{ turn: 1 } as never] }), /castBell: place 0 is \{"turn":1\}/], [() => castBell({ at: [{ at: [0, 0, 0], clapper: 'x' as never }] }), /castBell: clapper of place 0 is "x"/],
+            [() => coatFigure({ at: [{ at: [0, 0, 0], head: 'crown' as never }] }), /coatFigure: head of place 0 is "crown"/], [() => coatFigure({ at: [{ at: [0, 0, 0], weight: 9 }] }), /coatFigure: weight of place 0 is 9/], [() => coatFigure({ at: [{ at: [0, 0, 0], look: [1] as never }] }), /coatFigure: look of place 0 is \[1\]/], [() => coatFigure({ at: [{ at: [0, 0, 0], reach: [0, 0] as never }] }), /coatFigure: reach of place 0 is \[0,0\]/], [() => coatFigure({ at: [{ at: [0, 0, 0], step: 'a' as never }] }), /coatFigure: step of place 0 is "a"/],
+        ]
+        for (const [make, say] of wrong) expect(make, String(make)).toThrow(say)
+        // A letter that no font has stops the film, and is no box.
+        await inFilm(() => letters(['A'], { font: 'noto', weight: 700 }))
+        await expect(inFilm(() => block({ words: ['A', '日本'] }))).rejects.toThrow(/block: the font sans has no letter "日" of "日本"/)
+        await expect(inFilm(() => castBell({ words: ['Жизнь'] }))).resolves.toBeDefined()
+        await expect(film({ bloom: 0, font: 'mono' }, (s) => { block({ words: ['日'] }); s.wait(1) }).compile()).rejects.toThrow(/the font mono has no letter/)
+    })
+
+    it('take a point, a place, or a list of them, also from a function', async () => {
+        const row0 = async (part: () => ShaderPart) => rows(await dataOf(() => [studio(), part()], 1), `${(await inFilm(part)).name}_vzRow0`).map((row) => row.slice(0, 3))
+        for (const make of [(at: never) => block({ words: ['A', 'B'], at }), (at: never) => castBell({ at }), (at: never) => coatFigure({ at })]) {
+            expect(await row0(() => make([1, 2, 3] as never))).toEqual([[1, 2, 3]])
+            expect(await row0(() => make({ at: [1, 2, 3] } as never))).toEqual([[1, 2, 3]])
+            expect(await row0(() => make([[1, 2, 3], { at: [4, 5, 6] }] as never))).toEqual([[1, 2, 3], [4, 5, 6]])
+            expect((await row0(() => make(((t: number) => [t, 2, 3]) as never)))[0]).toEqual([1, 2, 3])
+            expect((await row0(() => make(((t: number) => [[t, 2, 3], [4, 5, 6]]) as never))).slice(0, 2)).toEqual([[1, 2, 3], [4, 5, 6]])
+        }
+    })
+
+    it('have at the first frame what the film says after it made them', async () => {
+        let lift!: Value
+        const list = (s: Stage) => { lift = s.value(0); return [studio(), block({ words: ['A'], at: (_, row) => row.map((place) => ({ ...place, at: [0, 0, lift.value], paint: lift.value })), edges: ['1'] }), castBell({ at: () => [0, 0, lift.value], green: lift }), coatFigure({ alive: 0, at: () => [0, 0, lift.value] })] }
+        const data = await dataOf(list, 0, {}, () => { lift.set(0.5) })
+        for (const name of ['block', 'castBell', 'coatFigure']) expect(rows(data, `${name}_vzRow0`)[0]![2], name).toBe(0.5)
+        expect(rows(data, 'castBell_vzRow3')[0]).toContain(0.5)
+    })
+
+    it('give each place what it says', async () => {
+        const each = (part: ShaderPart, key: string) => part.each![key] as readonly (readonly number[])[]
+        expect(each(await inFilm(() => block({ words: ['A'], at: [{ at: [0, 0, 0], glow: 0.4, relief: 0.3, paint: 1.2 }] })), 'lit')).toEqual([0.4])
+        expect(each(coatFigure({ alive: 0, at: [{ at: [0, 0, 0], reach: [-0.3, 0.4, 1.2] }, [1, 0, 0]] }), 'hand')).toEqual([[-0.3, 0.4, 1.2, 1], [0, 0, 0, 0]])
+        // A step and an arm need more room.
+        const [stands, walks, reaches] = coatFigure({ alive: 0, at: [[0, 0, 0], { at: [0, 0, 0], walk: 1 }, { at: [0, 0, 0], reach: [-0.3, 0.4, 1.2] }] }).bounds as readonly (readonly (readonly number[])[])[]
+        expect(walks![1]![1]!).toBeGreaterThan(0.54)
+        expect(stands![1]![1]!).toBeLessThan(0.5)
+        expect(reaches![1]![2]!).toBeGreaterThan(2)
+        const sun = (value: number) => studio({ sun: value }).uniforms!.sunLight as readonly number[]
+        expect(sun(0.5).map((v) => v * 2)).toEqual(sun(1))
+        expect(sun(0)).toEqual([0, 0, 0])
     })
 
     it('block stands its words in rows, as wide as they are', async () => {

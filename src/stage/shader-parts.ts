@@ -3,7 +3,7 @@
  * own, so parts from different films meet in one picture. `composeParts` writes what holds them together.
  */
 import { linear } from './color'
-import { argumentsOf, fieldsOf, functionsOf, GLSL_FUNCTIONS, renamed, texturesBySource, topNames, wordsIn, type GlslSource } from './gpu-glsl'
+import { argumentsOf, bySource, callsOf, fieldsOf, formsIn, functionsOf, GLSL_FUNCTIONS, renamed, topNames, wordsIn, type GlslSource } from './gpu-glsl'
 import { GLSL_LIBRARY } from './gpu-glsl-library'
 import type { Moving, ShaderNumbers, ShaderOptions, ShaderPointsOptions, UniformValue } from './shader'
 import { clock } from './track'
@@ -81,11 +81,11 @@ const HOOKS: Record<PartKind, Readonly<Record<string, { returns: string; takes: 
     world: {
         env: { returns: 'vec3', takes: 'vec3 p, vec3 d, float rough', must: true }, toSun: { returns: 'vec3', takes: 'vec3 p', must: true }, sun: { returns: 'vec3', takes: 'vec3 p', must: true }, fill: { returns: 'vec3', takes: 'vec3 p, vec3 n', must: true },
         meet: { returns: 'float', takes: 'Ray r' }, skin: { returns: 'Surface', takes: 'vec3 p, float t, inout vec3 n' }, ground: { returns: 'vec3', takes: 'Ray r, float t, float open, out vec3 mirror, out float shine' },
-        air: { returns: 'vec3', takes: 'Ray r, float t, vec3 c' }, lamps: { returns: 'vec3', takes: 'vec3 p, vec3 n' }, area: { returns: 'vec3', takes: 'vec3 p, vec3 n, out vec3 to, out float far, out float soft' },
+        air: { returns: 'vec4', takes: 'Ray r, float t' }, lamps: { returns: 'vec3', takes: 'vec3 p, vec3 n' }, area: { returns: 'vec3', takes: 'vec3 p, vec3 n, out vec3 to, out float far, out float soft' },
     },
     thing: {
         map: { returns: 'float', takes: 'vec3 p' }, meet: { returns: 'bool', takes: 'Ray r, inout Hit h' }, skin: { returns: 'Surface', takes: 'vec3 p, float id, inout vec3 n' },
-        block: { returns: 'float', takes: 'vec3 p' }, glowOn: { returns: 'vec3', takes: 'vec3 p, vec3 n' },
+        shadowMap: { returns: 'float', takes: 'vec3 p' }, glowOn: { returns: 'vec3', takes: 'vec3 p, vec3 n' },
     },
     skin: { skin: { returns: 'Surface', takes: 'vec3 p, float id, inout vec3 n', must: true } },
     air: { through: { returns: 'vec4', takes: 'Ray r, float t', must: true } },
@@ -93,9 +93,17 @@ const HOOKS: Record<PartKind, Readonly<Record<string, { returns: string; takes: 
 }
 /** Words that have a meaning in GLSL or in each part, so they cannot be private. */
 const RESERVED = new Set(`attribute const uniform varying layout centroid flat smooth break continue do for while switch case default if else in out inout float int uint void bool true false invariant discard return struct precision lowp mediump highp sampler2D sampler3D samplerCube
-    mat2 mat3 mat4 mat2x2 mat2x3 mat2x4 mat3x2 mat3x3 mat3x4 mat4x2 mat4x3 mat4x4 vec2 vec3 vec4 ivec2 ivec3 ivec4 uvec2 uvec3 uvec4 bvec2 bvec3 bvec4 main time size Ray Hit Surface Window nth away toEye`.split(/\s+/))
+    mat2 mat3 mat4 mat2x2 mat2x3 mat2x4 mat3x2 mat3x3 mat3x4 mat4x2 mat4x3 mat4x4 vec2 vec3 vec4 ivec2 ivec3 ivec4 uvec2 uvec3 uvec4 bvec2 bvec3 bvec4 main time size Ray Hit Surface Window nth away toEye here`.split(/\s+/))
 /** Functions of the library that look at the one map of a film. */
 const ONE_MAP = GLSL_LIBRARY.filter(({ calls }) => calls).map(({ name }) => name)
+
+/** What a part can ask about all things. */
+const OF_ALL = ['open', 'contact', 'near', 'meetAll', 'lit', 'see', 'through']
+/** All functions that one of them calls, and that those call. */
+function reached(calls: ReadonlyMap<string, readonly string[]>, from: string, seen = new Set<string>()): Set<string> {
+    for (const one of calls.get(from) ?? []) if (!seen.has(one)) { seen.add(one); reached(calls, one, seen) }
+    return seen
+}
 
 const said = (value: unknown): string => (typeof value === 'function' ? 'a function' : JSON.stringify(value)?.slice(0, 80) ?? String(value))
 const isVec = (value: unknown): value is Vec3 => Array.isArray(value) && value.length === 3 && value.every((v) => typeof v === 'number' && Number.isFinite(v))
@@ -105,7 +113,7 @@ const isBox = (value: unknown): value is Box => Array.isArray(value) && value.le
 function check(part: ShaderPart): ShaderPart {
     if (!part || typeof part !== 'object') throw new Error(`definePart: the part is ${said(part)}. Give { name: 'post', kind: 'thing', bound: 1, glsl: 'float map(vec3 p) { ... } Surface skin(vec3 p, float id, inout vec3 n) { ... }' }`)
     const { name, kind, glsl, uniforms = {}, textures = {}, points = {}, each = {} } = part
-    if (typeof name !== 'string' || !/^[a-z][A-Za-z0-9]*$/.test(name)) throw new Error(`definePart: the name of a part is ${said(name)}. Give letters and digits, with a small letter first, such as 'castBell'`)
+    if (typeof name !== 'string' || !/^[a-z][A-Za-z0-9]*$/.test(name) || ['gl', 'vz', 'film'].includes(name)) throw new Error(`definePart: the name of a part is ${said(name)}. Give letters and digits, with a small letter first, such as 'castBell'${['gl', 'vz', 'film'].includes(name) ? `. ${name} is the name of another thing` : ''}`)
     const stop = (text: string): never => { throw new Error(`part ${name}: ${text}`) }
     if (!Object.hasOwn(HOOKS, kind)) stop(`the kind is ${said(kind)}. Give 'world', 'thing', 'skin', 'air' or 'tool'`)
     for (const key of Object.keys(part)) {
@@ -117,7 +125,7 @@ function check(part: ShaderPart): ShaderPart {
     for (const [hook, { returns, takes, must }] of Object.entries(HOOKS[kind])) {
         const right = `${returns} ${hook}(${takes})`
         if (!found.has(hook)) { if (must) stop(`a ${kind} needs ${right}`); continue }
-        const types = (list: readonly string[]) => list.map((one) => one.replace(/^const\s+/, '').replace(/\s+\w+$/, '').replace(/\s+/g, ' ')).join(', '), got = argumentsOf(glsl, hook)
+        const types = (list: readonly string[]) => list.map((one) => one.replace(/\b(?:const|in|highp|mediump|lowp)\s+/g, '').replace(/\s+\w+$/, '').replace(/\s+/g, ' ')).join(', '), got = argumentsOf(glsl, hook)
         if (found.get(hook) !== returns && !(hook === 'map' && found.get(hook) === 'vec2') || types(got) !== types(takes.split(', '))) stop(`it has ${found.get(hook)} ${hook}(${got.join(', ')}). Write ${right}`)
     }
     if (kind === 'thing') {
@@ -137,7 +145,7 @@ function check(part: ShaderPart): ShaderPart {
     }
     for (const entry of ['main', 'light', 'paint', 'mainImage']) if (own.has(entry)) stop(`it has a function ${entry}, and a picture has only one. Write the functions of a ${kind}`)
     for (const one of [...own, ...given]) {
-        if (RESERVED.has(one) || GLSL_FUNCTIONS.has(one) || /^(vz_|gl_)/.test(one) || one.includes('__')) stop(`${one} cannot be a name of its own, because ${/^(vz_|gl_)|__/.test(one) ? 'names with vz_, gl_ or __ are for the library' : `it is a word of GLSL or of the library`}. Give it another name`)
+        if (RESERVED.has(one) || GLSL_FUNCTIONS.has(one) || /^(vz_|gl_|_)|__/.test(one)) stop(`${one} cannot be a name of its own, because ${/^(vz_|gl_|_)|__/.test(one) ? 'names that start with _, vz_ or gl_, or have __, are for the library' : 'it is a word of GLSL or of the library'}. Give it another name`)
     }
     for (const one of given) {
         if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(one)) stop(`${JSON.stringify(one)} cannot be a name in GLSL. Give letters and digits`)
@@ -149,6 +157,8 @@ function check(part: ShaderPart): ShaderPart {
     for (const [, name_] of glsl.matchAll(/^[ \t]*uniform\s+\w+\s+(\w+)/gm)) if (!given.includes(name_!)) stop(`its GLSL declares the uniform ${name_}, and it has no value. Give it one: uniforms: { ${name_}: ... }`)
     const words = wordsIn(glsl)
     for (const one of ONE_MAP) if (words.has(one) && !own.has(one) && !given.includes(one) && new RegExp(`\\b${one}\\s*\\(`).test(glsl)) stop(`it calls ${one}, which looks at the one map of a film, and a picture of parts has many. ${/shadow/i.test(one) ? 'Call open(p, toLight, far, soft)' : one === 'occlusion' ? 'Call contact(p, n)' : 'Write the rays of the part in meet or in through'}`)
+    const calls = callsOf(glsl)
+    for (const hook of ['map', 'shadowMap', 'meet']) for (const one of reached(calls, hook)) if (kind === 'thing' && OF_ALL.includes(one) && !own.has(one)) stop(`its ${hook} calls ${one}, which looks at the ${hook === 'meet' ? 'forms' : 'maps'} of all things, so it would call itself. Call it in skin`)
     for (const one of part.gives ?? []) if (!found.has(one)) stop(`it gives ${one}, and its GLSL has no such function`)
     for (const tool of part.needs ?? []) if (check(tool).kind !== 'tool') stop(`it needs ${tool.name}, which is a ${tool.kind}. Give a part of the kind tool`)
     if (part.skin) check(part.skin)
@@ -167,6 +177,10 @@ export function definePart(part: ShaderPart): ShaderPart {
 
 /** With more places than this, they are in a texture, which is read one time for a frame. */
 const MANY_PLACES = 32
+/** The places of all parts are not over this many vectors of uniforms. Then the largest are in a texture. A GPU has 1024 for all values of a picture. */
+const PLACE_VECTORS = 480
+/** What the name of a list or of a texture gives besides. */
+const DERIVED = ['Count', 'Size', 'Box'] as const
 /** A number of `Hit.id` has room for this many. */
 const MOST_PLACES = 1024
 /** The places of one group, which has a box around it. */
@@ -216,7 +230,10 @@ function nearOrder(balls: readonly (readonly number[])[], low: readonly number[]
 /** The numbers of the places of a thing at a time, four in a row. `rows` of them are one place. */
 class Places {
     readonly moves: boolean
-    readonly texture: boolean
+    /** They are in a texture, and not in uniforms. */
+    texture: boolean
+    /** How many vectors they take as uniforms. A list that changes its length has room for more. */
+    readonly vectors: number
     readonly rows: number
     readonly eachOf: readonly Row[]
     readonly many: boolean
@@ -242,6 +259,8 @@ class Places {
             return { key, size, row: first_ + k, from }
         })
         this.rows = first_ + used.length
+        const step = 2 ** Math.max(2, Math.floor(Math.log2(count)) - 1), room = this.moves ? Math.ceil(count / step) * step : count
+        this.vectors = this.rows * room + (this.many ? 2 * (Math.ceil(room / GROUP) + 1) : 0)
     }
 
     private numbersOf(key: string, value: unknown, i: number, time: number): number[] {
@@ -343,51 +362,80 @@ vec3 sun(vec3 p) { return vec3(2.0, 1.9, 1.75); }
 vec3 fill(vec3 p, vec3 n) { return mix(vec3(0.16, 0.15, 0.14), vec3(0.42, 0.44, 0.48), 0.5 + 0.5 * n.z); }`,
 }
 
+/** Are two values the same for a picture? Two functions are, where they are one. */
+function same(a: unknown, b: unknown): boolean {
+    if (Object.is(a, b)) return true
+    if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null || Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false
+    const list = (one: object): one is ArrayLike<unknown> => Array.isArray(one) || ArrayBuffer.isView(one)
+    if (list(a) && list(b)) return a.length === b.length && Array.prototype.every.call(a, (value, i) => same(value, b[i]))
+    return Object.getPrototypeOf(a) === Object.prototype && Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([key, value]) => Object.hasOwn(b, key) && same(value, (b as Record<string, unknown>)[key]))
+}
+
+/** The functions of the composer that a film calls, with what they take. A film can have its own with other arguments. */
+const API: Readonly<Record<string, readonly string[]>> = { open: ['vec3,vec3', 'vec3,vec3,float,float'], contact: ['vec3,vec3', 'vec3,vec3,float'], near: ['vec3'], meetAll: ['Ray,float'], lit: ['Hit,Ray'], see: ['Ray'], through: ['Ray,float'], placeOf: ['Hit'] }
+/** What the composer has beside its functions. */
+const OF_COMPOSER: ReadonlySet<string> = new Set(['nth', 'away', 'toEye', 'here'])
+/** Functions of a film that the library or the picture calls by their names, and structs of the library. */
+const CALLED: ReadonlySet<string> = new Set(['light', 'map', 'land', 'air', 'airLight', 'shadowMap', 'Ray', 'Hit', 'Surface', 'Window'])
+const LIBRARY: ReadonlySet<string> = new Set(GLSL_LIBRARY.filter(({ hidden }) => !hidden).map(({ name }) => name))
+/** What a name of a film has in front of it, where a part, the composer or the library has that name too. */
+export const FILM_NAMES = 'film_'
+
 /** The GLSL of parts and of a film as one text, with the values of all of them. */
 export function composeParts(who: string, options: ShaderOptions): Composed {
     const { parts = [], glsl: film = '' } = options
     if (!Array.isArray(parts) || parts.length === 0) throw new Error(`${who}: parts is ${said(parts)}. Give a list of parts, such as [studio(), block({ words: ['HELLO'] })]`)
     if (options.up === 'y') throw new Error(`${who}: parts have z up. Leave up out`)
-    const ids = new Map<string, number>(), all: Placed[] = []
-    const put = (part: ShaderPart): Placed => {
-        const before = part.kind === 'tool' ? all.find((one) => one.part.kind === 'tool' && one.part.name === part.name) : undefined
-        if (before && before.part.glsl !== part.glsl) throw new Error(`${who}: there are two tools ${part.name}, and they are not the same. Give one of them another name`)
-        if (before) return before
+    const list: ShaderPart[] = [], skins = new Map<number, number>()
+    const put = (part: ShaderPart): void => {
+        const before = part.kind === 'tool' ? list.find((one) => one.kind === 'tool' && one.name === part.name) : undefined
         try { check(part) } catch (error) { throw new Error(`${who}: ${(error as Error).message}`) }
+        if (before && !(['glsl', 'uniforms', 'textures', 'points', 'lights', 'needs'] as const).every((key) => same(before[key], part[key]))) throw new Error(`${who}: there are two tools ${part.name}, and their GLSL or their values are not the same. Give one of them another name`)
+        if (before) return
         for (const tool of part.needs ?? []) put(tool)
-        const nth = (ids.get(part.name) ?? 0) + 1
-        ids.set(part.name, nth)
-        // The numbers of the text of the film and of the composer are 1 and 0.
-        const placed: Placed = { part, id: `${part.name}${nth > 1 ? nth : ''}_`, file: all.length + 2, found: functionsOf(part.glsl), places: part.kind === 'thing' && part.at !== undefined ? new Places(part) : null, number: all.length }
-        all.push(placed)
-        if (part.skin) placed.skin = put(part.skin)
-        return placed
+        list.push(part)
+        if (part.skin) { skins.set(list.length - 1, list.length); put(part.skin) }
     }
     parts.forEach((part, i) => {
-        if (!part || typeof part !== 'object') throw new Error(`${who}: part ${i} is ${said(part)}. Give a part, such as studio(), and not the function`)
+        if (!part || typeof part !== 'object' || Array.isArray(part)) throw new Error(`${who}: part ${i} is ${said(part)}. Give a part, such as studio(), and not the function or a list`)
         put(part)
     })
-    const ownLight = functionsOf(film).has('light'), worlds = all.filter(({ part }) => part.kind === 'world')
-    if (worlds.length > 1) throw new Error(`${who}: there are ${worlds.length} worlds, ${worlds.map(({ part }) => part.name).join(' and ')}. Give one`)
+    const ownLight = functionsOf(film).has('light'), worlds = list.filter(({ kind }) => kind === 'world')
+    if (worlds.length > 1) throw new Error(`${who}: there are ${worlds.length} worlds, ${worlds.map(({ name }) => name).join(' and ')}. Give one`)
     if (worlds.length === 0 && !ownLight) throw new Error(`${who}: there is no world among the parts. Give one, such as studio(), or write vec3 light(Ray ray) in glsl`)
     if (functionsOf(film).has('paint') || functionsOf(film).has('mainImage')) throw new Error(`${who}: parts are in space, and the GLSL has ${functionsOf(film).has('paint') ? 'paint' : 'mainImage'}. Write vec3 light(Ray ray), or leave glsl out`)
     if (worlds.length === 0) put(NEUTRAL)
-    const world = all.find(({ part }) => part.kind === 'world')!
+    // The first of a name has it. A second one has the next number that is no name of another part.
+    const names = new Set(list.map(({ name }) => name)), taken = new Set<string>()
+    const idOf = (name: string): string => {
+        let id = name
+        for (let n = 2; taken.has(id) || id !== name && names.has(id); n++) id = `${name}${n}`
+        taken.add(id)
+        return `${id}_`
+    }
+    // The numbers of the text of the film and of the composer are 1 and 0.
+    const all: Placed[] = list.map((part, number) => ({ part, id: idOf(part.name), file: number + 2, found: functionsOf(part.glsl), places: part.kind === 'thing' && part.at !== undefined ? new Places(part) : null, number }))
+    for (const [of, skin] of skins) all[of]!.skin = all[skin]!
+    const world = all.find(({ part }) => part.kind === 'world')!, listed = all.flatMap(({ places }) => (places && !places.texture ? [places] : [])).sort((a, b) => b.vectors - a.vectors)
+    for (let sum = listed.reduce((total, { vectors }) => total + vectors, 0); sum > PLACE_VECTORS;) { const largest = listed.shift()!; largest.texture = true; sum -= largest.vectors }
 
-    const uniforms: Record<string, unknown> = {}, textures: Record<string, unknown> = {}, points: Record<string, ShaderPointsOptions> = {}, sources: GlslSource[] = [{ file: 1, name: '', prefix: '', text: film }]
-    const texts = new Map<Placed, string>(), head: string[] = []
+    const uniforms: Record<string, unknown> = {}, textures: Record<string, unknown> = {}, points: Record<string, ShaderPointsOptions> = {}, sources: GlslSource[] = []
+    const texts = new Map<Placed, string>(), head: string[] = [], privates = new Set<string>()
     for (const one of all) {
         const { part, id, file, places } = one, own = new Set(topNames(part.glsl)), add = (into: Record<string, unknown>, from: Readonly<Record<string, unknown>> = {}) => { for (const [name, value] of Object.entries(from)) { into[id + name] = value; own.add(name) } }
         add(uniforms, part.uniforms)
         add(textures, part.textures)
         add(points as Record<string, unknown>, part.points as Record<string, unknown> | undefined)
-        for (const name of [...Object.keys(part.uniforms ?? {}), ...Object.keys(part.textures ?? {})]) for (const also of ['Count', 'Size', 'Box']) own.add(name + also)
+        for (const name of [...Object.keys(part.uniforms ?? {}), ...Object.keys(part.textures ?? {})]) for (const also of DERIVED) own.add(name + also)
         for (const key of Object.keys(part.each ?? {})) own.add(key)
+        const rename = new Map([...own].map((name) => [name, id + name]))
         // A part has random numbers of its own.
-        const draws = /\brandom\s*\(/.test(part.glsl) && !own.has('random')
-        if (draws) { own.add('random'); head.push(`float ${id}random(int k) { return random(k, ${one.number + 1}); }\nfloat ${id}random(int k, int stream) { return random(k, ${one.number + 1} + ${all.length + 1} * stream); }`) }
+        if (/\brandom\s*\(/.test(part.glsl) && !own.has('random')) { rename.set('random', `${id}random`); head.push(`float ${id}random(int k) { return random(k, ${one.number + 1}); }\nfloat ${id}random(int k, int stream) { return random(k, ${one.number + 1} + ${all.length + 1} * stream); }`) }
+        for (const name of rename.values()) privates.add(name)
+        // A thing asks about all things in its own space.
+        if (part.kind === 'thing' || part.kind === 'skin') for (const name of ['open', 'contact', 'near']) if (!own.has(name)) rename.set(name, `vzMine_${name}`)
         for (const { key, size } of places?.eachOf ?? []) head.push(`${TYPES[size - 1]} ${id}${key};`)
-        texts.set(one, renamed(part.glsl, new Map([...own].map((name) => [name, id + name]))))
+        texts.set(one, renamed(part.glsl, rename))
         sources.push({ file, name: id.slice(0, -1), prefix: id, text: part.glsl })
         if (places) {
             if (places.texture) {
@@ -400,19 +448,27 @@ export function composeParts(who: string, options: ShaderOptions): Composed {
     }
     const lamps = lampsOf(all)
     if (lamps) Object.assign(uniforms, lamps)
-    for (const [kind, given, made] of [['uniform', options.uniforms, uniforms], ['texture', options.textures, textures], ['points', options.points, points]] as const) for (const name of Object.keys(given ?? {})) {
-        if (Object.hasOwn(uniforms, name) || Object.hasOwn(textures, name) || Object.hasOwn(points, name)) throw new Error(`${who}: the ${kind} ${name} has the name of a value of a part. Give it another name`)
-        ;(made as Record<string, unknown>)[name] = (given as Record<string, unknown>)[name]
+    // A name of the film that a part, the composer or the library has too is another one inside, so that each has its own.
+    const inside = new Map<string, string>(), meets = (name: string) => LIBRARY.has(name) || privates.has(name) || OF_COMPOSER.has(name) || /^vz[A-Z]/.test(name)
+    for (const name of topNames(film)) if (!CALLED.has(name) && (meets(name) || API[name]?.some((takes) => formsIn(film, name).some((form) => form.join(',') === takes)))) inside.set(name, FILM_NAMES + name)
+    for (const [given, made] of [[options.uniforms, uniforms], [options.textures, textures], [options.points, points]] as const) for (const [name, value] of Object.entries(given ?? {})) {
+        if (made === uniforms && LIBRARY.has(name) && new RegExp(`\\b${name}\\s*\\(`).test(film)) throw new Error(`${who}: ${name} is a function of the library, and a uniform has the same name. Give the uniform another name`)
+        const own = meets(name) || Object.hasOwn(API, name) || DERIVED.some((also) => privates.has(name + also)) ? FILM_NAMES + name : name
+        if (own !== name) for (const also of ['', ...DERIVED]) inside.set(name + also, own + also)
+        ;(made as Record<string, unknown>)[own] = value
     }
+    sources.unshift({ file: 1, name: '', prefix: inside.size > 0 ? FILM_NAMES : '', text: film })
     const noise = new Set(GLSL_LIBRARY.filter(({ code }) => code.includes('vz_tileAt')).map(({ name }) => name)), reads = Object.keys(textures).length + 1 + (sources.some(({ text }) => [...wordsIn(text)].some((word) => noise.has(word))) ? 1 : 0)
-    if (reads > MOST_TEXTURES) throw new Error(`${who}: the picture reads ${reads} textures with those of the library, and a GPU has ${MOST_TEXTURES} for one picture: ${texturesBySource(Object.keys(textures), sources)}. Put words on one sheet with letters(['ANNA', 'MARIA']), or draw some of the parts in a picture of their own`)
+    if (reads > MOST_TEXTURES) throw new Error(`${who}: the picture reads ${reads} textures with those of the library, and a GPU has ${MOST_TEXTURES} for one picture: ${bySource(Object.keys(textures).map((name) => [name, 1]), sources)}. Put words on one sheet with letters(['ADA', 'GRACE']), or draw some of the parts in a picture of their own`)
+    // A skin that asks nothing needs no way back, and the program is shorter.
+    const asks = all.some(({ part }) => ['thing', 'skin', 'tool'].includes(part.kind) && ['open', 'contact', 'near'].some((name) => wordsIn(part.glsl).has(name) && !topNames(part.glsl).has(name)))
     const order: PartKind[] = ['tool', 'skin', 'world', 'thing', 'air'], seen = Object.keys(points).length > 0
     const glsl = [
-        AHEAD, ...head,
+        AHEAD, ...(asks ? [ASKING] : []), ...head,
         ...order.flatMap((kind) => all.filter(({ part }) => part.kind === kind).map((one) => `#line 1 ${one.file}\n${texts.get(one)!}\n#line 1 0`)),
-        composer(all, world, { lamps: !!lamps, seen }),
+        composer(all, world, { lamps: !!lamps, seen, asks }),
         ...(ownLight ? [] : ['vec3 light(Ray ray) { return see(ray); }']),
-        '#line 1 1', film,
+        '#line 1 1', inside.size > 0 ? renamed(film, inside) : film,
     ].join('\n')
     return { glsl, uniforms: uniforms as Composed['uniforms'], textures: textures as Composed['textures'], points: Object.keys(points).length > 0 ? points : undefined, sources }
 }
@@ -440,7 +496,7 @@ function lampsOf(all: readonly Placed[]): Record<string, Moving<UniformValue>> |
 const AHEAD = `#line 1 0
 int nth = 0;
 float away = 1.0, vzFrom = 0.0;
-vec3 toEye = vec3(0.0, 0.0, 1.0);
+vec3 toEye = vec3(0.0, 0.0, 1.0), here = vec3(0.0);
 float open(vec3 p, vec3 l, float far, float soft);
 float open(vec3 p, vec3 l);
 float contact(vec3 p, vec3 n, float reach);
@@ -454,16 +510,28 @@ vec3 vzTurn(vec3 v, vec3 q) { return v + 2.0 * cross(q, cross(q, v) + sqrt(max(1
 vec3 vzUnturn(vec3 v, vec3 q) { return v + 2.0 * cross(q, cross(q, v) - sqrt(max(1.0 - dot(q, q), 0.0)) * v); }
 bool vzPast(vec3 p, vec3 l, vec4 b, float far, float soft) { vec3 o = b.xyz - p; float k = dot(o, l), w = b.w + soft * max(k, 0.0); return k < -b.w || k - b.w > far || dot(o, o) - k * k > w * w; }`
 
+/** What a skin has that asks about all things: the thing that it is of, with its place, and the questions in the space of that thing. */
+const ASKING = `// The thing whose skin runs, and its place, so that a question about all things goes back to it. -1 is none.
+int vzWho = -1, vzWhich = 0;
+vec3 vzMineTo(vec3 p);
+vec3 vzMineWay(vec3 d);
+float vzMineScale();
+float vzMine_open(vec3 p, vec3 l, float far, float soft) { return open(vzMineTo(p), vzMineWay(l), far * vzMineScale(), soft); }
+float vzMine_open(vec3 p, vec3 l) { return open(vzMineTo(p), vzMineWay(l)); }
+float vzMine_contact(vec3 p, vec3 n, float reach) { return contact(vzMineTo(p), vzMineWay(n), reach * vzMineScale()); }
+float vzMine_contact(vec3 p, vec3 n) { return contact(vzMineTo(p), vzMineWay(n)); }
+float vzMine_near(vec3 p) { return near(vzMineTo(p)) / vzMineScale(); }`
+
 const float = (value: number): string => { const text = String(value); return /[.e]/.test(text) ? text : `${text}.0` }
 const vec3 = (value: Vec3): string => `vec3(${value.map(float).join(', ')})`
 
 /** The functions of one thing that look at all of its places. */
-function thing(one: Placed): string {
+function thing(one: Placed, asks: boolean): string {
     const { part, id: X, found, places, number } = one, count = places ? (places.texture ? `${X}vzMany()` : `${X}vzRow0Count`) : '1'
     const row = (k: number, i = 'i') => (places!.texture ? `texelFetch(${X}vzRows, ivec2((${i} * ${places!.rows} + ${k}) % 1024, (${i} * ${places!.rows} + ${k}) / 1024), 0)` : `${X}vzRow${k}[${i}]`)
     const room = `${X}vzRoom`, corner = (side: 0 | 1, g: string) => (places?.texture ? `texelFetch(${X}vzRows, ivec2((${room} * ${places.rows} + 2 * (${g}) + ${side}) % 1024, (${room} * ${places.rows} + 2 * (${g}) + ${side}) / 1024), 0).xyz` : `${X}vz${side === 0 ? 'Low' : 'High'}[${g}].xyz`)
     const own = part.bounds === undefined ? (typeof part.bound === 'number' ? [vec3([-part.bound, -part.bound, -part.bound]), vec3([part.bound, part.bound, part.bound])] : (part.bound as Box).map(vec3)) : [`${row(3)}.xyz`, `${row(4)}.xyz`]
-    const maps = found.has('map'), map = `${X}map(q)${found.get('map') === 'vec2' ? '.x' : ''}`, block = found.has('block') ? `${X}block(q)` : map
+    const maps = found.has('map'), map = `${X}map(q)${found.get('map') === 'vec2' ? '.x' : ''}`, block = found.has('shadowMap') ? `${X}shadowMap(q)` : map
     const ball = places ? row(2) : (() => { const b = typeof part.bound === 'number' ? { c: [0, 0, 0] as Vec3, r: part.bound } : { c: [0, 1, 2].map((k) => ((part.bound as Box)[0][k]! + (part.bound as Box)[1][k]!) / 2) as unknown as Vec3, r: Math.hypot(...[0, 1, 2].map((k) => ((part.bound as Box)[1][k]! - (part.bound as Box)[0][k]!) / 2)) }; return `vec4(${b.c.map(float).join(', ')}, ${float(b.r)})` })()
     /** A loop over the places. `skip` says if a box, from low_ to high_, has nothing for it. */
     const loop = (say: string, skip = 'false') => (places?.many || places?.texture
@@ -477,10 +545,12 @@ int ${X}vzMany() { return int(texelFetch(${X}vzRows, ivec2((${X}vzRowsCount - 1)
 ` : ''}${places ? `vec3 ${X}vzTo(vec3 p, int i) { vec4 a = ${row(0)}; return vzUnturn((p - a.xyz) / a.w, ${row(1)}.xyz); }
 vec3 ${X}vzIn(vec3 d, int i) { return vzUnturn(d, ${row(1)}.xyz); }
 vec3 ${X}vzOut(vec3 d, int i) { return vzTurn(d, ${row(1)}.xyz); }
+vec3 ${X}vzFrom(vec3 p, int i) { vec4 a = ${row(0)}; return a.xyz + vzTurn(p, ${row(1)}.xyz) * a.w; }
 float ${X}vzScale(int i) { return ${row(0)}.w; }
 void ${X}vzSet(int i) { nth = ${places.many ? `int(${row(1)}.w + 0.5)` : 'i'}; ${places.eachOf.map(({ key, size, row: k, from }) => `${X}${key} = ${row(k)}.${'xyzw'.slice(from, from + size)};`).join(' ')} }` : `vec3 ${X}vzTo(vec3 p, int i) { return p; }
 vec3 ${X}vzIn(vec3 d, int i) { return d; }
 vec3 ${X}vzOut(vec3 d, int i) { return d; }
+vec3 ${X}vzFrom(vec3 p, int i) { return p; }
 float ${X}vzScale(int i) { return 1.0; }
 void ${X}vzSet(int i) { nth = 0; }`}
 void ${X}vzMeetOne(Ray r, int i, inout Hit best) {
@@ -525,7 +595,7 @@ ${maps ? `vec3 ${X}vzNormal(vec3 p, float t, int i) {
     e = min(e, far / s);
     if (a >= e) return 1.0;
     ${X}vzSet(i);
-${maps || found.has('block') ? `    float least = (e - a) * 0.02, t = a + least * (0.2 + 0.8 * random(8, 5)), o = 1.0;
+${maps || found.has('shadowMap') ? `    float least = (e - a) * 0.02, t = a + least * (0.2 + 0.8 * random(8, 5)), o = 1.0;
     for (int k = 0; k < 36 && t < e; k++) {
         vec3 q = r.origin + r.direction * t;
         float d = ${block};
@@ -537,28 +607,33 @@ ${maps || found.has('block') ? `    float least = (e - a) * 0.02, t = a + least 
     return ${X}meet(r, h) && h.t < e ? 0.0 : 1.0;`}
 }
 float ${X}vzOpen(vec3 p, vec3 l, float far, float soft) { float o = 1.0; ${loop(`o = min(o, ${X}vzOpenOne(p, l, far, soft, i)); if (o < 0.002) return 0.0;`, 'vzPastBox(p, l, low_, high_, far, soft)')} return o; }
-${maps || found.has('block') ? `float ${X}vzDark(vec3 p, vec3 n, float reach) {
+${maps || found.has('shadowMap') ? `float ${X}vzDark(vec3 p, vec3 n, float reach) {
     float dark = 0.0;
     ${loop(`vec4 b = ${ball}; if (distance(p, b.xyz) < b.w + reach) { vec3 o = ${X}vzTo(p, i), low = ${own[0]}, high = ${own[1]}, m = ${X}vzIn(n, i); float far = reach / ${X}vzScale(i), w = 1.0; if (length(max(max(low - o, o - high), 0.0)) < far) { ${X}vzSet(i); float sum = 0.0; for (int k = 0; k < 5; k++) { float h = far * (0.03 + (float(k) + random(10, 5)) / 5.0); vec3 q = o + m * h; sum += max(h - ${block}, 0.0) * w / far; w *= 0.72; } dark = max(dark, sum); } }`, 'length(max(max(low_ - p, p - high_), 0.0)) > reach')}
     return dark;
 }
 float ${X}vzNear(vec3 p, float most) { ${loop(`vec4 b = ${ball}; if (distance(p, b.xyz) - b.w < most) { vec3 q = ${X}vzTo(p, i), low = ${own[0]}, high = ${own[1]}; float s = ${X}vzScale(i), far = length(max(max(low - q, q - high), 0.0)) * s; if (far < most) { ${X}vzSet(i); most = min(most, max(far, ${block} * s)); } }`, 'length(max(max(low_ - p, p - high_), 0.0)) > most')} return most; }
-` : ''}${found.has('glowOn') ? `vec3 ${X}vzGlow(vec3 p, vec3 n) { vec3 c = vec3(0.0); ${loop(`${X}vzSet(i); c += ${X}glowOn(${X}vzTo(p, i), ${X}vzIn(n, i));`)} return c; }
+` : ''}${found.has('glowOn') ? `vec3 ${X}vzGlow(vec3 p, vec3 n) { vec3 c = vec3(0.0); ${loop(`${X}vzSet(i); ${asks ? `vzWho = ${number}; vzWhich = i; ` : ''}here = p; c += ${X}glowOn(${X}vzTo(p, i), ${X}vzIn(n, i));`)} ${asks ? 'vzWho = -1; ' : ''}return c; }
 ` : ''}bool ${X}is(Hit h) { return h.found && int(h.id / ${float(ID_PART)}) == ${number}; }`
 }
 
-function composer(all: readonly Placed[], world: Placed, has: { lamps: boolean; seen: boolean }): string {
+function composer(all: readonly Placed[], world: Placed, has: { lamps: boolean; seen: boolean; asks: boolean }): string {
     const things = all.filter(({ part }) => part.kind === 'thing'), airs = all.filter(({ part }) => part.kind === 'air'), W = world.id, can = (hook: string) => world.found.has(hook), soft = float(world.part.soft ?? 0.02), reach = float(world.part.reach ?? 0.3)
-    const shape = things.filter(({ found }) => found.has('map') || found.has('block'))
+    const shape = things.filter(({ found }) => found.has('map') || found.has('shadowMap'))
     const pick = (say: (one: Placed) => string) => things.map((one) => `if (k == ${one.number}) { ${say(one)} }`).join('\n    else ')
     const area = can('area'), first = area ? 2 : 1, lights = has.lamps ? `${first} + vzLampAtCount` : String(first)
-    return `${things.map(thing).join('\n')}
-float open(vec3 p, vec3 l, float far, float soft) { float o = 1.0; ${things.map(({ id }) => `o = min(o, ${id}vzOpen(p, l, far, soft));`).join(' if (o < 0.002) return 0.0; ')} return o; }
+    return `${things.map((one) => thing(one, has.asks)).join('\n')}
+${has.asks ? `// A question from a skin goes back to its thing, because the values of a place are those of the last one that was asked.
+void vzBack() { int k = vzWho, i = vzWhich; ${pick(({ id }) => `${id}vzSet(i);`)} }
+vec3 vzMineTo(vec3 p) { int k = vzWho, i = vzWhich; ${pick(({ id }) => `p = ${id}vzFrom(p, i);`)} return p; }
+vec3 vzMineWay(vec3 d) { int k = vzWho, i = vzWhich; ${pick(({ id }) => `d = ${id}vzOut(d, i);`)} return d; }
+float vzMineScale() { int k = vzWho, i = vzWhich; float s = 1.0; ${pick(({ id }) => `s = ${id}vzScale(i);`)} return s; }
+` : ''}float open(vec3 p, vec3 l, float far, float soft) { float o = 1.0; ${things.map(({ id }) => `o = min(o, ${id}vzOpen(p, l, far, soft));`).join(' if (o > 0.002) ')} ${has.asks ? 'vzBack(); ' : ''}return o; }
 float open(vec3 p, vec3 l) { return open(p, l, 1e3, ${soft}); }
 // The thing that hides the most counts, so that many of them together are not black.
-float contact(vec3 p, vec3 n, float reach) { float dark = 0.0; ${shape.map(({ id }) => `dark = max(dark, ${id}vzDark(p, n, reach));`).join(' ')} return clamp(exp(-1.15 * dark) * 1.02, 0.0, 1.0); }
+float contact(vec3 p, vec3 n, float reach) { float dark = 0.0; ${shape.map(({ id }) => `dark = max(dark, ${id}vzDark(p, n, reach));`).join(' ')} ${has.asks ? 'vzBack(); ' : ''}return clamp(exp(-1.15 * dark) * 1.02, 0.0, 1.0); }
 float contact(vec3 p, vec3 n) { return contact(p, n, ${reach}); }
-float near(vec3 p) { float d = 1.0; ${shape.map(({ id }) => `d = ${id}vzNear(p, d);`).join(' ')} return d; }
+float near(vec3 p) { float d = 1.0; ${shape.map(({ id }) => `d = ${id}vzNear(p, d);`).join(' ')} ${has.asks ? 'vzBack(); ' : ''}return d; }
 int vzSlot(Hit h) { return int(mod(h.id, ${float(ID_PART)}) / ${float(ID_PLACE)}); }
 int placeOf(Hit h) {
     if (!h.found) return -1;
@@ -578,8 +653,9 @@ Surface vzSkin(inout Hit h, Ray r) {
     int k = int(h.id / ${float(ID_PART)}), i = vzSlot(h);
     float own = mod(h.id, ${float(ID_PLACE)});
     vec3 n;
+${has.asks ? '    vzWho = k;\n    vzWhich = i;\n' : ''}    here = h.p;
     ${pick(({ id, skin }) => `${id}vzSet(i); away = (h.t + vzFrom) / ${id}vzScale(i); toEye = ${id}vzIn(-r.direction, i); n = ${id}vzIn(h.n, i); s = ${skin?.id ?? id}skin(${id}vzTo(h.p, i), own, n); h.n = ${id}vzOut(normalize(n), i);`)}
-    // A side that looks away from the eye, as a bump can, looks past it.
+${has.asks ? '    vzWho = -1;\n' : ''}    // A side that looks away from the eye, as a bump can, looks past it.
     h.n = normalize(h.n - min(dot(h.n, -r.direction) - 0.02, 0.0) * -r.direction);
     return s;
 }
@@ -626,47 +702,60 @@ vec3 vzPath(Ray r, Hit given, bool is_) {
         Hit h = given;
         if (!first_ || !is_) h = meetAll(r, t > 0.0 ? t : 1e4);
         bool thing_ = h.found;
-        if (!thing_ && t <= 0.0) { if (first_) { sum = ${W}env(r.origin, r.direction, 0.0); vzLastT = -1.0; } break; }
-        vec3 c = vec3(0.0), f = vec3(0.0), m = vec3(0.0), in_ = vec3(0.0), from;
+        bool miss = !thing_ && t <= 0.0;
+        if (miss && !first_) break;
+        // What is seen of the world: by the eye, or in the mirror of what the ray meets. With one call of it, the program is short.
+        vec3 c = vec3(0.0), f = vec3(0.0), m = r.direction, from = r.origin, in_;
+        float rough = 0.0;
         Surface s = surface(vec3(0.02), 0.1);
-        bool lit_ = true;
-        if (thing_) s = vzSkin(h, r);
-${can('meet') ? `        else {
+        bool lit_ = !miss;
+        if (thing_) {
+            s = vzSkin(h, r);
+            // In a mirror, a highlight is wide, because few rays would meet a narrow one.
+            if (!first_) s.rough = max(s.rough, 0.45);
+        }
+${can('meet') ? `        else if (!miss) {
             h = Hit(true, t, r.origin + r.direction * t, UP, -1.0);
 ${can('skin') ? `            away = t;
             toEye = -r.direction;
+            here = h.p;
             s = ${W}skin(h.p, t, h.n);
             h.n = normalize(h.n);
 ` : `            lit_ = false;
 `}        }
-` : ''}        from = h.p + h.n * (0.0006 + 1.5 * footprint(h.t + vzFrom));
+` : ''}        if (!miss) from = h.p + h.n * (0.0006 + 1.5 * footprint(h.t + vzFrom));
         if (lit_) {
             c = vzDirect(s, h, r, f, room);
             m = reflect(r.direction, h.n);
-            in_ = ${W}env(h.p, m, s.rough) * mix(1.0, room, 0.7 * s.rough + 0.2);
-            c += in_ * f;
-            // A tiny mirror of the sun in a mirror is a white speck.
-            if (!first_) c = min(c, vec3(4.0));
-            if (s.rough < 0.5 && max(f.r, max(f.g, f.b)) > 0.06) { shine = 1.0; m = glossy(r.direction, h.n, s.rough, 3); }
+            rough = s.rough;
         }
-${can('ground') ? `        else {
+${can('ground') ? `        else if (!miss) {
             c = ${W}ground(r, t, open(from, ${W}toSun(h.p)), m, shine);
+            m = normalize(m);
             f = vec3(shine);
-            in_ = ${W}env(h.p, m, 0.02);
+            rough = 0.02;
         }
-` : ''}        if (first_) { vzLast = s; vzLastN = h.n; vzLastT = h.t; }
-${can('air') ? `        // The air is a share of what is behind it and a light of its own.
-        vec3 a = vec3(0.0), b = vec3(1.0);
-        if (!(first_ && is_)) { a = ${W}air(r, h.t, vec3(0.0)); b = ${W}air(r, h.t, vec3(1.0)) - a; }
-        sum += carry * (a + b * c - less);
-        carry *= b * f;
+` : ''}        in_ = ${W}env(miss ? r.origin : h.p, m, rough);
+        if (miss) { sum = in_; vzLastT = -1.0; break; }
+        if (lit_) {
+            in_ *= mix(1.0, room, 0.7 * rough + 0.2);
+            if (rough < 0.5 && max(f.r, max(f.g, f.b)) > 0.06) { shine = 1.0; m = glossy(r.direction, h.n, rough, 3); }
+            // A tiny mirror of the sun in a mirror is a speck that boils.
+            if (!first_) c *= min(1.0, 1.6 / max(max(c.r, max(c.g, c.b)), 1e-4));
+        }
+        c += in_ * f;
+        if (first_) { vzLast = s; vzLastN = h.n; vzLastT = h.t; }
+${can('air') ? `        vec4 a = vec4(0.0, 0.0, 0.0, 1.0);
+        if (!(first_ && is_)) a = ${W}air(r, h.t);
+        sum += carry * (a.rgb + a.a * c - less);
+        carry *= a.a * f;
 ` : `        sum += carry * (c - less);
         carry *= f;
 `}        // The mirror has the world in it. Where a thing is there, it has the thing in place of the world.
         if (!first_ || shine < 0.004) break;
         less = in_;
         vzFrom = h.t;
-        r = Ray(from, normalize(m));
+        r = Ray(from, m);
     }
     vzFrom = 0.0;
     return sum;

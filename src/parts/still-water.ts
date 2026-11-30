@@ -1,17 +1,17 @@
 /** Still water in fog, with the sun or the moon behind it. */
-import { definePart, type ShaderPart } from '../stage'
-import { known, moving, oneOf, within, type Moving, type Vec3 } from './options'
+import { definePart, type ShaderPart, type Value } from '../stage'
+import { colorOf, known, moving, oneOf, within, type Moving, type Vec3 } from './options'
 
 export interface StillWaterOptions {
     /** The light. Defaults to 'white': the sun of a morning behind fog. */
     light?: 'white' | 'gold' | 'grey' | 'night'
     /** How thick the fog is, from 0, which is clear air, to 3. Defaults to 1, where a person is grey at 30 meters. */
-    fog?: Moving<number>
+    fog?: Moving<number> | Value
     /** How much the water moves, from 0, which is a mirror, to 1. Defaults to 0.25. */
-    swell?: Moving<number>
-    /** The way to the sun, or to the moon. Defaults to a place behind the middle, a little to the right. */
+    swell?: Moving<number> | Value
+    /** The way to the sun, or to the moon. Defaults to a place behind the middle. */
     sun?: Vec3
-    /** The color that the water has where one looks down into it. */
+    /** The color that the water has where one looks down into it. Defaults to that of the light. */
     water?: string
 }
 
@@ -32,6 +32,7 @@ export function stillWater(options: StillWaterOptions = {}): ShaderPart {
     known('stillWater', options, KEYS)
     const light = LIGHT[oneOf('stillWater', 'light', options.light ?? 'white', ['white', 'gold', 'grey', 'night'])], way = options.sun ?? light.way, n = Math.hypot(...way)
     if (!Array.isArray(way) || way.length !== 3 || !(n > 0) || !way.every((v) => typeof v === 'number' && Number.isFinite(v))) throw new Error(`stillWater: sun is ${JSON.stringify(way)}. Give the way to it, such as [0.3, 0.9, 0.3]`)
+    if (options.water !== undefined) colorOf('stillWater', 'water', options.water)
     within('stillWater', 'the height of the sun', way[2]! / n, 0.02, 1)
     return definePart({
         name: 'stillWater', kind: 'world', soft: options.light === 'gold' || options.light === 'night' ? 0.03 : 0.12, reach: 0.4,
@@ -49,15 +50,22 @@ export function stillWater(options: StillWaterOptions = {}): ShaderPart {
             l += narrow * exp((c - 1.0) * focus_.y / (k * k)) / (1.0 + 4.0 * soft);
             return l;
         }
-        // Where the fog is thin, the disc of the sun is in it.
+        // Where the fog is thin, the disc of the sun is in it. It is behind all of the fog.
         vec3 sky(vec3 d, float soft) {
             float s = length(cross(d, sunWay)), r = 0.017, round_ = smoothstep(r * 1.06 + soft * 0.3, r * 0.92 - soft * 0.2, s) / (1.0 + 60.0 * soft);
             return mist(d, soft) + (dot(d, sunWay) > 0.0 ? narrow.r * mix(vec3(1.0, 0.80, 0.46), vec3(1.0), ${options.light === 'night' ? '0.9' : '0.0'}) * disc * exp(-0.5 * thick) * round_ * ${options.light === 'night' ? '(0.75 + 0.9 * tile(d * 34.0).x)' : '1.0'} : vec3(0.0));
         }
+        // The sun on water that is not flat is a way of light: narrow to its sides, and long to the eye.
+        vec3 glitter(vec3 d) {
+            vec2 to = normalize(sunWay.xy);
+            float wide_ = 0.35 + 2.6 * swell, side_ = (d.x * to.y - d.y * to.x) / (0.016 + 0.010 * wide_), up = (d.z - sunWay.z) / (0.085 * wide_);
+            return dot(d.xy, to) > 0.0 ? sunLight * 2.2 * exp(-side_ * side_ - up * up) : vec3(0.0);
+        }
+        // The water is darker than the sky that it mirrors. What the water itself mirrors has the way of light in it, so that a thing hides it.
         vec3 env(vec3 p, vec3 d, float rough) {
-            vec3 up = vec3(d.xy, abs(d.z));
-            float in_ = smoothstep(0.02 + rough * 0.4, -0.02 - rough * 0.4, d.z);
-            return sky(normalize(mix(d, up, in_)), rough) * mix(1.0, 0.30 + 0.45 * pow(1.0 - min(abs(d.z), 1.0), 3.0), in_);
+            float in_ = smoothstep(0.5 * rough, -0.5 * rough - 0.002, d.z);
+            vec3 c = sky(normalize(mix(d, vec3(d.xy, abs(d.z)), in_)), rough) * mix(1.0, 0.30 + 0.45 * pow(1.0 - min(abs(d.z), 1.0), 3.0), in_);
+            return p.z < 0.001 && rough < 0.03 ? c + glitter(d) : c;
         }
         vec3 toSun(vec3 p) { return sunWay; }
         vec3 sun(vec3 p) { return sunLight; }
@@ -81,7 +89,6 @@ export function stillWater(options: StillWaterOptions = {}): ShaderPart {
             vec3 p = r.origin + r.direction * t, v = -r.direction;
             float w = footprint(t) / max(v.z, 0.05);
             vec2 s = slope(p.xy, w);
-            // A thing that stands in it has a small ring of water around it.
             vec3 n = normalize(vec3(-s, 1.0));
             mirror = reflect(r.direction, n);
             mirror.z = abs(mirror.z) + 0.001;
@@ -89,11 +96,9 @@ export function stillWater(options: StillWaterOptions = {}): ShaderPart {
             float c = clamp(dot(n, v), 0.0, 1.0);
             shine = 0.022 + 0.978 * pow(1.0 - c, 5.0);
             vec3 under = deep * (0.35 + 0.65 * contact(p, vec3(0.0, 0.0, 1.0), 0.3)) * (low + high * 0.8 + sunLight * 0.12 * open);
-            vec3 h = normalize(v + sunWay);
-            // The sun on water that is not flat: a way of light to it.
-            vec3 glitter = sunLight * open * pow(max(dot(n, h), 0.0), 700.0) * 2.2 * shine;
-            return under * (1.0 - shine) + shine * sky(mirror, 0.02) + glitter;
+            return under * (1.0 - shine);
         }
-        vec3 air(Ray r, float t, vec3 c) { return mix(c, sky(normalize(vec3(r.direction.xy, abs(r.direction.z) + 0.004)), 0.03), lost(r.origin, r.direction, t)); }`,
+        // The fog has no disc of the sun in it: that is behind it, and a thing hides it.
+        vec4 air(Ray r, float t) { float k = lost(r.origin, r.direction, t); return vec4(mist(normalize(vec3(r.direction.xy, max(r.direction.z, 0.0))), 0.0) * k, 1.0 - k); }`,
     })
 }

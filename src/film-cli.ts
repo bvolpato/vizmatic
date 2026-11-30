@@ -12,7 +12,7 @@ import { GpuPictures } from './stage/gpu-pictures'
 import { chooseSolids } from './stage/solids'
 import { LOOKS, type LookName } from './stage/look'
 import { FILM_TEMPLATES } from './stage/templates'
-import { PARTS } from './parts/records'
+import { PART_RECORDS } from './parts/records'
 import { FILM_OBJECTS } from './stage/catalog'
 import { isFilm, isSuspend, type CompiledFilm, type FilmDefinition } from './stage/stage'
 import * as stageApi from './stage/index'
@@ -836,7 +836,7 @@ export function runObjectsCommand(argv: readonly string[]): void {
     const present = new Set(exported)
     const objects = FILM_OBJECTS.filter((entry) => present.has(entry.name))
     if (json) {
-        process.stdout.write(`${JSON.stringify({ objects, parts: PARTS, otherExports: exported.filter((name) => !known.has(name)).sort() }, null, 2)}\n`)
+        process.stdout.write(`${JSON.stringify({ objects, parts: PART_RECORDS, otherExports: exported.filter((name) => !known.has(name)).sort() }, null, 2)}\n`)
         return
     }
     const groups = new Map<string, typeof objects>()
@@ -847,7 +847,7 @@ export function runObjectsCommand(argv: readonly string[]): void {
         console.log('')
     }
     console.log(`Parts of a picture from GLSL, for shader({ parts: [...] }). Import them from 'vizmatic/parts'`)
-    for (const { id, call, summary } of PARTS) console.log(`  ${id.padEnd(18)}${call}: ${summary}`)
+    for (const { name, call, summary } of PART_RECORDS) console.log(`  ${name.padEnd(18)}${call}: ${summary}`)
     console.log('')
     console.log(`Import everything else from 'vizmatic/stage'. Add --json for a machine-readable list.`)
 }

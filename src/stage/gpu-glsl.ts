@@ -122,10 +122,25 @@ export function topNames(text: string): Set<string> {
 export const fieldsOf = (text: string): [field: string, struct: string][] => [...comments(text).matchAll(/\bstruct\s+(\w+)\s*\{([^}]*)\}/g)].flatMap(([, struct, body]) => body!.split(';').flatMap((one) => namesOf(one.trim().replace(/^\S+\s*/, '')).filter(Boolean).map((field): [string, string] => [field, struct!])))
 
 /** A text where names are other ones. A field, such as that of `s.color`, keeps its name. */
-export const renamed = (text: string, names: ReadonlyMap<string, string>): string => text.replace(/(?<![\w.])[A-Za-z_]\w*/g, (word) => names.get(word) ?? word)
+export const renamed = (text: string, names: ReadonlyMap<string, string>): string => text.replace(/(?<!\w|\.[ \t]*)[A-Za-z_]\w*/g, (word) => names.get(word) ?? word)
 
 /** The words that a text has outside of its comments. */
-export const wordsIn = (text: string): Set<string> => new Set(comments(text).match(/(?<![\w.])[A-Za-z_]\w*/g) ?? [])
+export const wordsIn = (text: string): Set<string> => new Set(comments(text).match(/(?<!\w|\.[ \t]*)[A-Za-z_]\w*/g) ?? [])
+
+/** What each function of a text calls, by its name. Functions with one name are one. */
+export function callsOf(text: string): Map<string, string[]> {
+    const plain = comments(text), out = new Map<string, string[]>()
+    for (const found of plain.matchAll(FUNCTION)) {
+        const start = found.index + found[0].length
+        let depth = 1, end = start
+        while (end < plain.length && depth > 0) { const c = plain[end++]; depth += c === '{' ? 1 : c === '}' ? -1 : 0 }
+        out.set(found[2]!, [...out.get(found[2]!) ?? [], ...[...plain.slice(start, end).matchAll(/(?<!\w|\.[ \t]*)([A-Za-z_]\w*)\s*\(/g)].map(([, name]) => name!)])
+    }
+    return out
+}
+
+/** The arguments of each function of a text that has a name. */
+export const formsIn = (text: string, name: string): string[][] => [...comments(text).matchAll(FUNCTION)].filter(([, , found]) => found === name).map(([, , , list]) => list!.split(',').map((one) => one.trim().replace(/^(?:const\s+|in\s+)*/, '').split(/\s+/)[0]!).filter((one) => one !== '' && one !== 'void'))
 
 /** The parts of the library that are no functions. */
 const THINGS = new Set(['time', 'size', 'eye', 'focus', 'aperture', 'pixel', 'UP', 'Ray', 'Hit', 'Surface', 'Window'])
@@ -240,12 +255,12 @@ function wrongNumber(token: string, line: string, author: string): string {
 /** A text that is in a program with others, such as a part. Its number is in the log of the compiler. Its names have a prefix there. */
 export interface GlslSource { readonly file: number; readonly name: string; readonly prefix: string; readonly text: string }
 
-/** How many textures each part has, for a message. */
-export function texturesBySource(names: readonly string[], sources: readonly GlslSource[]): string {
+/** How much of something each part has, for a message: the names that have it, with how much. */
+export function bySource(names: readonly (readonly [name: string, much: number])[], sources: readonly GlslSource[]): string {
     const count = new Map<string, number>()
-    for (const name of names) {
-        const owner = sources.find(({ prefix }) => prefix && name.startsWith(prefix))?.name ?? 'the film'
-        count.set(owner, (count.get(owner) ?? 0) + 1)
+    for (const [name, much] of names) {
+        const owner = sources.find(({ prefix }) => prefix && name.startsWith(prefix))?.name || 'the film'
+        count.set(owner, (count.get(owner) ?? 0) + much)
     }
     return [...count].sort((a, b) => b[1] - a[1]).map(([name, n]) => `${name} ${n}`).join(', ')
 }

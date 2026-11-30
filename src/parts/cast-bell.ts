@@ -1,6 +1,7 @@
 /** Cast bells with a word, bronze or green with age. */
-import { definePart, letters, type LettersOptions, type PartPlace, type ShaderPart } from '../stage'
-import { known, within, type Moving } from './options'
+import { definePart, type LettersOptions, type PartPlace, type ShaderPart, type Value } from '../stage'
+import { known, moves as canMove, now, placesOf, within, colorOf, type Moving, type Vec3 } from './options'
+import { sheetOf } from './words'
 
 export interface BellPlace extends PartPlace {
     /** The word on it: its number in `words`, or the word. Defaults to the number of the place. '' is none. */
@@ -14,23 +15,29 @@ export interface BellPlace extends PartPlace {
     heat?: number
 }
 
+/** A point, a place, or a list of them. */
+export type BellPlaces = Vec3 | BellPlace | readonly (Vec3 | BellPlace)[]
+
 export interface CastBellOptions {
     /** The words, one for each bell. Defaults to none. */
     words?: string | readonly string[]
     /** Where the bells are, with the middle of their lip as the place. A function gets the time. Defaults to one bell in the middle, on the ground. */
-    at?: PartPlace['at'] | BellPlace | readonly (PartPlace['at'] | BellPlace)[] | ((time: number) => BellPlace | readonly BellPlace[])
+    at?: BellPlaces | ((time: number) => BellPlaces)
     /** How high a bell is, from its lip to its crown, in meters. Defaults to 1. */
     height?: number
     /** How green it is with age, from 0, which is new bronze, to 1. Defaults to 0.55. */
-    green?: Moving<number>
+    green?: Moving<number> | Value
     /** How hot it is, from 0 to 1, as a bell that was just cast. Defaults to 0. */
-    heat?: Moving<number>
-    /** The color of its bronze. */
+    heat?: Moving<number> | Value
+    /** The color of its bronze. Defaults to '#b98a52'. */
     color?: string
-    /** Set to false for a bell with no clapper. */
+    /** Set to false for a bell with no clapper. Defaults to true. */
     clapper?: boolean
+    /** The font of the words. Defaults to 'serif'. */
     font?: LettersOptions['font']
+    /** How bold the words are. Defaults to 700. */
     weight?: LettersOptions['weight']
+    /** Another name for its functions and for messages, where a picture has more than one. Defaults to 'castBell'. */
     name?: string
 }
 
@@ -43,36 +50,35 @@ const PIVOT = 1.22
 export function castBell(options: CastBellOptions = {}): ShaderPart {
     known('castBell', options, KEYS)
     const height = within('castBell', 'height', options.height ?? 1, 0.001, 1000), words = options.words === undefined ? [] : typeof options.words === 'string' ? [options.words] : options.words
-    if (!Array.isArray(words) || words.some((word) => typeof word !== 'string')) throw new Error(`castBell: words is ${JSON.stringify(words)?.slice(0, 60)}. Give a word for each bell, such as ['ANNA', 'MARIA']`)
-    const own = [...new Set(words)].filter((word) => word.trim() !== ''), sheet = own.length > 0 ? letters(own, { font: options.font ?? 'serif', weight: options.weight ?? 700, size: 0.108, fat: 0.0035 }) : null
+    if (!Array.isArray(words) || words.some((word) => typeof word !== 'string')) throw new Error(`castBell: words is ${JSON.stringify(words)?.slice(0, 60)}. Give a word for each bell, such as ['AUBE', 'SOIR']`)
+    const { numbers, sheet } = sheetOf('castBell', words, { font: options.font ?? 'serif', weight: options.weight ?? 700, size: 0.108, fat: 0.0035 })
     // A long word is smaller, so that all of it is seen from one side.
-    const fits = own.map((_, i) => Math.min(1, 0.43 / sheet!.places[i * 4 + 2]!))
-    const { at = [0, 0, 0] } = options, moves = typeof at === 'function' || typeof options.green === 'function' || typeof options.heat === 'function'
-    const now = (value: Moving<number> | undefined, fallback: number, time: number, key: string) => within('castBell', key, typeof value === 'function' ? value(time) : value ?? fallback, 0, 1)
+    const fits = [...numbers.values()].map((i) => Math.min(1, 0.43 / sheet!.places[i * 4 + 2]!))
+    const { at = [0, 0, 0] } = options, moves = [at, options.green, options.heat].some((value) => typeof value === 'function') || canMove(options.green) || canMove(options.heat), share = (value: Moving<number> | Value, time: number, key: string) => within('castBell', key, now(value, time), 0, 1)
+    if (options.color !== undefined) colorOf('castBell', 'color', options.color)
     interface One { place: PartPlace; word: number; fit: number; hang: number; green: number; heat: number }
-    let last: { time: number; list: One[] } | null = null
-    const all = (time: number): One[] => {
-        if (last && last.time === time) return last.list
-        const value = typeof at === 'function' ? at(time) : at, list = Array.isArray(value) && typeof value[0] !== 'number' ? value as readonly unknown[] : [value]
-        const made = list.map((one: unknown, i): One => {
-            const place = (Array.isArray(one) ? { at: one } : one) as BellPlace
-            for (const key of Object.keys(place)) if (!PLACE_KEYS.includes(key as keyof BellPlace)) throw new Error(`castBell: place ${i} has no ${key}. A place has ${PLACE_KEYS.join(', ')}`)
+    let latest: { time: number; list: One[] } = { time: NaN, list: [] }
+    /** The bells at a time. The picture asks for `at` first, and then for what else a bell has. */
+    const all = (time: number, anew = false): One[] => {
+        if (!anew && latest.time === time) return latest.list
+        const list = placesOf<BellPlace>('castBell', typeof at === 'function' ? at(time) : at, PLACE_KEYS, time).map((place, i): One => {
             const { word: chosen, swing = 0, clapper, green, heat, ...rest } = place, scale = (place.scale ?? 1) * height, text = chosen === undefined ? words[i] ?? '' : typeof chosen === 'number' ? words[chosen] : chosen
             if (text === undefined) throw new Error(`castBell: word of place ${i} is ${chosen}, and there are ${words.length} words`)
-            const word = text.trim() === '' ? -1 : own.indexOf(text)
-            if (text.trim() !== '' && word < 0) throw new Error(`castBell: word of place ${i} is ${JSON.stringify(text)}, which is not in words. Add it there`)
+            const word = text.trim() === '' ? -1 : numbers.get(text) ?? -2
+            if (word < -1) throw new Error(`castBell: word of place ${i} is ${JSON.stringify(text)}, which is not in words. Add it there`)
             within('castBell', `swing of place ${i}`, swing, -10, 10)
+            if (clapper !== undefined) within('castBell', `clapper of place ${i}`, clapper, -10, 10)
             // It swings around its ring, and not around its lip. Its right is x before its turn.
             const turn = place.turn ?? 0, c = Math.cos(turn), s = Math.sin(turn), side = -Math.sin(swing) * PIVOT * scale, up = (1 - Math.cos(swing)) * PIVOT * scale
-            return { place: { ...rest, at: [place.at[0] + side * c, place.at[1] + side * s, place.at[2] + up], roll: (place.roll ?? 0) + swing, scale }, word, fit: word < 0 ? 1 : fits[word]!, hang: clapper ?? -0.8 * swing, green: green ?? now(options.green, 0.55, time, 'green'), heat: heat ?? now(options.heat, 0, time, 'heat') }
+            return { place: { ...rest, at: [place.at[0] + side * c, place.at[1] + side * s, place.at[2] + up], roll: (place.roll ?? 0) + swing, scale }, word, fit: word < 0 ? 1 : fits[word]!, hang: clapper ?? -0.8 * swing, green: green === undefined ? share(options.green ?? 0.55, time, 'green') : within('castBell', `green of place ${i}`, green, 0, 1), heat: heat === undefined ? share(options.heat ?? 0, time, 'heat') : within('castBell', `heat of place ${i}`, heat, 0, 1) }
         })
-        last = { time, list: made }
-        return made
+        latest = { time, list }
+        return list
     }
-    const each = <T>(get: (one: One) => T): Moving<readonly T[]> => (moves ? (time) => all(time).map(get) : all(0).map(get))
+    const each = <T>(get: (one: One) => T, anew = false): Moving<readonly T[]> => (moves ? (time) => all(time, anew).map(get) : all(0).map(get))
     return definePart({
         name: options.name ?? 'castBell', kind: 'thing', bound: [[-0.56, -0.56, -0.12], [0.56, 0.56, 1.3]], step: 0.95, steps: 90,
-        at: each((one) => one.place),
+        at: each((one) => one.place, true),
         each: { word: each((one) => one.word), fit: each((one) => one.fit), hang: each((one) => one.hang), green: each((one) => one.green), hot: each((one) => one.heat) },
         uniforms: { bronzeColor: options.color ?? '#b98a52' },
         textures: sheet ? { names: sheet } : {},
@@ -106,7 +112,7 @@ export function castBell(options: CastBellOptions = {}): ShaderPart {
             float r = length(p.xy), l = letter(p), d = crown(p, shell(p, r, profile(p.z) + molding(p.z), l));
             ${options.clapper === false ? 'return vec2(d, 0.0);' : 'float c = clapper(p);\n            return c < d ? vec2(c, 1.0) : vec2(d, 0.0);'}
         }
-        float block(vec3 p) {
+        float shadowMap(vec3 p) {
             // With no hollow, so that no light leaks through a wall that is thin.
             float d = max(max((length(p.xy) - profile(p.z)) * 0.80, p.z - 0.975), -p.z);
             return min(d, sdCapsule(p, vec3(0.0, 0.0, 0.96), vec3(0.0, 0.0, 1.12), 0.07));

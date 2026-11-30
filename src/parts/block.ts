@@ -1,6 +1,7 @@
 /** Blocks with words: a raised or carved word on the face, and a second line on the front edge. */
-import { definePart, letters, type LettersOptions, type PartPlace, type ShaderPart, type ShaderWords } from '../stage'
-import { glsl, known, oneOf, within, type Moving } from './options'
+import { definePart, type LettersOptions, type PartPlace, type ShaderPart } from '../stage'
+import { colorOf, glsl, known, oneOf, placesOf, within, type Moving, type Vec3 } from './options'
+import { sheetOf } from './words'
 
 export interface BlockPlace extends PartPlace {
     /** The word on its face: its number in `words`, or the word. Defaults to the number of the place. '' is a plain face. */
@@ -21,6 +22,9 @@ export interface BlockPlace extends PartPlace {
     edgeInk?: string
 }
 
+/** A point, a place, or a list of them. */
+export type BlockPlaces = Vec3 | BlockPlace | readonly (Vec3 | BlockPlace)[]
+
 export interface BlockOptions {
     /** The words of the faces. A list of lists is rows, the first one at the back. */
     words: string | readonly string[] | readonly (readonly string[])[]
@@ -30,8 +34,8 @@ export interface BlockOptions {
     material?: 'porcelain' | 'wood' | 'metal'
     /** How the word is made. Defaults to 'raised'. */
     relief?: 'raised' | 'carved' | 'flat'
-    /** Where the blocks are. Without it, they stand in a row, or in rows. A function gets the time and those places. */
-    at?: readonly BlockPlace[] | ((time: number, row: readonly BlockPlace[]) => readonly BlockPlace[])
+    /** Where the blocks are: a point, a place, or a list of them. Without it, they stand in a row, or in rows. A function gets the time and those places. */
+    at?: BlockPlaces | ((time: number, row: readonly BlockPlace[]) => BlockPlaces)
     /** How high a capital of the face is, in meters. All else follows. Defaults to 0.07. */
     size?: number
     /** How steep the face is, in radians: 0 lies, 0.5 is a desk plate, and 1.36 stands and leans back. Defaults to 0.5. */
@@ -44,17 +48,23 @@ export interface BlockOptions {
     width?: number
     /** The room at each side of a word. Defaults to 0.55 times the size. */
     room?: number
-    /** The gap between two blocks of a row, and between two rows. Default to 0.16 and 0.8 times the size. */
+    /** The gap between two blocks of a row. Defaults to 0.16 times the size. */
     gap?: number
+    /** The gap between two rows. Defaults to 0.8 times the size. */
     rowGap?: number
     /** How round its edges are. Defaults to 0.1 times the size. */
     round?: number
-    /** The color of the block, of its words, of the paint on its front edge, and of the line there. */
+    /** The color of the block. Defaults to that of its material. */
     color?: string
+    /** The color of the words. Defaults to a dark one. */
     ink?: string
+    /** The color of the paint on the front edge. Defaults to that of the block, as if there is none. */
     edgeColor?: string
+    /** The color of the line on the front edge. Defaults to that of the block on paint, and to that of the words with none. */
     edgeInk?: string
+    /** The font of the words. Defaults to that of the film. */
     font?: LettersOptions['font']
+    /** How bold the words are. Defaults to 700. */
     weight?: LettersOptions['weight']
     /** Another name for its functions and for messages, such as 'keys', where a picture has more than one. */
     name?: string
@@ -80,12 +90,6 @@ function inset(points: readonly (readonly [number, number])[], r: number): [numb
     })
 }
 
-/** The words of a list one time each, so that a word on many blocks is one word of the sheet. */
-function sheetOf(words: readonly string[], options: LettersOptions): { numbers: ReadonlyMap<string, number>; sheet: ShaderWords | null } {
-    const own = [...new Set(words)].filter((word) => word.trim() !== '')
-    return { numbers: new Map(own.map((word, i) => [word, i])), sheet: own.length > 0 ? letters(own, options) : null }
-}
-
 /**
  * Blocks of porcelain, wood or metal with a word on the face and a line on the front edge, for tokens, cards, keys and labels:
  * `block({ words: ['The', 'quick', 'fox'] })` stands in a row. Call it in the film, because it measures the words.
@@ -98,10 +102,11 @@ export function block(options: BlockOptions): BlockPart {
     const given = typeof options.words === 'string' ? [options.words] : options.words
     if (!Array.isArray(given) || given.length === 0) throw new Error(`block: words is ${JSON.stringify(given) ?? String(given)}. Give the words of the faces, such as ['The', 'quick', 'fox']`)
     const rows: readonly (readonly string[])[] = Array.isArray(given[0]) ? given as readonly (readonly string[])[] : [given as readonly string[]], words = rows.flat(), edges = options.edges ?? []
-    words.forEach((word, i) => { if (typeof word !== 'string') throw new Error(`block: word ${i} is ${JSON.stringify(word) ?? String(word)}. Give a word, or '' for a plain face`) })
+    words.forEach((word, i) => { if (typeof word !== 'string') throw new Error(`block: word ${i} is ${JSON.stringify(word) ?? String(word)}. Give a word, or '' for a plain face. Give a list of lists for rows, and then only lists`) })
+    if (options.width !== undefined) within('block', 'width', options.width, size * 0.05, size * 1000)
     if (!Array.isArray(edges) || edges.some((one) => typeof one !== 'string')) throw new Error(`block: edges is ${JSON.stringify(edges)?.slice(0, 60)}. Give a line for each block, such as ['785', '98286'], and '' for none`)
     const font = { ...(options.font !== undefined ? { font: options.font } : {}), weight: options.weight ?? 700 }
-    const face = sheetOf(words, { ...font, size }), front = sheetOf(edges, { ...font, size: E * 0.46 })
+    const face = sheetOf('block', words, { ...font, size }), front = sheetOf('block', edges, { ...font, size: E * 0.46 })
     const c = Math.cos(slope), s = Math.sin(slope), top = 0.8 * size * s * s, depth = Math.max(L * c + top, E * 0.4), high = E + L * s, r = within('block', 'round', options.round ?? 0.1 * size, size * 0.005, Math.min(E, L) * 0.45), h = 0.15 * size
     const corners = inset([[0, -r], [0, E], [L * c, E + L * s], ...(depth - L * c > 0.01 * size ? [[depth, high] as [number, number]] : []), [depth, -r]], r)
     const widthOf = (word: string): number => { const i = face.numbers.get(word); return options.width ?? Math.max(i === undefined ? 0 : face.sheet!.places[i * 4 + 2]! + 2 * room, Math.min(L * 0.62, 1.3 * size)) }
@@ -120,31 +125,27 @@ export function block(options: BlockOptions): BlockPart {
         if (n === undefined) throw new Error(`block: ${what} of place ${i} is ${JSON.stringify(word)}, which is not in ${what === 'word' ? 'words' : 'edges'}. Add it there`)
         return n
     }
+    for (const key of ['color', 'ink', 'edgeColor', 'edgeInk'] as const) if (options[key] !== undefined) colorOf('block', key, options[key])
     const base = { color: options.color ?? COLORS[material], ink: options.ink ?? INKS[material] }, edgeColor = options.edgeColor, edgeInk = options.edgeInk
     const { at } = options
-    let last: { time: number; list: readonly BlockPlace[] } | null = null
-    const placesAt = (time: number): readonly BlockPlace[] => {
-        if (last && last.time === time) return last.list
-        const list = typeof at === 'function' ? at(time, row) : at ?? row
-        if (!Array.isArray(list) || list.length === 0) throw new Error(`block: at is ${JSON.stringify(list)?.slice(0, 60)} at ${time.toFixed(2)} s. Give places: [{ at: [0, 0, 0] }], or leave it out for a row`)
-        for (const [i, one] of list.entries()) for (const key of Object.keys(one)) if (!PLACE_KEYS.includes(key as keyof BlockPlace)) throw new Error(`block: place ${i} has no ${key}. A place has ${PLACE_KEYS.join(', ')}`)
-        last = { time, list }
-        return list
-    }
+    let latest: { time: number; list: readonly BlockPlace[] } = { time: NaN, list: [] }
+    /** The places at a time. The picture asks for `at` first, and then for what else a place has. */
+    const placesAt = (time: number, anew = false): readonly BlockPlace[] => (!anew && latest.time === time ? latest : latest = { time, list: at === undefined ? row : placesOf<BlockPlace>('block', typeof at === 'function' ? at(time, row) : at, PLACE_KEYS, time) }).list
     /** A value for each place, which moves where the places do. */
-    const each = <T>(get: (one: BlockPlace, i: number) => T): Moving<readonly T[]> => (typeof at === 'function' ? (time) => placesAt(time).map(get) : placesAt(0).map(get))
-    const wideAt = (one: BlockPlace, i: number) => one.width ?? (one.word === undefined ? widths[i] ?? options.width ?? L : widthOf(typeof one.word === 'number' ? words[one.word] ?? '' : one.word))
+    const each = <T>(get: (one: BlockPlace, i: number) => T, anew = false): Moving<readonly T[]> => (typeof at === 'function' ? (time) => placesAt(time, anew).map(get) : placesAt(0).map(get))
+    const wideAt = (one: BlockPlace, i: number) => (one.width !== undefined ? within('block', `width of place ${i}`, one.width, size * 0.05, size * 1000) : one.word === undefined ? widths[i] ?? options.width ?? L : widthOf(typeof one.word === 'number' ? words[one.word] ?? '' : one.word))
+    const color = (key: 'color' | 'ink' | 'edgeColor' | 'edgeInk', one: BlockPlace, i: number, fallback: string) => (one[key] === undefined ? fallback : colorOf('block', `${key} of place ${i}`, one[key]))
     // A spring goes a little past its place.
     const share = (key: 'relief' | 'paint' | 'glow', fallback: number) => each((one, i) => Math.max(0, Math.min(1, within('block', `${key} of place ${i}`, one[key] ?? fallback, -0.5, 1.5))))
     const part = definePart({
         name: options.name ?? 'block', kind: 'thing', steps: 72, step: 1,
-        at: each((one): PartPlace => ({ at: one.at, ...(one.turn !== undefined ? { turn: one.turn } : {}), ...(one.lean !== undefined ? { lean: one.lean } : {}), ...(one.roll !== undefined ? { roll: one.roll } : {}), ...(one.scale !== undefined ? { scale: one.scale } : {}) })),
+        at: each((one): PartPlace => ({ at: one.at, ...(one.turn !== undefined ? { turn: one.turn } : {}), ...(one.lean !== undefined ? { lean: one.lean } : {}), ...(one.roll !== undefined ? { roll: one.roll } : {}), ...(one.scale !== undefined ? { scale: one.scale } : {}) }), true),
         bounds: each((one, i) => { const w = wideAt(one, i) / 2 + 0.002 * size; return [[-w, -depth / 2 - h * 1.1, -0.001 * size], [w, depth / 2 + 0.01 * size, high + h * 1.1]] as const }),
         each: {
-            tint: each((one) => one.color ?? base.color), word: each((one, i) => numberIn(one.word, i, words, face.numbers, 'word')),
-            ink: each((one) => one.ink ?? base.ink), line: each((one, i) => numberIn(one.edge, i, edges, front.numbers, 'edge')),
-            paint: each((one) => one.edgeColor ?? edgeColor ?? one.color ?? base.color), wide: each(wideAt),
-            lineInk: each((one) => one.edgeInk ?? edgeInk ?? (one.edgeColor ?? edgeColor ? one.color ?? base.color : one.ink ?? base.ink)), relief: share('relief', 1),
+            tint: each((one, i) => color('color', one, i, base.color)), word: each((one, i) => numberIn(one.word, i, words, face.numbers, 'word')),
+            ink: each((one, i) => color('ink', one, i, base.ink)), line: each((one, i) => numberIn(one.edge, i, edges, front.numbers, 'edge')),
+            paint: each((one, i) => color('edgeColor', one, i, edgeColor ?? one.color ?? base.color)), wide: each(wideAt),
+            lineInk: each((one, i) => color('edgeInk', one, i, edgeInk ?? (one.edgeColor ?? edgeColor ? one.color ?? base.color : one.ink ?? base.ink))), relief: share('relief', 1),
             painted: share('paint', 1), lit: share('glow', 0),
         },
         textures: { ...(face.sheet ? { face: face.sheet } : {}), ...(front.sheet ? { front: front.sheet } : {}) },
@@ -180,7 +181,7 @@ export function block(options: BlockOptions): BlockPart {
             float l = faceAt(f);
             ${relief === 'raised' ? 'return smin(d, smax(max(l, -f.z - RISE), f.z - tall, 0.5 * tall), 0.07 * tall);' : 'return max(d, -smax(max(l, (l - f.z - tall) * 0.7071), -f.z - tall * 0.8, 0.2 * tall));'}`}
         }
-        float block(vec3 p) { float d = body(p); ${relief === 'raised' ? 'vec3 f = onFace(p); if (word < -0.5 || f.z < -RISE || f.z > 2.0 * RISE || relief < 0.004) return d; return min(d, max(faceAt(f), f.z - RISE * relief));' : 'return d;'} }
+        float shadowMap(vec3 p) { float d = body(p); ${relief === 'raised' ? 'vec3 f = onFace(p); if (word < -0.5 || f.z < -RISE || f.z > 2.0 * RISE || relief < 0.004) return d; return min(d, max(faceAt(f), f.z - RISE * relief));' : 'return d;'} }
         ${SKINS[material]}
         Surface skin(vec3 p, float id, inout vec3 n) {
             float w = footprint(away) * 0.7 + 1e-6;

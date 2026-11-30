@@ -21,12 +21,12 @@ console.log('ESM film rendered', output.width)
 const { renderFilmFrame } = require('vizmatic/stage/export')
 renderFilmFrame(stage.film(${body}), 0.1, 'film-cjs.png', { width: 320 }).then((output) => console.log('CJS film rendered', output.width), (error) => { console.error(error); process.exit(1) })
 `)
-    const parts = `if (definePart !== stage.definePart) throw new Error('vizmatic/parts has an engine of its own')
-stage.compileFilm(stage.film((s) => { s.add(stage.shader({ parts: [studio(), block({ words: ['A'] })], camera: { eye: [0, -2, 1], target: [0, 0, 0] } })); s.wait(1) }))
+    const parts = `const post = stage.definePart({ name: 'post', kind: 'thing', bound: 1, glsl: 'float map(vec3 p) { return length(p) - 0.2; } Surface skin(vec3 p, float id, inout vec3 n) { return surface(vec3(0.5), 0.5); }' })
+stage.compileFilm(stage.film((s) => { s.add(stage.shader({ parts: [stillWater({ fog: s.value(1) }), block({ words: ['A'] }), post], camera: { eye: [0, -2, 1], target: [0, 0, 0] } })); s.wait(1) }))
     .then((made) => console.log('Parts are in a film', made.frame(0.5).gpu))
 `
-    await writeFile(join(consumer, 'parts-esm.mjs'), `import * as stage from 'vizmatic/stage'\nimport { block, definePart, studio } from 'vizmatic/parts'\n${parts}`)
-    await writeFile(join(consumer, 'parts-cjs.cjs'), `const stage = require('vizmatic/stage'), { block, definePart, studio } = require('vizmatic/parts')\n${parts}`)
+    await writeFile(join(consumer, 'parts-esm.mjs'), `import * as stage from 'vizmatic/stage'\nimport { block, stillWater } from 'vizmatic/parts'\n${parts}`)
+    await writeFile(join(consumer, 'parts-cjs.cjs'), `const stage = require('vizmatic/stage'), { block, stillWater } = require('vizmatic/parts')\n${parts}`)
     for (const script of ['film-esm.mjs', 'film-cjs.cjs', 'parts-esm.mjs', 'parts-cjs.cjs']) {
         const { stdout } = await run(process.execPath, [script], { cwd: consumer, encoding: 'utf8', timeout: 90_000 })
         process.stdout.write(stdout)
@@ -107,8 +107,8 @@ export const myFilm = film((s) => { s.add(myCircle); s.wait(1) })
 export function readTrack(v: Value) { return v.track }
 export function readNodeTrack(n: Node) { return n.track('x') }
 export type MyFilmElement = VzFilmElement
-import { block, type ShaderPart } from 'vizmatic/parts'
-import { shader } from 'vizmatic/stage'
+import { block } from 'vizmatic/parts'
+import { shader, type ShaderPart } from 'vizmatic/stage'
 export const myParts = (parts: readonly ShaderPart[]) => shader({ camera: { eye: [0, -2, 1], target: [0, 0, 0] }, parts: [...parts, block({ words: ['A'], at: (t, row) => row.map((place) => ({ ...place, turn: t })) })] })
 `)
     await run(process.execPath, [join(repository, 'node_modules/typescript/bin/tsc'),
