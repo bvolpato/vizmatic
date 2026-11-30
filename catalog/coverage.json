@@ -39,6 +39,10 @@
     "examples": 5,
     "previews": 5
   },
+  "skin": {
+    "examples": 6,
+    "previews": 6
+  },
   "template": {
     "examples": 6,
     "previews": 0

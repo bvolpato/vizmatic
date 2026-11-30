@@ -32,6 +32,8 @@ export interface BlockOptions {
     edges?: readonly string[]
     /** What it is made of. Defaults to 'porcelain'. */
     material?: 'porcelain' | 'wood' | 'metal'
+    /** Another skin, in place of the material: a part of the kind skin, such as woodSkin({ kind: 'oak' }). */
+    skin?: ShaderPart
     /** How the word is made. Defaults to 'raised'. */
     relief?: 'raised' | 'carved' | 'flat'
     /** Where the blocks are: a point, a place, or a list of them. Without it, they stand in a row, or in rows. A function gets the time and those places. */
@@ -76,7 +78,7 @@ export interface BlockPart extends ShaderPart {
     readonly widths: readonly number[]
 }
 
-const KEYS: readonly (keyof BlockOptions)[] = ['words', 'edges', 'material', 'relief', 'at', 'size', 'slope', 'face', 'edge', 'width', 'room', 'gap', 'rowGap', 'round', 'color', 'ink', 'edgeColor', 'edgeInk', 'font', 'weight', 'name']
+const KEYS: readonly (keyof BlockOptions)[] = ['words', 'edges', 'material', 'skin', 'relief', 'at', 'size', 'slope', 'face', 'edge', 'width', 'room', 'gap', 'rowGap', 'round', 'color', 'ink', 'edgeColor', 'edgeInk', 'font', 'weight', 'name']
 const PLACE_KEYS: readonly (keyof BlockPlace)[] = ['at', 'turn', 'lean', 'roll', 'scale', 'word', 'edge', 'width', 'relief', 'paint', 'glow', 'color', 'ink', 'edgeColor', 'edgeInk']
 const COLORS = { porcelain: '#f3efe8', wood: '#c9995f', metal: '#c9ccd1' } as const, INKS = { porcelain: '#1e2634', wood: '#2a1a10', metal: '#15181d' } as const
 
@@ -96,7 +98,12 @@ function inset(points: readonly (readonly [number, number])[], r: number): [numb
  */
 export function block(options: BlockOptions): BlockPart {
     known('block', options, KEYS)
-    const material = oneOf('block', 'material', options.material ?? 'porcelain', ['porcelain', 'wood', 'metal']), relief = oneOf('block', 'relief', options.relief ?? (material === 'porcelain' ? 'raised' : 'carved'), ['raised', 'carved', 'flat'])
+    const worn = options.skin
+    if (worn !== undefined) {
+        if (!worn || typeof worn !== 'object' || worn.kind !== 'skin') throw new Error(`block: skin is ${typeof worn === 'function' ? 'a function' : JSON.stringify(worn)?.slice(0, 60)}. Give a part of the kind skin, such as woodSkin()`)
+        for (const key of ['material', 'color'] as const) if (options[key] !== undefined) throw new Error(`block: there is a skin and a ${key}. Give the ${key === 'color' ? 'color to the skin' : 'skin alone'}`)
+    }
+    const material = oneOf('block', 'material', options.material ?? 'porcelain', ['porcelain', 'wood', 'metal']), relief = oneOf('block', 'relief', options.relief ?? (material === 'porcelain' && !worn ? 'raised' : 'carved'), ['raised', 'carved', 'flat'])
     const size = within('block', 'size', options.size ?? 0.07, 1e-4, 100), slope = within('block', 'slope', options.slope ?? 0.5, 0, 1.5), L = within('block', 'face', options.face ?? 2.1 * size, size * 0.2, size * 100), E = within('block', 'edge', options.edge ?? 0.95 * size, size * 0.05, size * 50)
     const room = within('block', 'room', options.room ?? 0.55 * size, 0, size * 50), gap = within('block', 'gap', options.gap ?? 0.16 * size, 0, size * 100), rowGap = within('block', 'rowGap', options.rowGap ?? 0.8 * size, 0, size * 100)
     const given = typeof options.words === 'string' ? [options.words] : options.words
@@ -126,7 +133,7 @@ export function block(options: BlockOptions): BlockPart {
         return n
     }
     for (const key of ['color', 'ink', 'edgeColor', 'edgeInk'] as const) if (options[key] !== undefined) colorOf('block', key, options[key])
-    const base = { color: options.color ?? COLORS[material], ink: options.ink ?? INKS[material] }, edgeColor = options.edgeColor, edgeInk = options.edgeInk
+    const base = { color: options.color ?? COLORS[material], ink: options.ink ?? (worn ? '#17130f' : INKS[material]) }, edgeColor = options.edgeColor, edgeInk = options.edgeInk
     const { at } = options
     let latest: { time: number; list: readonly BlockPlace[] } = { time: NaN, list: [] }
     /** The places at a time. The picture asks for `at` first, and then for what else a place has. */
@@ -134,7 +141,10 @@ export function block(options: BlockOptions): BlockPart {
     /** A value for each place, which moves where the places do. */
     const each = <T>(get: (one: BlockPlace, i: number) => T, anew = false): Moving<readonly T[]> => (typeof at === 'function' ? (time) => placesAt(time, anew).map(get) : placesAt(0).map(get))
     const wideAt = (one: BlockPlace, i: number) => (one.width !== undefined ? within('block', `width of place ${i}`, one.width, size * 0.05, size * 1000) : one.word === undefined ? widths[i] ?? options.width ?? L : widthOf(typeof one.word === 'number' ? words[one.word] ?? '' : one.word))
-    const color = (key: 'color' | 'ink' | 'edgeColor' | 'edgeInk', one: BlockPlace, i: number, fallback: string) => (one[key] === undefined ? fallback : colorOf('block', `${key} of place ${i}`, one[key]))
+    const color = (key: 'color' | 'ink' | 'edgeColor' | 'edgeInk', one: BlockPlace, i: number, fallback: string) => {
+        if (worn && key === 'color' && one.color !== undefined) throw new Error(`block: there is a skin, and place ${i} has a color. Give the color to the skin`)
+        return one[key] === undefined ? fallback : colorOf('block', `${key} of place ${i}`, one[key])
+    }
     // A spring goes a little past its place.
     const share = (key: 'relief' | 'paint' | 'glow', fallback: number) => each((one, i) => Math.max(0, Math.min(1, within('block', `${key} of place ${i}`, one[key] ?? fallback, -0.5, 1.5))))
     const part = definePart({
@@ -142,13 +152,15 @@ export function block(options: BlockOptions): BlockPart {
         at: each((one): PartPlace => ({ at: one.at, ...(one.turn !== undefined ? { turn: one.turn } : {}), ...(one.lean !== undefined ? { lean: one.lean } : {}), ...(one.roll !== undefined ? { roll: one.roll } : {}), ...(one.scale !== undefined ? { scale: one.scale } : {}) }), true),
         bounds: each((one, i) => { const w = wideAt(one, i) / 2 + 0.002 * size; return [[-w, -depth / 2 - h * 1.1, -0.001 * size], [w, depth / 2 + 0.01 * size, high + h * 1.1]] as const }),
         each: {
-            tint: each((one, i) => color('color', one, i, base.color)), word: each((one, i) => numberIn(one.word, i, words, face.numbers, 'word')),
+            // With a skin, a block has no color of its own, and a place says if its front edge is painted.
+            ...(worn ? { coat: each((one, i) => (color('color', one, i, '') === '' && (one.edgeColor ?? edgeColor) !== undefined ? 1 : 0)) } : { tint: each((one, i) => color('color', one, i, base.color)) }), word: each((one, i) => numberIn(one.word, i, words, face.numbers, 'word')),
             ink: each((one, i) => color('ink', one, i, base.ink)), line: each((one, i) => numberIn(one.edge, i, edges, front.numbers, 'edge')),
             paint: each((one, i) => color('edgeColor', one, i, edgeColor ?? one.color ?? base.color)), wide: each(wideAt),
-            lineInk: each((one, i) => color('edgeInk', one, i, edgeInk ?? (one.edgeColor ?? edgeColor ? one.color ?? base.color : one.ink ?? base.ink))), relief: share('relief', 1),
+            lineInk: each((one, i) => (worn && (one.edgeInk ?? edgeInk) === undefined && (one.edgeColor ?? edgeColor) !== undefined ? ON_PAINT : color('edgeInk', one, i, edgeInk ?? (one.edgeColor ?? edgeColor ? one.color ?? base.color : one.ink ?? base.ink)))), relief: share('relief', 1),
             painted: share('paint', 1), lit: share('glow', 0),
         },
         textures: { ...(face.sheet ? { face: face.sheet } : {}), ...(front.sheet ? { front: front.sheet } : {}) },
+        ...(worn ? { skins: { worn } } : {}),
         glsl: `
         const float UNIT = ${glsl(size)}, L = ${glsl(L)}, EDGE = ${glsl(E)}, DEEP = ${glsl(depth)}, ROUND = ${glsl(r)}, RISE = ${glsl(h)};
         const vec2 WAY = vec2(${glsl(c)}, ${glsl(s)});
@@ -182,7 +194,7 @@ export function block(options: BlockOptions): BlockPart {
             ${relief === 'raised' ? 'return smin(d, smax(max(l, -f.z - RISE), f.z - tall, 0.5 * tall), 0.07 * tall);' : 'return max(d, -smax(max(l, (l - f.z - tall) * 0.7071), -f.z - tall * 0.8, 0.2 * tall));'}`}
         }
         float shadowMap(vec3 p) { float d = body(p); ${relief === 'raised' ? 'vec3 f = onFace(p); if (word < -0.5 || f.z < -RISE || f.z > 2.0 * RISE || relief < 0.004) return d; return min(d, max(faceAt(f), f.z - RISE * relief));' : 'return d;'} }
-        ${SKINS[material]}
+        ${worn ? WORN : SKINS[material]}
         Surface skin(vec3 p, float id, inout vec3 n) {
             float w = footprint(away) * 0.7 + 1e-6;
             vec3 f = onFace(p), m = n;
@@ -194,10 +206,11 @@ export function block(options: BlockOptions): BlockPart {
             // The front edge is painted around its corners, and has its line.
             float at_ = smoothstep(w, -w, q.x - 0.55 * ROUND) * step(q.y, EDGE) * smoothstep(-w, w, EDGE - 0.35 * ROUND - q.y) * painted;
             ${front.sheet ? 'float k = line < -0.5 ? 1.0 : front(int(line + 0.5), vec2(p.x, q.y - 0.5 * EDGE)), num = smoothstep(w, -w, k) * step(q.x, 0.5 * ROUND) * painted;' : 'float num = 0.0;'}
-            s.color = mix(mix(s.color, s.color / max(tint, vec3(0.02)) * paint, at_), lineInk, num);
-            s.metal *= 1.0 - max(num, at_ * step(0.02, distance(paint, tint)));
-            s.rough = mix(s.rough, 0.34, num);
-            s.glow = s.color * lit;
+            ${worn ? 'vec3 lineInk_ = lineInk.x < 0.0 ? mix(vec3(0.87, 0.83, 0.76), vec3(0.012, 0.010, 0.008), step(0.28, luma(paint))) : lineInk;\n            at_ *= coat;' : ''}
+            s.color = mix(mix(s.color, ${worn ? 'paint * clamp(luma(s.color) * 4.0, 0.75, 1.1)' : 's.color / max(tint, vec3(0.02)) * paint'}, at_), ${worn ? 'lineInk_' : 'lineInk'}, num);
+            s.metal *= 1.0 - max(num, ${worn ? 'at_' : 'at_ * step(0.02, distance(paint, tint))'});
+${worn ? '            s.glow *= 1.0 - max(num, at_);\n' : ''}            s.rough = mix(s.rough, 0.34, num);
+            s.glow ${worn ? '+=' : '='} s.color * lit;
             return s;
         }`,
     })
@@ -205,6 +218,12 @@ export function block(options: BlockOptions): BlockPart {
     return Object.defineProperties({ ...part }, { row: { value: row }, widths: { value: widths } }) as BlockPart
 }
 
+/** A line on the paint of a block that has a skin, with no ink of its own: it is light on dark paint, and dark on light paint. */
+const ON_PAINT = [-1, -1, -1] as const
+/** A skin of another part, and what the ink of a letter does to it. */
+const WORN = `
+        Surface body_(vec3 p, inout vec3 n, float w) { return worn(p, n); }
+        Surface inked_(Surface s, vec3 p, vec3 n, vec3 m, float on) { s.color = mix(s.color, ink * (0.8 + 0.6 * luma(s.color)), on); s.rough = mix(s.rough, 0.5, on); s.metal *= 1.0 - on; s.glow *= 1.0 - on; return s; }`
 /** The skin of each material, and what the ink of a letter does to it. The grain of each block is its own. */
 const SKINS: Record<'porcelain' | 'wood' | 'metal', string> = {
     porcelain: `
