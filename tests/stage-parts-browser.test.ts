@@ -4,8 +4,8 @@ import { join } from 'node:path'
 import { decode } from 'fast-png'
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { block, castBell, coatFigure, stillWater, studio } from '../src/parts'
-import { compileFilm, film, shader, type ShaderOptions, type ShaderPart } from '../src/stage'
+import { block, burnEdge, castBell, coatFigure, hotMetal, metalSkin, paperSkin, stillWater, stoneSkin, studio, woodSkin } from '../src/parts'
+import { compileFilm, film, letters, shader, type ShaderOptions, type ShaderPart } from '../src/stage'
 import { renderFilmFrame } from '../src/stage/export'
 
 const SKIN = 'Surface skin(vec3 p, float id, inout vec3 n) { return surface(tint, 1.0); }'
@@ -30,12 +30,12 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('parts in a browser',
     /** A still of 160 by 90. The camera looks along y, and a unit at y = 0 is 10 pixels. */
     async function stillOf(parts: () => readonly ShaderPart[], more: Partial<ShaderOptions> = {}, time = 1) {
         const compiled = await compileFilm(film({ width: 160, height: 90, fps: 30, bloom: 0, background: '#000000' }, (s) => {
-            s.add(shader({ camera: { eye: [0, -10, 0], target: [0, 0, 0], lens: 100 }, samples: 1, shutter: 0, tone: 'plain', glare: 0, ...more, parts: parts() }))
+            s.add(shader({ camera: { eye: [0, -10, 0], target: [0, 0, 0], lens: 100 }, samples: 1, shutter: 0, tone: 'plain', glare: 0, parts: parts(), ...more }))
             s.wait(2)
         }))
         const { outputPath } = await renderFilmFrame(compiled, time, join(folder, `${Math.round(performance.now() * 1000)}.png`), { width: 160, dither: false })
         const { data, channels } = decode(await readFile(outputPath))
-        return { at: (x: number, y: number) => [0, 1, 2].map((c) => data[(y * 160 + x) * channels + c]!), mean: Uint8Array.from(data).reduce((sum, v) => sum + v, 0) / data.length }
+        return { at: (x: number, y: number) => [0, 1, 2].map((c) => data[(y * 160 + x) * channels + c]!), mean: Uint8Array.from(data).reduce((sum, v) => sum + v, 0) / data.length, pixels: Array.from({ length: 160 * 90 }, (_, i) => [0, 1, 2].map((c) => data[i * channels + c]!)) }
     }
     // A surface gives back a little less than its color, because it also mirrors.
     const near = (a: readonly number[], b: readonly number[], by = 6) => a.forEach((v, i) => expect(Math.abs(v - b[i]!), `${a} and ${b}`).toBeLessThanOrEqual(by))
@@ -221,6 +221,194 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('parts in a browser',
         const side = await stillOf(() => [studio({ sun: 0, floor: '#403830' })], { camera: { eye: [-3, -1, 0.4], target: [0, -1, 0.3], lens: 150 }, tone: 'film' })
         for (let y = 20; y < 70; y++) near(side.at(80, y), side.at(80, y + 1), 35)
     }, 60_000)
+
+    describe('skins', () => {
+        /** A wall that fills the picture, so far away that a pixel is this wide, in a light that is the same on all sides but for a mirror. */
+        const lit = (): ShaderPart => ({ ...dark(), glsl: dark().glsl.replace('vec3 env(vec3 p, vec3 d, float rough) { return vec3(0.0); }', 'vec3 env(vec3 p, vec3 d, float rough) { return vec3(0.9); }') })
+        const wall = (more: Partial<ShaderPart>): ShaderPart => ({ name: 'wall', kind: 'thing', bound: [[-900, 0, -900], [900, 1, 900]], glsl: `bool meet(Ray r, inout Hit h) { if (r.direction.y <= 0.0) return false; float t = -r.origin.y / r.direction.y; h = Hit(true, t, r.origin + r.direction * t, vec3(0.0, -1.0, 0.0), 0.0); return true; }\nSurface skin(vec3 p, float id, inout vec3 n) { return surface(vec3(0.3), 1.0); }`, ...more })
+        const view = (pixel: number, x = 0): Partial<ShaderOptions> => ({ camera: { eye: [x, -pixel * 4000, 0], target: [x, 0, 0], lens: 4000 } })
+        const wallOf = (skin: ShaderPart, pixel = 0.002, x = 0) => stillOf(() => [lit(), wall({ skin })], view(pixel, x))
+        const lum = (c: readonly number[]) => 0.3 * c[0]! + 0.6 * c[1]! + 0.1 * c[2]!
+        const spread = (list: readonly (readonly number[])[]) => { const all = list.map(lum), mean = all.reduce((sum, v) => sum + v, 0) / all.length; return { mean, by: Math.sqrt(all.reduce((sum, v) => sum + (v - mean) ** 2, 0) / all.length) } }
+        const meanOf = (list: readonly (readonly number[])[], of: (c: readonly number[]) => number = lum) => list.reduce((sum, c) => sum + of(c), 0) / list.length
+        /** How much a picture changes from one pixel to the next one, across and up. */
+        const steps = ({ pixels }: { pixels: readonly (readonly number[])[] }) => [1, 160].map((by) => pixels.slice(0, -160).reduce((sum, c, i) => sum + Math.abs(lum(c) - lum(pixels[i + by]!)), 0) / (pixels.length - 160))
+        const ALL: [name: string, make: () => ShaderPart, color: (c: readonly number[]) => boolean][] = [
+            ['oak', () => woodSkin(), ([r, g, b]) => r! > g! && g! > b!], ['birch', () => woodSkin({ kind: 'birch' }), ([r, g, b]) => r! > g! && g! > b!], ['weathered', () => woodSkin({ kind: 'weathered' }), ([r, , b]) => Math.abs(r! - b!) < 60], ['painted', () => woodSkin({ kind: 'painted', age: 0.1 }), ([r, g]) => g! > r!],
+            ['bronze', () => metalSkin(), ([r, , b]) => r! > b! + 30], ['brass', () => metalSkin({ kind: 'brass' }), ([r, g, b]) => r! > b! + 30 && g! > b! + 20], ['steel', () => metalSkin({ kind: 'steel' }), ([r, , b]) => Math.abs(r! - b!) < 20], ['lead', () => metalSkin({ kind: 'lead' }), ([r, , b]) => Math.abs(r! - b!) < 20], ['iron', () => metalSkin({ kind: 'iron' }), (c) => lum(c) < 150],
+            ['hot metal', () => hotMetal(), ([r, , b]) => r! > b! + 40], ['ashlar', () => stoneSkin(), ([r, , b]) => Math.abs(r! - b!) < 50], ['brick', () => stoneSkin({ kind: 'brick' }), ([r, , b]) => r! > b! + 20], ['concrete', () => stoneSkin({ kind: 'concrete' }), ([r, , b]) => Math.abs(r! - b!) < 20], ['tile', () => stoneSkin({ kind: 'tile' }), ([r, g]) => g! > r! + 15],
+            ['paper', () => paperSkin(), ([r, g, b]) => r! > 170 && g! > b!], ['burnt paper', () => burnEdge({ gone: 0.05, ember: 0 }), () => true],
+        ]
+
+        it('have detail near the eye, a color of their own, and none of their fine detail far away', async () => {
+            for (const [name, make, color] of ALL) {
+                // On the left, a pixel is 0.6 millimeters. On the right is a wall that is a thousand times as small, so a pixel is 60 centimeters of it, and two pixels that are next to each other are nearly the same.
+                const still = await stillOf(() => [lit(), wall({ bound: [[-0.0482, 0, -1], [-0.0001, 1, 1]], at: [[0, 0, 0]], skin: make() }), wall({ name: 'far', bound: [[0.1, 0, -100], [60, 1, 100]], at: [{ at: [0, 0, 0], scale: 0.001 }], skin: make() })], view(0.0006))
+                const half = (from: number) => still.pixels.filter((_, i) => i % 160 >= from && i % 160 < from + 74), near_ = half(2), far = half(84), mean = [0, 1, 2].map((c) => meanOf(near_, (one) => one[c]!))
+                expect(spread(near_).by, `${name} near`).toBeGreaterThan(['paper', 'steel', 'brass', 'lead'].includes(name) ? 0.6 : 1.5)
+                expect(color(mean), `${name} ${mean.map(Math.round)}`).toBe(true)
+                for (const by of [1, 74]) expect(meanOf(far.slice(0, -74).map((c, i) => [Math.abs(lum(c) - lum(far[i + by]!)), 0, 0]), ([v]) => v!), `${name} far`).toBeLessThan(4)
+            }
+        }, 300_000)
+
+        it('are the same at the same seed, and another piece at another seed and at another place of a thing', async () => {
+            const same = (a: { pixels: readonly (readonly number[])[] }, b: typeof a) => a.pixels.reduce((sum, c, i) => sum + Math.abs(lum(c) - lum(b.pixels[i]!)), 0) / a.pixels.length
+            for (const make of [woodSkin, metalSkin, stoneSkin, paperSkin, hotMetal]) {
+                const first = await wallOf(make()), other = await wallOf(make({ seed: 2 }))
+                expect(same(first, other), make.name).toBeGreaterThan(0.5)
+                if (make === woodSkin) expect(same(first, await wallOf(make()))).toBe(0)
+            }
+            const two = await stillOf(() => [lit(), wall({ bound: [[-0.075, 0, -0.1], [0.075, 1, 0.1]], at: [[-0.08, 0, 0], [0.08, 0, 0]], skin: woodSkin() })], view(0.002)), differ = Array.from({ length: 60 }, (_, i) => Math.abs(lum(two.at(10 + i, 45)) - lum(two.at(90 + i, 45)))).reduce((sum, v) => sum + v, 0)
+            expect(differ).toBeGreaterThan(60)
+            // A thing that is a quarter as large, with a pattern that is four times as large, is as sharp as without both in front of a lens that is open.
+            const lens = { camera: { eye: [0, -8, 0], target: [0, 0, 0], lens: 4000, aperture: 0.02, focus: [0, 0, 0] }, samples: { film: 8, least: 8 } } as const, sharp = async (more: Partial<ShaderPart>) => spread((await stillOf(() => [lit(), wall({ bound: [[-900, 0, -900], [900, 1, 900]], ...more })], lens)).pixels).by
+            expect(await sharp({ at: [{ at: [0, 0, 0], scale: 0.25 }], skin: woodSkin({ size: 4 }) }) / await sharp({ at: [0, 0, 0], skin: woodSkin() })).toBeGreaterThan(0.9)
+            // With one sample there is no lens, and only the skin knows what is out of focus.
+            const blurred = async (focus: number, more: Partial<ShaderPart> = { skin: woodSkin() }) => spread((await stillOf(() => [lit(), wall(more)], { camera: { eye: [0, -8, 0], target: [0, 0, 0], lens: 4000, aperture: 0.2, focus } })).pixels).by
+            const soft = await blurred(2)
+            expect(soft).toBeLessThan(0.6 * await blurred(8))
+            expect(Math.abs(await blurred(2, { at: [{ at: [0, 0, 0], scale: 0.25 }], skin: woodSkin({ size: 4 }) }) / soft - 1)).toBeLessThan(0.2)
+            // Also the last one of many places has all of its detail.
+            const many = async (n: number) => steps(await stillOf(() => [lit(), wall({ bound: [[-90, 0, -90], [90, 1, 90]], at: Array.from({ length: n }, (_, i) => (i === n - 1 ? [0, 0, 0] : [0, -900 - i, 0]) as [number, number, number]), skin: paperSkin() })], view(0.0002)))[0]!
+            expect(await many(900) / await many(1)).toBeGreaterThan(0.6)
+            expect(await many(900) / await many(1)).toBeLessThan(1.7)
+        }, 300_000)
+
+        it('wood goes along the grain, and boards have joints where they should', async () => {
+            const [across, up] = steps(await wallOf(woodSkin(), 0.001)), [acrossZ, upZ] = steps(await wallOf(woodSkin({ along: 'z' }), 0.001))
+            expect(up!).toBeGreaterThan(2 * across!)
+            expect(acrossZ!).toBeGreaterThan(2 * upZ!)
+            // Along y, the wall is the end of the wood, which is darker, and has no way.
+            const end = await wallOf(woodSkin({ along: 'y' }), 0.001), [acrossY, upY] = steps(end)
+            expect(upY!).toBeLessThan(1.7 * acrossY!)
+            expect(meanOf(end.pixels)).toBeLessThan(meanOf((await wallOf(woodSkin(), 0.001)).pixels) - 8)
+            // A nail is at 0.3 along a board, and about 0.04 over its middle, with rust around it and under it. A pixel is 1.5 millimeters.
+            const nails = await wallOf(woodSkin({ kind: 'weathered', age: 1 }), 0.0015, 0.3), rust = nails.pixels.flatMap(([r, , b], i) => (r! > 1.3 * b! ? [i % 160] : []))
+            expect(rust.length).toBeGreaterThan(40)
+            expect(rust.filter((x) => Math.abs(x - 79) > 10).length).toBeLessThan(5)
+            // A joint is at 0.07 and at 0.07 under the middle, where boards are 0.14 wide. A pixel is 2 millimeters.
+            const boards = await wallOf(woodSkin({ kind: 'birch', plank: 0.14, age: 0 })), rows = Array.from({ length: 90 }, (_, y) => Array.from({ length: 160 }, (_, x) => lum(boards.at(x, y))).reduce((sum, v) => sum + v, 0) / 160), least = (from: number, to: number) => Math.min(...rows.slice(from, to))
+            for (const y of [10, 80]) expect(least(y - 2, y + 3)).toBeLessThan(rows[45]! - 25)
+            expect(least(20, 70)).toBeGreaterThan(rows[45]! - 25)
+            // Age takes paint off.
+            const green = async (age: number) => (await wallOf(woodSkin({ kind: 'painted', age }), 0.004)).pixels.filter(([r, g]) => g! > r! + 4).length
+            expect(await green(0.05)).toBeGreaterThan(160 * 90 * 0.8)
+            expect(await green(0.9)).toBeLessThan(160 * 90 * 0.5)
+        }, 300_000)
+
+        it('metal gets green, rusts and glows as it is told', async () => {
+            const share = async (skin: ShaderPart, is: (c: readonly number[]) => boolean) => (await wallOf(skin, 0.004)).pixels.filter(is).length / (160 * 90), green = ([r, g]: readonly number[]) => g! > r! + 8, rust = ([r, , b]: readonly number[]) => r! > b! + 25
+            expect(await share(metalSkin({ green: 0 }), green)).toBe(0)
+            expect(await share(metalSkin({ green: 0.95 }), green)).toBeGreaterThan(0.5)
+            expect(await share(metalSkin({ kind: 'steel', age: 0 }), rust)).toBe(0)
+            expect(await share(metalSkin({ kind: 'steel', age: 0.9 }), rust)).toBeGreaterThan(0.3)
+            // The lines of a brush go along x, and steel with none has none.
+            const bright = { ...dark(), glsl: dark().glsl.replace('vec3 env(vec3 p, vec3 d, float rough) { return vec3(0.0); }', 'vec3 env(vec3 p, vec3 d, float rough) { return vec3(0.5 + 0.5 * clamp(6.0 * d.z, -1.0, 1.0)); }') }, brushed = async (brush: number) => steps(await stillOf(() => [bright, wall({ skin: metalSkin({ kind: 'steel', age: 0, brush }) })], { ...view(0.0006), samples: { film: 64, least: 64 } }))
+            const [none, lines] = [await brushed(0), await brushed(1)]
+            expect(lines[1]!).toBeGreaterThan(2 * lines[0]!)
+            expect(lines[1]!).toBeGreaterThan(2 * none[1]!)
+            // Bumps of a skin are as deep as it says.
+            const bumps = async (bump: number) => spread((await stillOf(() => [{ ...dark(), glsl: dark().glsl.replace('vec3 fill(vec3 p, vec3 n) { return vec3(1.0); }', 'vec3 fill(vec3 p, vec3 n) { return vec3(0.5 + n.z); }') }, wall({ skin: stoneSkin({ kind: 'brick', bump, age: 0 }) })], view(0.0006))).pixels).by
+            expect(await bumps(2)).toBeGreaterThan(await bumps(0) + 3)
+            const heat = async (value: number) => spread((await wallOf(hotMetal({ heat: value }), 0.004)).pixels).mean
+            const [cold, red, orange, white] = [await heat(0), await heat(0.35), await heat(0.65), await heat(1)]
+            expect(red!).toBeLessThan(orange! - 15)
+            expect(orange!).toBeLessThan(white! - 15)
+            // Cold, it is the metal under it.
+            expect(cold!).toBeCloseTo(spread((await wallOf(metalSkin({ kind: 'iron', age: 0.25 }), 0.004)).pixels).mean, 1)
+        }, 300_000)
+
+        it('walls have their courses, also in the relief for a map', async () => {
+            // A pixel is 1 millimeter, and a course of bricks is 75 high. A joint is at z = 0, which is the row 45.
+            const brick = await wallOf(stoneSkin({ kind: 'brick', age: 0, bump: 0 }), 0.001), redness = (y: number) => Array.from({ length: 160 }, (_, x) => brick.at(x, y)).reduce((sum, [r, , b]) => sum + r! - b!, 0) / 160
+            expect(redness(20)).toBeGreaterThan(redness(45) + 12)
+            expect(redness(68)).toBeGreaterThan(redness(45) + 12)
+            const relief = (skin: ShaderPart) => stillOf(() => [dark(), wall({ skins: { stone: skin }, glsl: `${wall({}).glsl.split('\n')[0]}\nSurface skin(vec3 p, float id, inout vec3 n) { return surface(vec3(clamp(stone_relief(p, n) / 0.012, 0.0, 1.0)), 1.0); }` })], view(0.001))
+            const deep = await relief(stoneSkin({ kind: 'brick', age: 0 }))
+            expect(deep.at(130, 45)[0]!).toBeGreaterThan(deep.at(130, 20)[0]! + 40)
+            // One piece has no joints.
+            const one = await relief(stoneSkin({ kind: 'brick', age: 0, block: 'one' }))
+            expect(one.at(130, 45)[0]!).toBeLessThan(deep.at(130, 45)[0]! - 40)
+            // A pattern that is two times as large is two times as deep.
+            const large = await stillOf(() => [dark(), wall({ skins: { stone: stoneSkin({ kind: 'brick', age: 0, size: 2 }) }, glsl: `${wall({}).glsl.split('\n')[0]}\nSurface skin(vec3 p, float id, inout vec3 n) { return surface(vec3(clamp(stone_relief(p, n) / 0.024, 0.0, 1.0)), 1.0); }` })], view(0.002))
+            near(large.at(130, 45), deep.at(130, 45), 12)
+            // A side that looks to x has courses too, with joints that stand.
+            const side = await stillOf(() => [lit(), { ...wall({ skin: stoneSkin({ kind: 'brick', age: 0, bump: 0 }) }), bound: 900, at: [{ at: [0, 0, 0], turn: -Math.PI / 2 }], glsl: 'bool meet(Ray r, inout Hit h) { if (r.direction.x >= 0.0) return false; float t = -r.origin.x / r.direction.x; h = Hit(true, t, r.origin + r.direction * t, vec3(1.0, 0.0, 0.0), 0.0); return true; }' }], view(0.0018)), stands = Array.from({ length: 160 }, (_, x) => meanOf(Array.from({ length: 24 }, (_, k) => side.at(x, 48 + k + 4)), ([r, , b]) => r! - b!))
+            expect(Math.min(...stands)).toBeLessThan(Math.max(...stands) - 20)
+            // Water runs down a wall. On a floor it does not, also where its relief stands up.
+            const floorOf = (wet: number) => stillOf(() => [lit(), { name: 'floor', kind: 'thing', bound: [[-9, -9, -0.1], [9, 9, 0.01]], skin: stoneSkin({ wet, bump: 2 }), glsl: 'bool meet(Ray r, inout Hit h) { if (r.direction.z >= 0.0) return false; float t = -r.origin.z / r.direction.z; h = Hit(true, t, r.origin + r.direction * t, vec3(0.0, 0.0, 1.0), 0.0); return true; }' }], { camera: { eye: [0, -2, 2], target: [0, 0, 0], lens: 300 } }), dry = await floorOf(0), rained = await floorOf(1)
+            expect(rained.pixels).toEqual(dry.pixels)
+            const wet = spread((await wallOf(stoneSkin({ wet: 1 }), 0.006)).pixels).mean
+            expect(wet).toBeLessThan(spread((await wallOf(stoneSkin(), 0.006)).pixels).mean - 15)
+            const lime = spread((await wallOf(stoneSkin({ kind: 'brick', lime: 1 }), 0.006)).pixels).mean
+            expect(lime).toBeGreaterThan(spread((await wallOf(stoneSkin({ kind: 'brick' }), 0.006)).pixels).mean + 20)
+        }, 300_000)
+
+        it('paper burns where the front is, and around the letters of a brand', async () => {
+            const at = async (gone: number) => wallOf(burnEdge({ way: [1, 0, 0], gone }), 0.002), column = (still: Awaited<ReturnType<typeof at>>, x: number) => Array.from({ length: 90 }, (_, y) => lum(still.at(x, y))).reduce((sum, v) => sum + v, 0) / 90
+            // The front goes to the right: 0.02 of it is 10 pixels.
+            const still = await at(0), later = await at(0.1)
+            expect(column(still, 150)).toBeGreaterThan(150)
+            expect(column(still, 60)).toBeLessThan(70)
+            expect(column(later, 110)).toBeLessThan(column(still, 110) - 60)
+            // The edge glows, and not where the fire is out.
+            const glow = async (ember: number) => (await wallOf(burnEdge({ way: [1, 0, 0], ember }), 0.0008)).pixels.filter(([r, , b]) => r! > 200 && b! < 120).length
+            expect(await glow(1)).toBeGreaterThan(100)
+            expect(await glow(0)).toBe(0)
+            const brand = await stillOf(() => [lit(), wall({ skin: burnEdge({ mark: letters('I', { size: 0.1, weight: 700 }), plane: 'xz', ember: 0 }) })], view(0.002))
+            expect(lum(brand.at(80, 45))).toBeLessThan(70)
+            expect(lum(brand.at(30, 45))).toBeGreaterThan(150)
+            // Letters that look up are not on the front of the thing.
+            const other = await stillOf(() => [lit(), wall({ skin: burnEdge({ mark: letters('I', { size: 0.1, weight: 700 }), ember: 0 }) })], view(0.002))
+            expect(lum(other.at(80, 45))).toBeGreaterThan(150)
+            // A hole grows from its middle. A pattern that is ten times as large has a brown that is ten times as wide.
+            const hole = await wallOf(burnEdge({ from: [0, 0, 0], gone: 0.04, ember: 0 })), wide = await stillOf(() => [lit(), wall({ skin: burnEdge({ from: [0, 0, 0], gone: 0.4, size: 10, ember: 0 }) })], view(0.02))
+            for (const still of [hole, wide]) { expect(lum(still.at(80, 45))).toBeLessThan(60); expect(lum(still.at(5, 45))).toBeGreaterThan(150); expect(lum(still.at(80 + 24, 45))).toBeLessThan(lum(still.at(5, 45)) - 15) }
+            // A thing cuts what is gone.
+            const cut = await stillOf(() => [dark(), ball('sheet', '#ffffff', { bound: [[-0.16, -0.02, -0.09], [0.16, 0.02, 0.09]], step: 0.6, skins: { burn: burnEdge({ way: [1, 0, 0], ember: 0 }) }, glsl: 'float map(vec3 p) { return max(sdBox(p, vec3(0.15, 0.01, 0.08)), -burn_front(p)); }\nSurface skin(vec3 p, float id, inout vec3 n) { return burn(p, n); }' })], view(0.002))
+            near(cut.at(20, 45), BLACK)
+            expect(lum(cut.at(150, 45))).toBeGreaterThan(150)
+        }, 300_000)
+
+        it('are in a thing by their names, in a world, and in the light of a film with no parts', async () => {
+            const color = (tint: string): ShaderPart => ({ name: 'paint', kind: 'skin', uniforms: { tint }, gives: ['side'], glsl: 'float side(vec3 p) { return p.x; }\nSurface skin(vec3 p, float id, inout vec3 n) { n = normalize(n + vec3(0.0, 0.0, 1.0) * float(nth)); return surface(tint * (away > 5.0 ? 1.0 : 0.2), 1.0); }' })
+            const two = await stillOf(() => [dark(), ball('two', '#ffffff', { at: [[-3, 0, 0], [3, 0, 0]], skins: { red: color('#ff0000'), blue: color('#0000ff') }, glsl: 'float map(vec3 p) { return length(p) - 0.5; }\nSurface skin(vec3 p, float id, inout vec3 n) { if (red_side(p) + float(nth) > 0.5) return blue(p, n); return red(p, n); }' })])
+            near(two.at(50, 45), [255, 0, 0])
+            near(two.at(110, 45), [0, 0, 255], 60)
+            const floor = await stillOf(() => [{ ...dark({ skins: { boards: color('#00ff00') } }, 'float meet(Ray r) { return r.direction.z < 0.0 ? (-1.0 - r.origin.z) / r.direction.z : -1.0; }\nSurface skin(vec3 p, float t, inout vec3 n) { return boards(p, n); }') }, ball('red', '#ff0000', { at: [0, 0, 0.5] })], { camera: { eye: [0, -10, 4], target: [0, 0, -1], lens: 100 } })
+            near(floor.at(40, 70), [0, 255, 0])
+            // A floor with smooth and rough places side by side has the black wall behind it in the mirror of both, and not the bright world in that of one.
+            const stripes: ShaderPart = { name: 'stripes', kind: 'skin', glsl: 'Surface skin(vec3 p, float id, inout vec3 n) { return surface(vec3(0.02), fract(p.x) < 0.5 ? 0.49 : 0.51); }' }, plate = (more: Partial<ShaderPart>) => ball('plate', '#000000', { bound: [[-9, -9, -2], [9, 9, 9]], ...more })
+            const mirror = await stillOf(() => [lit(), plate({ skin: stripes, glsl: 'float map(vec3 p) { return p.z + 1.0; }' }), plate({ name: 'black', bound: [[-9, 3, -2], [9, 4, 9]], glsl: `float map(vec3 p) { return sdBox(p - vec3(0.0, 3.5, 3.0), vec3(8.0, 0.4, 5.0)); }\n${SKIN}` })], { camera: { eye: [0, -10, 0.5], target: [0, 0, -0.5], lens: 100 }, samples: { film: 64, least: 64 } }), row = Array.from({ length: 80 }, (_, i) => lum(mirror.at(40 + i, 56)))
+            expect(Math.max(...row) - Math.min(...row)).toBeLessThan(14)
+            // A film has its own map, and the skin changes the side of its hit.
+            const alone = await stillOf(() => [], { parts: undefined as never, skins: { green: color('#00ff00') }, glsl: 'float map(vec3 p) { return sdSphere(p - vec3(2.0 * green_side(vec3(1.0)), 0.0, 0.0), 1.0); }\nvec3 light(Ray ray) { Hit h = march(ray); return h.found ? green(h, ray).color : vec3(0.0, 0.0, 0.5); }' })
+            near(alone.at(100, 45), [0, 255, 0])
+            near(alone.at(60, 45), [0, 0, 188])
+        }, 300_000)
+
+        it('are on a block, with its ink and its paint, and on a bell in meters', async () => {
+            const glowing: ShaderPart = { name: 'lime', kind: 'skin', glsl: 'Surface skin(vec3 p, float id, inout vec3 n) { return Surface(vec3(0.0, 1.0, 0.0), 1.0, 0.0, vec3(0.0, 0.5, 0.0)); }' }, view_ = { camera: { eye: [0, -2, 0.0655], target: [0, 0, 0.0655], lens: 900 } } as const
+            // The front edge is under the middle of the picture, and the face over it. A pixel is 2 millimeters.
+            const blockOf = (more: object) => stillOf(() => [dark(), block({ words: ['IIII'], edges: ['I'], slope: 1.36, skin: glowing, width: 0.3, ...more })], view_), plain = await blockOf({ words: [''], edges: [''] })
+            near(plain.at(80, 70), [0, 255, 0], 12)
+            near(plain.at(110, 30), [0, 255, 0], 12)
+            const inked = await blockOf({ ink: '#0000ff', relief: 'flat' }), painted = await blockOf({ words: [''], edgeColor: '#f3efe8' }), red = await blockOf({ words: [''], edgeColor: '#ff0000' })
+            // The ink hides what glows. The paint of the edge does too, in each color, also in that of porcelain.
+            expect(inked.pixels.filter(([, g, b]) => b! > 60 && g! < 40).length).toBeGreaterThan(100)
+            expect(painted.at(60, 68)[0]!).toBeGreaterThan(150)
+            expect(painted.at(60, 68)[2]!).toBeGreaterThan(150)
+            expect(red.at(60, 68)[0]!).toBeGreaterThan(150)
+            expect(red.at(60, 68)[1]!).toBeLessThan(40)
+            // The line has an ink that is seen on it.
+            expect(Math.min(...Array.from({ length: 24 }, (_, i) => lum(painted.at(68 + i, 60))))).toBeLessThan(110)
+            // A bell is in heights, and its skin in meters: 0.2 up is half of a bell of 0.4.
+            const meters: ShaderPart = { name: 'meters', kind: 'skin', glsl: 'Surface skin(vec3 p, float id, inout vec3 n) { return surface(vec3(p.z > 0.3 ? 1.0 : 0.0, away > 6.0 ? 1.0 : 0.0, 1.0), 1.0); }' }
+            const bell = await stillOf(() => [dark(), castBell({ height: 0.4, skin: meters })], { camera: { eye: [0, -4, 0.2], target: [0, 0, 0.2], lens: 900 } })
+            near(bell.at(80, 45), [0, 0, 255], 12)
+            near(bell.at(80, 45 - 34), [255, 0, 255], 40)
+        }, 300_000)
+    })
 
     it('draws the parts of the library in both worlds', async () => {
         const things = () => [block({ words: ['ONE', 'TWO'], edges: ['1', '2'], at: (_, row) => row.map((place) => ({ ...place, at: [place.at[0], place.at[1] - 0.5, 0.5] })) }), castBell({ words: ['AUBE'], height: 0.8, at: [-0.7, 0, 0.1] }), coatFigure({ at: [{ at: [0.6, 0, 0] }] })]

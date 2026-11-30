@@ -76,6 +76,8 @@ export interface ShaderOptions {
     glsl?: string
     /** Parts of the picture: one world, and things, persons and air in it, such as `[studio(), block({ words: ['HELLO'] })]` from `vizmatic/parts`. */
     parts?: readonly ShaderPart[]
+    /** Skins that the GLSL calls, by their names there: `skins: { oak: woodSkin() }` of `vizmatic/parts` is `Surface oak(inout Hit hit, Ray ray)`. */
+    skins?: Readonly<Record<string, ShaderPart>>
     /** The camera of a scene in space. */
     camera?: Moving<ShaderCamera>
     /** Values by their names in the GLSL. Each can be a function of the time, or a value of the timeline. */
@@ -112,7 +114,7 @@ export interface ShaderOptions {
     name?: string
 }
 
-const KEYS: readonly (keyof ShaderOptions)[] = ['glsl', 'parts', 'camera', 'uniforms', 'textures', 'points', 'width', 'height', 'up', 'shutter', 'samples', 'tone', 'exposure', 'mostLight', 'glare', 'vignette', 'grain', 'name']
+const KEYS: readonly (keyof ShaderOptions)[] = ['glsl', 'parts', 'skins', 'camera', 'uniforms', 'textures', 'points', 'width', 'height', 'up', 'shutter', 'samples', 'tone', 'exposure', 'mostLight', 'glare', 'vignette', 'grain', 'name']
 const CAMERA_KEYS: readonly (keyof ShaderCamera)[] = ['eye', 'target', 'roll', 'lens', 'center', 'focus', 'aperture']
 
 // ── Textures ────────────────────────────────────────────────────────────────
@@ -360,13 +362,15 @@ export class ShaderNode extends Node {
     /** The options with the GLSL of all parts. */
     readonly options: ShaderOptions & { readonly glsl: string }
     private readonly sources: readonly GlslSource[] | undefined
+    /** It is a picture of parts, which has samples and a limit of light of its own. */
+    private readonly ofParts: boolean
 
     constructor(given: ShaderOptions) {
         const who = `shader${given?.name ? ` '${given.name}'` : ''}`
         if (!given || typeof given !== 'object') throw new Error('shader: give options with the GLSL: shader({ glsl: `vec4 paint(vec2 at) { return vec4(1.0); }` })')
         for (const key of Object.keys(given)) if (!KEYS.includes(key as keyof ShaderOptions)) throw new Error(`${who}: there is no option ${key}. The options are ${KEYS.join(', ')}`)
         if (given.parts === undefined ? typeof given.glsl !== 'string' || given.glsl.trim() === '' : given.glsl !== undefined && typeof given.glsl !== 'string') throw new Error(`${who}: there is no GLSL. Give it in glsl: shader({ glsl: \`vec3 light(Ray ray) { ... }\` })`)
-        const made = given.parts === undefined ? null : composeParts(who, given)
+        const made = given.parts === undefined && given.skins === undefined ? null : composeParts(who, given)
         const options = (made ? { ...given, glsl: made.glsl, uniforms: made.uniforms, textures: made.textures, points: made.points } : given) as ShaderOptions & { glsl: string }
         const found = functionsOf(options.glsl)
         if (found.has('main')) throw new Error(`${who}: there is no main() and no gl_FragColor. Write vec3 light(Ray ray) { ... } for a scene in space, or vec4 paint(vec2 at) { ... } for a drawing on the stage, and return the color`)
@@ -399,6 +403,7 @@ export class ShaderNode extends Node {
         super(rectPath(-width / 2, -height / 2, width, height))
         this.options = options
         this.sources = made?.sources
+        this.ofParts = given.parts !== undefined
         this.size = [width, height]
         this.entry = entry
         this.returns = entry === 'mainImage' ? 'vec4' : returns as 'vec3' | 'vec4'
@@ -452,9 +457,9 @@ export class ShaderNode extends Node {
             tone: this.tone(), exposure: this.least('exposure', read(options.exposure ?? 1, time), time), glare: options.glare ?? lens.glare ?? (entry === 'light' ? 0.04 : 0),
             vignette: options.vignette ?? lens.vignette ?? 0, grain: options.grain ?? lens.grain ?? 0,
         }
-        const { least, most, ...samples } = samplesOf(who, options.samples ?? film.samples ?? (this.sources ? PART_SAMPLES : undefined)), shutter = clock.part?.open ?? options.shutter ?? film.shutter ?? 1 / 96
+        const { least, most, ...samples } = samplesOf(who, options.samples ?? film.samples ?? (this.ofParts ? PART_SAMPLES : undefined)), shutter = clock.part?.open ?? options.shutter ?? film.shutter ?? 1 / 96
         checkShutter(who, shutter)
-        const uses = readsTime(options.glsl), mostLight = options.mostLight ?? (this.sources ? PART_LIGHT : undefined)
+        const uses = readsTime(options.glsl), mostLight = options.mostLight ?? (this.ofParts ? PART_LIGHT : undefined)
         const all = Math.max(1, Math.ceil(samples.film / (clock.part?.of ?? 1)))
         const moving = uses || moves(options.camera) || Object.values(options.camera ?? {}).some(moves) || Object.values(options.uniforms ?? {}).some(moves) || Object.values(options.points ?? {}).some((p) => Object.values(p).some(moves))
         // The shutter is open around the time of the picture, so that what moves is where `spot` says. A film has no time before 0.
