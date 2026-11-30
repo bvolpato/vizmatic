@@ -4,20 +4,22 @@ import { spawn } from 'child_process'
 export const AUDIO_PEAK = -1.5
 /** A meter shows one decimal, so a figure that is nearer to the limit than this is on it. */
 const NEAR = 0.05
-/** What a codec adds to a sound that is under the limit is some tenths. When it adds more, less sound is not the answer. */
-const MOST = 1
+/** What a codec adds to a sound is some tenths of a decibel. A film must stay within half a LU of its loudness, so no more is taken from it. */
+const MOST = 0.5
 const TRIES = 3
 
 /** What a meter says of the sound of a movie, after its codec. */
 export interface MovieSound {
     /** The true peak after the codec, in dBFS. */
     truePeak: number
-    /** The highest true peak that it may have. */
+    /** The limit that it is measured against. */
     limit: number
-    /** The decibels that were taken from all of the sound, so that its peaks stay under the limit after the codec. */
+    /** The decibels that the sound is lower than its file, so that its peaks stay under the limit after the codec. */
     lowered?: number
     /** The true peak of the sound before the codec, when the movie is over the limit. */
     source?: number
+    /** Why the sound was not encoded lower, when that was tried and failed. The movie has the sound of its file. */
+    problem?: string
 }
 
 /** The true peak of a sound in dBFS (BS.1770), or undefined when this FFmpeg cannot measure it. `input` is the input as FFmpeg takes it. */
@@ -36,41 +38,50 @@ export function measureTruePeak(ffmpegPath: string, input: readonly string[], si
 }
 
 /**
- * Hold the true peak of an encoded sound at its limit. `measure` is the true peak of the movie, `source` that of the sound
- * before the codec, and `encode` makes the movie again with that many decibels less sound, and measures it. A sound that is
- * over the limit before the codec is as its author made it, and stays.
+ * How many decibels to take from a sound so that its true peak stays at a limit after the codec. `encode` encodes the sound
+ * that many decibels lower and measures it, and `source` is the true peak before the codec. A sound that is over the limit
+ * before the codec is as its author made it, and stays.
  */
-export async function holdTruePeak(limit: number, measure: () => Promise<number | undefined>, source: () => Promise<number | undefined>, encode?: (lower: number) => Promise<number | undefined>): Promise<MovieSound | undefined> {
-    const first = await measure()
-    if (first === undefined) return undefined
-    const found: MovieSound = { truePeak: first, limit }
-    if (first <= limit + NEAR) return found
-    const before = await source()
-    if (before !== undefined) found.source = before
-    if (!encode || before === undefined || before > limit + NEAR || first - limit > MOST) return found
-    let lower = 0, peak = first
-    for (let turn = 0; turn < TRIES && peak > limit + NEAR; turn++) {
-        lower = Math.round((lower + peak - limit + NEAR) * 100) / 100
-        if (lower > MOST) return found
-        const made = await encode(lower)
-        if (made === undefined) return found
-        peak = made
+export async function lowerForPeak(limit: number, encode: (lower: number) => Promise<number | undefined>, source: () => Promise<number | undefined>): Promise<number> {
+    let lower = 0
+    for (let turn = 0; turn <= TRIES; turn++) {
+        const peak = await encode(lower)
+        if (peak === undefined || peak <= limit + NEAR) return lower
+        if (turn === 0) {
+            const before = await source()
+            if (before === undefined || before > limit + NEAR) return 0
+        }
+        const more = Math.round((lower + peak - limit + NEAR) * 100) / 100
+        if (more > MOST) return 0
+        lower = more
     }
-    return { ...found, truePeak: peak, lowered: lower }
+    return lower
 }
 
-/** One line for the sound of a movie: that its peak is right, what was done for it, or what to do. */
-export function soundLine(sound: MovieSound, audioPath: string): string {
+/** The input of FFmpeg for the part of a sound that a movie has. */
+export const soundInput = (audioPath: string, offset: number | undefined, seconds: number): string[] => [...(offset ? ['-ss', String(offset)] : []), '-t', String(seconds), '-i', audioPath]
+
+/** Measure the sound of a finished movie. `file` is the sound that it was made from, and is measured only when the movie is over the limit. */
+export async function measureSound(ffmpegPath: string, movie: string, file: readonly string[], limit: number, made: Pick<MovieSound, 'lowered' | 'problem'> = {}, signal?: AbortSignal): Promise<MovieSound | undefined> {
+    const truePeak = await measureTruePeak(ffmpegPath, ['-i', movie], signal)
+    if (truePeak === undefined) return undefined
+    const source = truePeak > limit + NEAR ? await measureTruePeak(ffmpegPath, file, signal) : undefined
+    return { truePeak, limit, ...made, ...(source === undefined ? {} : { source }) }
+}
+
+/** One line for the sound of a movie: that its peak is right, what was done for it, or what to do. `held` says that the limit was asked for. */
+export function soundLine(sound: MovieSound, audioPath: string, held: boolean): string {
     const db = (value: number) => `${value === -Infinity ? '-inf' : value.toFixed(1)} dBFS`
-    const { truePeak, limit, lowered, source } = sound
-    if (lowered !== undefined) {
-        const done = truePeak <= limit + NEAR ? '' : `, and ${(truePeak - limit).toFixed(1)} dB are left`
-        return `sound: true peak ${db(truePeak)} after the codec (limit ${limit}). The codec raised the peaks of ${audioPath}, so the sound was encoded again ${lowered.toFixed(2)} dB lower${done}. The picture was not encoded again.`
-    }
-    if (truePeak <= limit + NEAR) return `sound: true peak ${db(truePeak)} after the codec (limit ${limit})`
-    const over = `sound: true peak ${db(truePeak)} after the codec, ${(truePeak - limit).toFixed(1)} dB over the limit of ${limit}.`
-    if (source === undefined) return `${over} Give a sound with lower peaks.`
-    return source > limit + NEAR
-        ? `${over} ${audioPath} has ${db(source)} before the codec: lower its peaks by ${(source - limit + NEAR).toFixed(1)} dB, or allow them with --audio-peak.`
-        : `${over} ${audioPath} has ${db(source)} before the codec, so the codec adds ${(truePeak - source).toFixed(1)} dB. Check the encoder of this FFmpeg, or lower the peaks of the sound.`
+    const { truePeak, limit, lowered, source, problem } = sound, over = truePeak > limit + NEAR
+    const line = `sound: true peak ${db(truePeak)} after the codec, ${over ? `${(truePeak - limit).toFixed(1)} dB over the limit of ${limit}` : `limit ${limit}`}`
+    if (lowered !== undefined) return `${line}. The codec raises the peaks of ${audioPath}, so its sound is ${lowered.toFixed(2)} dB lower in the movie.`
+    const failed = problem === undefined ? '' : ` The sound could not be encoded lower, so the movie has it as it is: ${problem}`
+    if (!over) return `${line}${failed && `.${failed}`}`
+    if (source === undefined) return `${line}.${failed || ' Give a sound with lower peaks.'}`
+    if (source > limit + NEAR) return `${line}. ${audioPath} has ${db(source)} before the codec: lower its peaks by ${(source - limit + NEAR).toFixed(1)} dB, or allow them with --audio-peak.${failed}`
+    const adds = `${line}. ${audioPath} has ${db(source)} before the codec, so the codec adds ${(truePeak - source).toFixed(1)} dB.`
+    if (failed) return adds + failed
+    return held
+        ? `${adds} At most ${MOST} dB is taken from a sound for that. Lower its peaks.`
+        : `${adds} To take that from the sound, give --audio-peak ${limit}, or "target": { "peak": ${limit} } in the mix of the film.json of a narrated film.`
 }

@@ -684,6 +684,12 @@ spoke = np.interp(np.arange(len(voice)) * 100 / 48000, np.arange(len(speaking)) 
 line = film.place(json.load(open(sys.argv[1] + "/timing.json")))
 print(json.dumps([float(studio.band_level(voice, spoke, 48000) - studio.band_level(bed, spoke, 48000)), float(mix.nearness(voice, bed, spoke, line)[0][0])]))`, [folder]) as number[]
         expect(Math.min(average! - 18.5, nearest! - 10.5)).toBeCloseTo(0, 0)
+        // The level that the mix found is in its record, so the step that mixes nothing gives the same advice.
+        const advice = (said: string[]) => /(Raise|Lower) mix\.music\.level by ([\d.]+), to (-[\d.]+)/.exec(said.at(-1)!)
+        const mixed2 = advice(mixed.said), again = advice(tool('loudness', folder).said)
+        expect(mixed2).not.toBeNull()
+        expect(again?.slice(1)).toEqual(mixed2!.slice(1))
+        expect(Number(mixed2![3])).toBeCloseTo(Number(/music level (-[\d.]+)/.exec(mixed.stdout)![1]) + (mixed2![1] === 'Raise' ? 1 : -1) * Number(mixed2![2]), 0)
     }, 240_000)
 
     it('is silent in a stop, with a tail of reverb only, and lets a solo play one note at a time', async () => {

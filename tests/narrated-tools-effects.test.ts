@@ -260,9 +260,8 @@ print(json.dumps({
         // A mix that misses its loudness says so.
         hits(600, 0)
         expect(await run({ loudness: -9, music: score })).toMatch(/LU over the target of -9\. Change mix\.loudness by -/)
-        // A mix that is off says by how much to move its loudness, and a film that names none is told the target.
+        // A mix that is off says by how much to move its loudness.
         const bell = { seed: 3, chimes: [{ at: 0.15, gain: 0.9 }] }
-        expect(await run(bell)).toMatch(/the target of -14\. Give "loudness": -14 in the mix of film\.json, or -16 to keep it\./)
         const off = /The film is at (-[\d.]+) LUFS, ([\d.]+) LU (under|over) the target of -16\. Change mix\.loudness by ([-+][\d.]+), to (-[\d.]+)\./.exec(await run({ ...bell, loudness: -16 }))!
         expect(Number(off[4])).toBeCloseTo(-16 - Number(off[1]), 0)
         expect(await run({ seed: 3, effects: [], loudness: -20 })).not.toContain('The film is at')

@@ -4,17 +4,11 @@ A meter weights each channel for the ear, adds the powers of the channels, and l
 both sides is 3 LU louder than at one side. A track with one channel plays at both sides of a film, and is measured as it
 plays. All levels are in LUFS or in LU, and all times in seconds."""
 import numpy as np
-from scipy.signal import resample_poly
 
 from acoustics import RATE, weighted
 
 BLOCK, STEP = RATE * 4 // 10, RATE // 10  # A block of the gate is 400 ms long, and the next one starts 100 ms later.
 SILENT = -70.0  # A meter hears nothing under this.
-
-
-def stereo(track):
-    """Both channels of a track, as it plays in a film."""
-    return np.repeat(track.reshape(-1, 1), 2, axis=1) if track.ndim == 1 or track.shape[1] == 1 else track
 
 
 def power(track):
@@ -55,17 +49,3 @@ def loudest(sound):
     heard = blocks(sound)
     at = int(np.argmax(heard))
     return float(lufs(heard[at])), (at * STEP + BLOCK / 2) / RATE
-
-
-def true_peak(track):
-    """The peak of a track between its samples too, in dBFS: it is played at four times the rate, as the standard says."""
-    top = float(np.abs(track).max()) if len(track) else 0.0
-    if top <= 0:
-        return -np.inf
-    found, size, edge = top, RATE, 64
-    for start in range(0, len(track), size):
-        part = track[max(0, start - edge):start + size + edge]
-        # A second whose samples are far under the top has no peak over it.
-        if np.abs(part).max() > 0.5 * top:
-            found = max(found, float(np.abs(resample_poly(part.astype(np.float64), 4, 1, axis=0)).max()))
-    return 20 * np.log10(found)

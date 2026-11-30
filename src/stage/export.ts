@@ -3,7 +3,7 @@ import { totalmem } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import { encode as encodePng } from 'fast-png'
 import * as gifenc from 'gifenc'
-import { AUDIO_PEAK } from '../audio-peak'
+import { AUDIO_PEAK, measureSound, soundInput, type MovieSound } from '../audio-peak'
 import { HARDWARE_H264_ENCODERS, renderRgbaVideo, resolveH264Encoder, type H264Encoder, type H264EncoderRequest, type HardwareH264Encoder, type RgbaVideoOptions, type RgbaVideoOutput, type VideoCodec, type VideoFrameInfo } from '../video'
 import { parseColor } from './color'
 import { frameToSvg, type Frame } from './display'
@@ -49,7 +49,11 @@ export interface FilmRenderOptions extends CompileOverrides {
     /** Set to false to leave the caption track out of an MP4. The WebVTT sidecar is not affected. */
     embedCaptions?: boolean
     audioPath?: string
-    /** The highest true peak of the sound after its codec, in dBFS. Defaults to -1.5. The output says what was measured, and what was done. */
+    /**
+     * Hold the true peak of the sound after its codec at this limit, in dBFS. When only the codec is over it, the movie has
+     * the sound some tenths of a decibel lower. Without it, the sound stays, and the output says what a meter reads against
+     * a limit of -1.5.
+     */
     audioPeak?: number
     ffmpegPath?: string
     /** Encoder threads. Rasterizing is usually the slower step, so a few are enough. */
@@ -492,11 +496,18 @@ export function filmMovieTracks(compiled: CompiledFilm, plan: FilmMoviePlan, opt
     return {
         audioPath: options.audioPath,
         audioOffset: from > 0 ? from : undefined,
-        audioPeak: options.audioPeak ?? AUDIO_PEAK,
+        audioPeak: options.audioPeak,
         title: compiled.title,
         chapters: options.chapters === false ? [] : shiftedChapters(compiled, from),
         captions: options.embedCaptions === false ? [] : shiftedCaptions(compiled, from, Math.min(to, from + count / fps)),
     }
+}
+
+/** What a meter says of the sound of a movie whose export did not ask for a limit. */
+export async function filmMovieSound(movie: string, plan: FilmMoviePlan, options: FilmRenderOptions): Promise<MovieSound | undefined> {
+    if (options.audioPath === undefined || options.audioPeak !== undefined) return undefined
+    const { audioPath, audioOffset } = { audioPath: resolve(options.audioPath), audioOffset: plan.from > 0 ? plan.from : undefined }
+    return measureSound(options.ffmpegPath ?? 'ffmpeg', movie, soundInput(audioPath, audioOffset, plan.count / plan.fps), AUDIO_PEAK, {}, options.signal)
 }
 
 export async function renderFilmVideo(
@@ -524,7 +535,8 @@ export async function renderChosenFilmMovie(compiled: CompiledFilm, chosen: Chos
         await movie.close()
     }
     reportExportStats(movie.stats)
-    return { ...output, title: compiled.title, workers: movie.workers, motionBlur: plan.motionBlur, codec: plan.codec,
+    const sound = output.sound ?? await filmMovieSound(output.outputPath, plan, options)
+    return { ...output, ...(sound && { sound }), title: compiled.title, workers: movie.workers, motionBlur: plan.motionBlur, codec: plan.codec,
         backend: plan.backend, backendReason: plan.backendReason, ...paintOf(plan) }
 }
 

@@ -136,13 +136,15 @@ await joinVideoParts({
 npx vizmatic film my-film.ts --audio narration.wav
 ```
 
-A codec can raise the peaks of a sound, and a player can clip them. The command measures the true peak of the movie after its codec (ITU-R BS.1770), and prints it. The limit is -1.5 dBFS, and `--audio-peak` gives another one. When the file is under the limit and the codec is over it, the sound of an MP4 is encoded again with that much less, by 1 dB at most, and the picture is copied. A file that is over the limit by itself keeps its sound, and the command says by how much to lower it.
+A codec can raise the peaks of a sound, and a player can clip them. The command measures the true peak of the movie after its codec (ITU-R BS.1770), and prints it. It says when that is over -1.5 dBFS, and the movie has the sound of its file.
+
+`--audio-peak -1.5` holds the peak at a limit. The command tries the codec on the sound before it encodes the picture. When the file is under the limit and only the codec is over it, the movie has the sound that much lower, by 0.5 dB at most. A file that is over the limit by itself keeps its sound, and the command says by how much to lower it.
 
 ```text
-  sound: true peak -1.6 dBFS after the codec (limit -1.5). The codec raised the peaks of narration.wav, so the sound was encoded again 0.35 dB lower. The picture was not encoded again.
+  sound: true peak -1.6 dBFS after the codec, limit -1.5. The codec raises the peaks of narration.wav, so its sound is 0.35 dB lower in the movie.
 ```
 
-In code, `audioPeak` is the limit, and the output has what was measured and what was done:
+In code, `audioPeak` is the limit to hold, and the output has what was measured and what was done:
 
 ```ts
 import { renderFilmVideo } from 'vizmatic/stage/export'

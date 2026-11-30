@@ -162,7 +162,7 @@ npx vizmatic film intro.ts --out dist/films --look midnight,paper --quality high
 | `--backend auto\|cpu\|gpu` | Movie renderer. Auto compares local GPU speed and sampled pixels for longer, demanding HD exports; CI uses CPU. GPU requires installed Chrome, Edge, or Chromium. With the dither, `gpu` paints in [half floats](exporting.md#half-floats), for smooth light from many halos, rays, or gradients. |
 | `--encoder auto\|libx264\|nvenc\|videotoolbox\|vaapi\|qsv\|amf` | MP4 encoder. Auto probes local hardware H.264 encoders on non-grain HD exports (`>= 720p`, `>= 60` frames) and keeps `libx264` for grain, short clips, and CI. An explicit hardware encoder must pass a real encode probe. |
 | `--audio <file>` | Add a sound track. The command prints its true peak after the codec. |
-| `--audio-peak <dBFS>` | The highest true peak of the sound after the codec, from -20 to 0. The default is -1.5. See [Sound](exporting.md#sound). |
+| `--audio-peak <dBFS>` | Hold the true peak of the sound after the codec at this, from -20 to 0. Without it, the sound stays as it is. See [Sound](exporting.md#sound). |
 | `--name <name>` | Name the output files, in place of the name of the film file. For one film. |
 | `--background <color\|none>` | Replace the background. |
 | `--ffmpeg <path>` | Use this FFmpeg. |

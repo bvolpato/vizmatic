@@ -29,9 +29,11 @@ LEVELS = {"under": -22.0, "pause": -15.0, "card": -10.0}
 # the voice only: `level` and `duck` and `carve` are in decibels.
 MUSIC = {"level": -13.0, "carve": 9.0, "duck": 1.5, "attack": 2.0, "release": 3.0, "minPause": 2.5}
 LOUDNESS = -16.0
-# What a mix is measured against, as a broadcast meter hears it: how far the music of a scene is under the voice in LU, the
-# loudness of the film in LUFS, and its true peak in dBFS, also after the codec of the movie.
-TARGET = {"under": [8.0, 12.0], "loudness": -14.0, "peak": -1.5}
+# What a mix is measured against, as a broadcast meter hears it: how far the music of a scene is under the voice in LU, and
+# the true peak of the film in dBFS, also after the codec of the movie. Its loudness is the one that the mix is made at.
+TARGET = {"under": [8.0, 12.0], "peak": -1.5}
+# The decibels that a section of a score can have beside those of its energy.
+SECTION_LEVEL = (-12.0, 6.0)
 # The WAV of a composed score, for a film that names no other. Git ignores the folder, as it ignores the takes.
 COMPOSED = "audio/score.wav"
 TIMELINE = {"intro": 0.0, "pause": 0.6, "gap": 0.4, "tail": 0.5}
@@ -416,12 +418,12 @@ def check_target(target, file, report):
     """What the mix is measured against."""
     if not isinstance(target, dict):
         return report.add(file, "mix.target", f"{shown(target)} is not an object", 'Give { "under": [8, 12], "loudness": -14, "peak": -1.5 }, or a part of it')
-    keys(target, TARGET, file, "mix.target.", report)
+    keys(target, {*TARGET, "loudness"}, file, "mix.target.", report)
     under = target.get("under", TARGET["under"])
     if not (isinstance(under, list) and len(under) == 2 and all(map(number, under)) and 0 <= under[0] and under[0] + 1 <= under[1] <= 40):
         report.add(file, "mix.target.under", f"{json.dumps(under)} is not a range", "Give how far the music may be under the voice in LU: the nearest and the farthest, from 0 to 40 and 1 or more apart, such as [8, 12]")
     if "loudness" in target and not (number(target["loudness"]) and -30 <= target["loudness"] <= -9):
-        report.add(file, "mix.target.loudness", f"{shown(target['loudness'])} is not a loudness", f"Give LUFS from -30 to -9, such as {TARGET['loudness']:g}")
+        report.add(file, "mix.target.loudness", f"{shown(target['loudness'])} is not a loudness", "Give LUFS from -30 to -9, such as -14")
     if "peak" in target and not (number(target["peak"]) and -9 <= target["peak"] <= -0.1):
         report.add(file, "mix.target.peak", f"{shown(target['peak'])} is not a true peak", f"Give dBFS from -9 to -0.1, such as {TARGET['peak']:g}")
 
@@ -716,8 +718,8 @@ def check_section(spec, file, field, key, scenes, pronounce, report):
         check_energy(spec["energy"], file, f"{field}.energy", report)
     if "bars" in spec and not (whole(spec["bars"]) and 1 <= spec["bars"] <= 8):
         report.add(file, f"{field}.bars", f"{shown(spec['bars'])} is not a length", "Give the bars for each chord, from 1 to 8")
-    if "level" in spec and not (number(spec["level"]) and -12 <= spec["level"] <= 6):
-        report.add(file, f"{field}.level", f"{shown(spec['level'])} is not a level", "Give decibels from -12 to 6 beside what the energy gives")
+    if "level" in spec and not (number(spec["level"]) and SECTION_LEVEL[0] <= spec["level"] <= SECTION_LEVEL[1]):
+        report.add(file, f"{field}.level", f"{shown(spec['level'])} is not a level", f"Give decibels from {SECTION_LEVEL[0]:g} to {SECTION_LEVEL[1]:g} beside what the energy gives")
     for name in ("instruments", "add", "without"):
         if name in spec:
             check_names(spec[name], INSTRUMENTS, file, f"{field}.{name}", "an instrument", report)

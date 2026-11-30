@@ -300,8 +300,8 @@ def write_sound(root, mix, voice, bed, alone, level, peak, steady=False):
         # The limiter takes a part of a large gain, so what it took is given one more time.
         short = level - loudness_of(done) if steady and turn == 0 else 0.0
         # A limiter at four times the rate leaves a little over its ceiling. A film that names its peak gets that peak.
-        over = 0.0 if peak is None else meter.true_peak(sf.read(done, dtype="float32", always_2d=True)[0]) - peak
-        short, over = short if 0.2 < short < 6 else 0.0, over if over > loudness.NEAR else 0.0
+        over = 0.0 if peak is None else (film.true_peak(done) or -np.inf) - peak
+        short, over = short if 0.2 < short < 6 else 0.0, over if over > film.NEAR else 0.0
         if not short and not over:
             break
         gain, ceiling = gain + short, max(-9.0, ceiling - over)  # loudnorm goes no lower.
@@ -371,7 +371,7 @@ def main(found, _words, options):
         return conclude(found, *make(found))
     with contextlib.redirect_stdout(sys.stderr):
         line, measured, warnings = make(found)
-    print(json.dumps(loudness.rounded({**measured, "advice": warnings})))
+    print(json.dumps(loudness.rounded({**measured, "advice": warnings, "notes": []})))
     conclude(found, line, measured, warnings)
 
 
@@ -420,7 +420,11 @@ def make(found):
         bed = (bed * (10 ** (ride.gain / 20))[:, None]).astype(np.float32)
         own = [f"{scene} {move:+.1f}" for scene, move in zip(line.scenes, ride.moves) if abs(move) >= 0.05]
         given_level = ride.level
-        print(f"music level {ride.level:.1f}" + (f", and beside it, slowly at the change of a scene: {', '.join(own)}" if own else ", for all scenes"))
+        # A level that a person writes is 0 or less. The carve takes a part of the music, so the right level can be over 0.
+        over = ". It is over 0, which only auto can be: lower mix.music.carve or mix.music.duck to write a level of your own" if ride.level > 0.05 else ""
+        print(f"music level {ride.level:.1f}" + (f", and beside it, slowly at the change of a scene: {', '.join(own)}" if own else ", for all scenes") + over)
+        if ride.held:
+            print(f"the loudest moment of the score, at {ride.at:.1f}s in {list(line.scenes)[ride.kept]}, holds the other scenes under it")
     elif found.plan is not None and "level" not in found.given.get("mix", {}).get("music", {}):
         # A composed score has the largest level that leaves the voice clear: on average, and in the nearest beat.
         under = studio.band_level(voice, spoke, RATE) - studio.band_level(bed, spoke, RATE)
@@ -456,12 +460,12 @@ def make(found):
     asked = checks.LOUDNESS if settings["loudness"] is None else settings["loudness"]
     write_sound(root, mix, lead if settings["polish"] else voice, bed, alone if alone.any() else None, asked, settings["peak"], steady=music is not None or bool(laid))
     # A build reads this record, and leaves a mix that is made from the timing and the film.json of now.
-    film.write_mix_record(found, {name: hashlib.sha256(data).hexdigest() for name, data in wavs.items()})
+    film.write_mix_record(found, {name: hashlib.sha256(data).hexdigest() for name, data in wavs.items()}, given_level)
     report(line, mix, bed, powers, level, levels, spoke, track if not laid else np.abs(track) + np.abs(placed + beds).max(axis=1), parts, swell_times, chime_times, named, music, laid)
     if laid:
         report_sounds(laid, beds, voice, spoke, line, powers, found.target["under"][0])
     done = sf.read(root / "narration.wav", dtype="float32", always_2d=True)[0]
-    measured = loudness.measure(line, powers["voice"], powers["bed"], meter.power(alone) if alone.any() else None, meter.power(done), meter.true_peak(done), found.target)
+    measured = loudness.measure(line, powers["voice"], powers["bed"], meter.power(alone) if alone.any() else None, meter.power(done), film.true_peak(root / "narration.wav"), found.target)
     for row in loudness.table(measured):
         print(row)
     return line, measured, loudness.advice(found, measured, given_level)

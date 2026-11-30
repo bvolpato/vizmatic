@@ -49,7 +49,7 @@ export interface NarratedParticulars {
     marks?: boolean
     /** True when score.json names a mark of the picture, so the score needs the marks of the film. */
     scoreMarks?: boolean
-    /** The highest true peak of the sound of the movie after its codec, when film.json gives one. */
+    /** The true peak that the sound of the movie is held at after its codec, when film.json gives one. */
     peak?: number
     /** For a build: is narration.wav the mix of this timing and of the mix of film.json, and why. */
     mix: { current: boolean; why: string }
@@ -118,6 +118,8 @@ export type NarratedStep = (
     /** The layout check of a build. A finding stops the build, unless the author allows findings. */
     | { kind: 'check'; label: string; command: string; args: string[]; words: string[]; allowFindings: boolean }
 ) & {
+    /** What the step prints goes to the error stream, because the output of the command is the data of another step. */
+    aside?: boolean
     /** For a step of a build: why it runs. */
     why?: string
     /** For a step of a build: why it does not run. A step with this is not run. */
@@ -389,7 +391,8 @@ export function planNarrated(request: NarratedRequest, film: NarratedParticulars
             return [...(film.scoreMarks ? [beatStep(request.folder), marksStep(film, self)] : []), tool('score', request.folder, optionWords(request))]
         case 'mix':
             // An effect on a mark needs the marks of the picture as it is now.
-            return [...(film.marks ? [marksStep(film, self)] : []), tool('mix', request.folder, optionWords(request))]
+            // With --json, the output is the report and nothing else, so what the marks step prints goes to the error stream.
+            return [...(film.marks ? [{ ...marksStep(film, self), ...(request.options.has('--json') ? { aside: true } : {}) }] : []), tool('mix', request.folder, optionWords(request))]
         case 'check':
             return [vizmatic(self, 'check', checkArgs(request, film, optionWords(request, [...request.options.keys()].filter((name) => name !== '--solids'))))]
         case 'stills': {
@@ -460,13 +463,13 @@ interface StepResult {
     stdout: string
 }
 
-/** Run one command in the folder of the film. With `keep`, its output is data for this program. */
-function runCommand(command: string, args: readonly string[], request: NarratedRequest, runner: StepRunner, env: NodeJS.ProcessEnv, keep = false): Promise<StepResult> {
+/** Run one command in the folder of the film. Output that is `kept` is data for this program, and one that is `aside` goes to the error stream. */
+function runCommand(command: string, args: readonly string[], request: NarratedRequest, runner: StepRunner, env: NodeJS.ProcessEnv, output: 'shown' | 'aside' | 'kept' = 'shown'): Promise<StepResult> {
     return new Promise((done) => {
         const shown = runner.log ?? 'inherit'
         let child: ChildProcess
         try {
-            child = spawn(command, args, { cwd: request.folder, env, stdio: [runner.log === undefined ? 'inherit' : 'ignore', keep ? 'pipe' : shown, shown] })
+            child = spawn(command, args, { cwd: request.folder, env, stdio: [runner.log === undefined ? 'inherit' : 'ignore', output === 'kept' ? 'pipe' : output === 'aside' ? runner.log ?? 2 : shown, shown] })
         } catch (error) {
             done({ status: null, error: error as Error, stdout: '' })
             return
@@ -530,7 +533,7 @@ export function checkOutcome(report: CheckReport, allowFindings: boolean): { lin
 
 /** Run the layout check of a build. The findings are in what it returns, and so is the reason to stop the build. */
 async function runCheck(step: Extract<NarratedStep, { kind: 'check' }>, request: NarratedRequest, runner: StepRunner): Promise<{ findings: CheckFinding[]; stop?: string }> {
-    const result = await runCommand(step.command, [...step.args, '--json'], request, runner, stepEnvironment(request), true)
+    const result = await runCommand(step.command, [...step.args, '--json'], request, runner, stepEnvironment(request), 'kept')
     let report: CheckReport | undefined
     const stdout = result.stdout
     for (let start = stdout.indexOf('{'); start >= 0; start = stdout.indexOf('{', start + 1)) {
@@ -554,7 +557,7 @@ async function runCheck(step: Extract<NarratedStep, { kind: 'check' }>, request:
 async function runStep(step: NarratedStep, request: NarratedRequest, runner: StepRunner): Promise<void> {
     const release = await runner.turn?.(step.label)
     try {
-        const result = await runCommand(step.command, step.args, request, runner, stepEnvironment(request, step.kind === 'run' ? step.env : undefined))
+        const result = await runCommand(step.command, step.args, request, runner, stepEnvironment(request, step.kind === 'run' ? step.env : undefined), step.aside ? 'aside' : 'shown')
         if (runner.signal?.aborted) throw stopped()
         const failed = failure(step, result)
         if (failed) throw failed
@@ -566,7 +569,7 @@ async function runStep(step: NarratedStep, request: NarratedRequest, runner: Ste
 /** Check the files of the film with the `verify` tool, and read the particulars that it prints. Its problems go to the error stream. */
 export async function readParticulars(request: NarratedRequest, runner: StepRunner, step: string = request.command): Promise<NarratedParticulars> {
     const verify = tool('verify', request.folder, ['--step', step, '--json'])
-    const result = await runCommand(verify.command, verify.args, request, runner, stepEnvironment(request), true)
+    const result = await runCommand(verify.command, verify.args, request, runner, stepEnvironment(request), 'kept')
     if (result.error) throw failure(verify, result)!
     if (runner.signal?.aborted) throw stopped()
     if (result.status !== 0) throw new Error(`vizmatic narrated ${request.command} did not start: the lines above say what to correct in ${request.shown}.`)

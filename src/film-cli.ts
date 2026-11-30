@@ -58,7 +58,7 @@ export interface FilmArgs {
     /** The name of the output files and of the manifest, in place of the name of the film file. For one film only. */
     name?: string
     audioPath?: string
-    /** The highest true peak of the sound after its codec, in dBFS. */
+    /** Hold the true peak of the sound after its codec here, in dBFS. */
     audioPeak?: number
     ffmpegPath?: string
     background?: string | null
@@ -492,7 +492,7 @@ async function renderOneLook(
         say(`rendered ${shown(video.outputPath)} (${video.frameCount} frames at ${video.width}x${video.height}, ${formatBytes(video.bytes)}, ${(video.frameCount / seconds).toFixed(1)} render fps)`)
         const made = parts.parts === undefined ? '' : `; ${parts.parts} parts, ${parts.jobs} at a time`
         say(`  ${video.backend} renderer, ${video.h264Encoder ?? 'libvpx-vp9'} encoder: ${video.backendReason}${made}`)
-        if (args.audioPath !== undefined) say(`  ${video.sound ? soundLine(video.sound, basename(args.audioPath)) : 'sound: the true peak was not measured, because this FFmpeg has no ebur128 filter'}`)
+        if (args.audioPath !== undefined) say(`  ${video.sound ? soundLine(video.sound, basename(args.audioPath), args.audioPeak !== undefined) : 'sound: the true peak was not measured, because this FFmpeg has no ebur128 filter'}`)
     }
     return outputs
 }

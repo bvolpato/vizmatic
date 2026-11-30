@@ -114,7 +114,9 @@ No step needs the WAV before the mix, so a score can be composed to `timing.json
 
 The levels are averages over the parts of the score that sound. The loudness pass uses one gain and a limiter, so it does not change the difference between two scenes.
 
-With `"level": "auto"`, `fader.py` measures the score at a level of 0 under each scene. It takes the level that leaves the least outside the target and puts the music near its middle. A scene that is still outside gets a move beside it, to 0.3 LU inside the limit and 6 dB at most. A move is a raised cosine over two seconds for each decibel and 4 seconds or more, with its middle in the pause between the two scenes. Two moves beside a short scene get longer until their sum is not faster than 1 dB in a second. The levels are found in some turns, because a move takes a part of the words at its sides. A scene with no music is on the way from one scene to the next.
+With `"level": "auto"`, `fader.py` measures the score at a level of 0 under each scene. It takes the level with the smallest sum of two distances over the scenes: how far each is from the middle of the target, and two times how far it is outside. A sum of distances follows the scenes that most are like, so one quiet scene does not move the others. A scene that is still outside gets a move beside it, to 0.3 LU inside the limit and 6 dB at most. A move is a raised cosine over two seconds for each decibel and 4 seconds or more, with its middle in the pause between the two scenes. Two moves beside a short scene get longer until their sum is not faster than 1 dB in a second. The levels are found in some turns, because a move takes a part of the words at its sides. A scene with no music is on the way from one scene to the next.
+
+The loudest 3 seconds of the score stay in their scene, when they lead the other scenes by 0.3 dB or more. A scene that would get louder than they are goes down, as far as the target allows. When that is not enough, the scene of the moment goes less far down, and then the other scene less far up. At the level of the author nothing moves, so there is always an answer, and the mix says when a scene is outside for it.
 
 ### A score that the step composes
 
@@ -144,12 +146,24 @@ To hear one part, or to change a level, edit `desk.CHANNELS` and compose again. 
 | Key | What it is | Default |
 |---|---|---|
 | `under` | How far the music of a scene may be under the voice, in LU: the nearest and the farthest. A pad is judged by the nearest only, until the film gives this key. | [8, 12] |
-| `loudness` | The loudness of the film in LUFS. The mix is made at it when `mix.loudness` does not say another. | `mix.loudness`, or -14 |
-| `peak` | The highest true peak in dBFS, of `narration.wav` and of the movie after its codec. With this key, the limiter of the mix is set again until it holds. | -1.5 |
+| `loudness` | The loudness of the film in LUFS. The mix is made at it when `mix.loudness` does not say another. | `mix.loudness`, or -16 |
+| `peak` | The highest true peak in dBFS, of `narration.wav` and of the movie after its codec. With this key, the limiter of the mix is set again until it holds, and the build and `resound` take from the sound what the codec adds, 0.5 dB at most. Without it, they say what they measure and change nothing. | -1.5 |
 
-`meter.py` is the meter of ITU-R BS.1770: the weighting, the sum of the channels, blocks of 400 ms, the gate at -70 LUFS and the one 10 LU under the rest, and the true peak at four times the rate. A track of one channel is measured as it plays, at both sides. Over a scene, the meter reads the samples of the words of `timing.json`, weighted before they are cut, so the voice and the music have the same samples. Music that is more than 30 LU under the voice is no music. Each scene has the gain that the loudness pass gave it, so the table says how loud a part is in the film. `resound.py` and the build read the true peak with the `ebur128` filter of FFmpeg.
+`meter.py` is the meter of ITU-R BS.1770: the weighting, the sum of the channels, blocks of 400 ms, the gate at -70 LUFS and the one 10 LU under the rest. A track of one channel is measured as it plays, at both sides. Over a scene, the meter reads the samples of the words of `timing.json`, weighted before they are cut, so the voice and the music have the same samples. Music that is more than 30 LU under the voice is no music. Each scene has the gain that the loudness pass gave it, so the table says how loud a part is in the film. Every step and the build read the true peak with the `ebur128` filter of FFmpeg, so no two of them say another thing of one sound.
 
-A scene is outside when it is 0.05 LU over a limit, and the loudness when it is 0.5 LU off. There is no check of the band of the voice. In the 439 beats of 13 delivered films, the music is 6.3 dB or more under the voice in that band, and the figure there is never more than 3.2 dB smaller than the one of the meter. So the near limit of `under` protects the words.
+A scene is outside when it is 0.05 LU over a limit, and the loudness when it is 0.5 LU off. A beat is covered when all that plays under its words, the music and the effects and the beds together, is nearer than the near limit less 5 LU. With less than one second of words, it must be louder than the voice. In 13 delivered films that is 7 beats of 466, six of them for an effect. A transcript has a wrong word in one of them, and in none of the 59 with the nearest music. There is no check of the band of the voice. In the 439 beats of 13 delivered films, the music is 6.3 dB or more under the voice in that band, and the figure there is never more than 3.2 dB smaller than the one of the meter. So the near limit of `under` protects the words.
+
+`mix.py --json` and `loudness.py --json` print one object. A number that is not there is null.
+
+| Key | What it is |
+|---|---|
+| `sound` | `narration.wav`, or the name of the movie. |
+| `target` | `under` (a far limit of null is a pad that is only held off the voice), `loudness` and `peak`. |
+| `loudness`, `peak` | The film in LUFS, and its true peak in dBFS. |
+| `under` | How far the music is under the voice over all the words, in LU. |
+| `scenes` | The scenes, with the one that is the farthest outside first: `scene`, `start`, `voice` and `music` in LUFS, `under`, `all` (the music and the effects together), `change` (what the music must change by, in LU, and 0 is inside), `nearest` (`beat`, `under`), `effects` (`loudness`, `at`), and `covered` (a list of `beat`, `all`, `change` and `louder`). |
+| `advice` | The sentences of the last line. An empty list is a film inside its target. |
+| `notes` | What the reader must know of the sound that was measured: that it is not the mix of now, or that a movie has another sound than `narration.wav`, so its scenes are not measured. |
 
 ### Sound effects
 

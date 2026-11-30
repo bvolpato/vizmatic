@@ -4,6 +4,7 @@ import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
+import { soundThatACodecRaises } from './aac-fixture'
 import { afterEach, describe, expect, it } from 'vitest'
 import { parseFilmArgs } from '../src/film-cli'
 import { bestJobs, filmParts, mostJobs } from '../src/film-jobs'
@@ -157,6 +158,19 @@ describe.skipIf(!hasFfmpeg || process.platform === 'win32')('a movie in parts', 
         const out = (name: string) => join(folder, 'out', `${name}.mp4`)
         const one = run('one'), three = run('three', '--jobs', '3')
         expect(one.frameCount).toBe(66)
+        // The true peak of the sound is read for each movie. A codec that raises it over -1.5 dBFS takes nothing from the sound of a
+        // film that did not ask for it, in one part and in some.
+        expect(three.truePeak).toBe(one.truePeak)
+        await soundThatACodecRaises(join(folder, 'noise.wav'), 6.6, -1.5)
+        const loud = run('loud', '--audio', 'noise.wav'), loudParts = run('loud-parts', '--audio', 'noise.wav', '--jobs', '2')
+        expect(loud.truePeak).toBeGreaterThan(-1.45)
+        expect(loudParts.truePeak).toBe(loud.truePeak)
+        for (const movie of [loud, loudParts]) expect(movie).not.toHaveProperty('soundLowered')
+        const held = run('held', '--audio', 'noise.wav', '--audio-peak', '-1.5'), heldParts = run('held-parts', '--audio', 'noise.wav', '--audio-peak', '-1.5', '--jobs', '2')
+        expect(held.truePeak).toBeLessThan(-1.44)
+        expect(held.soundLowered).toBeGreaterThan(0)
+        expect(heldParts).toMatchObject({ truePeak: held.truePeak, soundLowered: held.soundLowered })
+        expect(described(out('held-parts'))).toEqual(described(out('held')))
         expect(one).not.toHaveProperty('parts')
         expect(three).toMatchObject({ frameCount: 66, duration: 6.6, jobs: 3, parts: 13, backend: 'cpu', encoder: 'libx264' })
         expect(pictures(out('three'))).toEqual(pictures(out('one')))

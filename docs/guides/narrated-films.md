@@ -733,7 +733,7 @@ A film can bring its own music in place of the pad. The build can [compose it](#
 - The score keeps its `level`, in decibels below the voice. While the voice speaks, the score makes room in the band of the voice, in the middle of the image: `carve` says how many decibels. `duck` lowers the whole score while the voice speaks, by 1.5 dB as a default. Raise it for a score that is busy from bass to air, or that plays at its sides.
 - The score does not come up between two sentences. It comes back only in a pause that is longer than `minPause` (2.5 seconds of silence): a little in a pause of 3 seconds, and all the way in a pause of 5. It comes back over `release` (3 seconds), and it makes room again over `attack` (2 seconds) before the next word. A take has about 0.75 seconds of silence of its own, so a beat with a `hold` of 2 has a pause of about 2.8 seconds.
 - Make the large moments in the score. Where the picture speaks and the voice does not, raise the score before you save it, and bring it back before the next words. Put a sound that the viewer must hear in a short pause, such as the ring of a phone, in `effects`: the mix makes no room in them.
-- `"level": "auto"` finds the level that brings each scene inside [the target](#how-loud-the-film-is). A scene that is too near or too far gets a level of its own beside it, and no more than it needs. The fader moves one time at a change of scene, over 4 seconds or more and by 1 dB in a second at most, and it never follows the voice. A scene moves by 6 dB at most beside the others: when that is not enough, the mix names the scene, and the score must change there.
+- `"level": "auto"` finds the level that brings each scene inside [the target](#how-loud-the-film-is). A scene that is too near or too far gets a level of its own beside it, and no more than it needs. The fader moves one time at a change of scene, over 4 seconds or more and by 1 dB in a second at most, and it never follows the voice. One scene that is far from the others gets a move of its own, and does not move the others. A scene moves by 6 dB at most: when that is not enough, the mix names the scene, and the score must change there. The loudest moment of the score, over 3 seconds, stays in its scene: another scene gets less, so that the moment that you made the loudest stays it. Where the score gives up much to `carve`, the level can be over 0, where a number may not be.
 - `"polish": true` gives the voice the chain of a studio, with a small room. `"loudness": -14` is for a copy that goes to a video site.
 - `effects` and `chimes` add their sounds to the score. Without them, a film with a score has no bell. `seed`, `levels` and `swells` shape the pad, so they stop the build beside `music`.
 - An edit of the WAV makes the mix again on the next build.
@@ -746,31 +746,32 @@ The table of `mix` says how far the music is under the voice in each scene. Then
 
 ```text
 narration.wav: -14.0 LUFS (target -14), true peak -1.6 dBFS (target -1.5 or less)
-over the words of each scene: the voice and the music in LUFS, and how far the music is under the voice in LU (target 8 to 12)
-scene  voice  music  under  nearest beat   loudest effect
-end    -13.0  -28.7   15.7  end/1    15.3   -27.4 at 224.1s   3.7 LU too far
-again  -13.4  -27.4   14.0  again/3  10.1   -13.0 at 35.1s    2.0 LU too far
-racks  -13.3  -24.9   11.6  racks/1   9.4   -17.5 at 168.3s
-same   -13.3  -23.2    9.9  same/2    7.5   -16.6 at 52.0s
+over the words of each scene: the voice and the music in LUFS, and how far the music is under the voice in LU (target 8 to 12). "all" is the music and the effects together
+scene  voice  music  under    all  nearest beat   loudest effect
+end    -13.0  -28.7   15.7   14.0  end/1    15.3   -27.3 at 224.1s   3.7 LU too far
+again  -13.4  -27.4   14.0   11.9  again/3  10.1   -13.0 at 35.1s    2.0 LU too far
+turn   -13.4  -25.6   12.2    5.6  turn/3    7.9    -7.2 at 200.7s   0.2 LU too far, turn/5 2.4 of all
+racks  -13.3  -24.9   11.6    9.6  racks/1   9.4   -17.5 at 168.3s
 ```
 
 - The voice is measured over the words that it says, and the music over the same samples. A rest of the music does not make it quiet, and a scene with no music is not judged.
 - A meter weights a sound for the ear and adds both channels. So the number is not an RMS, and not the level of `film.json`. Do not mix the channels to one before you measure with another tool: a wide score then reads 1 to 2 LU quieter than it plays.
-- The nearest beat and the loudest effect are there to look at. A beat can be nearer than its scene, as a blow of the score on a word is. A beat where the music is louder than the voice is reported.
-- The last line names each scene that is outside, and says by how much to change which option: one level when that is enough, and `"level": "auto"` or the sections of `score.json` when the scenes are too far apart. It does the same for the loudness and for the true peak. `loudness` fails when something is outside, so a script can stop there.
+- The nearest beat and the loudest effect are there to look at. A beat can be nearer than its scene.
+- What covers words is all that plays under them: the music, the effects and the beds together. In no beat may that be nearer than 5 LU less than the near limit, so 3 LU with the default target. A beat with less than one second of words is a word under a blow, and only more than the voice covers it. The table and the last line name such a beat, and say which of the two is the louder one.
+- The last line names each scene that is outside, and says by how much to change which option: one level when that is enough, and `"level": "auto"` or the level of the sections of `score.json` when the scenes are too far apart. It does the same for the loudness and for the true peak. `loudness` fails when something is outside, so a script can stop there.
 - Music at 15 LU under a voice is hardly heard, and music at 8 LU under it leaves the words clear. In seven delivered films, the transcripts of the 59 beats with the nearest music, with the music and without it, differ in one short word.
 
-The target is 8 to 12 LU, -14 LUFS, and a true peak of -1.5 dBFS or less. A film can have another one, whole or in part:
+The target is 8 to 12 LU, the loudness that the mix is made at, and a true peak of -1.5 dBFS or less. A film can have another one, whole or in part:
 
 ```json
 { "mix": { "target": { "under": [8, 12], "loudness": -14, "peak": -1.5 } } }
 ```
 
 - `under` is for a score. The pad is quieter by design, so it is only held at 8 LU or more, until the film gives `under` itself.
-- `loudness` is also what the mix is made at, when `mix.loudness` does not say it. A film with `mix.loudness` alone has that as its target.
-- `peak` is also held by the limiter of the mix, and by the build in the movie. Without it, the limiter works as it always did, and can leave some tenths of a decibel over.
+- `loudness` is also what the mix is made at, when `mix.loudness` does not say it. A film with `mix.loudness` alone has that as its target. A film with neither is made at -16 LUFS, which is for a site of your own, and measured against that. A video site plays at -14, and the template has that.
+- `peak` is also what the mix and the movie are held at. A codec can raise a peak that is under the limit in `narration.wav`, so the build and `resound` try the codec on the sound first, and take what it adds from the sound: some tenths of a decibel, and 0.5 at most, so that the film stays at its loudness.
 
-A codec can raise a peak that is under the limit in `narration.wav`. The build measures the true peak of each movie after its encoder, and when the codec raised it over the limit, it encodes the sound again with some tenths of a decibel less and copies the picture. `resound` does the same.
+A film that does not give `peak` keeps its sound. The build and `resound` read the true peak of each movie after its codec, and say when it is over -1.5 dBFS and what to write.
 
 ### Compose a score
 
