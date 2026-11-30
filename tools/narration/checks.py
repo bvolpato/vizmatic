@@ -29,6 +29,11 @@ LEVELS = {"under": -22.0, "pause": -15.0, "card": -10.0}
 # the voice only: `level` and `duck` and `carve` are in decibels.
 MUSIC = {"level": -13.0, "carve": 9.0, "duck": 1.5, "attack": 2.0, "release": 3.0, "minPause": 2.5}
 LOUDNESS = -16.0
+# What a mix is measured against, as a broadcast meter hears it: how far the music of a scene is under the voice in LU, and
+# the true peak of the film in dBFS, also after the codec of the movie. Its loudness is the one that the mix is made at.
+TARGET = {"under": [8.0, 12.0], "peak": -1.5}
+# The decibels that a section of a score can have beside those of its energy.
+SECTION_LEVEL = (-12.0, 6.0)
 # The WAV of a composed score, for a film that names no other. Git ignores the folder, as it ignores the takes.
 COMPOSED = "audio/score.wav"
 TIMELINE = {"intro": 0.0, "pause": 0.6, "gap": 0.4, "tail": 0.5}
@@ -161,7 +166,9 @@ STEPS = {
     "score": {"timing": True, "offBeat": True, "compose": True},
     "marks": {"timing": True},
     "mix": {"takes": True, "programs": ["ffmpeg"]},
+    "loudness": {"timing": True, "programs": ["ffmpeg"]},
     "check": {"timing": True},
+    "cost": {"timing": True},
     "poster": {},
     "stills": {"timing": True},
     "sheet": {"timing": True},
@@ -336,11 +343,13 @@ def check_film(given, root, looks, report, composed=False):
     if not isinstance(render, dict):
         report.add(file, "render", f"{shown(render)} is not an object", 'Give { "workers": 6, "draftWorkers": 3 }')
     else:
-        keys(render, {*RENDER, "jobs", "solids"}, file, "render.", report)
+        keys(render, {*RENDER, "jobs", "solids", "mostCost"}, file, "render.", report)
         if "jobs" in render and render["jobs"] != "auto" and not (whole(render["jobs"]) and render["jobs"] > 0):
             report.add(file, "render.jobs", f"{shown(render['jobs'])} is not a number of processes", 'Give "auto", or a whole number over 0, such as 4')
         if "solids" in render and render["solids"] not in ("cpu", "gpu"):
             report.add(file, "render.solids", f"{shown(render['solids'])} does not draw solids", 'Give "cpu" or "gpu", or leave it out')
+        if "mostCost" in render and not (number(render["mostCost"]) and render["mostCost"] > 0):
+            report.add(file, "render.mostCost", f"{shown(render['mostCost'])} is not a time of a frame", "Give the most seconds that a frame may take, such as 1.2")
         for key in RENDER:
             if key in render and not (whole(render[key]) and render[key] > 0):
                 report.add(file, f"render.{key}", f"{shown(render[key])} is not a number of threads", "Give a whole number over 0")
@@ -390,8 +399,8 @@ def check_music(music, mix, root, file, report, composed=False):
             check_effect_wav(music["wav"], root, file, "mix.music.wav", report, hint, made=False)
     elif not composed:
         report.add(file, "mix.music.wav", "is missing", hint)
-    if "level" in music and not (number(music["level"]) and music["level"] <= 0):
-        report.add(file, "mix.music.level", f"{shown(music['level'])} is not a level", f"Give decibels under the voice, 0 or less, such as {MUSIC['level']:g}")
+    if "level" in music and music["level"] != "auto" and not (number(music["level"]) and music["level"] <= 0):
+        report.add(file, "mix.music.level", f"{shown(music['level'])} is not a level", f'Give decibels under the voice, 0 or less, such as {MUSIC["level"]:g}, or "auto" for the level that brings each scene inside the target')
     for key, most in (("carve", 24), ("duck", 24)):
         if key in music and not (number(music[key]) and 0 <= music[key] <= most):
             report.add(file, f"mix.music.{key}", f"{shown(music[key])} is not a depth", f"Give decibels from 0 to {most}, such as {MUSIC[key]:g}")
@@ -408,14 +417,30 @@ def check_music(music, mix, root, file, report, composed=False):
             report.add(file, f"mix.{key}", 'shapes the pad, and "music" takes its place', f'Remove "{key}", or remove "music"')
 
 
+def check_target(target, file, report):
+    """What the mix is measured against."""
+    if not isinstance(target, dict):
+        return report.add(file, "mix.target", f"{shown(target)} is not an object", 'Give { "under": [8, 12], "loudness": -14, "peak": -1.5 }, or a part of it')
+    keys(target, {*TARGET, "loudness"}, file, "mix.target.", report)
+    under = target.get("under", TARGET["under"])
+    if not (isinstance(under, list) and len(under) == 2 and all(map(number, under)) and 0 <= under[0] and under[0] + 1 <= under[1] <= 40):
+        report.add(file, "mix.target.under", f"{json.dumps(under)} is not a range", "Give how far the music may be under the voice in LU: the nearest and the farthest, from 0 to 40 and 1 or more apart, such as [8, 12]")
+    if "loudness" in target and not (number(target["loudness"]) and -30 <= target["loudness"] <= -9):
+        report.add(file, "mix.target.loudness", f"{shown(target['loudness'])} is not a loudness", "Give LUFS from -30 to -9, such as -14")
+    if "peak" in target and not (number(target["peak"]) and -9 <= target["peak"] <= -0.1):
+        report.add(file, "mix.target.peak", f"{shown(target['peak'])} is not a true peak", f"Give dBFS from -9 to -0.1, such as {TARGET['peak']:g}")
+
+
 def check_mix(mix, root, file, report, composed=False):
     if not isinstance(mix, dict):
         return report.add(file, "mix", f"{shown(mix)} is not an object", 'Give { "seed": 7 }')
-    keys(mix, {"seed", "levels", "swells", "chimes", "effects", "music", "polish", "loudness"}, file, "mix.", report)
+    keys(mix, {"seed", "levels", "swells", "chimes", "effects", "music", "polish", "loudness", "target"}, file, "mix.", report)
     if "polish" in mix and not isinstance(mix["polish"], bool):
         report.add(file, "mix.polish", f"{shown(mix['polish'])} is not true or false", "Give true for a voice with the chain of a studio")
     if "loudness" in mix and not (number(mix["loudness"]) and -30 <= mix["loudness"] <= -9):
         report.add(file, "mix.loudness", f"{shown(mix['loudness'])} is not a loudness", f"Give LUFS from -30 to -9, such as {LOUDNESS:g}")
+    if "target" in mix:
+        check_target(mix["target"], file, report)
     if "music" in mix or composed:
         check_music(mix.get("music", {}), mix, root, file, report, composed)
     if "chimes" in mix and "effects" in mix:
@@ -696,8 +721,8 @@ def check_section(spec, file, field, key, scenes, pronounce, report):
         check_energy(spec["energy"], file, f"{field}.energy", report)
     if "bars" in spec and not (whole(spec["bars"]) and 1 <= spec["bars"] <= 8):
         report.add(file, f"{field}.bars", f"{shown(spec['bars'])} is not a length", "Give the bars for each chord, from 1 to 8")
-    if "level" in spec and not (number(spec["level"]) and -12 <= spec["level"] <= 6):
-        report.add(file, f"{field}.level", f"{shown(spec['level'])} is not a level", "Give decibels from -12 to 6 beside what the energy gives")
+    if "level" in spec and not (number(spec["level"]) and SECTION_LEVEL[0] <= spec["level"] <= SECTION_LEVEL[1]):
+        report.add(file, f"{field}.level", f"{shown(spec['level'])} is not a level", f"Give decibels from {SECTION_LEVEL[0]:g} to {SECTION_LEVEL[1]:g} beside what the energy gives")
     for name in ("instruments", "add", "without"):
         if name in spec:
             check_names(spec[name], INSTRUMENTS, file, f"{field}.{name}", "an instrument", report)

@@ -173,7 +173,7 @@ print(json.dumps(dict(
         const result = tool('mix', folder)
         expect(result.status, result.stderr).toBe(0)
         expect(result.stdout).toContain('3.65s to    8.50s  bed assets/hum.wav')
-        expect(result.stdout).toContain('in the band of the voice')
+        expect(result.stdout).toMatch(/beds [\d.]+ LU under the voice\n/)
         const bed = audioSamples(join(folder, 'stills', 'effects-only.wav'))
         const at = (frequency: number, from: number, to: number) => {
             let c = 0, s = 0
@@ -311,8 +311,10 @@ print(json.dumps(dict(
         expect(tool('mix', folder).status).toBe(0)
         const raw = join(folder, 'stills', 'mix-raw.wav')
         const before = audioSamples(raw)
+        // The effects alone are all of them, so that a meter can read them beside the voice.
         const alone = join(folder, 'stills', 'effects-only.wav')
-        expect(existsSync(alone)).toBe(false)
+        expect(level(audioSamples(alone), 0, 3, 3.02)).toBeGreaterThan(0.001)
+        expect(level(audioSamples(alone), 0, 7, 7.3)).toBe(0)
         // A sound with a place goes to its own track, so the first five stay on theirs with the gains that they had.
         await writeFile(join(folder, 'film.json'), JSON.stringify({ mix: { seed: 3, swells: [], effects: [...effects, { sound: 'click', at: 7, level: -20 }] } }))
         // The report has the time of each sound, also of those with a place.
@@ -320,13 +322,13 @@ print(json.dumps(dict(
         const after = audioSamples(raw)
         expect(differencePeak(after, before, 0, 6.99)).toBeLessThan(1e-6)
         expect(differencePeak(after, before, 7, 7.3)).toBeGreaterThan(0.001)
-        expect(existsSync(alone)).toBe(true)
+        expect(level(audioSamples(alone), 0, 7, 7.3)).toBeGreaterThan(0.001)
         // A sound that leads to a moment near the start of the film is not whole, and the report says so.
         await writeFile(join(folder, 'film.json'), JSON.stringify({ mix: { seed: 3, swells: [], effects: [{ sound: 'riser', at: 0.5, until: { at: 3 } }, { sound: 'reverse', at: 0.5 }] } }))
         const early = tool('mix', folder).stdout
         expect(early.split('\n').filter((line) => line.includes('its start is before the start of the film'))).toEqual([expect.stringContaining('reverse')])
         // The track of the sounds alone goes with the last of them.
-        await writeFile(join(folder, 'film.json'), JSON.stringify({ mix: { seed: 3, swells: [], effects } }))
+        await writeFile(join(folder, 'film.json'), JSON.stringify({ mix: { seed: 3, swells: [], effects: [] } }))
         expect(tool('mix', folder).status).toBe(0)
         expect(existsSync(alone)).toBe(false)
     }, 180_000)

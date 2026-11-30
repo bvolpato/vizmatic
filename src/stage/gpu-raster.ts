@@ -4,11 +4,13 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { GpuBrowser } from './gpu-browser'
-import { GpuPictureError } from './gpu-picture'
+import type { GpuJobCost } from './gpu-cost'
+import { GpuPictureError, type GpuPicture } from './gpu-picture'
 import type { GpuAsk } from './gpu-place'
 import { gpuRestarts } from './gpu-restarts'
 import { encodeGpuJob, TextureLedger, type GpuJob } from './gpu-wire'
 import { bundleGpuFilm, type GpuFilmSource } from './gpu-source'
+import { threadMs } from './thread-clock'
 
 /** How long a page may take to answer at all, then for each step to load a film, and for each shutter sample of a frame. */
 const ANSWER_MS = 10_000, STEP_MS = 60_000, SAMPLE_MS = 30_000
@@ -27,6 +29,9 @@ export class GpuUnavailableError extends Error {
     constructor(message: string) { super(message); this.name = 'GpuUnavailableError' }
 }
 
+/** What a job of the page cost. `pack` is the milliseconds of this process for it, and `bytes` is how large it was. */
+export interface GpuAskedCost extends GpuJobCost { pack: number; bytes: number; picture?: GpuPicture }
+
 interface Pending {
     id: number
     packet: Uint8Array
@@ -34,6 +39,8 @@ interface Pending {
     asked: string
     limit: number
     bytes: number
+    pack: number
+    picture?: GpuPicture
     resolve: (pixels: Uint8Array) => void
     reject: (error: Error) => void
     timer: ReturnType<typeof setTimeout>
@@ -72,6 +79,8 @@ export class GpuRasterizer {
     rasterMs = 0
     bloomMs = 0
     readbackMs = 0
+    /** With it, the page measures each job. */
+    onCost: ((cost: GpuAskedCost) => void) | undefined
     private readonly token = randomBytes(24).toString('hex')
     private readonly server = createServer((req, res) => {
         void this.handle(req, res).catch(error => {
@@ -254,6 +263,10 @@ export class GpuRasterizer {
             this.bloomMs += Number(request.headers['x-bloom-ms']) || 0
             this.readbackMs += Number(request.headers['x-readback-ms']) || 0
             response.end(); job.resolve(pixels)
+        } else if (request.method === 'POST' && /^cost\/\d+$/.test(route)) {
+            const job = this.pending.get(Number(route.slice(5))), cost = JSON.parse((await body(request, 1024 * 1024)).toString('utf8')) as GpuJobCost
+            if (job) this.onCost?.({ ...cost, pack: job.pack, bytes: job.packet.byteLength, picture: job.picture })
+            response.end()
         } else if (request.method === 'POST' && route === 'error') {
             const message = (await body(request, 8192)).toString('utf8').replace(/[\x00-\x1f\x7f]/g, ' ')
             response.end(); this.fail(new GpuUnavailableError(message))
@@ -290,7 +303,8 @@ export class GpuRasterizer {
     private send(job: GpuJob): Promise<Uint8Array> {
         if (this.failure) return Promise.reject(this.failure)
         if (this.closing) return Promise.reject(new GpuUnavailableError('The GPU renderer is closed'))
-        const packet = encodeGpuJob(this.fresh ? { ...job, fresh: true } : job, this.textures), id = this.serial++
+        const started = this.onCost ? threadMs() : 0
+        const packet = encodeGpuJob(this.fresh || this.onCost ? { ...job, ...(this.fresh ? { fresh: true } : {}), ...(this.onCost ? { timed: true } : {}) } : job, this.textures), id = this.serial++, pack = this.onCost ? threadMs() - started : 0
         this.fresh = false
         return new Promise((resolve, reject) => {
             const asked = 'picture' in job ? job.picture.name : ''
@@ -306,7 +320,7 @@ export class GpuRasterizer {
             const timer = setTimeout(() => this.fail(asked
                 ? new GpuPictureError(`${asked}: the picture of one frame took more than ${limit / 1000} seconds. Give it fewer samples, or fewer steps in its loops`)
                 : new GpuUnavailableError('The GPU renderer timed out while painting a frame')), limit)
-            const pending = { id, packet, asked, limit, bytes: job.width * job.height * 4, resolve, reject, timer }
+            const pending = { id, packet, asked, limit, bytes: job.width * job.height * 4, pack, ...('picture' in job ? { picture: job.picture } : {}), resolve, reject, timer }
             this.pending.set(id, pending); this.queue.push(pending); this.dispatch()
         })
     }
@@ -316,7 +330,7 @@ export class GpuRasterizer {
         const started = performance.now(), waits = this.pending.size
         const bytes = await this.run({ picture, shot, width: shot.width, height: shot.height })
         const took = (performance.now() - started) / (waits + 1)
-        if (took > SLOW_MS && !this.software && !this.slow.has(picture.name)) {
+        if (took > SLOW_MS && !this.software && !this.onCost && !this.slow.has(picture.name)) {
             this.slow.add(picture.name)
             process.stderr.write(`${picture.name}: the picture of one frame takes about ${(took / 1000).toFixed(1)} seconds at ${shot.width} by ${shot.height}. Fewer samples and fewer steps in its loops are faster\n`)
         }

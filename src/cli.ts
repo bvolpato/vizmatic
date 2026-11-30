@@ -233,7 +233,7 @@ const framesNeedingGlobalReact = new WeakSet<object>()
 function usageText() {
     return `Films:
   vizmatic new <name> [--template explainer|equation|architecture|chart|deck|story|narrated] [--force]
-  vizmatic narrated <build|voice|score|marks|mix|check|poster|stills|sheet|beats|transcribe|sync|lag|probe|resound|draft> <folder> [options of the step] [--dry-run]
+  vizmatic narrated <build|voice|score|marks|mix|loudness|check|cost|poster|stills|sheet|beats|transcribe|sync|lag|probe|resound|draft> <folder> [options of the step] [--dry-run]
   vizmatic narrated batch <folder of films> [--films <n>|auto] [--jobs <n>|auto] [--only <id ...>] [--changed] [--draft] [--check-only] [--json]
   vizmatic narrated gallery <folder of films> --out <folder> [--draft] [--copy] [--title <text>]
   vizmatic preview <file> [--port <n>] [--open]
@@ -241,7 +241,7 @@ function usageText() {
   vizmatic film <file...> [--out <dir>] [--look midnight,paper] [--format mp4,webm,gif,png,svg] [--quality draft|standard|high|master]
                 [--backend auto|cpu|gpu] [--solids cpu|gpu] [--encoder auto|libx264|nvenc|videotoolbox|vaapi|qsv|amf]
                 [--dither|--no-dither] [--fps <n>] [--width <n>] [--motion-blur <n>] [--shutter <0-1>] [--range a:b] [--frame t[,t]] [--every <seconds>|shot]
-                [--sheet] [--columns <n>] [--poster] [--marks <file.json>] [--workers <n>] [--jobs <n>|auto] [--audio <file>] [--name <output name>] [--background <color|none>]
+                [--sheet] [--columns <n>] [--poster] [--cost] [--most-cost <seconds>] [--marks <file.json>] [--workers <n>] [--jobs <n>|auto] [--audio <file>] [--audio-peak <dBFS>] [--name <output name>] [--background <color|none>]
                 [--ffmpeg <path>] [--json]
   vizmatic doctor [--probe-gpu] [--ffmpeg <path>] [--json]
   vizmatic looks [--json]
@@ -264,6 +264,7 @@ Frames:
   A film is a file whose default export comes from film() or narrated() in vizmatic/stage. The render, check, and video commands detect films.
   A narrated film is a folder with a script, scenes, and film.json. "vizmatic narrated" alone lists its steps.
   --jobs renders an MP4 in parts, in some processes at a time. auto measures some frames, and keeps one process when more would save little time.
+  --cost draws moments of the film and says how long a frame takes, what takes the time, and how long the render takes. It writes no movie. With --most-cost, a frame that takes longer is an error.
   A film check looks where the film comes to rest. --motion also looks at every frame, and reports collisions and blank frames between pictures as warnings.
   --text-margin sets how near text may come to an edge of the frame. The default is 2% of the shorter side, and 0 turns the rule off.
   --text-gap <part> turns on the rule for crowded text: how near text may come to another mark, as a part of its font size. Try 0.3.
@@ -280,6 +281,7 @@ Examples:
   vizmatic film intro.ts --quality high --jobs auto
   vizmatic film intro.ts --frame 2.5,7 --width 1280
   vizmatic film intro.ts --every 5 --sheet --width 480
+  vizmatic film intro.ts --cost --most-cost 1.2
   vizmatic examples/attention-head.tsx --out dist/frames --theme dark,light
   vizmatic ./frame.tsx --out ./dist/frames --theme dark
   vizmatic ./frame.tsx --out ./dist/frames --theme light --background theme

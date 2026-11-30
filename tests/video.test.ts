@@ -4,9 +4,10 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { afterEach, describe, expect, it } from 'vitest'
 import React from 'react'
+import { measureTruePeak } from '../src/audio-peak'
 import { defineAnimation, hold, tween, type AnimationFrameContext } from '../src/timeline'
-import { renderAnimationVideo, renderRgbaVideo, resolveH264Encoder, videoFrameSchedule } from '../src/video'
-import { aacWaveformError, syntheticAacFixture, writeFfmpegWithoutPns } from './aac-fixture'
+import { joinVideoParts, renderAnimationVideo, renderRgbaVideo, resolveH264Encoder, videoFrameSchedule, type RgbaVideoOptions } from '../src/video'
+import { aacWaveformError, soundThatACodecRaises, syntheticAacFixture, writeFfmpegWithoutPns } from './aac-fixture'
 
 const tempDirs: string[] = []
 const hasFfmpeg = spawnSync('ffmpeg', ['-version'], { encoding: 'utf8' }).status === 0
@@ -300,6 +301,75 @@ describe('RGBA video export', () => {
         expect(error.peak).toBeLessThan(0.06)
         expect(error.maxMillisecondRms).toBeLessThan(0.025)
     }, 60_000)
+
+    it.skipIf(!hasFfmpeg || !hasFfprobe)('makes a sound lower by what the codec adds to its peaks, before the picture is encoded', async () => {
+        const directory = await tempDirectory()
+        const audioPath = join(directory, 'noise.wav')
+        const limit = await soundThatACodecRaises(audioPath, 4)
+        const packets = (path: string) => spawnSync('ffmpeg', ['-v', 'error', '-i', path, '-map', '0:v', '-c', 'copy', '-f', 'framecrc', '-'], { encoding: 'utf8' }).stdout
+        const movie = async (name: string, audioPeak?: number, more: Partial<RgbaVideoOptions> = {}) => {
+            const outputPath = join(directory, name)
+            let shade = 0
+            const made = await renderRgbaVideo(() => new Uint8Array(64 * 48 * 4).fill((shade += 11) % 256), {
+                width: 64, height: 48, duration: 4000, fps: 10, threads: 1, outputPath, audioPath, audioPeak, title: 'A title',
+                chapters: [{ title: 'One', time: 0 }, { title: 'Two', time: 2 }], captions: [{ t0: 1, t1: 3, text: 'a caption' }], ...more,
+            })
+            return { ...made, peak: (await measureTruePeak('ffmpeg', ['-i', outputPath]))! }
+        }
+        const same = async (a: string, b: string) => (await readFile(a)).equals(await readFile(b))
+        // Without a limit nothing is measured, and the codec is over the peak of the file.
+        const plain = await movie('plain.mp4')
+        expect(plain.sound).toBeUndefined()
+        expect(plain.peak).toBeGreaterThan(limit + 0.05)
+        // A limit that the codec keeps leaves the movie as it is, to the byte.
+        const under = await movie('under.mp4', Math.ceil(plain.peak) + 1)
+        expect(under.sound).toEqual({ truePeak: plain.peak, limit: Math.ceil(plain.peak) + 1 })
+        expect(await same(under.outputPath, plain.outputPath)).toBe(true)
+        // A limit that only the codec breaks costs some tenths of a decibel of the sound, and no packet of the picture.
+        const held = await movie('held.mp4', limit)
+        expect(held.sound).toEqual({ limit, truePeak: held.peak, lowered: expect.any(Number) })
+        expect(held.sound!.lowered!).toBeGreaterThan(plain.peak - limit)
+        expect(held.sound!.lowered!).toBeLessThanOrEqual(0.5)
+        expect(held.peak).toBeLessThanOrEqual(limit + 0.05)
+        expect(packets(held.outputPath)).toBe(packets(plain.outputPath))
+        const tracks = (path: string) => JSON.parse(spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name,channels,sample_rate,nb_frames', '-show_chapters', '-show_entries', 'format_tags=title', '-of', 'json', path], { encoding: 'utf8' }).stdout)
+        expect(tracks(held.outputPath)).toEqual(tracks(plain.outputPath))
+        // A sound that is over the limit by itself is as its author made it.
+        const loud = await movie('loud.mp4', limit - 2)
+        expect(loud.sound).toEqual({ truePeak: plain.peak, limit: limit - 2, source: limit })
+        expect(await same(loud.outputPath, plain.outputPath)).toBe(true)
+        // Movies in parts hold the limit too, with the sound of a movie in one part.
+        const part = async (name: string) => ({ path: (await renderRgbaVideo(() => new Uint8Array(64 * 48 * 4), { width: 64, height: 48, duration: 2000, fps: 10, threads: 1, outputPath: join(directory, name) })).outputPath, frames: 20 })
+        const parts = [await part('part-a.mp4'), await part('part-b.mp4')]
+        const join2 = (audioPeak?: number) => joinVideoParts({ parts, fps: 10, outputPath: join(directory, 'joined.mp4'), audioPath, audioPeak })
+        expect((await join2()).sound).toBeUndefined()
+        expect((await join2(limit)).sound).toEqual(held.sound)
+        // Nothing of a trial stays beside the movies.
+        expect((await readdir(directory)).sort()).toEqual(['held.mp4', 'joined.mp4', 'loud.mp4', 'noise.wav', 'part-a.mp4', 'part-b.mp4', 'plain.mp4', 'under.mp4'])
+        await expect(movie('wrong.mp4', 2)).rejects.toThrow('audioPeak must be a true peak in dBFS, 0 or less, such as -1.5')
+        // A WebM is measured with its own codec, which can add more than is taken from a sound.
+        const webm = await movie('held.webm', limit, { codec: 'vp9' })
+        expect(webm.sound).toMatchObject({ limit, truePeak: webm.peak })
+        expect(webm.peak <= limit + 0.05 || webm.sound!.lowered === undefined).toBe(true)
+    }, 180_000)
+
+    it.skipIf(!hasFfmpeg || process.platform === 'win32')('makes the movie with the sound of its file when the trial of a lower sound fails, and leaves nothing when it is stopped', async () => {
+        const directory = await tempDirectory()
+        const audioPath = join(directory, 'noise.wav'), outputPath = join(directory, 'movie.mp4')
+        const limit = await soundThatACodecRaises(audioPath, 4)
+        const full = join(directory, 'ffmpeg-full'), slow = join(directory, 'ffmpeg-slow')
+        await writeFile(full, `#!/bin/sh\ncase "$*" in *volume=-*) echo "No space left on device" >&2; exit 228;; esac\nexec ffmpeg "$@"\n`, { mode: 0o755 })
+        await writeFile(slow, `#!/bin/sh\ncase "$*" in *.m4a) exec sleep 30;; esac\nexec ffmpeg "$@"\n`, { mode: 0o755 })
+        const render = (ffmpegPath: string, signal?: AbortSignal) => renderRgbaVideo(() => new Uint8Array(64 * 48 * 4), { width: 64, height: 48, duration: 4000, fps: 10, threads: 1, outputPath, audioPath, audioPeak: limit, ffmpegPath, signal, title: 'A title', captions: [{ t0: 1, t1: 3, text: 'a caption' }] })
+        const made = await render(full)
+        expect(made.sound).toMatchObject({ limit, source: limit, problem: expect.stringContaining('No space left on device') })
+        expect(made.sound).not.toHaveProperty('lowered')
+        expect(await measureTruePeak('ffmpeg', ['-i', outputPath])).toBe(made.sound!.truePeak)
+        const before = await readFile(outputPath)
+        await expect(render(slow, AbortSignal.timeout(1500))).rejects.toThrow(/abort/i)
+        expect((await readFile(outputPath)).equals(before)).toBe(true)
+        expect((await readdir(directory)).sort()).toEqual(['ffmpeg-full', 'ffmpeg-slow', 'movie.mp4', 'noise.wav'])
+    }, 120_000)
 
     it.skipIf(!hasFfmpeg || !hasFfprobe)('keeps a chapter of some minutes in a movie with captions and sound', async () => {
         const directory = await tempDirectory()

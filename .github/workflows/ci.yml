@@ -71,6 +71,7 @@ jobs:
           pnpm exec vitest run
           tests/narrated-tools-checks.test.ts
           tests/narrated-tools-mix.test.ts
+          tests/narrated-tools-loudness.test.ts
           tests/narrated-tools-effects.test.ts
           tests/narrated-tools-chimes.test.ts
           tests/narrated-tools-draft.test.ts

@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'fs/pr
 import { tmpdir } from 'os'
 import { join, resolve } from 'path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { movieOptions, buildReport, buildSteps, checkOutcome, findingLines, movieName, parseNarratedArgs, planNarrated, stepLine, stillTimes, type NarratedParticulars, type NarratedStep } from '../src/narrated-cli'
+import { budgetOutcome, movieOptions, buildReport, buildSteps, checkOutcome, findingLines, movieName, parseNarratedArgs, planNarrated, stepLine, stillTimes, type NarratedParticulars, type NarratedStep } from '../src/narrated-cli'
 import { startPreview, type PreviewHandle } from '../src/stage/preview/server'
 
 // Every step checks the files of the film with a Python tool first, which uv runs.
@@ -74,6 +74,21 @@ const timing = {
     ],
 }
 
+describe('the budget of a build', () => {
+    it('stops for a frame that the film makes slow, and warns of one that other programs can have made slow', () => {
+        expect(budgetOutcome({ over: 0, unsure: 0, mostCost: 1.2 }, false)).toEqual({ lines: ['cost: no moment takes more than 1.2 s'] })
+        const warned = budgetOutcome({ over: 2, unsure: 2, mostCost: 1.2 }, false)
+        expect(warned.stop).toBeUndefined()
+        expect(warned.lines).toEqual(['cost: warning: 2 moments over 1.2 s do not count, because other programs or a machine with no GPU can be the reason', 'cost: no other moment takes more than 1.2 s'])
+        const stops = budgetOutcome({ over: 3, unsure: 1, mostCost: 1.2 }, false)
+        expect(stops.stop).toBe('2 moments take more than 1.2 s, so the build stops before the render. Make them faster, raise render.mostCost in film.json, or build with them: add --allow-findings')
+        expect(stops.lines).toHaveLength(1)
+        const allowed = budgetOutcome({ over: 1, unsure: 0, mostCost: 1.2 }, true)
+        expect(allowed.stop).toBeUndefined()
+        expect(allowed.lines).toEqual(['cost: 1 moment takes more than 1.2 s, allowed by --allow-findings'])
+    })
+})
+
 describe('the steps of vizmatic narrated', () => {
     it('builds a film in one command: the voice, the mix, the beat list, the check with motion, the render, and the record of its timing', () => {
         const steps = plan(['build', '/films/toto'], { entry: 'toto.ts', output: 'Toto-Forecasting', check: ['--text-margin', '30'] })
@@ -91,6 +106,8 @@ describe('the steps of vizmatic narrated', () => {
         expect(steps[0]).toMatchObject({ command: 'uv', args: ['run', expect.stringMatching(/tools\/narration\/voice\.py$/), '/films/toto'] })
         expect(steps[3]).toMatchObject({ kind: 'check', allowFindings: false, command: 'node', args: ['cli.js', 'check', 'toto.ts', '--look', 'midnight', '--text-margin', '30', '--motion'] })
         expect(plan(['build', '.', '--allow-findings'])[3]).toMatchObject({ kind: 'check', allowFindings: true })
+        // The peak that film.json gives is the limit of the movie too.
+        expect(words(plan(['build', '.'], { peak: -2 }))[4]).toContain(' --audio narration.wav --audio-peak -2')
     })
 
     it('runs the steps that have work to do, and says why it runs or skips each one', () => {
@@ -191,6 +208,22 @@ describe('the steps of vizmatic narrated', () => {
         expect(movieName(film({ output: 'My-Film' }), true, ['hook', 'the-answer'])).toBe('My-Film-draft-hook-the-answer')
         expect(words(plan(['build', '.', '--draft', '--workers', '2']))[4]).toContain('--workers 2')
         expect(words(plan(['build', '.'], { render: { workers: 10, draftWorkers: 3 } }))[4]).toContain('--workers 10')
+        // The cost of the frames of the film, or of some scenes in their place in the whole film.
+        expect(words(plan(['cost', '.'], { entry: 'toto.ts', look: 'paper' }))).toEqual(['vizmatic film toto.ts --cost --look paper'])
+        const scene = plan(['cost', '.', '--scene', 'answer', '--most-cost', '2', '--json'], { ...current, render: { workers: 6, draftWorkers: 3, mostCost: 1.2 } })
+        expect(words(scene)).toEqual(['vizmatic film film.ts --cost --look midnight --most-cost 2 --range 13.7:25.9 --json'])
+        expect(scene[0]).toMatchObject({ kind: 'run', env: { VIZMATIC_SCENES: 'answer' } })
+        // A timing with estimated times has the places of the scenes too.
+        expect(words(plan(['cost', '.', '--scene', 'close'], {}, timing))).toEqual(['vizmatic film film.ts --cost --look midnight --range 7.7:11'])
+        expect(() => parseNarratedArgs(['cost', '.', '--most-cost', 'none'])).toThrow('--most-cost is the most seconds that a frame may take, such as 1.2, but received none')
+        // With a budget in film.json, a build of the delivered movie measures before it renders. A draft does not.
+        const budget = { render: { workers: 6, draftWorkers: 3, mostCost: 1.2 } }, labels = (argv: string[]) => plan(argv, budget).map((step) => step.label)
+        expect(labels(['build', '.']).slice(-3)).toEqual(['cost', 'render', 'record'])
+        // It has the threads and the dither of the render.
+        expect(words(plan(['build', '.', '--quality', 'high', '--workers', '4', '--no-dither'], budget)).at(-3)).toBe('vizmatic film film.ts --cost --look midnight --most-cost 1.2 --quality high --workers 4 --no-dither')
+        expect(plan(['build', '.', '--allow-findings'], budget).at(-3)).toMatchObject({ kind: 'cost', allowFindings: true })
+        expect(plan(['build', '.', '--draft'], budget).at(-3)!.skip).toBe('a draft draws fewer samples. To measure the delivered movie: vizmatic narrated cost .')
+        expect(plan(['build', '.', '--draft'], budget).at(-3)!.label).toBe('cost')
         // Who draws the solids is the same for the check, the render and the stills. The option of a command comes first.
         const given = { render: { workers: 6, draftWorkers: 3, solids: 'cpu' as const } }
         for (const step of [words(plan(['build', '.'], given))[3], words(plan(['build', '.'], given))[4], words(plan(['stills', '.', '--frame', '1'], given))[0], words(plan(['check', '.'], given))[0]]) expect(step).toContain('--solids cpu')
@@ -284,6 +317,10 @@ describe('the steps of vizmatic narrated', () => {
         expect(words(plan(['resound', '.', '--draft']))).toEqual(['uv run tools/narration/resound.py . --draft'])
         expect(words(plan(['transcribe', '.', 'hook/1', 'close']))).toEqual(['uv run tools/narration/transcribe.py . hook/1 close'])
         expect(words(plan(['probe', '.', '--draft']))).toEqual(['uv run tools/narration/probe.py . --draft'])
+        expect(words(plan(['mix', '.', '--json'], { marks: true }))).toEqual(['vizmatic film film.ts --marks audio/marks.json --look midnight', 'uv run tools/narration/mix.py . --json'])
+        // The loudness is of the mix, of the delivered movie, of its draft, or of a movie that has a path from where the person is.
+        expect(words(plan(['loudness', '.', '--movie', '--json']))).toEqual(['uv run tools/narration/loudness.py . --movie --json'])
+        expect(words(plan(['loudness', '/films/toto', 'other.mp4']))).toEqual([`uv run tools/narration/loudness.py . ${resolve('other.mp4')}`])
         // The tool runs in the folder of the film, so a path that the person gives is made absolute.
         expect(words(plan(['sync', '.', 'out/movie.mp4']))).toEqual([`uv run tools/narration/sync.py . ${resolve('out/movie.mp4')}`])
         expect(words(plan(['lag', '.']))).toEqual(['uv run tools/narration/lag.py .'])
@@ -305,7 +342,7 @@ describe('the steps of vizmatic narrated', () => {
         expect(() => parseNarratedArgs(['build', '.', '--name', 'My-Film'])).toThrow('Unknown option --name for vizmatic narrated build')
         // The voice step makes the voice of the whole film. A movie of some scenes is a draft build.
         expect(() => parseNarratedArgs(['voice', '.', '--scene', 'question'])).toThrow('Unknown option --scene for vizmatic narrated voice. Its options are: --dry-run')
-        expect(() => parseNarratedArgs(['mix', '.', '--seed', '3'])).toThrow('Unknown option --seed for vizmatic narrated mix. Its options are: --dry-run')
+        expect(() => parseNarratedArgs(['mix', '.', '--seed', '3'])).toThrow('Unknown option --seed for vizmatic narrated mix. Its options are: --json, --dry-run')
         expect(() => parseNarratedArgs(['lag', '.', '--draft'])).toThrow('Unknown option --draft for vizmatic narrated lag')
         expect(() => parseNarratedArgs(['check', '.', '--draft'])).toThrow('Unknown option --draft for vizmatic narrated check')
         expect(() => parseNarratedArgs(['stills', '.', '--every', '3'])).toThrow('Unknown option --every for vizmatic narrated stills')

@@ -119,7 +119,7 @@ describe.skipIf(!ready)("narration tools: mix and bed", () => {
 
     it('mixes two takes at their places, with the pad under the voice and above silence', async () => {
         const folder = await filmFolder()
-        await twoTakes(folder)
+        await twoTakes(folder, { output: 'Tiny-Film', mix: { seed: 3, loudness: -16 } })
         const mix = tool('mix', folder)
         expect(mix.status, mix.stderr).toBe(0)
         // The film is the last word at 7.5, one gap, and the tail.
@@ -128,7 +128,7 @@ describe.skipIf(!ready)("narration tools: mix and bed", () => {
         // The pad rises in the middle of the title card, and 2.4 seconds before the end of the film.
         expect(mix.stdout).toContain('chimes at 0.15s, 5.70s; swells at 0.50s, 6.10s')
         // The last line says what was written, how far the pad is under the voice, and the next step.
-        expect(mix.said.at(-1)).toMatch(new RegExp(`^mix: narration\\.wav is written: 8\\.50 s, 2 takes, the pad 2\\d\\.\\d dB under the voice\\. Next: vizmatic narrated check ${folder} --motion$`))
+        expect(mix.said.at(-1)).toMatch(new RegExp(`^mix: narration\\.wav is written: 8\\.50 s, 2 takes, -1[56]\\.\\d LUFS, the pad 2\\d\\.\\d LU under the voice\\. Next: vizmatic narrated check ${folder} --motion$`))
         const probe = JSON.parse(spawnSync('ffprobe', ['-v', 'error', '-of', 'json', '-show_streams', '-show_format', join(folder, 'narration.wav')], { encoding: 'utf8' }).stdout)
         expect(probe.streams[0]).toMatchObject({ sample_rate: '48000', channels: 2 })
         expect(Number(probe.format.duration)).toBeCloseTo(8.5, 2)
@@ -151,10 +151,10 @@ describe.skipIf(!ready)("narration tools: mix and bed", () => {
 
     it('says that the pad is too near the voice, and does not name a next step then', async () => {
         const folder = await filmFolder()
-        await twoTakes(folder, { mix: { seed: 3, swells: [], levels: { under: -6 } } })
+        await twoTakes(folder, { mix: { seed: 3, swells: [], levels: { under: -4 }, loudness: -16 } })
         const mix = tool('mix', folder)
         expect(mix.status, mix.stderr).toBe(0)
-        expect(mix.said.at(-1)).toMatch(/^mix: narration\.wav is written: 8\.50 s, 2 takes, the pad \d\.\d dB under the voice\. That is too near: under 18\.0 dB the pad covers the voice\. Lower mix\.levels\.under, or move a swell away from the voice, and mix again\.$/)
+        expect(mix.said.at(-1)).toMatch(/^mix: narration\.wav is written: 8\.50 s, 2 takes, -1\d\.\d LUFS, the pad \d\.\d LU under the voice\. The pad must be 8 LU or more under the voice, and 2 of 2 scenes are outside: close [\d.]+ LU too near, hook [\d.]+ LU too near\. Lower mix\.levels\.under by [\d.]+, to -[\d.]+: then each scene is inside\. Then mix again\.$/)
     }, 180_000)
 
     it('takes the levels, the seed and the swells of the film', async () => {

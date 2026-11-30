@@ -44,7 +44,7 @@ npx vizmatic narrated build .                          # dist/A-Cache-in-Two-Sce
 npx vizmatic narrated build . --quality high           # the same movie for an upload: with motion blur, and slower
 ```
 
-In `dist/`, a draft writes only files with "draft" in their name, so it never replaces the delivered movie. It also brings `timing.json` and `narration.wav` up to date. The single steps are `voice`, `score`, `mix`, `check`, `poster`, `stills`, `sheet`, `beats`, `transcribe`, `sync`, `lag`, `probe` and `resound`. `npx vizmatic narrated` lists them.
+In `dist/`, a draft writes only files with "draft" in their name, so it never replaces the delivered movie. It also brings `timing.json` and `narration.wav` up to date. The single steps are `voice`, `score`, `mix`, `loudness`, `check`, `poster`, `stills`, `sheet`, `beats`, `transcribe`, `sync`, `lag`, `probe` and `resound`. `npx vizmatic narrated` lists them.
 
 ## Checks
 
@@ -53,6 +53,7 @@ Write what was checked, with the command and the result. Do not write a check th
 - [ ] `npx vizmatic narrated check . --motion`: no error, and each warning is fixed or explained here.
 - [ ] `npx vizmatic narrated transcribe .`: each take says the words of the script.
 - [ ] `npx vizmatic narrated stills .`: one full-size still for each beat was read, one at a time.
+- [ ] `npx vizmatic narrated loudness . --movie`: the movie and each of its scenes are inside the target.
 - [ ] `npx vizmatic narrated sync .` and `lag`: the voice in the movie is at the planned times.
 - [ ] `npx vizmatic narrated probe .`: the streams, the chapters and the captions of the movie.
 

@@ -11,6 +11,8 @@
  * pass of meshes is asked, nothing is done two times, and gpu-restarts.ts finds what another program made the GPU lose.
  */
 
+import type { Meter } from './gpu-cost'
+
 export interface ReadAs { readonly format: number; readonly type: number }
 
 /** A draw that can have nothing to draw, such as a thing that is hidden, is drawn again for its answer for so many pictures. */
@@ -148,6 +150,8 @@ export class Proofs {
     /** How long the GPU had for it, to know if a draw takes too long. */
     readonly started = performance.now()
     fence: WebGLSync | null = null
+    /** What the picture costs, when somebody asks. */
+    meter: Meter | null = null
 
     constructor(readonly watch: Watch, readonly name: string) {}
 

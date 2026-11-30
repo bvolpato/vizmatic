@@ -675,9 +675,21 @@ print(json.dumps(out))`) as { pitch: Record<string, number>; levels: number[]; c
         const mixed = tool('mix', folder)
         expect(mixed.status, mixed.stderr).toBe(0)
         expect(mixed.stdout).toMatch(/music level -\d+\.\d, which leaves the voice clear/)
-        // It leaves half a decibel more than the mix asks for: 18.5 dB on average, or 10.5 dB in the nearest beat.
-        const [, average, nearest] = /the music ([\d.]+) dB under .* and ([\d.]+) dB in/.exec(mixed.said.join('\n'))!
-        expect(Math.min(Number(average) - 18.5, Number(nearest) - 10.5)).toBeCloseTo(0, 0)
+        // It leaves 18.5 dB on average in the band of the voice, or 10.5 dB in the nearest beat.
+        const [average, nearest] = audio(`
+import json, sys, numpy as np, soundfile as sf, film, mix, studio
+bed, voice = [sf.read(sys.argv[1] + f"/stills/{name}-only.wav", dtype="float32")[0] for name in ("bed", "voice")]
+speaking = studio.spoken(voice, 48000)
+spoke = np.interp(np.arange(len(voice)) * 100 / 48000, np.arange(len(speaking)) + 0.5, speaking.astype(float)) > 0.5
+line = film.place(json.load(open(sys.argv[1] + "/timing.json")))
+print(json.dumps([float(studio.band_level(voice, spoke, 48000) - studio.band_level(bed, spoke, 48000)), float(mix.nearness(voice, bed, spoke, line)[0][0])]))`, [folder]) as number[]
+        expect(Math.min(average! - 18.5, nearest! - 10.5)).toBeCloseTo(0, 0)
+        // The level that the mix found is in its record, so the step that mixes nothing gives the same advice.
+        const advice = (said: string[]) => /(Raise|Lower) mix\.music\.level by ([\d.]+), to (-[\d.]+)/.exec(said.at(-1)!)
+        const mixed2 = advice(mixed.said), again = advice(tool('loudness', folder).said)
+        expect(mixed2).not.toBeNull()
+        expect(again?.slice(1)).toEqual(mixed2!.slice(1))
+        expect(Number(mixed2![3])).toBeCloseTo(Number(/music level (-[\d.]+)/.exec(mixed.stdout)![1]) + (mixed2![1] === 'Raise' ? 1 : -1) * Number(mixed2![2]), 0)
     }, 240_000)
 
     it('is silent in a stop, with a tail of reverb only, and lets a solo play one note at a time', async () => {
