@@ -501,4 +501,28 @@ A GPU draws the picture at the size of the output, so a zoom of the camera of th
 
 The same machine gives the same bytes for a frame, in any order. Another GPU can differ in a level here and there, as two GPUs round differently.
 
+`vizmatic film my-film.ts --cost` says how long a frame of each shot takes, which shader takes the time, how many samples were drawn, and what fewer samples and steps bring. See [What the frames cost](exporting.html#what-the-frames-cost). Give each shader a `name`, which is what the report calls it.
+
+```ts
+import { film, shader } from 'vizmatic/stage'
+
+export default film((s) => {
+    s.add(shader({
+        name: 'fog', // the report calls it fog
+        samples: 8, // each part of the picture gets 4 to 8 samples, where the default of 16 gives it 4 to 16
+        camera: (t) => ({ eye: [t * 0.2, -6, 1.5], target: [0, 0, 1] }),
+        glsl: `
+        float map(vec3 p) { return min(sdSphere(p - vec3(0.0, 0.0, 1.0), 1.0), p.z); }
+        float air(vec3 p) { return 0.1 * exp(-p.z); }
+        vec3 airLight(vec3 p) { return vec3(0.9, 0.8, 0.6) * shadow(p, normalize(vec3(-1.0, -0.4, 0.5)), 8.0, 0.02, 12); }
+        vec3 light(Ray ray) {
+            Hit hit = march(ray, 30.0, 80);
+            vec4 a = throughAir(ray, hit.found ? hit.t : 15.0, 12);
+            return (hit.found ? vec3(0.2) * max(0.0, hit.n.z) : vec3(0.02)) * a.a + a.rgb;
+        }`,
+    }))
+    s.wait(2)
+})
+```
+
 A picture that stands still is drawn one time. What it costs in motion is what the GLSL does for each pixel. On an Apple M5 Max with other load, a frame at 1920 by 1080 with 16 samples takes 65 ms for a sea with 100,000 lights, 270 ms for a macro shot of a chip with mirrors, and 880 ms for a carved stone with moss, grass, and fog with shadows in it. At 3840 by 2160, they take 250 ms, 890 ms and 3.2 seconds. Of each, 35 ms at 1920 and 120 ms at 3840 are the way of the pixels out of the browser, which a movie does not wait for. Fog with shadows in it takes the most. To make a picture faster, give `shadow` fewer steps, look at `throughAir` first, and return early in `map` when a place is far from a thing: `if (box > 0.5) return box - 0.2;`.

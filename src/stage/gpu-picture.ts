@@ -17,6 +17,7 @@
 import type { DrawOp } from './display'
 import type { Rgba } from './color'
 import { invert, mul, type Bounds, type Mat } from './geometry'
+import { Meter } from './gpu-cost'
 import { Proofs, Watch, type ReadAs } from './gpu-proof'
 import { grain } from './light-picture'
 
@@ -641,6 +642,8 @@ export class Gpu {
     private held = 0
     /** How long a program takes for a pixel, in ms, and the picture after which that is measured again. */
     private pace = new WeakMap<WebGLProgram, { ms: number; until: number }>()
+    /** Programs that were not drawn with yet. The first draw can compile them too. */
+    private readonly unused = new WeakSet<WebGLProgram>()
     /** What was bound by `into`. */
     private bound: GpuSurface | null = null
     /** It sees each draw. */
@@ -741,7 +744,7 @@ export class Gpu {
     program(fragment: string, vertex: string = FILL_VERTEX, fail: (log: string, stage: 'vertex' | 'fragment' | 'link') => Error = (log) => new Error(`A shader of Vizmatic does not compile: ${log}`)): GpuProgram {
         const { gl } = this
         return this.keep(vertex, fragment, () => {
-            const program = gl.createProgram()!, shaders: WebGLShader[] = []
+            const program = gl.createProgram()!, shaders: WebGLShader[] = [], meter = this.watch.proofs?.meter, started = meter ? performance.now() : 0
             try {
                 for (const [type, text] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]] as const) {
                     const shader = gl.createShader(type)!
@@ -755,7 +758,10 @@ export class Gpu {
                     for (const [i, stage] of (['vertex', 'fragment'] as const).entries()) if (!gl.getShaderParameter(shaders[i]!, gl.COMPILE_STATUS)) throw fail(gl.getShaderInfoLog(shaders[i]!) ?? '', stage)
                     throw fail(gl.getProgramInfoLog(program) ?? '', 'link')
                 }
-                return new GpuProgram(gl, program)
+                const made = new GpuProgram(gl, program)
+                this.unused.add(program)
+                meter?.compiled(performance.now() - started)
+                return made
             } catch (error) {
                 gl.deleteProgram(program)
                 throw error
@@ -925,6 +931,7 @@ export class Gpu {
             const now = wait(), took = now - before
             before = now
             if (!first) parts.push({ pixels, took })
+            else if (this.unused.delete(program)) proofs.meter?.compiled(took)
             first = false
             // A part takes this time with any number of pixels: to ask the GPU, and the loops of one pixel.
             const least = Math.min(...parts.map((part) => part.took))
@@ -974,6 +981,7 @@ export class Gpu {
         let after: WebGLSync | null = null
         try {
             await this.done(proofs.fence, name)
+            proofs.meter?.done()
             // A draw that took too long is measured again.
             if ((performance.now() - proofs.started) / proofs.draws > DRAW_MS * 3) this.pace = new WeakMap()
             done()
@@ -991,6 +999,7 @@ export class Gpu {
             const verdict = watch.verdict(proofs.asked), read = proofs.read(), error = gl.getError()
             await nextTask()
             if (error !== gl.NO_ERROR || this.lost) throw new GpuLostError(name, error === gl.NO_ERROR ? '' : `the GPU refused to draw (WebGL error ${error})`)
+            await proofs.meter?.close()
             if (!read || verdict === 'lost') throw new GpuLostError(name)
             if (verdict === 'again') {
                 // What this picture made for the next ones is made again too.
@@ -1109,6 +1118,10 @@ export class Gpu {
         proofs.sample()
         this.plain()
         if (need) {
+            if (proofs.meter) {
+                this.into(need)
+                proofs.meter.parts(need.width, need.height, most)
+            }
             const mean = this.surface('mean', width, height, ['rgba32f'])
             this.into(mean)
             this.program(MEAN_OF_PART).use().textures({ sum: sum.textures[0]!, need: need.textures[0]! })
@@ -1175,6 +1188,10 @@ export class Gpu {
         return below.textures[0]!
     }
 
+    private meter(picture: GpuPicture, shot: GpuShot): Meter | null {
+        return Meter.open(this.gl, picture, shot.width, shot.height, sampleCount(picture, shot.quality, shot.width * shot.height), !/Metal/.test(this.device))
+    }
+
     /** Write the picture of a sum to what is bound. */
     private develop(picture: GpuPicture, shot: GpuShot, sum: GpuSurface, part: number, write: { flip: boolean; straight: boolean; rounded: boolean; bind: () => void }): void {
         const { gl } = this, { tone, exposure = 1, gamma = false, glare = 0, vignette = 0, grain: grainy = 0 } = picture.develop
@@ -1201,6 +1218,7 @@ export class Gpu {
         const { gl, canvas, watch } = this, proofs = watch.open(picture.name), { proofs: outer } = watch
         // A drawing of this picture can have a picture too, which uses the canvas.
         watch.proofs = proofs
+        proofs.meter = this.meter(picture, shot)
         try {
             const { sum, count } = this.expose(picture, painter, shot, sources, proofs)
             if (canvas.width < shot.width || canvas.height < shot.height) {
@@ -1213,6 +1231,7 @@ export class Gpu {
             if (gl.drawingBufferWidth < shot.width || gl.drawingBufferHeight < shot.height) throw new GpuMissingError(`This browser has no canvas of ${shot.width} by ${shot.height} pixels.`)
             this.develop(picture, shot, sum, 1 / count, { flip: false, straight: false, rounded: !wide, bind: () => gl.bindFramebuffer(gl.FRAMEBUFFER, null) })
             proofs.take(this.readAs())
+            proofs.meter?.end()
         } finally {
             watch.proofs = outer
         }
@@ -1240,6 +1259,7 @@ export class Gpu {
     async read(picture: GpuPicture, painter: GpuPainter, shot: GpuShot, sources: GpuSources): Promise<Uint8Array<ArrayBuffer>> {
         const { gl, watch } = this, { width, height } = shot, proofs = watch.open(picture.name), before = this.painted.length
         watch.proofs = proofs
+        proofs.meter = this.meter(picture, shot)
         try {
             const { sum, count } = this.expose(picture, painter, shot, sources, proofs), bytes = this.surface('bytes', width, height, ['rgba8'])
             this.develop(picture, shot, sum, 1 / count, { flip: true, straight: true, rounded: true, bind: () => this.into(bytes) })
@@ -1252,6 +1272,7 @@ export class Gpu {
         gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, 0)
         gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
         proofs.take(this.readAs())
+        proofs.meter?.end()
         proofs.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
         gl.flush()
         this.sweep()
@@ -1259,9 +1280,11 @@ export class Gpu {
         const inside = this.painted.splice(before).map((each) => this.sure(each)), out = new Uint8Array(width * height * 4)
         try {
             await Promise.all([...inside, this.sure(proofs, () => {
+                const started = performance.now()
                 gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pack)
                 gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, out)
                 gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
+                if (proofs.meter) proofs.meter.cost.read = performance.now() - started
             })])
             return out
         } finally {

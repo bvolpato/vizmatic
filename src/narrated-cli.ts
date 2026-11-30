@@ -19,6 +19,7 @@ import { readFile } from 'fs/promises'
 import { basename, join, relative, resolve } from 'path'
 import { fileURLToPath } from 'url'
 import { filmHashes, lastWrite, movieState, POSTER_SOURCE, removeBuildRecord, writeBuildRecord, type CheckFinding, type FilmMovie, type MovieState } from './narrated-record'
+import type { FilmCost } from './film-cost'
 import type { Quality } from './stage/export'
 import { LOOKS, type LookName } from './stage/look'
 import { narration, type NarrationTiming } from './stage/narration'
@@ -34,8 +35,11 @@ export interface NarratedParticulars {
     look: LookName
     /** More options for the check, such as ["--text-margin", "30"]. */
     check: string[]
-    /** Render threads: for a build, and for a draft. Defaults to 6 and 3. With jobs, the render makes the movie in parts, in that many processes. `solids` says who draws the solids, in each step. */
-    render: { workers: number; draftWorkers: number; jobs?: number | 'auto'; solids?: 'cpu' | 'gpu' }
+    /**
+     * Render threads: for a build, and for a draft. Defaults to 6 and 3. With jobs, the render makes the movie in parts, in that many processes. `solids` says who draws the solids, in each step.
+     * `mostCost` is the most seconds that a frame may take: a build of the delivered movie stops before its render when a moment is over it.
+     */
+    render: { workers: number; draftWorkers: number; jobs?: number | 'auto'; solids?: 'cpu' | 'gpu'; mostCost?: number }
     /** Commands that run in the folder before the voice, such as one that computes the data of the film. */
     before: string[][]
     /** For a build: is timing.json the voice of this script, with its takes on the disk, and why. */
@@ -87,6 +91,10 @@ export const NARRATED_STEPS = {
             '--text-size': 'px', '--empty-space': 'part', '--empty-seconds': 's', '--reading-speed': 'n', '--stepped': '', '--solids': 'cpu|gpu', ...DRY_RUN,
         },
     },
+    cost: {
+        note: 'How long one frame takes, what takes the time, and how long the render takes. Draws moments of the film, and writes no movie.',
+        options: { '--scene': 'id,...', '--frame': 't,...', '--range': 'a:b', '--every': 'seconds', '--quality': 'draft|standard|high|master', '--width': 'n', '--most-cost': 'seconds', '--solids': 'cpu|gpu', '--json': '', ...DRY_RUN },
+    },
     stills: { note: 'One full-size still for each beat, or for the times of --frame.', options: { '--scene': 'id,...', '--frame': 't,...', '--name': 'name', '--width': 'n', '--solids': 'cpu|gpu', ...DRY_RUN } },
     sheet: { note: 'Contact sheets of the film.', options: { '--scene': 'id,...', '--name': 'name', '--every': 'seconds|shot', '--range': 'a:b', '--frame': 't,...', '--columns': 'n', '--width': 'n', '--solids': 'cpu|gpu', ...DRY_RUN } },
     poster: { note: 'Write poster.png, the still of a thumbnail: from scenes/poster.ts, or from the moment that the film names.', options: { '--frame': 't', '--width': 'n', ...DRY_RUN } },
@@ -117,6 +125,8 @@ export type NarratedStep = (
     | { kind: 'run'; label: string; command: string; args: string[]; words: string[]; env?: Record<string, string> }
     /** The layout check of a build. A finding stops the build, unless the author allows findings. */
     | { kind: 'check'; label: string; command: string; args: string[]; words: string[]; allowFindings: boolean }
+    /** The budget of a build. A frame that is too slow stops the build, unless the author allows findings. */
+    | { kind: 'cost'; label: string; command: string; args: string[]; words: string[]; allowFindings: boolean }
 ) & {
     /** What the step prints goes to the error stream, because the output of the command is the data of another step. */
     aside?: boolean
@@ -201,6 +211,8 @@ function checkValues(request: NarratedRequest): void {
         const given = value(request, name)
         if (given !== undefined && !(Number.isInteger(Number(given)) && Number(given) > 0)) throw new Error(`${name} must be a whole number over 0, but received ${given}`)
     }
+    const mostCost = value(request, '--most-cost')
+    if (mostCost !== undefined && !(Number(mostCost) > 0)) throw new Error(`--most-cost is the most seconds that a frame may take, such as 1.2, but received ${mostCost}`)
     const jobs = value(request, '--jobs')
     if (jobs !== undefined && jobs !== 'auto' && !/^[1-9]\d*$/.test(jobs)) throw new Error(`--jobs is auto, or a whole number over 0, but received ${jobs}`)
     const solids = value(request, '--solids')
@@ -224,6 +236,12 @@ export function stillTimes(timing: NarrationTiming, scenes: readonly string[] = 
         const target = Math.max(beat.start, beat.end - (last ? 0.45 : 0.05))
         return Math.round(target * 100) / 100
     }))
+}
+
+/** Where the scenes of a timing are in the film. A timing with estimated times has them too. */
+function timedScenes(timing: NarrationTiming & { tail?: number }): Pick<NarratedParticulars, 'scenes' | 'gap' | 'length'> {
+    const voice = narration(new Stage({}), timing, { captions: false, chapters: false })
+    return { scenes: voice.scenes.map(({ id, start, end }) => ({ id, start, end })), gap: voice.gap, length: voice.duration + voice.gap + (timing.tail ?? 0) }
 }
 
 /** The options of a request as words, for the tool or the command that takes them as they are. */
@@ -256,6 +274,21 @@ function beatStep(folder: string): NarratedStep {
 function solidsArgs(request: NarratedRequest, film: NarratedParticulars): string[] {
     const solids = value(request, '--solids') ?? film.render.solids
     return solids ? ['--solids', solids] : []
+}
+
+/** What measures the frames of the film. */
+function costArgs(request: NarratedRequest, film: NarratedParticulars, more: readonly string[]): string[] {
+    const most = value(request, '--most-cost') ?? film.render.mostCost
+    return ['film', film.entry, '--cost', '--look', film.look, ...(most === undefined ? [] : ['--most-cost', String(most)]), ...solidsArgs(request, film), ...more]
+}
+
+/** The step of a build that measures the frames before the render, with what the render has. */
+function costStep(request: NarratedRequest, film: NarratedParticulars, self: readonly string[], more: readonly string[], draft: boolean): NarratedStep {
+    const { label, command, args, words } = vizmatic(self, 'cost', costArgs(request, film, more))
+    return {
+        kind: 'cost', label, command, args, words, allowFindings: request.options.has('--allow-findings'),
+        ...(draft ? { skip: `a draft draws fewer samples. To measure the delivered movie: vizmatic narrated cost ${request.shown}` } : { why: `film.json says that a frame takes ${film.render.mostCost} s at the most` }),
+    }
 }
 
 function checkArgs(request: NarratedRequest, film: NarratedParticulars, more: readonly string[] = []): string[] {
@@ -294,7 +327,7 @@ function buildTarget(request: NarratedRequest, film: NarratedParticulars): Build
 }
 
 /** The part of the film that a draft of some scenes shows: from just before its first scene opens to the start of the scene after its last one. */
-function sceneRange(film: NarratedParticulars, scenes: readonly string[]): [number, number] | undefined {
+function sceneRange(film: Pick<NarratedParticulars, 'scenes' | 'gap' | 'length'>, scenes: readonly string[]): [number, number] | undefined {
     const chosen = film.scenes.filter((scene) => scenes.includes(scene.id))
     if (chosen.length === 0) return undefined
     const round = (seconds: number) => Math.round(seconds * 100) / 100
@@ -325,11 +358,12 @@ export function buildSteps(request: NarratedRequest, film: NarratedParticulars, 
     const check = checkArgs(request, film, ['--motion'])
     const range = partial ? sceneRange(film, target.scenes) : undefined
     const movie = join('dist', `${target.name}.mp4`)
+    // The render takes the dither options as they are, in the order given: its last one decides.
+    const dither = [...request.options.keys()].filter((name) => name === '--dither' || name === '--no-dither')
     const render = vizmatic(self, 'render', [
         'film', film.entry, '--name', target.name, '--quality', target.quality, '--out', 'dist', '--look', film.look, '--format', 'mp4', '--workers', workers, ...(jobs === '1' ? [] : ['--jobs', jobs]), '--audio', 'narration.wav', ...(film.peak === undefined ? [] : ['--audio-peak', String(film.peak)]), ...solidsArgs(request, film),
         ...(range ? ['--range', `${range[0]}:${range[1]}`] : []),
-        // The render takes the dither options as they are, in the order given: its last one decides.
-        ...[...request.options.keys()].filter((name) => name === '--dither' || name === '--no-dither'),
+        ...dither,
     ], partial ? { VIZMATIC_SCENES: target.scenes.join(',') } : undefined)
     const again = `vizmatic narrated beats ${request.shown}`
     const composed = score ?? { ran: film.score?.current === false, moved: film.score?.moves ?? false }
@@ -349,6 +383,7 @@ export function buildSteps(request: NarratedRequest, film: NarratedParticulars, 
         partial
             ? { kind: 'check', label: 'check', command: node!, args: [...script, ...check], words: ['vizmatic', ...check], allowFindings: true, skip: `a check of some scenes would report the other scenes as empty frames. To check the film: vizmatic narrated check ${request.shown} --motion` }
             : { kind: 'check', label: 'check', command: node!, args: [...script, ...check], words: ['vizmatic', ...check], allowFindings: request.options.has('--allow-findings'), why: 'the picture can change with any file of the film' },
+        ...(film.render.mostCost === undefined ? [] : [costStep(request, film, self, ['--quality', target.quality, '--workers', workers, ...dither], target.draft)]),
         // The render writes the movie under its own name. No step writes to the path of another movie.
         { ...render, why: partial ? `a draft of ${target.scenes.join(', ')} alone` : target.draft ? 'a draft of the whole film' : 'the delivered movie' },
         { ...tool('record', request.folder, [movie]), ...(partial ? { skip: 'a movie of some scenes has no timing of its own' } : { why: 'the movie keeps the timing of its picture, for the resound and sync steps' }) },
@@ -395,6 +430,12 @@ export function planNarrated(request: NarratedRequest, film: NarratedParticulars
             return [...(film.marks ? [{ ...marksStep(film, self), ...(request.options.has('--json') ? { aside: true } : {}) }] : []), tool('mix', request.folder, optionWords(request))]
         case 'check':
             return [vizmatic(self, 'check', checkArgs(request, film, optionWords(request, [...request.options.keys()].filter((name) => name !== '--solids'))))]
+        case 'cost': {
+            const scenes = scenesOf(request), range = scenes.length > 0 ? sceneRange(timing ? timedScenes(timing) : film, scenes) : undefined
+            return [vizmatic(self, 'cost', costArgs(request, film, [
+                ...(range && !request.options.has('--range') && !request.options.has('--frame') ? ['--range', `${range[0]}:${range[1]}`] : []), ...optionWords(request, ['--frame', '--range', '--every', '--quality', '--width', '--json']),
+            ]), scenes.length > 0 ? { VIZMATIC_SCENES: scenes.join(',') } : undefined)]
+        }
         case 'stills': {
             const times = value(request, '--frame') ?? stillTimes(timing ?? { scenes: [] }, scenesOf(request)).join(',')
             if (times === '') throw new Error('vizmatic narrated stills found no beat. Give the times with --frame.')
@@ -531,19 +572,51 @@ export function checkOutcome(report: CheckReport, allowFindings: boolean): { lin
     return { lines, stop: `the check has ${lines.length} finding(s), so the build stops before the render. Fix them, or build with them: add --allow-findings` }
 }
 
-/** Run the layout check of a build. The findings are in what it returns, and so is the reason to stop the build. */
-async function runCheck(step: Extract<NarratedStep, { kind: 'check' }>, request: NarratedRequest, runner: StepRunner): Promise<{ findings: CheckFinding[]; stop?: string }> {
-    const result = await runCommand(step.command, [...step.args, '--json'], request, runner, stepEnvironment(request), 'kept')
-    let report: CheckReport | undefined
-    const stdout = result.stdout
+/** The report that a command printed as JSON. The film can print before it. */
+function reportIn<T>(stdout: string, right: (parsed: T) => boolean): T | undefined {
     for (let start = stdout.indexOf('{'); start >= 0; start = stdout.indexOf('{', start + 1)) {
         try {
-            const parsed = JSON.parse(stdout.slice(start)) as CheckReport
-            if (parsed && Array.isArray(parsed.files)) { report = parsed; break }
+            const parsed = JSON.parse(stdout.slice(start)) as T
+            if (parsed && right(parsed)) return parsed
         } catch {
             // Skip earlier braces printed by user code before the JSON report.
         }
     }
+    return undefined
+}
+
+/**
+ * What the budget of a build says, and if the build stops. A moment that other programs or a machine with no GPU can have
+ * made slow is a warning: a build must not stop for what the film is not.
+ */
+export function budgetOutcome(cost: Pick<FilmCost, 'over' | 'unsure' | 'mostCost'>, allowFindings: boolean): { lines: string[]; stop?: string } {
+    const sure = cost.over - cost.unsure, lines = cost.unsure > 0 ? [`cost: warning: ${cost.unsure} moment${cost.unsure === 1 ? '' : 's'} over ${cost.mostCost} s ${cost.unsure === 1 ? 'does' : 'do'} not count, because other programs or a machine with no GPU can be the reason`] : []
+    if (sure === 0) return { lines: [...lines, `cost: no ${cost.unsure > 0 ? 'other ' : ''}moment takes more than ${cost.mostCost} s`] }
+    const said = `${sure} moment${sure === 1 ? ' takes' : 's take'} more than ${cost.mostCost} s`
+    if (allowFindings) return { lines: [...lines, `cost: ${said}, allowed by --allow-findings`] }
+    return { lines, stop: `${said}, so the build stops before the render. Make them faster, raise render.mostCost in film.json, or build with them: add --allow-findings` }
+}
+
+/** Measure the frames of a build. The table goes to the log, and the reason to stop the build is in what it returns. */
+async function runCost(step: Extract<NarratedStep, { kind: 'cost' }>, request: NarratedRequest, runner: StepRunner): Promise<string | undefined> {
+    const release = await runner.turn?.(step.label)
+    try {
+        const result = await runCommand(step.command, [...step.args, '--json'], request, runner, stepEnvironment(request), 'kept')
+        if (runner.signal?.aborted) throw stopped()
+        const report = reportIn<{ films: (FilmCost & { source: string })[] }>(result.stdout, ({ films }) => Array.isArray(films)), cost = report?.films[0]
+        if (!cost) throw failure(step, result) ?? new Error('the cost printed no report')
+        const { costLines } = await import('./film-cost'), outcome = budgetOutcome(cost, step.allowFindings)
+        for (const line of [...costLines(cost.source, cost), ...outcome.lines]) runner.line(line)
+        return outcome.stop
+    } finally {
+        release?.()
+    }
+}
+
+/** Run the layout check of a build. The findings are in what it returns, and so is the reason to stop the build. */
+async function runCheck(step: Extract<NarratedStep, { kind: 'check' }>, request: NarratedRequest, runner: StepRunner): Promise<{ findings: CheckFinding[]; stop?: string }> {
+    const result = await runCommand(step.command, [...step.args, '--json'], request, runner, stepEnvironment(request), 'kept')
+    const { stdout } = result, report = reportIn<CheckReport>(stdout, ({ files }) => Array.isArray(files))
     if (!report) {
         // The check prints its reason as the report. A log of a batch must hold it.
         if (runner.log !== undefined && stdout) runner.line(stdout.trim())
@@ -677,6 +750,9 @@ export async function runBuild(request: NarratedRequest, self: readonly string[]
                         const outcome = await runCheck(step, request, runner)
                         findings = outcome.findings
                         if (outcome.stop) throw new BuildError(outcome.stop, step.label, outcome.findings)
+                    } else if (step.kind === 'cost') {
+                        const stop = await runCost(step, request, runner)
+                        if (stop) throw new BuildError(stop, step.label, findings)
                     } else {
                         await runStep(step, request, runner)
                     }
@@ -869,7 +945,7 @@ async function runLocked(request: NarratedRequest, dryRun: boolean, runner: Step
         await makePoster(request, film, self, runner, dryRun)
         return
     }
-    const needsTiming = request.command === 'stills' && !request.options.has('--frame')
+    const needsTiming = request.command === 'stills' && !request.options.has('--frame') || request.command === 'cost' && request.options.has('--scene')
     const timing = needsTiming ? JSON.parse(await readFile(join(request.folder, 'timing.json'), 'utf8')) as NarrationTiming : undefined
     for (const step of planNarrated(request, film, self, timing)) {
         runner.line(`> ${shown(step)}`)

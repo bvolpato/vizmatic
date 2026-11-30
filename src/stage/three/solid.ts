@@ -7,7 +7,7 @@ import { Node, objectName } from '../node'
 import type { Block } from '../layout'
 import type { ColorInput } from '../color'
 import { apply, matScale, rectPath, type Vec } from '../geometry'
-import { clock, notInShot, standsIn } from '../track'
+import { clock, notInShot, spending, standsIn } from '../track'
 import type { ShaderCamera } from '../shader'
 import { isSharp } from '../camera-path'
 import { sub } from './solid-geometry'
@@ -222,7 +222,7 @@ export class Solid3D extends Node {
         const by = clock.canvas?.solids?.by ?? 'auto'
         if (this.shown?.time !== time || this.shown.part !== clock.part || this.shown.by !== by) {
             const { must, may } = this.gpuOnly, { number = null } = this
-            this.shown = { time, part: clock.part, by, made: solidImage(number ?? otherOf(), this.parts, this.options, this.size[0], this.size[1], time, by, must.length + may.length === 0) }
+            this.shown = { time, part: clock.part, by, made: spending(this.label || 'solid3d', 'solids', () => solidImage(number ?? otherOf(), this.parts, this.options, this.size[0], this.size[1], time, by, must.length + may.length === 0)) }
             this.shadows = Math.max(this.shadows, this.shown.made?.shadows ?? 0)
             if (!this.opens && this.options.aperture !== undefined) this.opens = read(this.options.aperture, time) > 0
             if (number === null && clock.canvas?.solids && clock.canvas.solids.reason === null) noteSolids(clock.canvas.solids, this)

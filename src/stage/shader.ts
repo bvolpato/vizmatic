@@ -20,7 +20,7 @@ import { penShape } from './three/sight'
 import { image } from './shapes'
 import type { Value } from './anim'
 import { text, type TextOptions } from './text'
-import { clock, standsIn } from './track'
+import { clock, spending, standsIn } from './track'
 
 type Vec3 = readonly [number, number, number]
 /** A value, or a function of the time of the film in seconds. */
@@ -446,17 +446,17 @@ export class ShaderNode extends Node {
         const moving = uses || moves(options.camera) || Object.values(options.camera ?? {}).some(moves) || Object.values(options.uniforms ?? {}).some(moves) || Object.values(options.points ?? {}).some((p) => Object.values(p).some(moves))
         // The shutter is open around the time of the picture, so that what moves is where `spot` says. A film has no time before 0.
         const times = !moving ? [time] : shutter === 0 || all === 1 ? [time] : Array.from({ length: all }, (_, i) => Math.max(0, time + shutter * ((i + 0.5) / all - 0.5)))
-        const uniforms = Object.entries(options.uniforms ?? {}).map(([name, value]) => this.uniform(name, value, times))
+        const uniforms = Object.entries(options.uniforms ?? {}).map(([name, value]) => spending(who, `uniform ${name}`, () => this.uniform(name, value, times)))
         let camera: Float32Array | null = null, still = true
         if (entry === 'light') {
-            const moments = times.map((t) => at(t, () => this.cameraAt(t))), one = moments.every((m) => m.every((v, i) => v === moments[0]![i]))
+            const moments = spending(who, 'camera', () => times.map((t) => at(t, () => this.cameraAt(t)))), one = moments.every((m) => m.every((v, i) => v === moments[0]![i]))
             still = one
             camera = new Float32Array(times.length * CAMERA_NUMBERS)
             moments.forEach((m, i) => camera!.set(one ? moments[0]! : m, i * CAMERA_NUMBERS))
         }
-        const points = Object.entries(options.points ?? {}).map(([name, value]) => this.points(name, value, time, shutter))
+        const points = Object.entries(options.points ?? {}).map(([name, value]) => spending(who, `points ${name}`, () => this.points(name, value, time, shutter)))
         const layers: GpuLayer[] = []
-        const textures = Object.entries(options.textures ?? {}).map(([name, value]) => this.texture(name, at(time, () => read(value, time)), layers, around))
+        const textures = Object.entries(options.textures ?? {}).map(([name, value]) => spending(who, `texture ${name}`, () => this.texture(name, at(time, () => read(value, time)), layers, around)))
         const data: ShaderData = { glsl: options.glsl, entry, returns: this.returns, up: options.up ?? 'z', uniforms, textures, points, camera, times: uses ? times : times.map(() => 0), ...(options.mostLight !== undefined && develop.exposure! > 0 ? { mostLight: options.mostLight / develop.exposure! } : {}) }
         // What is at rest keeps its noise, so that it is drawn one time. With a shutter that is shut, nobody knows if it is at rest.
         const rests = !moving || times.length > 1 && !uses && still && uniforms.every((u) => u.moments === 1) && points.every((p) => p.at === p.to)

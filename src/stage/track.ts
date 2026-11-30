@@ -41,6 +41,29 @@ export const clock = {
     making: null as string | null,
     /** The seconds that the picture of a shader or of solids may be late, for one who looks at what is drawn over it. */
     late: 0,
+    /** What the JavaScript of a frame takes, for `vizmatic film --cost`, or null when nobody asks. */
+    spent: null as null | Spent[],
+}
+
+/** The time that one part of a frame takes in JavaScript. */
+export interface Spent {
+    /** Whose it is, such as `shader 'night'`, and what it is, such as `uniform cells`. */
+    readonly who: string
+    readonly what: string
+    /** Milliseconds. */
+    readonly ms: number
+}
+
+/** Run a part of a frame, and note its time when somebody asks. */
+export function spending<T>(who: string, what: string, run: () => T): T {
+    const { spent } = clock
+    if (!spent) return run()
+    const started = performance.now()
+    try {
+        return run()
+    } finally {
+        spent.push({ who, what, ms: performance.now() - started })
+    }
 }
 
 /** True when a picture of a time before can stand for the picture of this time. */

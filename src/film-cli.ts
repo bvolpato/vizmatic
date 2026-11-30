@@ -47,6 +47,10 @@ export interface FilmArgs {
     marks?: string
     /** Tiles in a row of a contact sheet. */
     columns?: number
+    /** Measure what the frames cost, and write nothing. */
+    cost: boolean
+    /** The most seconds that a frame may take. */
+    mostCost?: number
     poster: boolean
     formats: FilmFormat[]
     workers?: number
@@ -169,7 +173,7 @@ function parseRange(value: string): { from?: number; to?: number } {
 
 export function parseFilmArgs(argv: readonly string[]): FilmArgs {
     const args: FilmArgs = {
-        inputs: [], outDir: 'dist/films', looks: [], quality: 'standard', frames: [], sheet: false, poster: false, formats: [], json: false,
+        inputs: [], outDir: 'dist/films', looks: [], quality: 'standard', frames: [], sheet: false, cost: false, poster: false, formats: [], json: false,
     }
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i]!
@@ -246,6 +250,8 @@ export function parseFilmArgs(argv: readonly string[]): FilmArgs {
             }
             case '--sheet': args.sheet = true; break
             case '--marks': args.marks = requireValue(argv, i++, arg); break
+            case '--cost': args.cost = true; break
+            case '--most-cost': args.mostCost = positiveNumber(requireValue(argv, i++, arg), arg); break
             case '--columns': args.columns = positiveInteger(requireValue(argv, i++, arg), arg); break
             case '--format': {
                 for (const part of requireValue(argv, i++, arg).split(',')) {
@@ -264,6 +270,10 @@ export function parseFilmArgs(argv: readonly string[]): FilmArgs {
     if (args.every !== undefined && args.frames.length > 0) throw new Error('Use --frame or --every, not both: --frame lists times, and --every samples the film at an interval.')
     if (args.columns !== undefined && !args.sheet) throw new Error('--columns sets the width of a contact sheet, so it needs --sheet.')
     if (args.marks !== undefined && args.inputs.length !== 1) throw new Error('--marks writes the marks of one film, so it needs one film file.')
+    if (args.mostCost !== undefined && !args.cost) throw new Error('--most-cost is the most seconds that a frame may take, so it needs --cost.')
+    if (args.cost && (args.sheet || args.poster || args.formats.length > 0 || args.marks !== undefined)) throw new Error('--cost measures frames and writes no file, so it takes no --format, --sheet, --poster or --marks.')
+    if (args.cost && args.jobs !== undefined) throw new Error('--cost measures the render in one process. Leave --jobs out: the report says what limits each shot, and more processes help a shot that JavaScript limits.')
+    if (args.cost && args.looks.length > 1) throw new Error('--cost measures one look. Give one, such as --look midnight.')
     if (args.name !== undefined && args.inputs.length !== 1) throw new Error('--name names the output of one film, so it needs one film file.')
     return args
 }
@@ -529,10 +539,50 @@ export async function drawFilmStill(file: string, load: FilmLoader, path: string
     }
 }
 
+/** Measure what the frames of films cost. With a budget, a film over it ends the command with an exit code. */
+async function runCost(args: FilmArgs, files: readonly string[], load: FilmLoader): Promise<void> {
+    const { filmCost, printFilmCost } = await import('./film-cost')
+    const controller = new AbortController(), abort = () => controller.abort()
+    process.once('SIGINT', abort)
+    process.once('SIGTERM', abort)
+    const films: object[] = []
+    let ok = true
+    try {
+        for (const file of files) {
+            const started = performance.now(), definition = await loadFilmDefinition(file, load)
+            const compiled = await definition.compile({
+                ...(args.looks[0] ? { look: args.looks[0] } : {}), ...(args.fps ? { fps: args.fps } : {}),
+                ...(args.background !== undefined ? { background: args.background } : {}), ...(args.solids ? { solids: args.solids } : {}),
+            })
+            const source = relative(process.cwd(), file)
+            rememberGpuSource(compiled, file)
+            // The solids and the GPU pictures of a shot are known when the shot is made.
+            await compiled.prepare?.(args.frames.length > 0 ? args.frames : { from: args.from, to: args.to })
+            const compileMs = performance.now() - started
+            await chooseSolids(compiled)
+            const live = process.stderr.isTTY === true && !args.json
+            const cost = await filmCost(compiled, {
+                quality: args.quality, dither: args.dither, motionBlur: args.motionBlur, shutter: args.shutter, workers: args.workers, width: args.width, from: args.from, to: args.to,
+                backend: args.backend, h264Encoder: args.encoder, ffmpegPath: args.ffmpegPath, times: args.frames, every: args.every === 'shot' ? undefined : args.every, mostCost: args.mostCost, compileMs, signal: controller.signal,
+                ...(live ? { onMoment: (done: number, count: number) => { process.stderr.write(done < count ? `\r\x1b[2K${source}  moment ${done + 1}/${count}` : '\r\x1b[2K') } } : {}),
+            })
+            ok &&= cost.ok
+            films.push({ source, title: compiled.title, ...cost })
+            if (!args.json) printFilmCost(source, cost)
+        }
+        if (args.json) process.stdout.write(`${JSON.stringify({ schemaVersion: 1, command: 'cost', ok, films }, (_key, value: unknown) => (typeof value === 'number' ? Math.round(value * 1e4) / 1e4 : value), 2)}\n`)
+        if (!ok) process.exitCode = 1
+    } finally {
+        process.removeListener('SIGINT', abort)
+        process.removeListener('SIGTERM', abort)
+    }
+}
+
 /** Render films for every requested look and format, then write a manifest. */
 export async function runFilmCommand(args: FilmArgs, files: readonly string[], stems: Map<string, string>, load: FilmLoader): Promise<void> {
     if (files.length === 0) throw new Error('No film files were found.')
     if (args.marks !== undefined) return writeMarks(args, files[0]!, load)
+    if (args.cost) return runCost(args, files, load)
     if (args.formats.length === 0 && args.frames.length === 0 && args.every === undefined && !args.sheet) args.formats = ['mp4']
     if (args.jobs !== undefined && !args.formats.includes('mp4')) throw new Error(`--jobs renders an MP4 in parts, and this command writes ${args.formats.length > 0 ? args.formats.join(' and ') : 'stills'}. Leave --jobs out, or add --format mp4.`)
     const say = (line: string) => {

@@ -126,6 +126,11 @@ describe('the films of a batch', () => {
         order.length = 0
         await Promise.all([film('a', 'render'), film('b', 'render')])
         expect(order.slice(0, 2)).toEqual(['a starts', 'b starts'])
+        // Two that measure would measure each other. A voice does not wait for one.
+        order.length = 0
+        await Promise.all([film('a', 'cost'), film('b', 'cost'), film('v', 'voice')])
+        expect(order.filter((line) => !line.startsWith('v'))).toEqual(['a starts', 'a ends', 'b starts', 'b ends'])
+        expect(order.indexOf('v starts')).toBeLessThan(order.indexOf('a ends'))
     })
 
     it('come out as a table, with the next command for each one that failed', () => {

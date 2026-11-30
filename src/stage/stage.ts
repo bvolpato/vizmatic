@@ -6,7 +6,7 @@ import type { GpuLayer } from './gpu-picture'
 import { resolveLook, type Look, type LookName } from './look'
 import { Node, allWithMattes, mountTree, type StageImage } from './node'
 import { isImageAsset, resolveLegacyImage, validateStageImage, ImageAssetError, type ImageAsset } from './image'
-import { clock } from './track'
+import { clock, spending, type Spent } from './track'
 import { fadeOut, stagger, Value, type Anim, type Target } from './anim'
 import { focusOn, resetCamera, type FocusOptions } from './camera'
 import { fontBytes, fontNames, fontSources, type FontFamily } from './font'
@@ -629,7 +629,7 @@ export class CompiledFilm {
         clock.frame++
         try {
             for (const updater of stage.updaters) {
-                if (t >= updater.from && t <= updater.to) updater.fn(updater.node, t)
+                if (t >= updater.from && t <= updater.to) spending('the film', 'updates', () => updater.fn(updater.node, t))
             }
             const camera = stage.camera
             const sx = camera.get('sx'), sy = camera.get('sy')
@@ -662,6 +662,19 @@ export class CompiledFilm {
             clock.canvas = previous.canvas
             clock.part = previous.part
             clock.late = previous.late
+        }
+    }
+
+    /**
+     * Internal. The draw list at a time, and what its JavaScript takes. `vizmatic film --cost` calls it, and it can change.
+     * @internal
+     */
+    costOf(time: number, part: typeof clock.part = null): { frame: Frame; spent: readonly Spent[] } {
+        const spent: Spent[] = clock.spent = []
+        try {
+            return { frame: this.frame(time, part), spent }
+        } finally {
+            clock.spent = null
         }
     }
 

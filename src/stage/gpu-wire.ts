@@ -18,6 +18,8 @@ export interface GpuFrameJob {
     pictures?: boolean
     /** The GPU was started again, so the page forgets what it keeps there. */
     fresh?: boolean
+    /** Measure what the job costs. */
+    timed?: boolean
 }
 
 /** A job for the bytes of one GPU picture. */
@@ -27,6 +29,7 @@ export interface GpuPictureJob {
     width: number
     height: number
     fresh?: boolean
+    timed?: boolean
 }
 
 export interface GpuFilmJob extends Omit<GpuFrameJob, 'frames'> { times: readonly number[] }
