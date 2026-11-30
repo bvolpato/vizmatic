@@ -7,6 +7,7 @@ dependencies are."""
 import hashlib
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -21,6 +22,8 @@ import tempo
 TICK = 0.001
 # A movie ends on a whole frame, so it can be this much longer or shorter than its timeline.
 SAME_LENGTH = 0.1
+# A meter shows one decimal, so a figure that is nearer to its limit than this is on it.
+NEAR = 0.05
 
 
 class FilmError(Exception):
@@ -64,9 +67,28 @@ class Film:
             "chimes": mix.get("chimes"),
             "effects": mix.get("effects"),
             # -13 and -13.0 are one level, and a mix does not go stale when one is written as the other.
-            "music": {key: value if key == "wav" else float(value) for key, value in {**checks.MUSIC, **mix["music"]}.items()} if "music" in mix else None,
+            "music": {key: value if isinstance(value, str) else float(value) for key, value in {**checks.MUSIC, **mix["music"]}.items()} if "music" in mix else None,
             "polish": mix.get("polish", False),
-            "loudness": float(mix["loudness"]) if "loudness" in mix else None,
+            # A film that names its loudness in the target only is made at that loudness.
+            "loudness": next((float(given["loudness"]) for given in (mix, mix.get("target", {})) if "loudness" in given), None),
+            "peak": float(mix["target"]["peak"]) if "peak" in mix.get("target", {}) else None,
+            # The target is what a mix is measured against, so a change of it is a new mix only where the mix follows it.
+            "under": self.target["under"] if mix.get("music", {}).get("level") == "auto" else None,
+        }
+
+    @property
+    def target(self):
+        """What the mix is measured against: how far the music is under the voice, the loudness, and the true peak. A pad is
+        a floor under the film and not a score, so with no target of its own it is only held off the voice."""
+        mix = self.given.get("mix", {})
+        given = mix.get("target", {})
+        low, high = given.get("under", checks.TARGET["under"])
+        scored = "music" in mix or self.plan is not None
+        return {
+            "under": [float(low), float(high) if scored or "under" in given else None],
+            # A film that names no loudness is measured against the one that it is made at.
+            "loudness": float(given.get("loudness", mix.get("loudness", checks.LOUDNESS))),
+            "peak": float(given.get("peak", checks.TARGET["peak"])),
         }
 
     @property
@@ -259,6 +281,14 @@ def file_hash(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
+def true_peak(sound):
+    """The true peak of a sound, or of the sound of a movie, in dBFS (ITU-R BS.1770), or None when this FFmpeg cannot measure
+    it. Every step and the build read it with this one meter, so no two of them can say another thing of one sound."""
+    said = subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-i", str(sound), "-map", "0:a:0", "-af", "ebur128=peak=true:framelog=verbose", "-f", "null", "-"], capture_output=True, encoding="utf-8", errors="replace").stderr
+    found = re.search(r"Peak:\s*(-?[\d.]+|-inf) dBFS", said[said.rfind("Summary:"):]) if "Summary:" in said else None
+    return float(found[1]) if found else None
+
+
 def write_json(path, content):
     """Write a small file in one step: a reader never sees half of it."""
     part = path.with_name(f".{path.name}.{os.getpid()}")
@@ -293,7 +323,7 @@ def mix_record(root):
 
 def mix_inputs(found):
     """A short name for all that a mix is made from: the timing, the mix of film.json, and the tools that mix."""
-    names = ("mix.py", "soundbed.py", "studio.py", "checks.py", "film.py", "sounds.py", "foley.py", "acoustics.py")
+    names = ("mix.py", "soundbed.py", "studio.py", "checks.py", "film.py", "sounds.py", "foley.py", "acoustics.py", "meter.py", "fader.py", "loudness.py")
     tools = hashlib.sha256(b"".join((Path(__file__).parent / name).read_bytes() for name in names)).hexdigest()
     path = found.root / checks.MARKS
     # A mark that moves moves its sound. A film with no effect on a mark does not read the file.
@@ -314,10 +344,20 @@ def authored_wavs(found, read):
     return wavs
 
 
-def write_mix_record(found, wav_hashes=None):
-    """Say beside the takes what narration.wav was made from, so that a build can leave a mix that is current."""
+def write_mix_record(found, wav_hashes=None, level=None):
+    """Say beside the takes what narration.wav was made from, so that a build can leave a mix that is current. `level` is
+    the level of the music, for a film that does not say it."""
     write_json(mix_record(found.root), {"inputs": mix_inputs(found), "sound": file_hash(found.root / "narration.wav"),
-                                        "wavs": wav_hashes or {}})
+                                        "wavs": wav_hashes or {}, **({} if level is None else {"level": round(level, 2)})})
+
+
+def mixed_level(found):
+    """The level of the music in the mix that is there, for a film that does not say it, or None."""
+    try:
+        level = json.loads(mix_record(found.root).read_text()).get("level")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return level if checks.number(level) else None
 
 
 def mix_state(found):

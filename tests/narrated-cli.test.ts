@@ -91,6 +91,8 @@ describe('the steps of vizmatic narrated', () => {
         expect(steps[0]).toMatchObject({ command: 'uv', args: ['run', expect.stringMatching(/tools\/narration\/voice\.py$/), '/films/toto'] })
         expect(steps[3]).toMatchObject({ kind: 'check', allowFindings: false, command: 'node', args: ['cli.js', 'check', 'toto.ts', '--look', 'midnight', '--text-margin', '30', '--motion'] })
         expect(plan(['build', '.', '--allow-findings'])[3]).toMatchObject({ kind: 'check', allowFindings: true })
+        // The peak that film.json gives is the limit of the movie too.
+        expect(words(plan(['build', '.'], { peak: -2 }))[4]).toContain(' --audio narration.wav --audio-peak -2')
     })
 
     it('runs the steps that have work to do, and says why it runs or skips each one', () => {
@@ -284,6 +286,10 @@ describe('the steps of vizmatic narrated', () => {
         expect(words(plan(['resound', '.', '--draft']))).toEqual(['uv run tools/narration/resound.py . --draft'])
         expect(words(plan(['transcribe', '.', 'hook/1', 'close']))).toEqual(['uv run tools/narration/transcribe.py . hook/1 close'])
         expect(words(plan(['probe', '.', '--draft']))).toEqual(['uv run tools/narration/probe.py . --draft'])
+        expect(words(plan(['mix', '.', '--json'], { marks: true }))).toEqual(['vizmatic film film.ts --marks audio/marks.json --look midnight', 'uv run tools/narration/mix.py . --json'])
+        // The loudness is of the mix, of the delivered movie, of its draft, or of a movie that has a path from where the person is.
+        expect(words(plan(['loudness', '.', '--movie', '--json']))).toEqual(['uv run tools/narration/loudness.py . --movie --json'])
+        expect(words(plan(['loudness', '/films/toto', 'other.mp4']))).toEqual([`uv run tools/narration/loudness.py . ${resolve('other.mp4')}`])
         // The tool runs in the folder of the film, so a path that the person gives is made absolute.
         expect(words(plan(['sync', '.', 'out/movie.mp4']))).toEqual([`uv run tools/narration/sync.py . ${resolve('out/movie.mp4')}`])
         expect(words(plan(['lag', '.']))).toEqual(['uv run tools/narration/lag.py .'])
@@ -305,7 +311,7 @@ describe('the steps of vizmatic narrated', () => {
         expect(() => parseNarratedArgs(['build', '.', '--name', 'My-Film'])).toThrow('Unknown option --name for vizmatic narrated build')
         // The voice step makes the voice of the whole film. A movie of some scenes is a draft build.
         expect(() => parseNarratedArgs(['voice', '.', '--scene', 'question'])).toThrow('Unknown option --scene for vizmatic narrated voice. Its options are: --dry-run')
-        expect(() => parseNarratedArgs(['mix', '.', '--seed', '3'])).toThrow('Unknown option --seed for vizmatic narrated mix. Its options are: --dry-run')
+        expect(() => parseNarratedArgs(['mix', '.', '--seed', '3'])).toThrow('Unknown option --seed for vizmatic narrated mix. Its options are: --json, --dry-run')
         expect(() => parseNarratedArgs(['lag', '.', '--draft'])).toThrow('Unknown option --draft for vizmatic narrated lag')
         expect(() => parseNarratedArgs(['check', '.', '--draft'])).toThrow('Unknown option --draft for vizmatic narrated check')
         expect(() => parseNarratedArgs(['stills', '.', '--every', '3'])).toThrow('Unknown option --every for vizmatic narrated stills')

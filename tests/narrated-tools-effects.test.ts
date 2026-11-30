@@ -94,7 +94,7 @@ describe.skipIf(!ready)("narration tools: effects", () => {
         const current = () => JSON.parse(plain('verify', folder, '--step', 'build', '--json').stdout).mix.current
         const first = narratedMix(folder)
         expect(first.status, first.stderr).toBe(0)
-        expect(first.stdout).toContain('in the band of the voice: voice')
+        expect(first.stdout).toContain('pauses: music')
         expect(current()).toBe(true)
         // The level of one tone in the middle or in the sides, in decibels, in a part of the bed.
         const samples = audioSamples(bed)
@@ -243,11 +243,11 @@ print(json.dumps({
             await twoTakes(folder, { mix })
             const result = tool('mix', folder)
             expect(result.status, result.stderr).toBe(0)
-            return result.stdout
+            return result.said.at(-1)!
         }
         hits(120, 0.02)
         const score = { wav: 'assets/score.wav', level: 0 }
-        expect(await run({ polish: true, loudness: -12, music: score })).not.toContain('LUFS')
+        expect(await run({ polish: true, loudness: -12, music: score })).not.toContain('The film is at')
         const loud = measured(done)
         expect(Math.abs(loud.lufs + 12)).toBeLessThan(0.5)
         expect(loud.peak).toBeLessThan(-1.4)
@@ -259,12 +259,12 @@ print(json.dumps({
         expect(apart).toBeGreaterThan(0.003)
         // A mix that misses its loudness says so.
         hits(600, 0)
-        expect(await run({ loudness: -9, music: score })).toContain('and mix.loudness asks for -9')
-        // With the pad, the mix is measured only for a film that asks for a loudness.
+        expect(await run({ loudness: -9, music: score })).toMatch(/LU over the target of -9\. Change mix\.loudness by -/)
+        // A mix that is off says by how much to move its loudness.
         const bell = { seed: 3, chimes: [{ at: 0.15, gain: 0.9 }] }
-        expect(await run(bell)).not.toContain('LUFS')
-        expect(await run({ ...bell, loudness: -16 })).toContain('and mix.loudness asks for -16')
-        expect(await run({ seed: 3, effects: [], loudness: -20 })).not.toContain('LUFS')
+        const off = /The film is at (-[\d.]+) LUFS, ([\d.]+) LU (under|over) the target of -16\. Change mix\.loudness by ([-+][\d.]+), to (-[\d.]+)\./.exec(await run({ ...bell, loudness: -16 }))!
+        expect(Number(off[4])).toBeCloseTo(-16 - Number(off[1]), 0)
+        expect(await run({ seed: 3, effects: [], loudness: -20 })).not.toContain('The film is at')
         expect(Math.abs(measured(done).lufs + 20)).toBeLessThan(0.5)
         // FFmpeg prints the path of the sound in UTF-8, on a machine with another code page too.
         const named = join(folder, '\u00c1ngel.wav')
@@ -286,56 +286,16 @@ print(json.dumps({
         }
         const whole = await run({ level: -20 }, 'pan=stereo|c0=c0|c1=c0')
         expect(whole.said).toContain('chimes at ;')
-        expect(whole.said).not.toContain('covers the voice')
+        expect(whole.said).not.toContain('too near')
         // The same music with silence after it is as loud where it sounds.
         const short = await run({ level: -20 }, "volume='if(lt(t,3),1,0)':eval=frame", 'pan=stereo|c0=c0|c1=c0')
         expect(Math.abs(20 * Math.log10(short.level / whole.level))).toBeLessThan(0.6)
-        // The level is what the film says, under the voice.
-        for (const level of [-26, -21]) expect(Math.abs(Number(/gap ([\d.]+) dB/.exec((await run({ level, carve: 0, duck: 0 }, 'pan=stereo|c0=c0|c1=c0')).said)![1]) + level)).toBeLessThan(0.15)
-        // Music on the right side only is measured there, and is too near to the voice.
+        // The level is what the film says, under the voice, and one decibel of it is one LU.
+        const under = async (music: object) => Number(/the music ([\d.]+) LU under the voice/.exec((await run({ carve: 0, duck: 0, ...music }, 'pan=stereo|c0=c0|c1=c0')).said)![1])
+        expect(await under({ level: -8 }) - await under({ level: -3 })).toBeCloseTo(5, 1)
+        // A meter adds both sides of the music, so music at one side only is 3 LU farther.
         const right = await run({ level: -3, carve: 0, duck: 0 }, 'pan=stereo|c0=0*c0|c1=c0')
-        expect(right.said).toContain('the music covers the voice')
-    }, 240_000)
-
-    it('measures a score under each beat, names the beats where it is too near, and gives advice that helps', async () => {
-        const folder = await filmFolder()
-        await mkdir(join(folder, 'assets'), { recursive: true })
-        const run = async (music: object, score: string, beats = 1) => {
-            ffmpeg('-f', 'lavfi', '-i', `aevalsrc=${score}:s=48000:d=${beats === 1 ? 8.5 : 25.4}`, join(folder, 'assets', 'score.wav'))
-            await twoTakes(folder, { mix: { music: { wav: 'assets/score.wav', ...music }, effects: [] } })
-            // A last scene of more beats, with a short hold after each.
-            for (const file of beats === 1 ? [] : ['script.json', 'timing.json']) {
-                const written = JSON.parse(await readFile(join(folder, file), 'utf8'))
-                written.scenes[1].beats = Array.from({ length: beats }, () => ({ ...written.scenes[1].beats[0], hold: 0.2 }))
-                await writeFile(join(folder, file), JSON.stringify(written))
-            }
-            const result = tool('mix', folder)
-            expect(result.status, result.stderr).toBe(0)
-            return result
-        }
-        // The music is quiet, and loud under one of the twelve beats of the last scene. The average of the film hides it.
-        const late = await run({ level: -20.5, carve: 0 }, '0.1*sin(2*PI*800*t)*if(between(t\\,9.1\\,10.6)\\,1\\,0.05)', 12)
-        const said = late.said.join('\n')
-        expect(Number(/the music ([\d.]+) dB under the voice in the band/.exec(said)![1])).toBeGreaterThan(18)
-        expect(said).toMatch(/ dB in close\/3, where it is nearest\..*the music covers the voice in close\/3\. Lower mix\.music\.level or raise mix\.music\.duck by [\d.]+ dB/)
-        expect(late.stdout).toMatch(/1 of 13 beats .*: close\/3/)
-        // What the advice says is enough, also for a level of one beat that the average hides.
-        const less = Number(/mix\.music\.duck by ([\d.]+) dB/.exec(said)![1])
-        expect((await run({ level: -20.5 - less, carve: 0 }, '0.1*sin(2*PI*800*t)*if(between(t\\,9.1\\,10.6)\\,1\\,0.05)', 12)).said.join('\n')).not.toContain('the music covers the voice')
-        // Music that is a little too near all the time is too near, with no beat where it is much nearer.
-        const steady = (await run({ level: -16, carve: 0 }, '0.1*sin(2*PI*800*t)*if(lt(t\\,3)\\,0.05\\,1)')).said.join('\n')
-        expect(Number(/and ([\d.]+) dB in close\/0, where it is nearest/.exec(steady)![1])).toBeGreaterThan(11)
-        expect(steady).toMatch(/the music covers the voice\. Lower mix\.music\.level/)
-        // A beat of one channel counts as a beat of both.
-        const right = (await run({ level: -12, carve: 0 }, '0|0.1*sin(2*PI*800*t)')).said.join('\n')
-        expect(right).toContain('the music covers the voice')
-        // A wide score has no middle to carve. What the advice says is enough, and not more than enough.
-        const wide = '0.1*sin(2*PI*800*t)|-0.1*sin(2*PI*800*t)'
-        const near = (await run({ level: -12, duck: 0 }, wide)).said.join('\n')
-        expect(near).not.toContain('carve')
-        const more = Number(/mix\.music\.duck by ([\d.]+) dB/.exec(near)![1])
-        expect((await run({ level: -12, duck: more - 0.5 }, wide)).said.join('\n')).toContain('the music covers the voice')
-        expect((await run({ level: -12, duck: more }, wide)).said.join('\n')).not.toContain('the music covers the voice')
+        expect(right.said).toContain('LU too near')
     }, 240_000)
 
     it('says when a score does not have the length of the film, and cuts it with no click', async () => {

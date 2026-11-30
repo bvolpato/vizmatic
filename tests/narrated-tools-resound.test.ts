@@ -14,7 +14,7 @@ describe.skipIf(!ready)("narration tools: resound", () => {
         // The movie has a tone of 440 Hz. The mix has the takes: tones of 220 and 330 Hz, and silence between them.
         const resound = tool('resound', folder)
         expect(resound.status, resound.stderr).toBe(0)
-        expect(resound.said).toEqual([`resound: Tiny-Film.mp4 has the new sound. The new file was checked before it took the place of the old one: its picture, its captions, its 2 chapters and its length are as they were. Its picture was rendered with the timing of timing.json, by the record that the build keeps beside it. Next: vizmatic narrated sync ${folder}`])
+        expect(resound.said.map((line) => line.replace(/-\d+\.\d dBFS/, '-N dBFS'))).toEqual([`resound: Tiny-Film.mp4 has the new sound. The new file was checked before it took the place of the old one: its picture, its captions, its 2 chapters and its length are as they were. Its picture was rendered with the timing of timing.json, by the record that the build keeps beside it. Its true peak is -N dBFS after the codec (limit -1.5). Next: vizmatic narrated sync ${folder}`])
         const after = JSON.parse(tool('probe', folder).stdout)
         expect(pictureHash(movie)).toBe(picture)
         // The first take is a tone of 220 Hz from 1.5 to 2.5 seconds: about 440 changes of sign in one second, and not 880.

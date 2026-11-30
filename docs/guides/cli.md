@@ -161,7 +161,8 @@ npx vizmatic film intro.ts --out dist/films --look midnight,paper --quality high
 | `--solids cpu\|gpu` | Who draws the solids of `solid3d`. Without it, the GPU of a browser draws them where there is one. `vizmatic check` has it too. See [Who draws it](three-d.md#who-draws-it). |
 | `--backend auto\|cpu\|gpu` | Movie renderer. Auto compares local GPU speed and sampled pixels for longer, demanding HD exports; CI uses CPU. GPU requires installed Chrome, Edge, or Chromium. With the dither, `gpu` paints in [half floats](exporting.md#half-floats), for smooth light from many halos, rays, or gradients. |
 | `--encoder auto\|libx264\|nvenc\|videotoolbox\|vaapi\|qsv\|amf` | MP4 encoder. Auto probes local hardware H.264 encoders on non-grain HD exports (`>= 720p`, `>= 60` frames) and keeps `libx264` for grain, short clips, and CI. An explicit hardware encoder must pass a real encode probe. |
-| `--audio <file>` | Add a sound track. |
+| `--audio <file>` | Add a sound track. The command prints its true peak after the codec. |
+| `--audio-peak <dBFS>` | Hold the true peak of the sound after the codec at this, from -20 to 0. Without it, the sound stays as it is. See [Sound](exporting.md#sound). |
 | `--name <name>` | Name the output files, in place of the name of the film file. For one film. |
 | `--background <color\|none>` | Replace the background. |
 | `--ffmpeg <path>` | Use this FFmpeg. |
@@ -189,7 +190,8 @@ npx vizmatic narrated stills my-film --scene answer
 | Step | Meaning |
 |---|---|
 | `build` | The one command of a film. It brings the voice, the score of a film with a `score.json`, the sound mix, the beat list, the layout check with motion, and the movie up to date, runs only the steps that have work to do, and says why it runs or skips each one. `--changed` does nothing when nothing of the film changed since its last build. `--draft` writes `<name>-draft.mp4` and no file of the delivered movie. `--draft --scene <id,...>` makes a draft of those scenes alone. `--quality`, `--workers`, `--jobs`, `--dither` and `--no-dither` set the render. A finding of the check stops the build, unless you pass `--allow-findings`. |
-| `voice`, `mix` | The voice of the script, made on this machine, and the sound mix. |
+| `voice`, `mix` | The voice of the script, made on this machine, and the sound mix. `mix --json` prints how loud the mix is as data. |
+| `loudness` | How loud the mix is, as a broadcast meter hears it: the film, its true peak, and the music under the voice in each scene, with what to change. `--movie` measures the rendered movie after its codec, and `--draft` the draft. It takes `--json`, and it fails when something is outside [the target](narrated-films.md#how-loud-the-film-is). |
 | `score` | Compose the score of `score.json`, locked to the words of the voice. It puts the moments of the plan on the beat, says how far each one moved, and writes the WAV of the music. |
 | `draft` | A timing with estimated times and no sound. It never replaces a measured timing. |
 | `check` | The layout check, with `--motion`, `--json`, `--content-top`, `--text-margin`, `--reading-speed` and `--stepped`. |
@@ -199,7 +201,7 @@ npx vizmatic narrated stills my-film --scene answer
 | `transcribe`, `sync`, `lag`, `probe` | Checks of the takes, of the picture and the voice of the movie against the timing, and of the movie file. `--draft` reads the draft. A check that does not pass ends with a failure. |
 | `resound` | A new sound track in the rendered movie, without a new render of the picture. It stops when the picture was rendered with another timing than the sound has, and it checks the new movie before one rename puts it in the place of the old one. |
 
-Every step first checks `film.json`, `script.json`, `score.json`, and the timing against them, and prints one line for each problem. An option that a step does not have is an error. `--dry-run` checks the files, prints the steps, and runs none. The lines about the steps go to the error stream, so the output of `check --json` and of `probe` is the data alone. The steps need [uv](https://docs.astral.sh/uv/) and FFmpeg.
+Every step first checks `film.json`, `script.json`, `score.json`, and the timing against them, and prints one line for each problem. An option that a step does not have is an error. `--dry-run` checks the files, prints the steps, and runs none. The lines about the steps go to the error stream, so the output of `check --json`, `mix --json`, `loudness --json` and `probe` is the data alone. The steps need [uv](https://docs.astral.sh/uv/) and FFmpeg.
 
 ### vizmatic narrated batch and gallery
 
