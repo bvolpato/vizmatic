@@ -5,13 +5,16 @@ import { toPaint, type ColorInput } from './color'
 import { clock, LIBRARY_FONT } from './track'
 
 export interface TextOptions {
+    /** Font size, in stage pixels. Defaults to 40. */
     size?: number
     /** Defaults to the `font` of the film, and to sans in a film that has none. */
     font?: FontFamily
+    /** How heavy the letters are. Defaults to 400. */
     weight?: FontWeight
     italic?: boolean
+    /** Defaults to ink. */
     color?: ColorInput
-    /** Line alignment inside the block. */
+    /** Line alignment inside the block. Defaults to left. */
     align?: 'left' | 'center' | 'right'
     /**
      * The point of the block that `.at(x, y)` places: its left edge, its middle, or its right edge.
@@ -21,9 +24,9 @@ export interface TextOptions {
     anchor?: 'left' | 'center' | 'right'
     /** Wrap to this width, in stage pixels. */
     maxWidth?: number
-    /** Line height as a multiple of size. */
+    /** Line height as a multiple of size. Defaults to 1.3. */
     leading?: number
-    /** Extra space between letters, as a fraction of size. */
+    /** Extra space between letters, as a fraction of size. Defaults to 0. */
     tracking?: number
     uppercase?: boolean
 }

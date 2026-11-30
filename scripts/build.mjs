@@ -43,6 +43,7 @@ const nodeTasks = browserOnly ? [] : [
         '--format', 'cjs', '--target', 'node20', '--external', 'react', '--define.import.meta.url', 'undefined',
     ]),
     tsx('satori', 'scripts/build-satori.ts'),
+    tsx('catalog', 'scripts/build-catalog.ts'),
 ]
 
 const browserTasks = [

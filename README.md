@@ -194,6 +194,7 @@ Browse the [component catalog](https://bvolpato.github.io/vizmatic/components.ht
 | `vizmatic narrated <step> <folder>` | Build, voice, score, marks, mix, loudness, check, poster, stills, sheet, beats, transcribe, sync, lag, probe, or resound narrated lessons |
 | `vizmatic narrated batch <root>` / `vizmatic narrated gallery <root> --out <folder>` | Build every narrated lesson under a folder, and write one page to review them |
 | `vizmatic doctor [--probe-gpu] [--json]` | Check local CPU, FFmpeg, native hardware H.264 encoders, GPU browser, and `uv` readiness |
+| `vizmatic catalog [search\|show\|example\|still]` | Search everything that a film or a figure can use, with parameters and examples that run |
 | `vizmatic objects [--json]` / `vizmatic looks [--json]` | List stage domain objects and color looks |
 | `vizmatic sounds <list\|render\|sheet\|bed>` | List or synthesize sound effects, a page to listen to all of them, and ducked stereo ambient beds |
 | `vizmatic [render] <file-or-dir...>` | Render TSX figures to dark/light PNG and SVG (`--density`, `--background`, `--format png\|svg\|both`) |
@@ -226,7 +227,7 @@ Install the bundled skill for Codex, Claude Code, Gemini CLI, Cursor, or OpenCod
 npx skills add bvolpato/vizmatic --skill vizmatic -g -y
 ```
 
-Agents can also read [`llms.txt`](https://bvolpato.github.io/vizmatic/llms.txt) and [`PROMPT.md`](PROMPT.md), or query `npx vizmatic objects --json` and `npx vizmatic looks --json` for the exact capabilities of the installed package.
+Agents can also read [`llms.txt`](https://bvolpato.github.io/vizmatic/llms.txt) and [`PROMPT.md`](PROMPT.md), or query `npx vizmatic catalog search <words> --json`, `npx vizmatic objects --json` and `npx vizmatic looks --json` for the exact capabilities of the installed package.
 
 ## Documentation
 

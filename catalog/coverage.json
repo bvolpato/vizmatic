@@ -1,0 +1,58 @@
+{
+  "chart": {
+    "examples": 14,
+    "previews": 14
+  },
+  "component": {
+    "examples": 93,
+    "previews": 93
+  },
+  "glsl": {
+    "examples": 27,
+    "previews": 27
+  },
+  "helper": {
+    "examples": 1,
+    "previews": 1
+  },
+  "layout": {
+    "examples": 9,
+    "previews": 9
+  },
+  "look": {
+    "examples": 5,
+    "previews": 5
+  },
+  "material": {
+    "examples": 13,
+    "previews": 13
+  },
+  "motion": {
+    "examples": 62,
+    "previews": 62
+  },
+  "object": {
+    "examples": 127,
+    "previews": 127
+  },
+  "person": {
+    "examples": 5,
+    "previews": 5
+  },
+  "template": {
+    "examples": 6,
+    "previews": 0
+  },
+  "text": {
+    "examples": 13,
+    "previews": 13
+  },
+  "thing": {
+    "examples": 45,
+    "previews": 45
+  },
+  "world": {
+    "examples": 3,
+    "previews": 3
+  }
+}

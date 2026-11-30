@@ -55,7 +55,7 @@ pnpm site:build
 |---|---|---|
 | Templates (`*.template.html`), guides (`guides/*.md`), `site.js`, and the style sheets | Yes | Edit them. They are sources. |
 | Pages, bundles, component previews, example source JSON, search index, sitemap, and the files for agents | No | Edit the source, then run `pnpm site:build`. |
-| Example images and render manifests in `assets/examples/`, film posters, and measured data | Yes | Run the command that writes them, such as `pnpm render:examples`, and commit the result. |
+| Example images and render manifests in `assets/examples/`, film posters, pictures of the catalog in `assets/catalog/`, and measured data | Yes | Run the command that writes them, such as `pnpm render:examples`, and commit the result. |
 
 Do not commit a website file with `git add -f`. If the build writes a new file, add an exact rule for it to `.gitignore`. CI fails when the build writes a file that has no rule, or changes a committed file.
 
@@ -89,6 +89,18 @@ pnpm docs:check
 Review both themes at full size. Check labels, contrast, canvas edges, whitespace, motion continuity, loop transitions, and reduced-motion fallbacks. Animations should explain a state change or process, not add motion without teaching value.
 
 Commit the rendered examples when a source change affects them. Do not commit the website: see [Generated files](#generated-files). `./test.sh` fails if regeneration leaves tracked changes.
+
+## Catalog changes
+
+[The catalog](docs/guides/catalog.md) has one entry for each thing that a film or a figure can use. A new export of `vizmatic/stage` needs a record in `src/stage/catalog.ts`. An object, a chart, a text, a layout, a material, a world, a thing and a person also need an example in `catalog/examples/<id>.ts`, which is a whole film, and the picture of it.
+
+```bash
+pnpm catalog:update   # Draw the pictures that are missing or old. Look at each one.
+pnpm build
+pnpm catalog:check    # What CI checks, and the coverage. It needs no GPU.
+```
+
+Commit `catalog/` and `docs/assets/catalog/`. Give an option a comment with its default (`Defaults to 4.`) and its range (`from 0 to 1`): the catalog reads them.
 
 ## Film changes
 
@@ -187,6 +199,7 @@ Rendered examples are committed. The website is not: see [Generated files](#gene
 | `pnpm test` | Render pipeline behavior, watermark options, and output validation |
 | `pnpm render:examples` | Dark/light PNGs, animated GIFs, source snippets, and website HTML |
 | `pnpm check:examples` | Every example renders in both themes without errors or visual warnings |
+| `pnpm catalog:check` | An entry, an example that runs and draws, and a current picture for each thing that a film can use, and the coverage by kind |
 | `pnpm docs:check` | Local asset references, `PROMPT.md` sync, source modal themes, and homepage affordances |
 | `pnpm deps:check` | npm audit plus package tarball contents, size, and file-count budgets before release |
 | `./test.sh` drift check | Confirms that the build changes no committed file and writes no file that `.gitignore` does not name |

@@ -144,6 +144,8 @@
     "check:examples": "tsx scripts/check-examples.ts",
     "render:films": "tsx scripts/render-films.ts",
     "check:films": "tsx src/cli.ts check examples/films",
+    "catalog:update": "tsx scripts/update-catalog.ts",
+    "catalog:check": "tsx scripts/check-catalog.ts",
     "stage:build": "tsx scripts/build-stage.ts",
     "playground:build": "tsx scripts/build-playground.ts",
     "check:playground": "node scripts/check-playground.mjs",

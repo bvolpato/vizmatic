@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  {{SITE_HEAD}}
+  <link rel="stylesheet" href="catalog.css">
+</head>
+<body>
+  {{SITE_NAV}}
+  <main id="main-content" tabindex="-1" class="cat-page" data-cat>
+    <header class="page-heading section">
+      <h1>The catalog.</h1>
+      <p>{{CATALOG_COUNT}} things that a film or a figure can use, with their parameters, and for most of them a picture and an example that runs. Coding agents read the same data as <a class="prose-link" href="catalog.json">catalog.json</a> and with <code>vizmatic catalog search</code>. <a class="prose-link" href="docs/catalog.html">How it works</a>.</p>
+    </header>
+    <section class="section cat-section" aria-label="Catalog">
+      <div class="cat-toolbar" data-cat-toolbar>
+        <label class="cat-search" for="catSearch">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg>
+          <input id="catSearch" type="search" placeholder="A queue that fills up, night sky, a person who walks…" aria-label="Search the catalog by meaning" autocomplete="off" spellcheck="false" aria-controls="catGrid">
+          <kbd aria-hidden="true">/</kbd>
+        </label>
+        <p class="catalog-count" id="catCount" role="status">{{CATALOG_COUNT}} entries</p>
+        <div class="filter-pills cat-kinds" role="group" aria-label="Kind">{{CATALOG_KINDS}}</div>
+        <div class="filter-pills cat-tags" role="group" aria-label="Tag" data-cat-tags hidden></div>
+      </div>
+      <div class="cat-grid" id="catGrid" data-cat-grid>
+{{CATALOG_CARDS}}
+      </div>
+      <p class="catalog-empty" data-cat-empty hidden>Nothing fits. Try other words for it, or another kind.</p>
+      <noscript><p class="section-note">Search and the details need JavaScript. All of it is in <a href="catalog.json">catalog.json</a>.</p></noscript>
+    </section>
+    <dialog class="cat-dialog" id="catDialog" aria-labelledby="catTitle" data-cat-dialog>
+      <div class="cat-panel">
+        <header class="cat-panel-head">
+          <div><span class="meta" data-cat-meta></span><h2 id="catTitle"></h2></div>
+          <div class="dialog-actions">
+            <button class="button small" type="button" data-cat-step="-1" aria-label="Previous entry">←</button>
+            <button class="button small" type="button" data-cat-step="1" aria-label="Next entry">→</button>
+            <button class="button small" type="button" data-cat-close>Close <kbd>Esc</kbd></button>
+          </div>
+        </header>
+        <div class="cat-panel-body" data-cat-body tabindex="-1"></div>
+      </div>
+    </dialog>
+  </main>
+  {{SITE_FOOTER}}
+  {{SITE_DIALOGS}}
+  <script type="module" src="assets/stage/site/catalog.js"></script>
+</body>
+</html>

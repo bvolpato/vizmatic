@@ -13,6 +13,8 @@ import { highlight, highlightGalleryExample, highlightPage } from './site-highli
 import { escapeHtml } from './site-markdown'
 import { formatDuration, HOME_SHOWCASE_SPECS, loadFilmCatalog, renderClaims, renderFigures, renderFilmFilters, renderFilmWall, renderHomeShowcase } from './site-content'
 import { toPlaygroundExample } from './playground-example'
+import { buildCatalog, catalogJson } from './catalog/build'
+import { renderCatalogCards, renderCatalogKinds } from './catalog/page'
 
 const templatePath = 'docs/index.template.html'
 const outPath = 'docs/index.html'
@@ -30,6 +32,7 @@ const agentsOutPath = 'docs/agents.html'
 const filmsTemplatePath = 'docs/films.template.html'
 const examplesTemplatePath = 'docs/examples.template.html'
 const studioTemplatePath = 'docs/studio.template.html'
+const catalogTemplatePath = 'docs/catalog.template.html'
 
 const exists = (path: string) => access(path).then(() => true, () => false)
 const hasStudio = await exists(studioTemplatePath)
@@ -301,6 +304,7 @@ const [
     ,
     ,
     films,
+    { catalog },
 ] = await Promise.all([
     copyStaticAssets(),
     buildPlayground(),
@@ -314,6 +318,7 @@ const [
     buildSiteMedia(),
     buildAgentDocs(),
     loadFilmCatalog(),
+    buildCatalog(),
 ])
 
 const packageJson = JSON.parse(packageJsonRaw) as { version: string }
@@ -430,7 +435,7 @@ const heroPreloadTags = [
     ...(hasHeroTitle ? ['<link rel="preload" href="assets/stage/assets/fonts/SourceSerif4-24pt-Regular.ttf" as="fetch" crossorigin>'] : []),
 ].filter(Boolean).join('\n  ')
 
-const [benchmarkTemplate, benchmarkResultsRaw, landingTemplate, filmsTemplate, examplesTemplate, componentsRaw, playgroundRaw, agentsRaw] = await Promise.all([
+const [benchmarkTemplate, benchmarkResultsRaw, landingTemplate, filmsTemplate, examplesTemplate, componentsRaw, playgroundRaw, agentsRaw, catalogRaw] = await Promise.all([
     readFile(benchmarksTemplatePath, 'utf8'),
     readFile(benchmarkResultsPath, 'utf8'),
     readFile(templatePath, 'utf8'),
@@ -439,6 +444,7 @@ const [benchmarkTemplate, benchmarkResultsRaw, landingTemplate, filmsTemplate, e
     readFile(componentsTemplatePath, 'utf8'),
     readFile(playgroundTemplatePath, 'utf8'),
     readFile(agentsTemplatePath, 'utf8'),
+    readFile(catalogTemplatePath, 'utf8'),
 ])
 const benchmarkResults = JSON.parse(benchmarkResultsRaw) as BenchmarkResults
 const catalogReplacements = (template: string) => template
@@ -465,6 +471,10 @@ const filmsPage = filmsTemplate
 const examplesPage = examplesTemplate
 const componentsTemplate = catalogReplacements(componentsRaw)
 const playgroundTemplate = catalogReplacements(playgroundRaw)
+const catalogTemplate = catalogRaw
+    .replaceAll('{{CATALOG_COUNT}}', String(catalog.count))
+    .replace('{{CATALOG_KINDS}}', () => renderCatalogKinds(catalog))
+    .replace('{{CATALOG_CARDS}}', () => renderCatalogCards(catalog))
 const agentsTemplate = agentsRaw.replace('{{PROMPT_MD}}', () => encodeHtml(prompt))
 const benchmarksOutput = preparePage(benchmarkTemplate, 'benchmarks.html')
     .replaceAll('{{GENERATED_AT}}', () => encodeHtml(benchmarkResults.generatedAt))
@@ -492,6 +502,8 @@ const searchIndex = [
         url: 'examples.html#example-' + source.name,
         category: 'Example',
     })),
+    // The components are in the list above, with their page.
+    ...catalog.entries.filter(({ kind }) => kind !== 'component').map(({ id, kind, title, summary }) => ({ title: `${title} (${id})`, description: summary, url: `catalog.html#${id}`, category: `Catalog: ${kind}` })),
     { title: 'Agent resources', description: 'Markdown instructions, skills, and a machine-readable component catalog.', url: 'agents.html#resources', category: 'Guide' },
 ]
 await writeFile('docs/search-index.json', JSON.stringify(searchIndex))
@@ -509,6 +521,7 @@ const [output, filmsOutput, examplesOutput, componentsOutput, agentsOutput] = aw
     highlightPage(preparePage(agentsTemplate, 'agents.html')),
 ])
 const playgroundOutput = preparePage(playgroundTemplate, 'playground.html')
+const catalogOutput = preparePage(catalogTemplate, 'catalog.html')
 const writes: Promise<void>[] = [
     writeFile(outPath, notice(templatePath, output)),
     writeFile('docs/films.html', notice(filmsTemplatePath, filmsOutput)),
@@ -518,6 +531,8 @@ const writes: Promise<void>[] = [
     writeFile(benchmarksOutPath, notice(benchmarksTemplatePath, benchmarksOutput)),
     writeFile(agentsOutPath, notice(agentsTemplatePath, agentsOutput)),
     writeFile(docsPromptPath, prompt),
+    writeFile('docs/catalog.html', notice(catalogTemplatePath, catalogOutput)),
+    writeFile('docs/catalog.json', catalogJson(catalog)),
 ]
 await Promise.all(writes)
 console.log(`built ${sitePages.length} pages, ${films.length} film pages, and ${Object.keys(prepared.demos).length} guide demos`)

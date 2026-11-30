@@ -53,6 +53,10 @@ assert.ok((await other.checkFilm(compiled, { motion: true })).diagnostics.some(d
     assert.equal(JSON.parse(check.stdout).ok, true, 'A new film must pass its own check')
     await run(process.execPath, [cli, 'film', 'intro.ts', '--frame', '3', '--width', '320', '--out', 'stills'], { cwd: consumer, encoding: 'utf8', timeout: 90_000 })
     assert.equal((await readFile(join(consumer, 'stills/intro_t003.000.png'))).subarray(1, 4).toString('ascii'), 'PNG')
+    const search = await run(process.execPath, [cli, 'catalog', 'search', 'a queue that fills up', '--json'], { cwd: consumer, encoding: 'utf8', timeout: 60_000 })
+    assert.equal(JSON.parse(search.stdout).hits[0].id, 'requestQueue', 'The package must have its catalog')
+    await run(process.execPath, [cli, 'catalog', 'still', 'legend', '--out', 'stills', '--width', '320'], { cwd: consumer, encoding: 'utf8', timeout: 90_000 })
+    assert.equal((await readFile(join(consumer, 'stills/legend.png'))).subarray(1, 4).toString('ascii'), 'PNG')
     console.log('Film CLI passed from the installed package')
 }
 const repository = fileURLToPath(new URL('../', import.meta.url))
