@@ -14,6 +14,7 @@ export const sitePages: SitePage[] = [
     { file: 'index.html', title: 'Vizmatic | Moving pictures of ideas, written as code', description: 'A vector animation engine and diagram library for TypeScript. Films play live in the browser, seek instantly, and export to exact MP4.' },
     { file: 'films.html', title: 'Films | Vizmatic', description: 'Short mathematical and technical films made with Vizmatic. Each one plays live in your browser, with its full source.' },
     { file: 'examples.html', title: 'Examples | Vizmatic', description: 'Rendered diagrams, charts, dashboards, and lessons with their editable TSX source, in dark and light.' },
+    { file: 'catalog.html', title: 'Catalog | Vizmatic', description: 'Everything that a film or a figure can use, with pictures, parameters, and examples that run. Search it by meaning, or read it as JSON.' },
     { file: 'components.html', title: 'Components | Vizmatic', description: 'Choose a Vizmatic component and see it render. Explore live examples, change visual settings, edit the TSX, and download the result.' },
     { file: 'playground.html', title: 'Diagram builder | Vizmatic', description: 'Build diagrams and charts on an editable canvas. Arrange components, edit data, route connectors, save projects, and export PNG, SVG, or GIF.' },
     { file: 'agents.html', title: 'For agents | Vizmatic', description: 'Install the Vizmatic skill, use a verified render workflow, and discover machine-readable instructions and runnable component examples.' },
@@ -115,6 +116,7 @@ export function siteNav(file: string): string {
     const items: [string, string, string[]][] = [
         ['films.html', 'Films', ['films.html', 'film/']],
         ['docs/index.html', 'Docs', ['docs/']],
+        ['catalog.html', 'Catalog', ['catalog.html']],
         ['components.html', 'Components', ['components.html']],
         ['examples.html', 'Examples', ['examples.html']],
         [studioHref(), 'Studio', ['studio.html', 'playground.html']],
@@ -152,7 +154,7 @@ export function siteFooter(file: string): string {
     <div class="footer-main">
       <div class="footer-brand">${brand(root)}<p>Moving pictures of ideas, written as code.</p></div>
       <div class="footer-links">
-        ${group('Make', [['films.html', 'Films'], [studioHref(), 'Studio'], ['playground.html', 'Diagram builder'], ['examples.html', 'Examples'], ['components.html', 'Components']])}
+        ${group('Make', [['films.html', 'Films'], [studioHref(), 'Studio'], ['playground.html', 'Diagram builder'], ['examples.html', 'Examples'], ['catalog.html', 'Catalog'], ['components.html', 'Components']])}
         ${group('Learn', [['docs/index.html', 'Getting started'], ['docs/animations.html', 'Animations'], ['docs/cookbook.html', 'Cookbook'], ['docs/api.html', 'API reference'], ['benchmarks.html', 'Benchmarks']])}
         ${group('Source', [['https://github.com/bvolpato/vizmatic', 'GitHub'], ['https://www.npmjs.com/package/vizmatic', 'npm'], ['agents.html', 'For agents'], ['llms.txt', 'llms.txt']])}
       </div>
@@ -165,7 +167,7 @@ export function siteDialogs(file: string): string {
     const root = rootPrefix(file)
     return `<dialog class="search-dialog" id="searchDialog" aria-labelledby="searchTitle">
     <div class="search-dialog-heading"><h2 id="searchTitle">Search</h2><button class="button small" type="button" data-close-search>Close <kbd>Esc</kbd></button></div>
-    <label class="site-search-label" for="siteSearch">Search films, guides, the API, and components</label>
+    <label class="site-search-label" for="siteSearch">Search films, guides, the catalog, the API, and components</label>
     <input id="siteSearch" type="search" placeholder="Try morph, camera, or architecture" autocomplete="off" aria-controls="siteSearchResults">
     <p id="siteSearchStatus" class="search-status" role="status"></p><div id="siteSearchResults" class="search-results"></div>
     <div class="search-help"><span>↑ ↓ to navigate</span><span>Enter to open</span><span>Esc to close</span></div>

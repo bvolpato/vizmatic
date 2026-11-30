@@ -19,6 +19,7 @@ coverage/
 # Pages. Each one comes from its docs/<name>.template.html.
 /docs/agents.html
 /docs/benchmarks.html
+/docs/catalog.html
 /docs/components.html
 /docs/examples.html
 /docs/films.html
@@ -29,8 +30,9 @@ coverage/
 /docs/docs/
 /docs/film/
 
-# Files for agents: copies of PROMPT.md and of the skill, and the component catalog.
+# Files for agents: copies of PROMPT.md and of the skill, the catalog, and the component catalog.
 /docs/PROMPT.md
+/docs/catalog.json
 /docs/components.json
 /docs/components.md
 /docs/llms-full.txt

@@ -59,5 +59,6 @@ Use `--look paper` for a light version of the same film. Colors such as `'blue'`
 
 - [Core concepts](concepts.md) explains the stage, the timeline, and why frames are pure.
 - [Animations](animations.md) shows every animation with a small live demo.
+- [The catalog](../catalog.html) has a picture and an example of everything that a film can use.
 - [Objects](objects.md) lists the ready-made axes, planes, charts, graphs, and matrices.
 - The [Studio](../studio.html) lets you build a film in the browser.

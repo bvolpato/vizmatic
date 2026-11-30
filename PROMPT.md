@@ -57,7 +57,7 @@ Rules of the engine:
 - A `duration` on `s.play` stretches every animation to fill it, and a `duration` inside one of those animations has no effect. For different lengths, leave it off `s.play`, set it on each animation, and use `delay` for an offset: `s.play(fadeOut(oldText, { duration: 0.15 }), delay(fadeIn(newText, { duration: 0.25 }), 0.1))`. Inside a `s.play` that has a duration, use `seq(fadeOut(oldText), fadeIn(newText))`.
 - Use `font: 'text-serif'` for sentences, labels, and numbers. Use `font: 'serif'` only for short titles at a large size.
 - Colors are look tokens such as `'blue'`, `'yellow'`, `'ink'`, and `'dim'`, so a film renders in every look.
-- Run `vizmatic objects` and `vizmatic looks` to see what the installed version offers.
+- Search the catalog before you build an object by hand: `vizmatic catalog search "a queue that fills up"`, then `vizmatic catalog show <id>` for its parameters and an example that runs. `vizmatic looks` lists the looks.
 
 ### Check, look, and export
 

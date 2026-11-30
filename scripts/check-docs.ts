@@ -3,6 +3,8 @@ import { basename, dirname, join, relative, resolve } from 'path'
 import { fileURLToPath } from 'url'
 import { buildApiReference } from './build-api-reference'
 import { prepareGuides } from './build-guides'
+import { buildCatalog } from './catalog/build'
+import { staleFile } from './catalog/check'
 import { checkDocSamples } from './check-doc-samples'
 import { catalogComponentCount, componentCatalog } from './component-catalog'
 import { preparePlaygroundSource } from '../src/playground-source'
@@ -114,7 +116,7 @@ const appPages = new Set(['docs/studio.html'])
 for (const { path, html: page } of pageEntries) {
     const name = relative(root, path)
     if (appPages.has(name)) continue
-    if (/\{\{(?:SITE_|EXAMPLE_URL:|VERSION|PROMPT_MD|COMPONENT_|FILM_|HERO_|BESIDE_|FIGURES|CLAIMS|STUDIO_)/.test(page)) fail(`${name} contains unreplaced placeholders`)
+    if (/\{\{(?:SITE_|EXAMPLE_URL:|VERSION|PROMPT_MD|CATALOG_|COMPONENT_|FILM_|HERO_|BESIDE_|FIGURES|CLAIMS|STUDIO_)/.test(page)) fail(`${name} contains unreplaced placeholders`)
     if (/@@(?:FENCE|API)/.test(page)) fail(`${name} contains an unrendered guide block`)
     if (!/<main\b[^>]*id="main-content"[^>]*tabindex="-1"/.test(page) || !page.includes('href="#main-content"')) fail(`${name} must provide a focusable skip-link target`)
     if (!/src="(?:\.\.\/)*site\.js"/.test(page)) fail(`${name} must load the shared site interactions`)
@@ -438,6 +440,13 @@ for (const category of componentCatalog) {
         if (decodeURIComponent(url.hash.slice('#vizmatic-playground='.length)) !== component.example) fail(`invalid playground source for ${component.name}`)
     }
 }
+// The catalog: its file is what the sources say, and each entry has a card that a link can open.
+const { catalog } = await buildCatalog()
+const staleCatalog = await staleFile(join(root, 'docs', 'catalog.json'), catalog, 'pnpm site:build')
+if (staleCatalog) fail(staleCatalog)
+const catalogHtml = await readFile(join(root, 'docs', 'catalog.html'), 'utf8')
+for (const { id } of catalog.entries) if (!catalogHtml.includes(`id="${id}"`)) fail(`docs/catalog.html has no card for ${id}. Run pnpm site:build.`)
+
 const fullContext = await readFile(join(root, 'docs', 'llms-full.txt'), 'utf8')
 if (!fullContext.includes(rootPrompt)) fail('full agent context must include the current prompt verbatim')
 
