@@ -3,7 +3,7 @@ import {
     type Mat, type Path,
 } from './geometry'
 import { css, dimPaint, isGradient, sampleStops, type Gradient, type Paint, type Rgba } from './color'
-import { clock } from './track'
+import { clock, spending } from './track'
 import type { BlendMode, Node, StageImage } from './node'
 import { imageHasVisiblePixels, ImageAssetError } from './image'
 import { drawnDim } from './light'
@@ -304,7 +304,7 @@ function drawNode(node: Node, m: Mat, opacity: number, least: number, blend: Ble
     const own = least / pass.dim
     if (own < 1) dimOps(ops, first, own, backdrop)
     if (node.draw) {
-        const built = node.draw(clockNow())
+        const draw = node.draw, built = spending(node.label || 'the film', 'drawings', () => draw.call(node, clockNow()))
         if (built) {
             const list: readonly Node[] = Array.isArray(built) ? built as readonly Node[] : [built as Node]
             // Before the first of them is drawn, because one of them can ask where another one is.

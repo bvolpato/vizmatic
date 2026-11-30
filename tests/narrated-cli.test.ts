@@ -191,6 +191,20 @@ describe('the steps of vizmatic narrated', () => {
         expect(movieName(film({ output: 'My-Film' }), true, ['hook', 'the-answer'])).toBe('My-Film-draft-hook-the-answer')
         expect(words(plan(['build', '.', '--draft', '--workers', '2']))[4]).toContain('--workers 2')
         expect(words(plan(['build', '.'], { render: { workers: 10, draftWorkers: 3 } }))[4]).toContain('--workers 10')
+        // The cost of the frames of the film, or of some scenes in their place in the whole film.
+        expect(words(plan(['cost', '.'], { entry: 'toto.ts', look: 'paper' }))).toEqual(['vizmatic film toto.ts --cost --look paper'])
+        const scene = plan(['cost', '.', '--scene', 'answer', '--most-cost', '2', '--json'], { ...current, render: { workers: 6, draftWorkers: 3, mostCost: 1.2 } })
+        expect(words(scene)).toEqual(['vizmatic film film.ts --cost --look midnight --most-cost 2 --range 13.7:25.9 --json'])
+        expect(scene[0]).toMatchObject({ kind: 'run', env: { VIZMATIC_SCENES: 'answer' } })
+        // A timing with estimated times has the places of the scenes too.
+        expect(words(plan(['cost', '.', '--scene', 'close'], {}, timing))).toEqual(['vizmatic film film.ts --cost --look midnight --range 7.7:11'])
+        expect(() => parseNarratedArgs(['cost', '.', '--most-cost', 'none'])).toThrow('--most-cost is the most seconds that a frame may take, such as 1.2, but received none')
+        // With a budget in film.json, a build of the delivered movie measures before it renders. A draft does not.
+        const budget = { render: { workers: 6, draftWorkers: 3, mostCost: 1.2 } }, labels = (argv: string[]) => plan(argv, budget).map((step) => step.label)
+        expect(labels(['build', '.']).slice(-3)).toEqual(['cost', 'render', 'record'])
+        expect(words(plan(['build', '.', '--quality', 'high'], budget)).at(-3)).toBe('vizmatic film film.ts --cost --look midnight --most-cost 1.2 --quality high')
+        expect(plan(['build', '.', '--draft'], budget).at(-3)!.skip).toBe('a draft draws fewer samples. To measure the delivered movie: vizmatic narrated cost .')
+        expect(plan(['build', '.', '--draft'], budget).at(-3)!.label).toBe('cost')
         // Who draws the solids is the same for the check, the render and the stills. The option of a command comes first.
         const given = { render: { workers: 6, draftWorkers: 3, solids: 'cpu' as const } }
         for (const step of [words(plan(['build', '.'], given))[3], words(plan(['build', '.'], given))[4], words(plan(['stills', '.', '--frame', '1'], given))[0], words(plan(['check', '.'], given))[0]]) expect(step).toContain('--solids cpu')

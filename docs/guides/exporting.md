@@ -128,6 +128,63 @@ await joinVideoParts({
 })
 ```
 
+## What the frames cost
+
+`--cost` says how long one frame of each shot takes, what takes the time, and how long the render takes. It draws moments of the film and writes no file. Use it before a long render, and after each change that can make a shot slow.
+
+```bash
+npx vizmatic film my-film.ts --cost
+npx vizmatic film my-film.ts --cost --most-cost 1.2   # an exit code when a frame takes more than 1.2 s
+npx vizmatic film my-film.ts --cost --frame 5.9,12    # these moments alone
+```
+
+```text
+film.ts: 4 moments of 16.0 s, 1920x1080, 30 fps, standard, cpu renderer
+
+     at  scene       a frame   up to  limit        GPU   JS  transfer  marks  encoder  samples  compile  drawn
+   5.90  The word   1.08 s !  1.24 s  GPU         1080    0        20     38      9.1   5.0/16           stone
+   1.90  The word   725 ms !  913 ms  GPU          722    0        23     32      9.1   5.0/16      347  stone
+   9.90  The swarm     46 ms   55 ms  JavaScript    17   15        19     35      9.1  12.5/16      135  swarm
+  13.90  The swarm     40 ms   53 ms  marks         13   10        17     35      9.1  12.4/16           swarm
+
+The render with --jobs 1: about 3 min 49 s. 480 frames at 474 ms each, and 1 s to start and to compile.
+Most of it: 0.0-8.0 s The word stone 95%.
+The slowest part: GPU in 95% of the time.
+
+Try first:
+  stone, 5.90 s (The word)
+    it draws 5.0 samples of 16. With 8 at the most it draws 4.4, so the samples are not what to change.
+    throughAir has 24 steps. With 12 a frame takes 569 ms in place of 1.06 s. Look at the picture with fewer.
+```
+
+Each [shot](narrated-films.html#shots) of the film has a moment in its middle, with its name in the table. A film with no shots, and what is between them, has a part for each chapter and for each change of its GPU pictures. Each part has a moment, and a long part has more, up to 40 in all. `--every <seconds>` takes a moment for each interval in place of that, `--range` measures a part of the film, and `--frame` gives the moments. With `--frame`, there is no estimate of the render. The size, the frame rate and the quality are those of the movie, so `--cost --quality draft --width 768` measures a draft. The moments are drawn by the CPU renderer, and with `--backend gpu` by the GPU renderer. A report for a script comes with `--json`.
+
+| Column | What it is |
+|---|---|
+| `a frame`, `up to` | The lowest and the highest time of one frame in a render. `!` is over the budget. |
+| `limit` | The slowest part, or `still` where the frames show one picture, which a render draws one time. |
+| `GPU` | The GPU pictures of the frame. |
+| `JS` | The film makes its frame, and the numbers for the GPU are packed. |
+| `transfer` | The numbers go to the GPU, and the pixels come back. |
+| `marks` | The marks of the stage and the bloom, on the main thread and on one raster thread. |
+| `encoder` | FFmpeg, from a short encode of the frames that were drawn. |
+| `samples` | The samples of a pixel that were drawn, as the mean, and those that the picture asks for. |
+| `compile` | The programs that the first frame compiled. They are no part of the time of a frame. |
+
+The parts of a render work at the same time, so a frame takes about as long as the slowest. The page of the browser and the GPU wait for each other, so their times add up. `JavaScript`, `marks` and `transfer` as the limit are work of one thread, and [more processes](#a-movie-in-parts) are faster there. They do not help where the limit is `GPU`, because all processes have one GPU.
+
+The report tries what it recommends. For the slowest shaders, it draws the picture with half of the samples and with half of the steps of `march`, `shadow`, `throughAir` and the longest loops, and it says what each of them brings. For a frame that JavaScript limits, it names the uniforms, points, textures, solids and drawings that take the time, how many numbers change from one frame to the next, and a list that is made again with the same numbers.
+
+### On a machine with other work
+
+- A moment is some frames in a row, as in a render, and the lowest time of each part counts. A GPU that starts from rest is slow.
+- The time of JavaScript is the time that its thread had a core, with Node 23.9 or newer. Other programs do not change it. An older Node has the time of the clock.
+- Before each moment, the command looks for a quarter of a second at the GPU and draws nothing. On a Mac with Apple silicon, the system says how much other programs use it. A `*` at a time of the GPU says that they used more than 20% of it, and then the time can be several times too high. The steps are tried only when the GPU is free.
+- The time of the GPU is the time until it was done, because no clock of a GPU leaves other programs out on a Mac. The timer queries of WebGL (`EXT_disjoint_timer_query_webgl2`) count the time in the queue there: 16 passes of 154 ms in all gave 1290 ms. The count of the system for each process gives the time of a shared GPU to one of the programs: a shader of 600 ms got 7 ms. Where the browser does not draw with Metal, the timer queries are right and the report takes them.
+- When other work makes the render slower now, the estimate has a second time.
+
+Measured on an M5 Max, the estimate and the render of 3 or 4 seconds, one after the other: 652 and 591 ms a frame for a shot that the GPU limits, 873 and 960 ms for one with four GPU pictures, and 136 and 144 ms for one that JavaScript limits. With a load average over 30, two renders of the same shot differ by a factor of 1.6, and an estimate does too.
+
 ## Sound
 
 `--audio` adds a track. The audio is padded or trimmed to the film's length. An MP4 gets stereo AAC at 48 kHz and 384 kbit/s, which is what YouTube asks for in an upload. FFmpeg must include AAC.

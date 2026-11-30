@@ -34,8 +34,11 @@ export interface NarratedParticulars {
     look: LookName
     /** More options for the check, such as ["--text-margin", "30"]. */
     check: string[]
-    /** Render threads: for a build, and for a draft. Defaults to 6 and 3. With jobs, the render makes the movie in parts, in that many processes. `solids` says who draws the solids, in each step. */
-    render: { workers: number; draftWorkers: number; jobs?: number | 'auto'; solids?: 'cpu' | 'gpu' }
+    /**
+     * Render threads: for a build, and for a draft. Defaults to 6 and 3. With jobs, the render makes the movie in parts, in that many processes. `solids` says who draws the solids, in each step.
+     * `mostCost` is the most seconds that a frame may take: a build of the delivered movie stops before its render when a moment is over it.
+     */
+    render: { workers: number; draftWorkers: number; jobs?: number | 'auto'; solids?: 'cpu' | 'gpu'; mostCost?: number }
     /** Commands that run in the folder before the voice, such as one that computes the data of the film. */
     before: string[][]
     /** For a build: is timing.json the voice of this script, with its takes on the disk, and why. */
@@ -83,6 +86,10 @@ export const NARRATED_STEPS = {
             '--motion': '', '--json': '', '--content-top': 'px', '--text-margin': 'px', '--text-gap': 'part',
             '--text-size': 'px', '--empty-space': 'part', '--empty-seconds': 's', '--reading-speed': 'n', '--stepped': '', '--solids': 'cpu|gpu', ...DRY_RUN,
         },
+    },
+    cost: {
+        note: 'How long one frame takes, what takes the time, and how long the render takes. Draws moments of the film, and writes no movie.',
+        options: { '--scene': 'id,...', '--frame': 't,...', '--range': 'a:b', '--every': 'seconds', '--quality': 'draft|standard|high|master', '--width': 'n', '--most-cost': 'seconds', '--solids': 'cpu|gpu', '--json': '', ...DRY_RUN },
     },
     stills: { note: 'One full-size still for each beat, or for the times of --frame.', options: { '--scene': 'id,...', '--frame': 't,...', '--name': 'name', '--width': 'n', '--solids': 'cpu|gpu', ...DRY_RUN } },
     sheet: { note: 'Contact sheets of the film.', options: { '--scene': 'id,...', '--name': 'name', '--every': 'seconds|shot', '--range': 'a:b', '--frame': 't,...', '--columns': 'n', '--width': 'n', '--solids': 'cpu|gpu', ...DRY_RUN } },
@@ -196,6 +203,8 @@ function checkValues(request: NarratedRequest): void {
         const given = value(request, name)
         if (given !== undefined && !(Number.isInteger(Number(given)) && Number(given) > 0)) throw new Error(`${name} must be a whole number over 0, but received ${given}`)
     }
+    const mostCost = value(request, '--most-cost')
+    if (mostCost !== undefined && !(Number(mostCost) > 0)) throw new Error(`--most-cost is the most seconds that a frame may take, such as 1.2, but received ${mostCost}`)
     const jobs = value(request, '--jobs')
     if (jobs !== undefined && jobs !== 'auto' && !/^[1-9]\d*$/.test(jobs)) throw new Error(`--jobs is auto, or a whole number over 0, but received ${jobs}`)
     const solids = value(request, '--solids')
@@ -219,6 +228,12 @@ export function stillTimes(timing: NarrationTiming, scenes: readonly string[] = 
         const target = Math.max(beat.start, beat.end - (last ? 0.45 : 0.05))
         return Math.round(target * 100) / 100
     }))
+}
+
+/** Where the scenes of a timing are in the film. A timing with estimated times has them too. */
+function timedScenes(timing: NarrationTiming & { tail?: number }): Pick<NarratedParticulars, 'scenes' | 'gap' | 'length'> {
+    const voice = narration(new Stage({}), timing, { captions: false, chapters: false })
+    return { scenes: voice.scenes.map(({ id, start, end }) => ({ id, start, end })), gap: voice.gap, length: voice.duration + voice.gap + (timing.tail ?? 0) }
 }
 
 /** The options of a request as words, for the tool or the command that takes them as they are. */
@@ -251,6 +266,12 @@ function beatStep(folder: string): NarratedStep {
 function solidsArgs(request: NarratedRequest, film: NarratedParticulars): string[] {
     const solids = value(request, '--solids') ?? film.render.solids
     return solids ? ['--solids', solids] : []
+}
+
+/** What measures the frames of the film. */
+function costArgs(request: NarratedRequest, film: NarratedParticulars, more: readonly string[]): string[] {
+    const most = value(request, '--most-cost') ?? film.render.mostCost
+    return ['film', film.entry, '--cost', '--look', film.look, ...(most === undefined ? [] : ['--most-cost', String(most)]), ...solidsArgs(request, film), ...more]
 }
 
 function checkArgs(request: NarratedRequest, film: NarratedParticulars, more: readonly string[] = []): string[] {
@@ -289,7 +310,7 @@ function buildTarget(request: NarratedRequest, film: NarratedParticulars): Build
 }
 
 /** The part of the film that a draft of some scenes shows: from just before its first scene opens to the start of the scene after its last one. */
-function sceneRange(film: NarratedParticulars, scenes: readonly string[]): [number, number] | undefined {
+function sceneRange(film: Pick<NarratedParticulars, 'scenes' | 'gap' | 'length'>, scenes: readonly string[]): [number, number] | undefined {
     const chosen = film.scenes.filter((scene) => scenes.includes(scene.id))
     if (chosen.length === 0) return undefined
     const round = (seconds: number) => Math.round(seconds * 100) / 100
@@ -344,6 +365,10 @@ export function buildSteps(request: NarratedRequest, film: NarratedParticulars, 
         partial
             ? { kind: 'check', label: 'check', command: node!, args: [...script, ...check], words: ['vizmatic', ...check], allowFindings: true, skip: `a check of some scenes would report the other scenes as empty frames. To check the film: vizmatic narrated check ${request.shown} --motion` }
             : { kind: 'check', label: 'check', command: node!, args: [...script, ...check], words: ['vizmatic', ...check], allowFindings: request.options.has('--allow-findings'), why: 'the picture can change with any file of the film' },
+        ...(film.render.mostCost === undefined ? [] : [{
+            ...vizmatic(self, 'cost', costArgs(request, film, ['--quality', target.quality])),
+            ...(target.draft ? { skip: `a draft draws fewer samples. To measure the delivered movie: vizmatic narrated cost ${request.shown}` } : { why: `film.json says that a frame takes ${film.render.mostCost} s at the most` }),
+        }]),
         // The render writes the movie under its own name. No step writes to the path of another movie.
         { ...render, why: partial ? `a draft of ${target.scenes.join(', ')} alone` : target.draft ? 'a draft of the whole film' : 'the delivered movie' },
         { ...tool('record', request.folder, [movie]), ...(partial ? { skip: 'a movie of some scenes has no timing of its own' } : { why: 'the movie keeps the timing of its picture, for the resound and sync steps' }) },
@@ -389,6 +414,12 @@ export function planNarrated(request: NarratedRequest, film: NarratedParticulars
             return [...(film.marks ? [marksStep(film, self)] : []), tool('mix', request.folder, optionWords(request))]
         case 'check':
             return [vizmatic(self, 'check', checkArgs(request, film, optionWords(request, [...request.options.keys()].filter((name) => name !== '--solids'))))]
+        case 'cost': {
+            const scenes = scenesOf(request), range = scenes.length > 0 ? sceneRange(timing ? timedScenes(timing) : film, scenes) : undefined
+            return [vizmatic(self, 'cost', costArgs(request, film, [
+                ...(range && !request.options.has('--range') && !request.options.has('--frame') ? ['--range', `${range[0]}:${range[1]}`] : []), ...optionWords(request, ['--frame', '--range', '--every', '--quality', '--width', '--json']),
+            ]), scenes.length > 0 ? { VIZMATIC_SCENES: scenes.join(',') } : undefined)]
+        }
         case 'stills': {
             const times = value(request, '--frame') ?? stillTimes(timing ?? { scenes: [] }, scenesOf(request)).join(',')
             if (times === '') throw new Error('vizmatic narrated stills found no beat. Give the times with --frame.')
@@ -862,7 +893,7 @@ async function runLocked(request: NarratedRequest, dryRun: boolean, runner: Step
         await makePoster(request, film, self, runner, dryRun)
         return
     }
-    const needsTiming = request.command === 'stills' && !request.options.has('--frame')
+    const needsTiming = request.command === 'stills' && !request.options.has('--frame') || request.command === 'cost' && request.options.has('--scene')
     const timing = needsTiming ? JSON.parse(await readFile(join(request.folder, 'timing.json'), 'utf8')) as NarrationTiming : undefined
     for (const step of planNarrated(request, film, self, timing)) {
         runner.line(`> ${shown(step)}`)

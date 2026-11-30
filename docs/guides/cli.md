@@ -156,6 +156,8 @@ npx vizmatic film intro.ts --out dist/films --look midnight,paper --quality high
 | `--sheet` | Join the stills into contact sheets, each tile with its time, and with the name of its shot in a film with shots. With no times, a sheet shows 12 moments spread over the film. |
 | `--columns <n>` | Tiles in a row of a contact sheet. |
 | `--poster` | Also write a poster frame. |
+| `--cost` | Say how long one frame of each shot takes, what takes the time, and how long the render takes. Writes no file. See [What the frames cost](exporting.md#what-the-frames-cost). |
+| `--most-cost <seconds>` | With `--cost`, the most seconds that a frame may take. A moment over it ends the command with the exit code 1. |
 | `--workers <n>` | Rasterizer threads, of all processes together with `--jobs`. |
 | `--jobs <n>\|auto` | Render an MP4 in parts, in this many processes at a time. `auto` measures some frames, and keeps one process when more would save little time. See [A movie in parts](exporting.md#a-movie-in-parts). |
 | `--solids cpu\|gpu` | Who draws the solids of `solid3d`. Without it, the GPU of a browser draws them where there is one. `vizmatic check` has it too. See [Who draws it](three-d.md#who-draws-it). |
@@ -193,6 +195,7 @@ npx vizmatic narrated stills my-film --scene answer
 | `score` | Compose the score of `score.json`, locked to the words of the voice. It puts the moments of the plan on the beat, says how far each one moved, and writes the WAV of the music. |
 | `draft` | A timing with estimated times and no sound. It never replaces a measured timing. |
 | `check` | The layout check, with `--motion`, `--json`, `--content-top`, `--text-margin`, `--reading-speed` and `--stepped`. |
+| `cost` | How long one frame takes, what takes the time, and how long the render takes, with `--scene`, `--frame`, `--range`, `--every`, `--quality`, `--width`, `--most-cost` and `--json`. |
 | `poster` | `poster.png`, from `scenes/poster.ts` or from the moment that the film names. `--frame` and `--width` choose another moment and size. |
 | `stills`, `sheet` | One full-size still for each beat, and contact sheets. `--scene <id,...>` builds only those scenes. |
 | `beats` | Where each beat starts and ends, and with `--words <scene>` the spoken words. |
