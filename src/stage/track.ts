@@ -1,5 +1,6 @@
 import type { Ease } from './ease'
 import type { FontFamily } from './font'
+import type { ShaderDefaults } from './shader-defaults'
 import type { FilmSolids } from './solids'
 
 /** The font of a text that names none, outside a film and in a film that names no font. */
@@ -30,7 +31,7 @@ export const clock = {
      * it puts its font. The layout reads the frame from it, and adds a check for the end of the build: a node
      * that it put off the frame stops the build.
      */
-    canvas: null as { readonly width: number; readonly height: number; readonly checks: (() => void)[]; readonly network: boolean; readonly solids?: FilmSolids } | null,
+    canvas: null as { readonly width: number; readonly height: number; readonly checks: (() => void)[]; readonly network: boolean; readonly solids?: FilmSolids; readonly shader?: ShaderDefaults } | null,
     /**
      * One of several frames of one moment, whose mean is the motion blur of an export, or null. A picture that blurs
      * motion itself takes only its part of the samples and of the time.

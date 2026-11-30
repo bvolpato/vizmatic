@@ -383,6 +383,8 @@ export function narrated(options: NarratedOptions): FilmDefinition {
             // `c.show` and `c.swap` bring a node between these two times.
             scene.window = { from: opens, to: leaves }
             if (sceneFade === 'cut') scene.handover = { from: opens, to: leaves, cut: true }
+            // Shots come and go with cuts, also where the rest of the scene fades. The last shot of the film stays as the rest does.
+            scene.cuts = { from: opens, to: id === last ? Infinity : sceneFade === 'cut' ? leaves : Math.max(0, scene.end - OPEN_BEFORE) }
             const firstPlay = s.clips.length
             const nodes = named(`scene "${id}"`, () => addedBy(s, opens, () => scenes[id]!(s, scene, clock)))
             left?.(opens)
@@ -390,15 +392,19 @@ export function narrated(options: NarratedOptions): FilmDefinition {
             const plays = s.clips.slice(firstPlay)
             const arrives = id === first ? firstSceneTransition === 'fade' : sceneFade !== 'cut'
             // A node that comes from the scene before, or goes on to the next one, is not a part of the picture that fades.
-            const together = sceneFade !== 'marks' ? nodes.filter((node) => !scene.taken.has(node) && !scene.kept.has(node) && !node.pictureOf) : []
+            const shots = new Set<Node>(scene.cutShots)
+            const together = sceneFade !== 'marks' ? nodes.filter((node) => !scene.taken.has(node) && !scene.kept.has(node) && !node.pictureOf && !shots.has(node)) : []
             const alone = together.length > 0 ? nodes.filter((node) => !together.includes(node)) : nodes
-            if (arrives) fadeInOpening(s, alone.filter((node) => !scene.taken.has(node)), opens, OPEN_FADE)
+            if (arrives) fadeInOpening(s, alone.filter((node) => !scene.taken.has(node) && !shots.has(node)), opens, OPEN_FADE)
+            // The first shot of the film arrives as the film does.
+            const opening = id === first && arrives ? scene.cutShots[0] : undefined
+            if (opening) fadeInOpening(s, [opening], opening.arrives, OPEN_FADE)
             const cuts = sceneFade === 'cut' && id !== last
             left = together.length === 0 ? undefined : fadeAsPicture(together, arrives ? { at: opens, duration: OPEN_FADE } : null, stays || cuts ? null : { at: leaves, duration: id === last ? LAST_FADE : CLOSE_FADE })
             // The scene before this one is built too when its end is one gap before the start of this one.
             if (before && Math.abs(before.next - scene.start) < 1e-6) checkHandover(s, before, scene)
             before = scene
-            const leaving = nodes.filter((node) => !scene.kept.has(node))
+            const leaving = nodes.filter((node) => !scene.kept.has(node) && (id === last || !shots.has(node)))
             // A node of the scene leaves with the scene, so it does not arrive after the scene starts to leave.
             checkArrivals(id, leaving, leaves, cuts)
             // A play of the scene ends with the scene. The last picture has the gap and the tail of the film too.

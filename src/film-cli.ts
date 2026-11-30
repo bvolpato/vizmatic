@@ -38,7 +38,7 @@ export interface FilmArgs {
     to?: number
     frames: number[]
     /** Write stills at this interval, in seconds, across the film or its range. */
-    every?: number
+    every?: number | 'shot'
     /** Join the stills into contact sheets, in place of one file for each. */
     sheet: boolean
     /** Write the marks of the scenes for the sound to this file, and render nothing. */
@@ -105,6 +105,8 @@ export interface FilmManifestEntry {
     width: number
     height: number
     chapters: readonly { title: string; time: number }[]
+    /** The shots of the film, with their names and their times, when it has any. */
+    shots?: CompiledFilm['shots']
     captions?: string
     outputs: FilmOutputRecord[]
 }
@@ -224,7 +226,11 @@ export function parseFilmArgs(argv: readonly string[]): FilmArgs {
                 }
                 break
             }
-            case '--every': args.every = positiveNumber(requireValue(argv, i++, arg), arg); break
+            case '--every': {
+                const every = requireValue(argv, i++, arg)
+                args.every = every === 'shot' ? every : positiveNumber(every, arg)
+                break
+            }
             case '--sheet': args.sheet = true; break
             case '--marks': args.marks = requireValue(argv, i++, arg); break
             case '--columns': args.columns = positiveInteger(requireValue(argv, i++, arg), arg); break
@@ -360,6 +366,12 @@ function stillTimes(compiled: CompiledFilm, args: FilmArgs): number[] {
     const from = Math.max(0, args.from ?? 0), to = Math.min(compiled.duration, args.to ?? compiled.duration)
     if (!(to > from)) throw new Error(`The range ${from}:${to} is empty. The film is ${compiled.duration.toFixed(2)} seconds long.`)
     const times: number[] = []
+    if (args.every === 'shot') {
+        // The middle of each shot, where its picture is whole.
+        for (const { start, end } of compiled.shots ?? []) if (end > from && start < to) times.push(Math.round((Math.max(from, start) + Math.min(to, end)) / 2 * 1000) / 1000)
+        if (times.length === 0) throw new Error('--every shot writes a still of each shot, and the film has no shots there. Its scenes give them with c.shots([...]), or with shots(s, [...]). Or give seconds, such as --every 5')
+        return times
+    }
     if (args.every !== undefined) {
         // The first still is at the start of the range. The last moment of the film is often a fade, so it is not sampled.
         for (let index = 0; from + index * args.every < to - 1e-9; index++) times.push(Math.round((from + index * args.every) * 1000) / 1000)
@@ -368,6 +380,15 @@ function stillTimes(compiled: CompiledFilm, args: FilmArgs): number[] {
     // A sheet with no times: evenly spaced moments, each in the middle of its share of the film.
     for (let index = 0; index < SHEET_DEFAULT_TILES; index++) times.push(Math.round((from + (index + 0.5) * (to - from) / SHEET_DEFAULT_TILES) * 1000) / 1000)
     return times
+}
+
+/** Make the shots that the command shows, and no others. A fault in one stops here, and not in the middle of a render. A film of an older engine has none. */
+async function prepareShots(compiled: CompiledFilm, args: FilmArgs): Promise<void> {
+    const times = stillTimes(compiled, args)
+    if (times.length > 0) await compiled.prepare?.(times)
+    // A poster is the richest frame of all.
+    if (args.poster || times.length === 0 && args.formats.some((format) => format === 'png' || format === 'svg')) await compiled.prepare?.()
+    if (args.formats.some((format) => format !== 'png' && format !== 'svg')) await compiled.prepare?.({ from: args.from, to: args.to })
 }
 
 async function renderOneLook(
@@ -466,7 +487,14 @@ async function renderOneLook(
 async function writeMarks(args: FilmArgs, file: string, load: FilmLoader): Promise<void> {
     const definition = await loadFilmDefinition(file, load)
     const compiled = await definition.compile(args.looks[0] ? { look: args.looks[0] } : {})
-    const marks = compiled.soundMarks()
+    let marks: ReturnType<CompiledFilm['soundMarks']> | undefined
+    while (!marks) {
+        // The place of a mark can be in a shot, and a shot can need a font that is not loaded.
+        try { marks = compiled.soundMarks() } catch (error) {
+            if (!isSuspend(error)) throw error
+            await error.promise
+        }
+    }
     await mkdir(dirname(args.marks!), { recursive: true })
     await writeFile(args.marks!, `${JSON.stringify({ duration: compiled.duration, marks })}\n`)
     const said = marks.map(({ name, scene, time, seconds }) => `  ${time.toFixed(2)}s  ${scene}  ${name}${seconds === undefined ? '' : `  for ${seconds.toFixed(2)}s`}`)
@@ -512,6 +540,7 @@ export async function runFilmCommand(args: FilmArgs, files: readonly string[], s
                 const compiled = await definition.compile({ ...compile })
                 const compileMs = loadMs + performance.now() - compiling
                 rememberGpuSource(compiled, file)
+                await prepareShots(compiled, args)
                 const solids = await chooseSolids(compiled)
                 if (solids) {
                     say(`solids: ${solids.reason}`)
@@ -539,6 +568,7 @@ export async function runFilmCommand(args: FilmArgs, files: readonly string[], s
                 width: first!.width,
                 height: first!.height,
                 chapters: first!.chapters,
+                ...(first!.shots?.length ? { shots: first!.shots } : {}),
                 ...(captionsPath ? { captions: relative(process.cwd(), captionsPath) } : {}),
                 outputs,
             })
@@ -641,7 +671,7 @@ export function printFilmCheck(report: FilmCheckFileReport): void {
         // message says how many times it comes.
         const when = entry.code === 'film.text_brief' ? span : entry.motion ? `${span} (in motion${repeats})` : span
         const { x, y, width, height } = entry.box
-        console.log(`  ${entry.severity} ${entry.code} at ${when}: ${entry.message} Box x=${x} y=${y} w=${width} h=${height}. Stage (${entry.stage.x}, ${entry.stage.y}).`)
+        console.log(`  ${entry.severity} ${entry.code} at ${when}${entry.shot === undefined ? '' : ` in the shot "${entry.shot}"`}: ${entry.message} Box x=${x} y=${y} w=${width} h=${height}. Stage (${entry.stage.x}, ${entry.stage.y}).`)
     }
 }
 

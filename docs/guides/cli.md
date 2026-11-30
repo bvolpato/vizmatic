@@ -36,6 +36,8 @@ A film whose lines run past the frame on purpose, such as a warped grid, sets `b
 npx vizmatic check intro.ts --look midnight,paper --json
 ```
 
+In a film with [shots](camera.md#cuts), the check also looks at the middle of each shot, a finding has the name of its shot, and the report has the list `shots` with the name, the start and the end of each.
+
 The check looks where the film comes to rest, so it misses a problem that lasts only while something moves. `--motion` also inspects every frame. It reports a problem that appears only in motion as a warning, because it cannot tell a collision from one picture that replaces another. It makes the picture of a `solid3d` and of a `shader` four times in one second. In every frame, it reads their camera and their uniforms, and looks at the texts and the marks over them. It reports 0.2 seconds or more with nothing visible as `film.blank`. It reports text that leaves before a viewer can read it as `film.text_brief`: a reader takes in 20 characters in one second, and a text needs half a second at least. `--reading-speed <n>` changes the speed, and 0 turns the rule off. `--stepped` is for a deck, which waits at each chapter: text that is up there is not reported. In a film, `readingSeconds(text)` from `vizmatic/stage` gives the time that a plain text needs. `--content-top <px>` sets the canvas y where the content starts, so that a heading that stays up does not count as content. `--text-margin <px>` sets how near text may come to an edge of the frame before the check reports `film.text_edge`. The default is 2% of the shorter side, and 0 turns the rule off. While the camera is zoomed, the check looks only at pinned text, because a zoom crops the rest on purpose.
 
 `--text-gap <part>` turns on one more rule, `film.text_crowded`, for text that has no room. `0.3` is a good value. The rule is off by default, because a plot may put a curve beside a label on purpose. It reports four cases:
@@ -150,8 +152,8 @@ npx vizmatic film intro.ts --out dist/films --look midnight,paper --quality high
 | `--shutter <0-1>` | The fraction of a frame the shutter stays open. |
 | `--range a:b` | Render part of the timeline. |
 | `--frame t,t` | Write stills at these times. |
-| `--every <seconds>` | Write stills at this interval, across the film or its `--range`. |
-| `--sheet` | Join the stills into contact sheets, each tile with its time. With no times, a sheet shows 12 moments spread over the film. |
+| `--every <seconds>` | Write stills at this interval, across the film or its `--range`. `--every shot` writes one in the middle of each [shot](camera.md#cuts). |
+| `--sheet` | Join the stills into contact sheets, each tile with its time, and with the name of its shot in a film with shots. With no times, a sheet shows 12 moments spread over the film. |
 | `--columns <n>` | Tiles in a row of a contact sheet. |
 | `--poster` | Also write a poster frame. |
 | `--workers <n>` | Rasterizer threads, of all processes together with `--jobs`. |
