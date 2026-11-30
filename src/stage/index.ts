@@ -86,6 +86,7 @@ export { prop3d, propSizes3d, Prop3D, type Prop3DName, type PropOptions, type Pr
 export type { BalanceOptions, BatteryOptions, BookOptions, BulbOptions, CardOptions, ChairOptions, ChipOptions, CoinOptions, ConveyorOptions, CrateOptions, DeskOptions, DialOptions, DieOptions, DoorOptions, EnvelopeOptions, FilingCabinetOptions, FlaskOptions, FunnelOptions, GaugeOptions, GearOptions, GpuOptions, HouseOptions, KeyOptions, KeyboardOptions, LampOptions, LaptopOptions, LeverOptions, LockOptions, MagnifierOptions, MonitorOptions, PaperStackOptions, ParcelOptions, PhoneOptions, RobotArmOptions, RobotOptions, ServerRackOptions, ShelfOptions, TelescopeOptions, TrafficLightOptions, TrainOptions, TreeOptions, VaultOptions } from './three/props'
 export * from './three/index'
 export { shader, letters, numbers, picture, ShaderNode } from './shader'
+export { tileAt } from './tile'
 export type { Develop, GpuPicture, GpuQuality } from './gpu-picture'
 export type { ShaderDefaults } from './shader-defaults'
-export type { Moving, ShaderOptions, ShaderPointsOptions, ShaderCamera, ShaderShape, ShaderNumbers, ShaderPicture, LettersOptions, UniformValue, TextureValue } from './shader'
+export type { Moving, ShaderOptions, ShaderPointsOptions, ShaderCamera, ShaderShape, ShaderWords, ShaderNumbers, ShaderPicture, LettersOptions, NumbersOptions, PackedNumbers, PackedType, UniformValue, TextureValue } from './shader'

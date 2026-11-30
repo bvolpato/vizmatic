@@ -50,7 +50,7 @@ export interface ShaderCamera {
 /** A number, a true or false, a color, a vector of 2 to 4 numbers, a matrix of 9 or 16, or a list of numbers, vectors or colors. */
 export type UniformValue = number | boolean | string | Float32Array | readonly number[] | readonly string[] | readonly (readonly number[])[]
 
-export type TextureValue = string | ShaderShape | ShaderNumbers | ShaderPicture | Node | ImageAsset | Float32Array | readonly number[] | readonly (readonly number[])[]
+export type TextureValue = string | ShaderShape | ShaderWords | ShaderNumbers | ShaderPicture | Node | ImageAsset | Float32Array | readonly string[] | readonly number[] | readonly (readonly number[])[]
 
 /** Many small lights in a scene. `at` can be a function of the time. */
 export interface ShaderPointsOptions {
@@ -77,7 +77,7 @@ export interface ShaderOptions {
     camera?: Moving<ShaderCamera>
     /** Values by their names in the GLSL. Each can be a function of the time, or a value of the timeline. */
     uniforms?: Readonly<Record<string, Moving<UniformValue> | Value>>
-    /** Letters, drawings, images and lists of numbers, by their names in the GLSL. A string is letters. */
+    /** Letters, drawings, images and lists of numbers, by their names in the GLSL. A string is letters, and a list of strings is many words. */
     textures?: Readonly<Record<string, Moving<TextureValue>>>
     /** Many small lights, by their names. They are in the picture. In the GLSL, `seen(hit, surface)` says what hides them and what they light, and `vec3 name(vec2 at)` is their picture, for a reflection. */
     points?: Readonly<Record<string, ShaderPointsOptions>>
@@ -97,6 +97,8 @@ export interface ShaderOptions {
     tone?: Develop['tone']
     /** How much light there is, as a factor. Defaults to 1. */
     exposure?: Moving<number>
+    /** The most light that one sample can give, as a factor of white, such as 8. A tiny mirror of a lamp is then no white speck that boils. Off by default. */
+    mostLight?: number
     /** How much of the light the lens spreads around bright things, from 0 to 1. Defaults to that of the film, and to 0.04, for light, and to 0 for paint. */
     glare?: number
     /** How dark the corners are, from 0 to 1. Defaults to that of the film for light, and to 0. */
@@ -107,13 +109,15 @@ export interface ShaderOptions {
     name?: string
 }
 
-const KEYS: readonly (keyof ShaderOptions)[] = ['glsl', 'camera', 'uniforms', 'textures', 'points', 'width', 'height', 'up', 'shutter', 'samples', 'tone', 'exposure', 'glare', 'vignette', 'grain', 'name']
+const KEYS: readonly (keyof ShaderOptions)[] = ['glsl', 'camera', 'uniforms', 'textures', 'points', 'width', 'height', 'up', 'shutter', 'samples', 'tone', 'exposure', 'mostLight', 'glare', 'vignette', 'grain', 'name']
 const CAMERA_KEYS: readonly (keyof ShaderCamera)[] = ['eye', 'target', 'roll', 'lens', 'center', 'focus', 'aperture']
 
 // ── Textures ────────────────────────────────────────────────────────────────
 
 /** The outline of letters or shapes, as a texture of distances. */
 export interface ShaderShape { readonly kind: 'shape'; readonly segments: Float32Array; readonly edges: number; readonly box: readonly [number, number, number, number]; readonly texels: readonly [number, number]; readonly fat: number }
+/** Many words on one sheet of distances. `places` has four numbers for each word: where its middle is on the sheet, in texels, and how wide and high its ink is. */
+export interface ShaderWords { readonly kind: 'words'; readonly segments: Float32Array; readonly parts: Float32Array; readonly places: Float32Array; readonly texels: readonly [number, number]; readonly unit: number; readonly reach: readonly [room: number, low: number, high: number]; readonly fat: number }
 /** Numbers as a texture. */
 export interface ShaderNumbers { readonly kind: 'numbers'; readonly array: Float32Array; readonly size: readonly number[]; readonly channels: number; readonly smooth: boolean; readonly repeat: boolean }
 /** A drawing of the stage as a texture. */
@@ -124,26 +128,41 @@ export interface LettersOptions extends Pick<TextOptions, 'font' | 'weight' | 'i
     size?: number
     /** Makes all strokes wider by this much, in the units of the GLSL. */
     fat?: number
-    /** Texels on the longer side. Defaults to 2048. */
+    /** Texels on the longer side, and on a side of the sheet for many words. Defaults to 2048. */
     detail?: number
 }
+
+/** The letters of many words are not less than this high on their sheet, in texels, and not more. */
+const LEAST_TEXELS = 24, MOST_TEXELS = 128
+/** The words of one sheet. Their places are in the program, which stays short. */
+const MOST_WORDS = 256
+/** A texture of a GPU has no longer side than this. */
+const MOST_DETAIL = 16384
+const EM = 1000
 
 /**
  * Letters, or the shape of a node or a path, as a signed distance: `textures: { word: letters('attention', { font: 'serif' }) }`
  * gives `float word(vec2 at)` in the GLSL, which is less than 0 inside of the letters. The middle of the letters is at 0, 0.
+ * Many words are one texture: `textures: { names: letters(['ANNA', 'MARIA']) }` gives `float names(int i, vec2 at)`, and
+ * `vec2 namesSize(int i)` says how wide and how high word i is. They stand on one line: at y = 0 is the middle of a capital.
  */
-export function letters(content: string | Node | Path, options: LettersOptions = {}): ShaderShape {
+export function letters(content: readonly string[], options?: LettersOptions): ShaderWords
+export function letters(content: string | Node | Path, options?: LettersOptions): ShaderShape
+export function letters(content: string | readonly string[], options?: LettersOptions): ShaderShape | ShaderWords
+export function letters(content: string | Node | Path | readonly string[], options: LettersOptions = {}): ShaderShape | ShaderWords {
     const { size = 1, fat = 0, detail = 2048 } = options
     for (const [key, value] of [['fat', fat], ['detail', detail]] as const) if (typeof value !== 'number' || !Number.isFinite(value) || key === 'detail' && value <= 0) throw new Error(`letters: ${key} is ${String(value)}. Give ${key === 'fat' ? 'how much wider the strokes are, such as 0.02' : 'the texels of the longer side, such as 2048'}`)
     if (!(size > 0) || !Number.isFinite(size)) throw new Error(`letters: the size is ${String(size)}. Give how high the letters are, in the units of the GLSL, such as 1`)
+    if (Array.isArray(content) && content.length === 0) throw new Error('letters: the list is empty. Give words, such as letters([\'ANNA\', \'MARIA\']), a text, a node with a path, or a path')
+    if (Array.isArray(content) && content.some((one: unknown) => typeof one === 'string')) return wordsOf(content as readonly string[], options, size, fat, detail)
     let path: Path, unit: number
     if (typeof content === 'string') {
         if (content.trim() === '') throw new Error('letters: the text is empty. Give the letters, such as letters(\'attention\')')
-        const EM = 1000, node = text(content, { ...pickText(options), size: EM }), capital = pathBounds(coverOf(text('H', { ...pickText(options), size: EM })))!
+        const node = text(content, { ...pickText(options), size: EM }), capital = pathBounds(coverOf(text('H', { ...pickText(options), size: EM })))!
         path = coverOf(node)
         unit = size / capital.height
     } else {
-        path = content instanceof Node ? coverOf(content) : content
+        path = content instanceof Node ? coverOf(content) : content as Path
         const box = pathBounds(path)
         if (!box || !(box.height > 0)) throw new Error('letters: there is no shape. Give a text, a node with a path, or a path')
         unit = size / box.height
@@ -157,6 +176,53 @@ export function letters(content: string | Node | Path, options: LettersOptions =
     return { kind: 'shape', segments, edges, box: [-wide / 2, -tall / 2, wide, tall], texels: [texel(wide), texel(tall)], fat }
 }
 
+/** Many words on one sheet, in rows. The sheet has room for all of them at the largest size. */
+function wordsOf(words: readonly string[], options: LettersOptions, size: number, fat: number, detail: number): ShaderWords {
+    if (!Number.isInteger(detail) || detail > MOST_DETAIL) throw new Error(`letters: detail is ${detail}. Give the texels of a side of the sheet as a whole number that is not over ${MOST_DETAIL}, such as 4096`)
+    if (words.length > MOST_WORDS) throw new Error(`letters: there are ${words.length} words, and one sheet has room for ${MOST_WORDS}. Give two sheets`)
+    const capital = pathBounds(coverOf(text('H', { ...pickText(options), size: EM })))!, unit = size / capital.height, line = capital.y + capital.height / 2, room = 0.25 * size
+    const made = words.map((word, i) => {
+        if (typeof word !== 'string' || word.trim() === '') throw new Error(`letters: word ${i} is ${JSON.stringify(word) ?? String(word)}. Give words with letters, such as letters(['ANNA', 'MARIA'])`)
+        const path = coverOf(text(word, { ...pickText(options), size: EM })), box = pathBounds(path)
+        if (!box) throw new Error(`letters: word ${i}, ${JSON.stringify(word)}, has no outline. Give letters that the font has`)
+        const middle = box.x + box.width / 2
+        return { word, width: box.width * unit, height: box.height * unit, low: (line - box.y - box.height) * unit, high: (line - box.y) * unit, ...outlineSegments(path, (x, y) => [(x - middle) * unit, (line - y) * unit]) }
+    })
+    const low = Math.min(...made.map((one) => one.low)) - room, high = Math.max(...made.map((one) => one.high)) + room
+    /** The corner of each word on a sheet with this many texels in a unit, and the rows in use. */
+    const rows = (texels: number): { at: [number, number][]; tall: number } => {
+        const deep = Math.ceil((high - low) * texels) + 2, at: [number, number][] = []
+        let x = 0, y = 0
+        for (const { width } of made) {
+            const wide = wideOf(width, texels)
+            if (x > 0 && x + wide > detail) { x = 0; y += deep }
+            at.push([x, y])
+            x += wide
+        }
+        return { at, tall: y + deep }
+    }
+    const wideOf = (width: number, texels: number) => Math.ceil((width + 2 * room) * texels) + 2
+    const fits = (high_: number) => made.every(({ width }) => wideOf(width, high_ / size) <= detail) && rows(high_ / size).tall <= detail
+    let most = MOST_TEXELS
+    if (!fits(most)) for (let least = 0, k = 0; k < 24; k++) { const half = (least + most) / 2; if (fits(half)) least = half; else most = half; if (k === 23) most = least }
+    if (most < LEAST_TEXELS) {
+        const more = detail * 2 <= MOST_DETAIL ? `more texels: detail: ${detail * 2}` : 'a sheet for each part of them', longest = made.reduce((a, b) => (b.width > a.width ? b : a)), alone = Math.floor((detail - 2) / (longest.width + 2 * room) * size)
+        throw new Error(alone < LEAST_TEXELS
+            ? `letters: ${JSON.stringify(longest.word)} is too long for a sheet of ${detail} texels. Its capitals would be ${alone} texels high, and ${LEAST_TEXELS} are the least. Give a shorter text, or ${more}`
+            : `letters: ${words.length} words do not fit on a sheet of ${detail} by ${detail} texels. Their capitals would be ${Math.floor(most)} texels high, and ${LEAST_TEXELS} are the least. Give fewer words, or ${more}`)
+    }
+    const texels = most / size, { at, tall } = rows(texels), places = new Float32Array(words.length * 4), parts = new Float32Array(words.length * 7), segments = new Float32Array(made.reduce((sum, one) => sum + one.segments.length, 0))
+    let from = 0
+    made.forEach((one, i) => {
+        const [x, y] = at[i]!, wide = wideOf(one.width, texels), deep = Math.ceil((high - low) * texels) + 2
+        places.set([x + wide / 2, y + 1 + high * texels, one.width, one.height], i * 4)
+        parts.set([from / 4, one.segments.length / 4, one.edges, x, y, wide, deep], i * 7)
+        segments.set(one.segments, from)
+        from += one.segments.length
+    })
+    return { kind: 'words', segments, parts, places, texels: [detail, Math.ceil(tall / 8) * 8], unit: 1 / texels, reach: [room, low, high], fat }
+}
+
 const pickText = ({ font, weight, italic, tracking, uppercase, leading, align }: LettersOptions): TextOptions => ({ ...(font !== undefined ? { font } : {}), ...(weight !== undefined ? { weight } : {}), ...(italic !== undefined ? { italic } : {}), ...(tracking !== undefined ? { tracking } : {}), ...(uppercase !== undefined ? { uppercase } : {}), ...(leading !== undefined ? { leading } : {}), ...(align !== undefined ? { align } : {}) })
 
 /** What a node and its children cover, in its own coordinates. A line is a shape with its width. */
@@ -165,11 +231,13 @@ function coverOf(node: Node): Path {
     return [...fills, ...strokes.map(({ path, width, butt }) => penShape(path, { width, cap: butt ? 'butt' : 'round', join: 'round' }, 2))].flat()
 }
 
+export interface NumbersOptions { size?: readonly [number, number] | readonly [number, number, number]; channels?: number; smooth?: boolean; repeat?: boolean }
+
 /**
  * Numbers for the GLSL: a list, `numbers([[x, y, z], ...])` gives `vec3 name(int i)`, and with a `size` a grid,
  * `numbers(heights, { size: [256, 256] })` gives `float name(vec2 uv)`, or a volume.
  */
-export function numbers(values: Float32Array | readonly number[] | readonly (readonly number[])[], options: { size?: readonly [number, number] | readonly [number, number, number]; channels?: number; smooth?: boolean; repeat?: boolean } = {}): ShaderNumbers {
+export function numbers(values: Float32Array | readonly number[] | readonly (readonly number[])[], options: NumbersOptions = {}): ShaderNumbers {
     const nested = Array.isArray(values[0])
     if (nested) for (const [i, item] of (values as readonly (readonly number[])[]).entries()) if (!Array.isArray(item) || item.length !== (values[0] as readonly number[]).length) throw new Error(`numbers: item ${i} has ${Array.isArray(item) ? `${item.length} numbers` : String(item)}, and item 0 has ${(values[0] as readonly number[]).length} numbers. Give items of one length`)
     const array = nested ? Float32Array.from((values as readonly (readonly number[])[]).flat()) : values instanceof Float32Array ? values : Float32Array.from(values as readonly number[])
@@ -180,6 +248,61 @@ export function numbers(values: Float32Array | readonly number[] | readonly (rea
     if (!size.every((n) => Number.isInteger(n) && n > 0)) throw new Error(`numbers: the size is [${size.join(', ')}]. Give whole numbers, such as [256, 256]`)
     if (size.reduce((a, b) => a * b, 1) * channels !== array.length) throw new Error(`numbers: there are ${array.length} numbers, and the size [${size.join(', ')}] with ${channels} numbers for each place needs ${size.reduce((a, b) => a * b, 1) * channels}`)
     return { kind: 'numbers', array, size, channels, smooth: options.smooth ?? true, repeat: options.repeat ?? false }
+}
+
+export type PackedType = 'u8' | 'i8' | 'u16' | 'i16' | 'f32'
+/** A list of each type of packed numbers, with the least and the most of them. */
+const PACKED: Record<PackedType, readonly [make: (from: ArrayBuffer | number) => Uint8Array | Int8Array | Uint16Array | Int16Array | Float32Array, bytes: number, least: number, most: number]> = {
+    u8: [(from) => new Uint8Array(from as ArrayBuffer), 1, 0, 255], i8: [(from) => new Int8Array(from as ArrayBuffer), 1, -128, 127], u16: [(from) => new Uint16Array(from as ArrayBuffer), 2, 0, 65535],
+    i16: [(from) => new Int16Array(from as ArrayBuffer), 2, -32768, 32767], f32: [(from) => new Float32Array(from as ArrayBuffer), 4, -Infinity, Infinity],
+}
+/** Numbers as a text. Each number is the one in the text times the scale. */
+export interface PackedNumbers { readonly data: string; readonly type: PackedType; readonly scale: number; readonly channels?: number }
+
+function packedAs(type: string, who: string): (typeof PACKED)[PackedType] {
+    if (!Object.hasOwn(PACKED, type)) throw new Error(`${who}: the type is ${JSON.stringify(type) ?? String(type)}. Give one of ${Object.keys(PACKED).map((one) => `'${one}'`).join(', ')}`)
+    return PACKED[type as PackedType]
+}
+
+/**
+ * Numbers for the GLSL from a text in base64, as `numbers.pack` writes it: `numbers.packed(file.data, { ...file, size: [256, 256] })`.
+ * The `array` of what it gives has the numbers for the film.
+ */
+numbers.packed = (data: string, options: NumbersOptions & { type: string; scale?: number }): ShaderNumbers => {
+    const [make, size] = packedAs(options?.type, 'numbers.packed'), { scale = 1 } = options
+    if (typeof data !== 'string') throw new Error(`numbers.packed: the data is ${JSON.stringify(data) ?? String(data)}. Give the text of numbers.pack`)
+    if (!(scale > 0) || !Number.isFinite(scale)) throw new Error(`numbers.packed: the scale is ${String(scale)}. Give what one step of the numbers is worth, such as 0.01`)
+    let bytes: Uint8Array<ArrayBuffer>
+    try { bytes = Uint8Array.from(atob(data), (one) => one.charCodeAt(0)) } catch { throw new Error('numbers.packed: the data is no base64. Give the text of numbers.pack, or the base64 of the bytes of a list of numbers') }
+    if (bytes.length === 0 || bytes.length % size !== 0) throw new Error(`numbers.packed: the data has ${bytes.length} bytes, and a number of the type ${options.type} has ${size}. Is it another type?`)
+    return numbers(Float32Array.from(make(bytes.buffer), (one) => one * scale), options)
+}
+
+/**
+ * Numbers as a text for a JSON file, for a script that makes the data of a film: `numbers.pack(values, { type: 'i16' })`. The
+ * scale is as fine as the largest number allows, or the one that you give.
+ */
+numbers.pack = (values: ArrayLike<number> | readonly (readonly number[])[], { type = 'i16', scale }: { type?: PackedType; scale?: number } = {}): PackedNumbers => {
+    const [make, , least, most] = packedAs(type, 'numbers.pack'), nested = Array.isArray(values[0]), flat = nested ? numbers(values as readonly (readonly number[])[]) : null, list = flat?.array ?? values as ArrayLike<number>
+    if (scale !== undefined && !(scale > 0 && Number.isFinite(scale))) throw new Error(`numbers.pack: the scale is ${String(scale)}. Give what one step of the numbers is worth, such as 0.01`)
+    if (list.length === 0) throw new Error('numbers.pack: the list is empty. Give at least one number')
+    let finest = 0
+    for (let i = 0; i < list.length; i++) {
+        const value = list[i]!
+        if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 && least === 0) throw new Error(`numbers.pack: number ${i} is ${String(value)}. ${value < 0 && least === 0 ? `The type ${type} has no number under 0. Give type: 'i16'` : 'Give finite numbers'}`)
+        finest = Math.max(finest, value < 0 ? value / least : value / most)
+    }
+    const step = scale ?? (type === 'f32' || finest === 0 ? 1 : finest), out = make(list.length)
+    for (let i = 0; i < out.length; i++) {
+        const value = list[i]! / step, whole = type === 'f32' ? Math.fround(value) : Math.round(value)
+        // The largest number is the last step, but for the error of a division.
+        if (!Number.isFinite(whole) || scale !== undefined && (whole < least || whole > most)) throw new Error(`numbers.pack: number ${i} is ${list[i]}, and ${type} with the scale ${step} goes from ${least * step} to ${most * step}. Give a larger scale${type === 'f32' ? '' : ', or leave it out'}`)
+        out[i] = Math.max(least, Math.min(most, whole))
+    }
+    const bytes = new Uint8Array(out.buffer)
+    let text = ''
+    for (let i = 0; i < bytes.length; i += 4096) text += String.fromCharCode(...bytes.subarray(i, i + 4096))
+    return { data: btoa(text), type, scale: step, ...(flat ? { channels: flat.channels } : {}) }
 }
 
 /**
@@ -224,7 +347,7 @@ export class ShaderNode extends Node {
     private readonly who: string
     /** What a uniform that is a function is at the start of the film, which is what it is in the GLSL. */
     private readonly kinds = new Map<string, Kind | null>()
-    private readonly lists = new Map<unknown, ShaderNumbers>()
+    private readonly lists = new Map<unknown, ShaderNumbers | ShaderWords>()
     private readonly layersBefore: GpuLayer[] = []
     private last: { time: number; part: unknown; picture: GpuPicture } | null = null
     private drawn: { time: number; part: unknown; image: StageImage } | null = null
@@ -258,6 +381,7 @@ export class ShaderNode extends Node {
         if (entry !== 'light' && options.camera !== undefined) throw new Error(`${who}: ${entry} has no camera. Write vec3 light(Ray ray) for a scene in space, or leave the camera out`)
         if (options.up !== undefined && options.up !== 'y' && options.up !== 'z') throw new Error(`${who}: up is ${JSON.stringify(options.up)}. Give 'z', as in solid3d, or 'y'`)
         checkShares(who, options)
+        if (options.mostLight !== undefined && !(typeof options.mostLight === 'number' && options.mostLight > 0)) throw new Error(`${who}: mostLight is ${typeof options.mostLight === 'string' ? JSON.stringify(options.mostLight) : String(options.mostLight)}. Give the most light of one sample, as a factor of white, such as 8`)
         if (entry === 'light' && options.camera === undefined) throw new Error(`${who}: light(Ray ray) needs a camera. Give camera: { eye: [0, -6, 2], target: [0, 0, 1] }`)
         const width = options.width ?? clock.canvas?.width ?? 1920, height = options.height ?? clock.canvas?.height ?? 1080
         for (const [name, value] of [['width', width], ['height', height]] as const) if (!(value > 0) || !Number.isFinite(value)) throw new Error(`${who}: the ${name} is ${String(value)}. Give stage pixels, such as 1920`)
@@ -333,14 +457,14 @@ export class ShaderNode extends Node {
         const points = Object.entries(options.points ?? {}).map(([name, value]) => this.points(name, value, time, shutter))
         const layers: GpuLayer[] = []
         const textures = Object.entries(options.textures ?? {}).map(([name, value]) => this.texture(name, at(time, () => read(value, time)), layers, around))
-        const data: ShaderData = { glsl: options.glsl, entry, returns: this.returns, up: options.up ?? 'z', uniforms, textures, points, camera, times: uses ? times : times.map(() => 0) }
+        const data: ShaderData = { glsl: options.glsl, entry, returns: this.returns, up: options.up ?? 'z', uniforms, textures, points, camera, times: uses ? times : times.map(() => 0), ...(options.mostLight !== undefined && develop.exposure! > 0 ? { mostLight: options.mostLight / develop.exposure! } : {}) }
         // What is at rest keeps its noise, so that it is drawn one time. With a shutter that is shut, nobody knows if it is at rest.
         const rests = !moving || times.length > 1 && !uses && still && uniforms.every((u) => u.moments === 1) && points.every((p) => p.at === p.to)
         const seed = rests ? 0 : Math.round((time - (clock.part ? clock.part.index * clock.part.open : 0)) * 60)
         const key = JSON.stringify([
-            numberOf(`${options.glsl} ${entry} ${data.up}`), width, height, develop, samples.film, samples.draft, least, most, clock.part ? [clock.part.index, clock.part.of] : 0, seed, uses ? times : 0, camera ? [...camera] : 0,
+            numberOf(`${options.glsl} ${entry} ${data.up}`), width, height, develop, data.mostLight ?? 0, samples.film, samples.draft, least, most, clock.part ? [clock.part.index, clock.part.of] : 0, seed, uses ? times : 0, camera ? [...camera] : 0,
             uniforms.map(({ values, ...u }) => [u, values.length > 4096 ? idOf(values) : [...values]]),
-            textures.map((t) => (t.kind === 'numbers' ? { ...t, array: idOf(t.array) } : t.kind === 'shape' ? { ...t, segments: idOf(t.segments) } : { ...t, index: idOf(layers[t.index]!.ops), of: layers[t.index]!.box })),
+            textures.map((t) => (t.kind === 'numbers' ? { ...t, array: idOf(t.array) } : t.kind === 'shape' ? { ...t, segments: idOf(t.segments) } : t.kind === 'words' ? { ...t, segments: idOf(t.segments), parts: 0, places: 0 } : { ...t, index: idOf(layers[t.index]!.ops), of: layers[t.index]!.box })),
             points.map((p) => ({ ...p, at: idOf(p.at), to: idOf(p.to), color: p.color.length > 3 ? idOf(p.color) : [...p.color], size: p.size.length > 1 ? idOf(p.size) : [...p.size] })),
         ])
         // With few samples, all parts of a picture need all of them.
@@ -498,14 +622,17 @@ export class ShaderNode extends Node {
     private texture(name: string, value: TextureValue, layers: GpuLayer[], around?: Surroundings): ShaderTexture {
         if (typeof value === 'string') value = this.words.get(value) ?? (this.words.set(value, letters(value)), this.words.get(value)!)
         else if (value instanceof Node || isImageAsset(value)) value = this.pictures.get(value) ?? (this.pictures.set(value, picture(value)), this.pictures.get(value)!)
-        else if (value instanceof Float32Array || Array.isArray(value)) value = this.lists.get(value) ?? (this.lists.size > 64 && this.lists.clear(), this.lists.set(value, numbers(value as number[])), this.lists.get(value)!)
-        const given = value as ShaderShape | ShaderNumbers | ShaderPicture
-        if (given?.kind === 'shape') return { ...given, name }
+        else if (value instanceof Float32Array || Array.isArray(value)) value = this.lists.get(value) ?? (this.lists.size > 64 && this.lists.clear(), this.lists.set(value, typeof value[0] === 'string' ? letters(value as readonly string[]) : numbers(value as number[])), this.lists.get(value)!)
+        const given = value as ShaderShape | ShaderWords | ShaderNumbers | ShaderPicture
+        if (given?.kind === 'words') {
+            for (const also of [`${name}Size`, `${name}Count`]) if ([this.options.uniforms, this.options.textures, this.options.points].some((all) => all && Object.hasOwn(all, also)) || functionsOf(this.options.glsl).has(also)) throw new Error(`${this.who}: the texture ${name} is a sheet of words, which gives ${also}, and another thing has that name. Give one of them another name`)
+        }
+        if (given?.kind === 'shape' || given?.kind === 'words') return { ...given, name }
         if (given?.kind === 'numbers') {
             if (!given.array.every(Number.isFinite)) throw new Error(`${this.who}: the texture ${name} has a number that is not finite`)
             return { ...given, name }
         }
-        if (given?.kind !== 'picture') throw new Error(`${this.who}: the texture ${name} is ${JSON.stringify(value) ?? String(value)}. Give letters('word'), a node, an image asset, a list of numbers, or numbers(list, { size: [256, 256] })`)
+        if (given?.kind !== 'picture') throw new Error(`${this.who}: the texture ${name} is ${JSON.stringify(value) ?? String(value)}. Give letters('word'), letters(['many', 'words']), a node, an image asset, a list of numbers, or numbers(list, { size: [256, 256] })`)
         const dark = true, ops = drawingOps(given.node, around ?? { backdrop: [0, 0, 0, 1], marks: null, dim: 1, mostBlur: Infinity }, () => {})
         const ink: Bounds | null = given.node.layoutBox ? { x: given.node.layoutBox[0], y: given.node.layoutBox[1], width: given.node.layoutBox[2] - given.node.layoutBox[0], height: given.node.layoutBox[3] - given.node.layoutBox[1] } : marksBounds(ops)
         const box = ink ?? { x: -1, y: -1, width: 2, height: 2 }
