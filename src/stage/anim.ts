@@ -6,7 +6,7 @@ import {
 } from './geometry'
 import { contrast, isGradient, over, sampleStops, toPaint, type ColorInput, type Paint, type Rgba } from './color'
 import { worldPaint } from './display'
-import { clock, Track } from './track'
+import { clock, notInShot, Track } from './track'
 import { Node, onStageOnly, writeBy, type NodeProps, type PropName } from './node'
 import { Block, nodeOrPoint, nodesFor, oneNode } from './layout'
 import { matchKeys, pathMixer } from './morph'
@@ -1354,6 +1354,7 @@ export class Value {
 
     /** Set at the current point on the timeline. */
     set(value: number): this {
+        notInShot(() => 'a value of the timeline')
         this.track.step(clock.now, value)
         return this
     }

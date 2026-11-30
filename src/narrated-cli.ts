@@ -85,7 +85,7 @@ export const NARRATED_STEPS = {
         },
     },
     stills: { note: 'One full-size still for each beat, or for the times of --frame.', options: { '--scene': 'id,...', '--frame': 't,...', '--name': 'name', '--width': 'n', '--solids': 'cpu|gpu', ...DRY_RUN } },
-    sheet: { note: 'Contact sheets of the film.', options: { '--scene': 'id,...', '--name': 'name', '--every': 'seconds', '--range': 'a:b', '--frame': 't,...', '--columns': 'n', '--width': 'n', '--solids': 'cpu|gpu', ...DRY_RUN } },
+    sheet: { note: 'Contact sheets of the film.', options: { '--scene': 'id,...', '--name': 'name', '--every': 'seconds|shot', '--range': 'a:b', '--frame': 't,...', '--columns': 'n', '--width': 'n', '--solids': 'cpu|gpu', ...DRY_RUN } },
     poster: { note: 'Write poster.png, the still of a thumbnail: from scenes/poster.ts, or from the moment that the film names.', options: { '--frame': 't', '--width': 'n', ...DRY_RUN } },
     beats: { note: 'Print where each beat starts and ends. With --words, the spoken words of a scene, to choose a cue.', options: { '--words': '', ...DRY_RUN }, words: 'scene ...' },
     transcribe: { note: 'Transcribe each take, and show the words that differ from the script.', options: DRY_RUN, words: 'scene or scene/beat ...' },

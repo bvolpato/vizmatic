@@ -19,6 +19,8 @@ export interface FilmSolids {
     others: { must: string[]; may: string[] } | null
     /** Why it is the one or the other, when that is known. */
     reason: string | null
+    /** The shot whose nodes are made now: its first scene in the list, and the number of that one. */
+    shot?: { readonly first: number; readonly number: number } | null
 }
 
 export interface SolidsChoice {

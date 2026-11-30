@@ -7,9 +7,11 @@ import { Node, objectName } from '../node'
 import type { Block } from '../layout'
 import type { ColorInput } from '../color'
 import { apply, matScale, rectPath, type Vec } from '../geometry'
-import { clock, standsIn } from '../track'
+import { clock, notInShot, standsIn } from '../track'
+import type { ShaderCamera } from '../shader'
+import { isSharp } from '../camera-path'
 import { sub } from './solid-geometry'
-import { checkKeys, shown } from './solid-light'
+import { checkKeys, read, shown } from './solid-light'
 import { isPart, type Moving, type Part3D } from './solid-part'
 import { drawSolids, viewOf, type Picture3D } from './solid-picture'
 import type { FilmSolids, SolidsBy, SolidsScene } from '../solids'
@@ -49,6 +51,8 @@ export interface Solid3DOptions extends Gpu3DOptions {
     /** The place of the camera, in units of the scene. z is up. */
     eye: Moving<Vec3>
     target: Moving<Vec3>
+    /** Give `camera` in the place of eye, target, roll, lens, center, focus and aperture: see `Solid3DCameraOptions`. */
+    camera?: undefined
     /** Turn the camera around its own line of sight, in radians. */
     roll?: Moving<number>
     /** How long the lens is, in stage pixels. 1680 is a normal view. */
@@ -84,6 +88,42 @@ export interface Solid3DOptions extends Gpu3DOptions {
     smooth?: number
 }
 
+const CAMERA = ['eye', 'target', 'roll', 'lens', 'center', 'focus', 'aperture'] as const
+
+/** The options of a scene with the camera of a shader. */
+export interface Solid3DCameraOptions extends Omit<Solid3DOptions, typeof CAMERA[number] | 'camera'> {
+    /** The camera as a shader has it, such as a `cameraPath`: an eye, a target, a lens and the rest, or a function of the time that gives them. */
+    camera: Moving<ShaderCamera>
+}
+
+/** The options with the values of the camera in the place of the camera. */
+function withCamera(given: Solid3DOptions | Solid3DCameraOptions): Solid3DOptions {
+    if (given.camera === undefined) return given as Solid3DOptions
+    const { camera, ...rest } = given
+    for (const key of CAMERA) if (key in rest) throw new Error(`solid3d: there is a camera and also ${key}. The camera has its ${key}: leave ${key} out, or leave the camera out`)
+    if (typeof camera !== 'function' && (typeof camera !== 'object' || camera === null)) throw new Error(`solid3d: the camera is ${shown(camera)}. Give { eye: [0, -6, 3], target: [0, 0, 1] }, a cameraPath, or a function of the time`)
+    const at = (time: number): ShaderCamera => {
+        const view = read(camera, time)
+        for (const key of Object.keys(view)) if (!CAMERA.includes(key as typeof CAMERA[number])) throw new Error(`solid3d: the camera has no ${key}. It has ${CAMERA.join(', ')}`)
+        return view
+    }
+    // A camera that is a function can open its lens at any time.
+    const opens = typeof camera === 'function' ? !isSharp(camera) : camera.aperture !== undefined
+    return {
+        ...rest, eye: (time) => read(at(time).eye, time), target: (time) => read(at(time).target, time), roll: (time) => read(at(time).roll ?? 0, time), lens: (time) => read(at(time).lens ?? 1680, time),
+        center: (time) => read(at(time).center ?? ([0, 0] as const), time),
+        ...(opens ? { aperture: (time: number) => read(at(time).aperture ?? 0, time), focus: (time: number) => { const { focus, target } = at(time); return read<number | Vec3>(focus ?? target, time) } } : {}),
+    }
+}
+
+/** What is known of a lens before a frame is drawn: what nothing blurs, the CPU can draw as well. A function says what it has now. */
+function opensAtFirst({ aperture, camera }: Solid3DOptions | (Solid3DCameraOptions & { aperture?: undefined })): boolean {
+    if (camera === undefined) return aperture !== undefined
+    if (typeof camera !== 'function') return camera.aperture !== undefined
+    if (isSharp(camera)) return false
+    try { return camera(clock.now).aperture !== undefined } catch { return true }
+}
+
 /**
  * The light of a studio, for a picture of a product in a dark room: a soft key light, a light behind the thing, and a dark
  * sky. `size` is about how wide the thing is, in units of the scene. Add `floor3d()` and, for a lamp, `lights`.
@@ -96,12 +136,14 @@ export function studio3d({ size = 4 }: { size?: number } = {}): Pick<Solid3DOpti
     }
 }
 
-const KEYS: readonly (keyof Solid3DOptions)[] = ['eye', 'target', 'roll', 'lens', 'center', 'width', 'height', 'detail', 'sun', 'lights', 'rim', 'sky', 'fog', 'exposure', 'tone', 'corners', 'soft', 'shutter', 'smooth', 'focus', 'aperture', 'air', 'samples']
+const KEYS: readonly (keyof Solid3DOptions)[] = ['eye', 'target', 'roll', 'lens', 'center', 'camera', 'width', 'height', 'detail', 'sun', 'lights', 'rim', 'sky', 'fog', 'exposure', 'tone', 'corners', 'soft', 'shutter', 'smooth', 'focus', 'aperture', 'air', 'samples']
 
 /** Put a scene that the callback of a film makes in the list of the film. Its number there is the same in each process. Null for another scene. */
 function numberOf(scene: Solid3D): number | null {
-    const scenes = clock.mode === 'compile' ? clock.canvas?.solids?.scenes : undefined
-    return scenes ? scenes.push(scene) - 1 : null
+    const solids = clock.mode === 'compile' ? clock.canvas?.solids : undefined
+    if (!solids) return null
+    const index = solids.scenes.push(scene) - 1
+    return solids.shot ? solids.shot.number + index - solids.shot.first : index
 }
 /** Keep what a scene needs that is not in the list of its film. */
 function noteSolids(solids: FilmSolids, { gpuOnly }: SolidsScene): void {
@@ -122,12 +164,19 @@ export class Solid3D extends Node {
     private last: { time: number; picture: Picture3D | null } | null = null
     private shown: { time: number; part: typeof clock.part; by: SolidsBy; made: ReturnType<typeof solidImage> } | null = null
     private shadows = 0
+    /** The lens blurs what is out of focus, as far as it is known. */
+    private opens: boolean
     private number: number | null
 
-    constructor(readonly options: Solid3DOptions) {
-        checkKeys('solid3d', options, KEYS)
+    readonly options: Solid3DOptions
+
+    constructor(given: Solid3DOptions | Solid3DCameraOptions) {
+        checkKeys('solid3d', given, KEYS)
+        const options = withCamera(given)
         const width = options.width ?? clock.canvas?.width ?? 1920, height = options.height ?? clock.canvas?.height ?? 1080
         super(rectPath(-width / 2, -height / 2, width, height))
+        this.options = options
+        this.opens = opensAtFirst(given)
         this.size = [width, height]
         this.number = numberOf(this)
         objectName(this, 'solids')
@@ -147,6 +196,7 @@ export class Solid3D extends Node {
 
     /** Add parts and rigs to the scene. A node, such as a label, is drawn over the picture. */
     override add(...items: (Part3D | Node | Block)[]): this {
+        if (this.mounted) notInShot(() => 'solids that are on the stage')
         for (const item of items) {
             if (item instanceof Node || (item && typeof item === 'object' && 'nodes' in item)) super.add(item)
             else {
@@ -174,6 +224,7 @@ export class Solid3D extends Node {
             const { must, may } = this.gpuOnly, { number = null } = this
             this.shown = { time, part: clock.part, by, made: solidImage(number ?? otherOf(), this.parts, this.options, this.size[0], this.size[1], time, by, must.length + may.length === 0) }
             this.shadows = Math.max(this.shadows, this.shown.made?.shadows ?? 0)
+            if (!this.opens && this.options.aperture !== undefined) this.opens = read(this.options.aperture, time) > 0
             if (number === null && clock.canvas?.solids && clock.canvas.solids.reason === null) noteSolids(clock.canvas.solids, this)
         }
         return this.shown.made
@@ -184,7 +235,7 @@ export class Solid3D extends Node {
         const fields = (parts: readonly Part3D[]): boolean => parts.some((part) => part instanceof Field3D || fields(part.parts))
         return {
             must: [...(fields(this.parts) ? ['field3d'] : []), ...(this.shadows > 1 ? ['two lamps with a shadow'] : [])],
-            may: [...(this.options.aperture === undefined ? [] : ['aperture']), ...(this.options.air ? ['air'] : [])],
+            may: [...(this.opens ? ['aperture'] : []), ...(this.options.air ? ['air'] : [])],
         }
     }
 
@@ -206,6 +257,6 @@ export class Solid3D extends Node {
 }
 
 /** A scene of solids: meshes with light, shadows and materials. `add` puts parts in it. */
-export function solid3d(options: Solid3DOptions): Solid3D {
+export function solid3d(options: Solid3DOptions | Solid3DCameraOptions): Solid3D {
     return new Solid3D(options)
 }

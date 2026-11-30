@@ -5,6 +5,7 @@ import { imageHasVisiblePixels, ImageAssetError } from './image'
 import { CURVE_PIECES, encloses, pieces } from './enclose'
 import { apply, invert, mul, pathBounds, polyPath, signedArea, transformPath, type Bounds, type Mat, type Path } from './geometry'
 import { allWithMattes, type Node } from './node'
+import type { FilmShot } from './shots'
 import { isFilm, isSuspend, Stage, type CompiledFilm, type CompileOverrides, type FilmDefinition } from './stage'
 
 export type FilmDiagnosticCode = 'film.off_canvas' | 'film.text_edge' | 'film.text_crowded' | 'film.text_overlap' | 'film.text_crossed' | 'film.text_brief' | 'film.text_small' | 'film.text_contrast' | 'film.empty_space' | 'film.missing_glyph' | 'film.blank' | 'film.image_asset' | 'film.gpu_picture' | 'film.gpu_missing'
@@ -32,6 +33,8 @@ export interface FilmDiagnostic {
      * each other. `spans` counts the stretches or the texts, and `seconds` is the time that they were readable.
      */
     motion?: { spans: number; seconds: number }
+    /** The name of the shot that is on the stage at `time`, in a film with shots. */
+    shot?: string
 }
 
 export interface FilmCheckReport {
@@ -45,6 +48,8 @@ export interface FilmCheckReport {
     frames?: number
     diagnostics: FilmDiagnostic[]
     summary: { errors: number; warnings: number }
+    /** The shots of the film, when it has any. */
+    shots?: readonly FilmShot[]
 }
 
 export interface FilmCheckOptions extends CompileOverrides {
@@ -581,6 +586,11 @@ function restingMoments(film: CompiledFilm, samples: number): number[] {
         if (t < film.duration && !active(t)) times.add(t)
     }
     times.add(Math.max(0, film.duration - nudge))
+    // Each shot is a picture of its own.
+    for (const { start, end } of film.shots ?? []) {
+        const t = (start + end) / 2
+        times.add(active(t) ? Math.max(start, end - nudge) : t)
+    }
     for (let i = 0; i < samples; i++) times.add(((i + 0.5) / samples) * film.duration)
     if (times.size < MIN_RESTING_MOMENTS) {
         // A film with few pauses still has holds worth checking. Keep to moments at rest.
@@ -2348,8 +2358,10 @@ async function inspectFilm(film: FilmDefinition | CompiledFilm, options: FilmChe
         flush()
     }
     const round = (value: number) => Math.round(value * 100) / 100
-    const diagnostics = [...merged.values()].map((entry) => ({
+    const shots = compiled.shots ?? [], shotAt = (time: number) => shots.find(({ start, end }) => start <= time && time < end)?.name
+    const diagnostics = [...merged.values()].map((entry): FilmDiagnostic => ({
         ...entry,
+        ...(shotAt(entry.time) === undefined ? {} : { shot: shotAt(entry.time)! }),
         time: Math.round(entry.time * 1000) / 1000,
         until: Math.round(entry.until * 1000) / 1000,
         box: { x: round(entry.box.x), y: round(entry.box.y), width: round(entry.box.width), height: round(entry.box.height) },
@@ -2368,5 +2380,6 @@ async function inspectFilm(film: FilmDefinition | CompiledFilm, options: FilmChe
         ...(options.motion ? { frames: frameCount } : {}),
         diagnostics,
         summary: { errors, warnings: diagnostics.length - errors },
+        ...(shots.length > 0 ? { shots } : {}),
     }
 }

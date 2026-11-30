@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { captionLines, circle, compileFilm, dynamic, fadeIn, film, group, image, narrated, narration, point3d, rig3d, scene3d, surface, text, to, trail3d, vector3d, type ImageOp, type NarrationTiming, type PathOp } from '../src/stage/index'
+import { captionLines, circle, clockOf, compileFilm, dynamic, fadeIn, film, group, image, narrated, narration, point3d, rig3d, scene3d, surface, text, to, trail3d, vector3d, type ImageOp, type NarrationTiming, type PathOp } from '../src/stage/index'
 import { captionsToSrt, chapterMetadata } from '../src/video'
 
 const timing: NarrationTiming = {
@@ -19,6 +19,64 @@ const productCaptionSamples = [
     'Acme.io ships Nova.js 22.23.4 with OrbitDB 1.25.0. Values include 3.8, 0.17, and .5.',
     'Northstar.dev starts Comet.js. A second line keeps 4.6 intact!',
 ]
+
+describe('the clock of the voice outside of a scene', () => {
+    it('has the times of a scene, of a beat and of a word that the clock of the scene has', async () => {
+        // A timing with a lead and a gap of its own, and a scene with a start of its own.
+        const spaced: NarrationTiming = { ...timing, lead: 2, gap: 0.5, scenes: [timing.scenes[0]!, { ...timing.scenes[1]!, start: 12 }] }
+        const { word, beat, scene } = clockOf(spaced)
+        await compileFilm(film({ fps: 10 }, (s) => {
+            for (const inside of narration(s, spaced).scenes) {
+                const { id, start, end, next, opens, beats, title } = inside
+                expect(scene(id)).toMatchObject({ id, start, end, next, opens, beats, title })
+                expect(scene(id).words(0)).toEqual(inside.words(0))
+            }
+        }))
+        expect([word('intro', 0, 'climbs'), word('intro', 1, 'twenty seven', { edge: 'end' }), word('model', 0, 'pass')]).toEqual([2.7, 2 + 4 + 1.3, 12.4])
+        expect(beat('intro', 1)).toMatchObject({ start: 6, end: 8, until: 8 })
+        expect(scene('intro').cue('should we page').start).toBeCloseTo(3.8, 9)
+        expect(clockOf(spaced)).toBe(clockOf(spaced))
+    })
+
+    it('stops at a word that the voice does not say, and at one that it says two times', () => {
+        const words = ['the', 'bell', 'and', 'the', 'bell'].map((text, i) => ({ text, start: i, end: i + 0.5 }))
+        const { word, beat, scene } = clockOf({ lead: 1, scenes: [{ id: 'one', beats: [{ say: 'the bell and the bell', duration: 5, words }] }] })
+        expect(() => word('one', 0, 'drum')).toThrow('narration: scene "one": the voice never says "drum" in beat 0')
+        expect(() => word('one', 0, 'bell')).toThrow(/the voice says "bell" 2 times: in beat 0 at 2 s and in beat 0 at 5 s.*Or say which one: \{ nth: 0 \} is the first, and \{ nth: 1 \} is the last/)
+        expect([word('one', 0, 'bell', { nth: 0 }), word('one', 0, 'bell', { nth: 1 }), word('one', 0, 'the bell', { nth: 1, edge: 'end' })]).toEqual([2, 5, 5.5])
+        expect(() => word('one', 0, 'bell', { nth: 2 })).toThrow('the voice says "bell" 2 times in beat 0: 2 s, 5 s. Number 2 is not there')
+        expect(() => word('one', 0, 'bell', { nth: -1 })).toThrow('Give { nth: 0 } for the first one')
+        expect(() => word('one', 0, 'bell', 1 as never)).toThrow('clockOf: word: the last argument is 1. Give options, such as { nth: 1 }')
+        expect(() => word('one', 0, 'bell', { n: 1 } as never)).toThrow('there is no option n')
+        expect(() => word('one', 3, 'bell', { nth: 0 })).toThrow('narration: scene "one" has no beat 3')
+        expect(() => beat('one', 1)).toThrow('narration: scene "one" has no beat 1')
+        expect(() => scene('two')).toThrow('narration: no scene "two". The scenes are: one')
+        expect(() => clockOf({} as NarrationTiming)).toThrow('clockOf: give the timing of the film')
+    })
+
+    it('uses a cue that the script declares, as the scene does', async () => {
+        const declared: NarrationTiming = { scenes: [{ ...timing.scenes[0]!, beats: [{ ...timing.scenes[0]!.beats[0]!, cues: [{ id: 'page', phrase: 'should we page' }] }, timing.scenes[0]!.beats[1]!] }, timing.scenes[1]!] }
+        const build = () => compileFilm(film({ fps: 10 }, (s) => { narration(s, declared).scene('intro') }))
+        await expect(build()).rejects.toThrow('drives nothing in the film: scene "intro": page')
+        clockOf(declared).scene('intro').cue('page')
+        await expect(build()).resolves.toBeDefined()
+    })
+
+    it('has the lead and the gap of the film, or stops the film', async () => {
+        const own: NarrationTiming = { ...timing, lead: 2, gap: 0.5 }, build = (options: { lead?: number; gap?: number }) => compileFilm(film({ fps: 10 }, (s) => { narration(s, own, options) }))
+        const { word } = clockOf(own)
+        // A clock that gave no time says nothing.
+        await build({ lead: 3 })
+        expect(() => word('intro', 0, 'climbs')).toThrow('clockOf: the clock has a lead of 2 and a gap of 0.5, and the narration of the film has a lead of 3 and a gap of 0.5, so its words come at other times. Give both the same: clockOf(timing, { lead: 3, gap: 0.5 })')
+        await expect(build({ gap: 1 })).rejects.toThrow('clockOf(timing, { lead: 2, gap: 1 })')
+        await expect(build({})).resolves.toBeDefined()
+        expect(word('intro', 0, 'climbs')).toBeCloseTo(2.7, 9)
+        const later: NarrationTiming = { ...timing }
+        await compileFilm(film({ fps: 10 }, (s) => { narration(s, later, { lead: 3 }) }))
+        expect(clockOf(later, { lead: 3 }).word('intro', 0, 'climbs')).toBeCloseTo(3.7, 9)
+        expect(() => clockOf(later).word('intro', 0, 'climbs')).toThrow('a lead of 0.6')
+    })
+})
 
 describe('narration', () => {
     it('places beats after the lead, with holds inside a scene and a gap between scenes', async () => {
@@ -208,7 +266,7 @@ describe('narration', () => {
             const scene = narration(s, said, { lead: 1 }).scene('intro')
             // A longer phrase with more words after it starts at the same word, so the cue keeps its time.
             expect(() => scene.on('we', () => {})).toThrow('narration: scene "intro": the voice says "we" 2 times: in beat 0 at 1.1 s and in beat 0 at 2 s. Use a longer phrase: "we page" for the one at 1.1 s; "we see" for the one at 2 s')
-            expect(() => scene.after('the', () => {})).toThrow('the voice says "the" 2 times: in beat 0 at 2.6 s and in beat 1 at 4.1 s. Use a longer phrase: "the alert" for the one at 2.6 s; "the model" for the one at 4.1 s. Or name the beat: the option `beat` of show, showWords, hide and swap, and the last argument of on and after')
+            expect(() => scene.after('the', () => {})).toThrow('the voice says "the" 2 times: in beat 0 at 2.6 s and in beat 1 at 4.1 s. Use a longer phrase: "the alert" for the one at 2.6 s; "the model" for the one at 4.1 s. Or name the beat: the option `beat` of show, showWords, hide and swap, and the last argument of on, after and cue')
             expect(() => scene.cue('we', 0)).toThrow('the voice says "we" 2 times: in beat 0 at 1.1 s and in beat 0 at 2 s. Use a longer phrase: "we page" for the one at 1.1 s; "we see" for the one at 2 s')
             expect(scene.cue('we see').start).toBeCloseTo(scene.cue('when we').start + 0.3, 6)
             // Each way that the message names works.
