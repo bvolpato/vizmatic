@@ -74,3 +74,5 @@ __pycache__/
 
 # Cached film renders for CI and Pages deploys.
 /.cache/
+# Left by a tsup build that was stopped
+tsup.config.bundled_*.mjs
