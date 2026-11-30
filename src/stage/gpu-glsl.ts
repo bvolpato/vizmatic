@@ -34,6 +34,7 @@ const CALLS: Record<GlslCall, { ahead: string; returns: readonly string[]; say: 
     },
     land: { ahead: 'float vz_landAt(vec2 p);\n', returns: ['float'], say: 'the height of the land. Write float land(vec2 p) { return ...; }', behind: () => 'float vz_landAt(vec2 p) { return land(p); }\n' },
     air: { ahead: 'float vz_airAt(vec3 p);\n', returns: ['float'], say: 'how thick the air is. Write float air(vec3 p) { return ...; }', behind: () => 'float vz_airAt(vec3 p) { return air(p); }\n' },
+    block: { ahead: 'float vz_blockAt(vec3 p);\n', returns: ['float'], say: 'a simpler map. Write float block(vec3 p) { return ...; }', behind: () => 'float vz_blockAt(vec3 p) { return block(p); }\n' },
     airLight: { ahead: 'vec3 vz_airLightAt(vec3 p);\n', returns: ['vec3'], say: 'the light in the air. Write vec3 airLight(vec3 p) { return ...; }', behind: () => 'vec3 vz_airLightAt(vec3 p) { return airLight(p); }\n' },
 }
 
@@ -57,7 +58,7 @@ function cleaned(text: string, own: readonly string[]): string {
 
 const BY_INSIDE = new Map(GLSL_LIBRARY.map((one) => [inside(one), one]))
 // A struct of the library comes with each function that uses it.
-for (const name of ['Ray', 'Hit', 'Surface']) BY_INSIDE.set(`vz_${name}`, GLSL_LIBRARY.find((one) => one.name === name)!)
+for (const name of ['Ray', 'Hit', 'Surface', 'Window']) BY_INSIDE.set(`vz_${name}`, GLSL_LIBRARY.find((one) => one.name === name)!)
 
 /** Functions of GLSL ES 3.00. */
 export const GLSL_FUNCTIONS: ReadonlySet<string> = new Set(`radians degrees sin cos tan asin acos atan sinh cosh tanh asinh acosh atanh pow exp log exp2 log2 sqrt inversesqrt abs sign floor trunc round roundEven ceil fract mod modf min max
@@ -97,7 +98,7 @@ function globals(text: string): string {
 }
 
 /** The parts of the library that are no functions. */
-const THINGS = new Set(['time', 'size', 'eye', 'focus', 'aperture', 'pixel', 'UP', 'Ray', 'Hit', 'Surface'])
+const THINGS = new Set(['time', 'size', 'eye', 'focus', 'aperture', 'pixel', 'UP', 'Ray', 'Hit', 'Surface', 'Window'])
 
 /** The parts of the library that a text uses, and the text itself. `before` goes before the text and `after` behind it. */
 export function glslFor(text: string, options: { who: string; up: 'y' | 'z'; own?: readonly string[] }): { before: string; names: string; author: string; after: string } {
@@ -120,14 +121,17 @@ export function glslFor(text: string, options: { who: string; up: 'y' | 'z'; own
     }
     for (const one of wanted) take(one)
     take(BY_INSIDE.get('vz_ray')!)
-    const parts = GLSL_LIBRARY.filter((one) => needed.has(one)), calls = [...new Set(parts.flatMap((one) => one.calls ?? []))]
+    // Shadows go through the simpler map of an author who has one.
+    const takes = argumentsOf(author, 'block'), simpler = defined.get('block') === 'float' && takes.length === 1 && /^(?:const\s+|in\s+)*vec3\b/.test(takes[0]!)
+    const callsOf = ({ calls = [], blocks }: GlslPart): readonly GlslCall[] => (simpler && blocks ? ['block'] : calls)
+    const parts = GLSL_LIBRARY.filter((one) => needed.has(one)), calls = [...new Set(parts.flatMap(callsOf))]
     for (const call of calls) {
         const returns = defined.get(call), { returns: right, say } = CALLS[call]
-        if (returns === undefined || !right.includes(returns)) throw new GpuPictureError(`${options.who}: the GLSL calls ${wanted.filter((one) => one.calls?.includes(call)).map(({ name }) => name).join(', ') || 'a function'}, which needs ${say}${returns === undefined ? '' : `, and not ${returns} ${call}`}`)
+        if (returns === undefined || !right.includes(returns)) throw new GpuPictureError(`${options.who}: the GLSL calls ${wanted.filter((one) => callsOf(one).includes(call)).map(({ name }) => name).join(', ') || 'a function'}, which needs ${say}${returns === undefined ? '' : `, and not ${returns} ${call}`}`)
     }
     const ahead = calls.map((call) => CALLS[call].ahead).join(''), behind = calls.map((call) => CALLS[call].behind(defined.get(call)!)).join('')
     return {
-        before: `${NOISE_GLSL}${SCREEN_GLSL}const vec3 vz_UP = vec3(0.0, ${options.up === 'y' ? '1.0, 0.0' : '0.0, 1.0'});\n${ahead}${parts.map(({ code }) => code).join('')}`,
+        before: `${NOISE_GLSL}${SCREEN_GLSL}const vec3 vz_UP = vec3(0.0, ${options.up === 'y' ? '1.0, 0.0' : '0.0, 1.0'});\n${ahead}${parts.map((one) => (simpler && one.blocks ? one.code.replaceAll('vz_scene', 'vz_blockAt') : one.code)).join('')}`,
         names: wanted.map((one) => `#define ${one.name} ${inside(one)}\n`).join(''),
         author,
         after: `${wanted.map(({ name }) => `#undef ${name}\n`).join('')}${behind}`,
@@ -203,6 +207,7 @@ function wrongNumber(token: string, line: string, author: string): string {
 interface Names { readonly uniforms?: readonly { name: string; type?: string; list?: number }[]; readonly textures?: readonly { name: string }[]; readonly points?: readonly { name: string }[] }
 
 function hintFor(message: string, token: string, line: string, names: readonly string[], author: string, own: Names): string {
+    if (/ternary operator is not allowed for structures/.test(message)) return 'GLSL has no a ? b : c for a Ray, a Hit, a Surface or a Window: write if (...) x = a; else x = b;'
     if (/cannot convert from '(const )?(highp |mediump |lowp )?int' to '(highp |mediump |lowp )?float'|wrong operand types/.test(message) && /int'/.test(message)) return WHOLE
     const known = /no matching overloaded function/.test(message), wrong = known ? wrongNumber(token, line, author) : ''
     if (wrong) return wrong
@@ -220,7 +225,7 @@ function hintFor(message: string, token: string, line: string, names: readonly s
         if (close.length > 0) return `Is it ${close.slice(0, 3).join(' or ')}?`
         return known ? `No function ${token} takes these arguments. A function must come before the place that calls it` : `Give it as a uniform: uniforms: { ${token}: 1 }, or write it before this line`
     }
-    if (/no such field in structure|illegal vector field/.test(message)) return `A Ray has origin and direction. A Hit has found, t, p, n and id. A Surface has color, rough, metal and glow`
+    if (/no such field in structure|illegal vector field/.test(message)) return `A Ray has origin and direction. A Hit has found, t, p, n and id. A Surface has color, rough, metal and glow. A Window has at, x, y, color, panes and bar`
     if (/redefinition|already has a body|redeclared|redefined/i.test(message)) return 'The name is in use. Give it another one'
     if (/syntax error/.test(message)) {
         if (/[^\x00-\x7f]/.test(line.replace(/\/\/.*/, ''))) return 'A name in GLSL has the letters a to z, digits and _ only'

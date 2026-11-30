@@ -5,6 +5,7 @@ import { authorError } from '../../gpu-glsl'
 import type { Air } from './air'
 import type { FieldBody } from './field'
 import { fieldFragment, FIELD_VERTEX } from './field-glsl'
+import { tileTexture } from '../../tile'
 import { ADD_FRAGMENT, AIR_FRAGMENT, AROUND_FRAGMENT, BACK_FRAGMENT, BACK_OF_GLASS, CALM_FRAGMENT, CLEAR_FRAGMENT, DISC_FRAGMENT, DISC_VERTEX, HALF_FRAGMENT, LIGHT_FRAGMENT, MEAN_FRAGMENT, OPEN_FRAGMENT, PART_FRAGMENT, SHADOW_FRAGMENT, SMOOTH_FRAGMENT, SPREAD_FRAGMENT, STAY_FRAGMENT, SURFACE_FRAGMENT, VERTEX } from './glsl'
 import { ACROSS, PAGE, SLOT, type SkinData, type SkinTile } from './skin'
 
@@ -425,6 +426,8 @@ function table(gpu: Gpu, name: string, data: Float32Array, width: number): WebGL
 
 export const solidsPainter: GpuPainter<SolidData> = {
     draw(gpu: Gpu, target: GpuTarget, view: GpuView, data: SolidData): void {
+        // The noise that a field reads is made before something is bound.
+        if (data.fields.some(({ glsl, paint }) => /\btile(Fbm)?\b/.test(`${glsl} ${paint}`))) tileTexture(gpu)
         const sample = new Sample(gpu, target, view, data)
         try { sample.draw() } finally { sample.close() }
     },
@@ -620,6 +623,7 @@ class Sample {
             program.set({ vf_low: body.low, vf_high: body.high, vf_place: columns(m), vf_back: columns(inverse(m)), vf_steps: body.steps, vf_step: body.step, vf_part: data.parts.length + k, vf_paint: body.material.slice(0, 4), vf_look: body.material.slice(4, 8), vf_side: eye.mirrored && !map ? [...data.mirror!.n, data.mirror!.d] : [0, 0, 0, 0] })
             // What the library asks for.
             program.set({ vz_time: body.times[Math.min(moment, body.times.length - 1)]!, vz_tall: this.view.height, vz_scale: this.view.scale, vz_lens: 1, vz_many: 0, vz_random: this.view.random, vz_start: this.view.noise }).textures({ vz_grain: gpu.noise })
+            if (program.has('vz_volume')) program.textures({ vz_volume: tileTexture(gpu) }, gl.TEXTURE_3D)
             const size = body.names.reduce((sum, one) => sum + one.size, 0)
             let at = body.values.length > size ? moment * size : 0
             for (const { name, size: count } of body.names) { program.set({ [name]: count === 1 ? body.values[at]! : body.values.subarray(at, at + count) }); at += count }

@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { circle, compileFilm, film, frameToSvg, group, letters, numbers, picture, rect, rectPath, shader, text, type CompiledFilm, type Frame, type ImageOp, type ShaderNode, type ShaderOptions, type Stage } from '../src/stage'
+import { circle, compileFilm, film, frameToSvg, group, letters, numbers, picture, rect, rectPath, shader, text, tileAt, type CompiledFilm, type Frame, type ImageOp, type ShaderNode, type ShaderOptions, type Stage } from '../src/stage'
 import { renderFilmVideo } from '../src/stage/export'
 import { authorError, functionsOf, glslFor } from '../src/stage/gpu-glsl'
 import { GLSL_LIBRARY } from '../src/stage/gpu-glsl-library'
@@ -135,6 +135,14 @@ describe('the node of a shader', () => {
         }
     })
 
+    it('limits the light of one sample, as the exposure shows it', async () => {
+        const of = async (options: Partial<ShaderOptions>) => pictureOf(await frameOf((s) => s.add(shader({ glsl: PAINT, ...options }))))
+        expect((await of({})).data.most).toBeUndefined()
+        expect((await of({ most: 8 })).data.most).toBe(8)
+        expect((await of({ most: 8, exposure: 2 })).data.most).toBe(4)
+        expect((await of({ most: 8 })).key).not.toBe((await of({ most: 9 })).key)
+    })
+
     it('says how many samples a part of a picture can have', async () => {
         const of = async (samples: ShaderOptions['samples']) => pictureOf(await frameOf((s) => s.add(shader({ glsl: PAINT, samples }))))
         expect((await of(16)).adapts).toMatchObject({ least: 4, most: 16 })
@@ -221,6 +229,7 @@ describe('the node of a shader', () => {
         [{ glsl: PAINT, glare: 'x' }, /glare is "x". Give a number from 0 to 1/],
         [{ glsl: PAINT, vignette: 5 }, /vignette is 5/],
         [{ glsl: PAINT, grain: Number.NaN }, /grain is NaN/],
+        [{ glsl: PAINT, most: 0 }, /most is 0. Give the most light of one sample/],
         [{ glsl: PAINT, uniforms: { mix: 1 } }, /mix is a function of GLSL/],
         [{ glsl: 'vec4 paint() { return vec4(1.0); }' }, /paint takes \(\)\. Write vec4 paint\(vec2 at\)/],
         [{ glsl: 'vec3 light(vec3 ro, vec3 rd) { return rd; }', camera: CAMERA }, /light takes \(vec3 ro, vec3 rd\)\. Write vec3 light\(Ray ray\)/],
@@ -287,6 +296,63 @@ describe('textures of a shader', () => {
         expect(() => numbers([1, 2, 3], { size: [2, 2], channels: 1 })).toThrow(/there are 3 numbers.*needs 4/)
         expect(() => numbers([[1, 2], [3]])).toThrow(/item 1 has 1 numbers, and item 0 has 2/)
         expect(() => numbers([1, 2, 3, 4], { size: [1.5, 2], channels: 1 })).toThrow(/Give whole numbers/)
+    })
+
+    it('puts many words on one sheet, on one line and with no word over another one', async () => {
+        await frameOf(() => {
+            const words = ['ANNA', 'gypsy', 'AVATAR', 'H', 'a much longer line of words'], sheet = letters(words, { font: 'serif', size: 2 }), one = letters('AVATAR', { font: 'serif', size: 2 })
+            const at = (i: number) => { const [cx, , width] = sheet.places.subarray(i * 4), [first, count, , x, y, wide, deep] = sheet.parts.subarray(i * 7), own = sheet.segments.subarray(first! * 4, (first! + count!) * 4); return { cx: cx!, width: width!, x: x!, y: y!, wide: wide!, deep: deep!, ys: [...own].filter((_, k) => k % 2 === 1), xs: [...own].filter((_, k) => k % 2 === 0) } }
+            // Capitals are around 0, what goes under the line is lower, and each word is as wide as its ink, with its kerning.
+            for (const i of [0, 3]) expect(Math.max(...at(i).ys) + Math.min(...at(i).ys)).toBeCloseTo(0, 1)
+            expect(Math.max(...at(3).ys) - Math.min(...at(3).ys)).toBeCloseTo(2, 4)
+            expect(Math.min(...at(1).ys)).toBeLessThan(-1.2)
+            expect(at(2).width).toBeCloseTo(Math.max(...[...one.segments].filter((_, k) => k % 2 === 0)) * 2, 4)
+            for (let i = 0; i < words.length; i++) {
+                expect(Math.max(...at(i).xs)).toBeCloseTo(at(i).width / 2, 4)
+                expect(at(i).x + at(i).wide).toBeLessThanOrEqual(sheet.texels[0])
+                expect(at(i).y + at(i).deep).toBeLessThanOrEqual(sheet.texels[1])
+                for (let j = 0; j < i; j++) expect(at(i).y !== at(j).y || at(j).x + at(j).wide <= at(i).x).toBe(true)
+            }
+            expect(() => letters(['ANNA', ' '])).toThrow(/word 1 is " "/)
+            expect(() => letters(['ANNA', 'x'.repeat(400)])).toThrow(/"x+" is too long for a sheet of 2048 texels\. Its capitals would be \d+ texels high, and 24 are the least\. .*detail: 4096/)
+            expect(() => letters(Array.from({ length: 200 }, (_, i) => `number ${i}`), { detail: 512 })).toThrow(/200 words do not fit on a sheet of 512 by 512 texels/)
+            expect(() => letters(Array.from({ length: 300 }, (_, i) => `${i}`))).toThrow(/300 words, and one sheet has room for 256/)
+            // A list of strings is words, as a string is letters.
+            expect(shader({ glsl: PAINT, textures: { t: ['ANNA', 'MARIA'] } }).pictureAt(0).data).toMatchObject({ textures: [{ kind: 'words', name: 't' }] })
+            // More words are smaller, and they fit.
+            expect(letters(Array.from({ length: 200 }, (_, i) => `number ${i}`)).unit).toBeGreaterThan(letters(['number']).unit)
+        })
+    })
+
+    it('has numbers in a text, and reads them back', () => {
+        const values = Array.from({ length: 64 }, (_, i) => Math.sin(i) * 3)
+        for (const [type, by] of [['i8', 3 / 127], ['i16', 3 / 32767], ['f32', 1e-6]] as const) {
+            const file = JSON.parse(JSON.stringify(numbers.pack(values, { type }))), read = numbers.packed(file.data, { ...file, size: [8, 8], repeat: true })
+            expect(read).toMatchObject({ kind: 'numbers', size: [8, 8], channels: 1, repeat: true })
+            values.forEach((v, i) => expect(Math.abs(read.array[i]! - v), type).toBeLessThanOrEqual(by))
+        }
+        // The bytes are those of a list of numbers, as NumPy writes it.
+        expect(numbers.packed(Buffer.from(Int16Array.of(-2, 300).buffer).toString('base64'), { type: 'i16', scale: 0.5 }).array).toEqual(Float32Array.of(-1, 150))
+        expect(numbers.pack([0, 255], { type: 'u8', scale: 1 })).toEqual({ data: 'AP8=', type: 'u8', scale: 1 })
+        expect(() => numbers.pack([-1], { type: 'u8' })).toThrow(/number 0 is -1\. The type u8 has no number under 0/)
+        expect(() => numbers.pack([300], { type: 'i8', scale: 1 })).toThrow(/the largest number is 300, and i8 with the scale 1 ends at 127/)
+        expect(() => numbers.packed('AP8=', { type: 'f32' })).toThrow(/has 2 bytes, and a number of the type f32 has 4/)
+        expect(() => numbers.packed('AP8=', {} as never)).toThrow(/the type is undefined\. Give one of 'u8', 'i8'/)
+        expect(() => numbers.packed('no base64!', { type: 'u8' })).toThrow(/is no base64/)
+    })
+
+    it('gives the noise of a place to a film, smooth and with no end', () => {
+        const at = (x: number) => tileAt([x, 2, -5])
+        expect(at(0.5)).toEqual(at(0.5))
+        let far = 0, sum = 0
+        for (let i = 0; i < 4000; i++) {
+            const v = at(i * 0.01), next = at(i * 0.01 + 0.001)
+            v.forEach((one, k) => { expect(Math.abs(one)).toBeLessThanOrEqual(1); far = Math.max(far, Math.abs(one - next[k]!)) })
+            sum += v[0]
+        }
+        expect(far).toBeLessThan(0.03)
+        expect(Math.abs(sum / 4000)).toBeLessThan(0.05)
+        expect(() => tileAt([1, 2] as never)).toThrow(/tileAt: the place is \[1,2\]/)
     })
 
     it('keeps the marks of a drawing that does not change, so that its texture stays', async () => {
@@ -504,6 +570,15 @@ describe('the GLSL of an author', () => {
     it('loses what the library says before it, and keeps each line on its line', () => {
         const { author } = of('#version 300 es\nprecision highp float;\nuniform float glow;\nout vec4 color;\nvec4 paint(vec2 at) { return vec4(glow); }', ['glow'])
         expect(author.split('\n')).toEqual(['', '', '', '', 'vec4 paint(vec2 at) { return vec4(glow); }'])
+    })
+
+    it('takes the simpler map of an author for shadows, and then needs no other one', () => {
+        const LIT = 'vec3 light(Ray ray) { return vec3(shadow(ray.origin, UP) * occlusion(ray.origin, UP)); }'
+        expect(() => of(`float block(vec3 p) { return 1.0; }\n${LIT}`)).not.toThrow()
+        expect(() => of(LIT)).toThrow(/calls shadow, occlusion, which needs the distance of the scene/)
+        // Another function with that name is not it.
+        for (const own of ['vec2 block(vec3 p) { return vec2(1.0); }', 'float block(vec2 p) { return 1.0; }', 'float block(vec3 p, float t) { return 1.0; }']) expect(() => of(`${own}\n${LIT}`)).toThrow(/Write float map\(vec3 p\)/)
+        expect(() => of('float block(vec3 p) { return 1.0; }\nvec3 light(Ray ray) { return march(ray).n; }')).toThrow(/calls march, which needs the distance of the scene/)
     })
 
     it('says which function the library needs', () => {
