@@ -4,6 +4,7 @@ import { cp, mkdir, rename, stat, writeFile } from 'fs/promises'
 import { cpus } from 'os'
 import { basename, dirname, extname, join, relative, resolve } from 'path'
 import { fileURLToPath } from 'url'
+import { soundLine } from './audio-peak'
 import type { FilmCompileOptions, FilmJobsOptions, JobsProgress } from './film-jobs'
 import { captionsToVtt, posterTime, renderFilmFrame, renderFilmGif, renderFilmSheet, renderFilmSvg, renderFilmVideo, type FilmRenderOptions, type FilmVideoOutput, type Quality, type RenderBackend, type H264EncoderRequest } from './stage/export'
 import { checkFilm, type FilmCheckOptions, type FilmCheckReport, type FilmDiagnostic } from './stage/check'
@@ -61,6 +62,8 @@ export interface FilmArgs {
     /** The name of the output files and of the manifest, in place of the name of the film file. For one film only. */
     name?: string
     audioPath?: string
+    /** Hold the true peak of the sound after its codec here, in dBFS. */
+    audioPeak?: number
     ffmpegPath?: string
     background?: string | null
     json: boolean
@@ -98,6 +101,9 @@ export interface FilmOutputRecord {
     solids?: 'cpu' | 'gpu'
     solidsReason?: string
     encoder?: string
+    /** The true peak of the sound after its codec, in dBFS, and the decibels that were taken from the sound for it. */
+    truePeak?: number
+    soundLowered?: number
 }
 
 export interface FilmManifestEntry {
@@ -201,6 +207,12 @@ export function parseFilmArgs(argv: readonly string[]): FilmArgs {
                 break
             }
             case '--audio': args.audioPath = requireValue(argv, i++, arg); break
+            case '--audio-peak': {
+                const value = requireValue(argv, i++, arg), peak = Number(value)
+                if (!Number.isFinite(peak) || peak > 0 || peak < -20) throw new Error(`--audio-peak is the highest true peak of the sound in dBFS, from -20 to 0, such as -1.5, but received ${value}`)
+                args.audioPeak = peak
+                break
+            }
             case '--name': {
                 const value = requireValue(argv, i++, arg)
                 if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value)) throw new Error(`--name is the name of the output files, with letters, digits, dots, hyphens and underscores and no folder, but received ${JSON.stringify(value)}`)
@@ -415,7 +427,7 @@ async function renderOneLook(
     const shown = (path: string) => relative(process.cwd(), path)
     const common = {
         quality: args.quality, dither: args.dither, motionBlur: args.motionBlur, shutter: args.shutter, workers: args.workers,
-        from: args.from, to: args.to, audioPath: args.audioPath, ffmpegPath: args.ffmpegPath, signal, width: args.width,
+        from: args.from, to: args.to, audioPath: args.audioPath, audioPeak: args.audioPeak, ffmpegPath: args.ffmpegPath, signal, width: args.width,
     }
     const look = compiled.look.name
     const stillFormats = args.formats.filter((format): format is 'png' | 'svg' => format === 'png' || format === 'svg')
@@ -485,10 +497,12 @@ async function renderOneLook(
             quality: args.quality, motionBlur: video.motionBlur, workers: video.workers, ...parts,
             backend: video.backend, backendReason: video.backendReason, gpuDevice: video.gpuDevice, gpuPrecision: video.gpuPrecision, encoder: video.h264Encoder ?? 'libvpx-vp9',
             renderSeconds: Math.round(seconds * 100) / 100, renderFps: Math.round((video.frameCount / seconds) * 10) / 10,
+            ...(video.sound && { truePeak: video.sound.truePeak, soundLowered: video.sound.lowered }),
         })
         say(`rendered ${shown(video.outputPath)} (${video.frameCount} frames at ${video.width}x${video.height}, ${formatBytes(video.bytes)}, ${(video.frameCount / seconds).toFixed(1)} render fps)`)
         const made = parts.parts === undefined ? '' : `; ${parts.parts} parts, ${parts.jobs} at a time`
         say(`  ${video.backend} renderer, ${video.h264Encoder ?? 'libvpx-vp9'} encoder: ${video.backendReason}${made}`)
+        if (args.audioPath !== undefined) say(`  ${video.sound ? soundLine(video.sound, basename(args.audioPath), args.audioPeak !== undefined) : 'sound: the true peak was not measured, because this FFmpeg has no ebur128 filter'}`)
     }
     return outputs
 }

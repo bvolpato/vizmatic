@@ -1,5 +1,6 @@
 import { execFileSync } from 'child_process'
-import { writeFile } from 'fs/promises'
+import { rm, writeFile } from 'fs/promises'
+import { measureTruePeak } from '../src/audio-peak'
 
 /** Voiced harmonics and bursts of filtered noise model alternating vowels and fricatives. */
 export function syntheticAacFixture(seconds = 8) {
@@ -90,4 +91,34 @@ if (args.includes('-aac_pns')) process.exit(1)
 const result = spawnSync(${JSON.stringify(actual)}, args, { stdio: 'inherit' })
 process.exit(result.status ?? 1)
 `, { mode: 0o755 })
+}
+
+/** The option that the encoders of the library give an FFmpeg that has it. */
+export const aacOptions = () => (execFileSync('ffmpeg', ['-hide_banner', '-h', 'encoder=aac'], { encoding: 'utf8' }).includes('-aac_pns') ? ['-aac_pns', '0'] : [])
+
+/**
+ * Write noise whose true peak a codec raises by one to three tenths of a decibel, and return its peak before the codec. How
+ * much an encoder changes a wave depends on its version, so the first noise of some that is right is taken. With `peak`, it
+ * has that peak before the codec.
+ */
+export async function soundThatACodecRaises(wav: string, seconds: number, peak?: number): Promise<number> {
+    const trial = `${wav}.m4a`
+    const run = (...args: string[]) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...args])
+    try {
+        for (const cut of [18000, 16000, 14000, 12000]) {
+            for (let seed = 1; seed <= 4; seed++) {
+                run('-f', 'lavfi', '-i', `anoisesrc=color=white:seed=${seed}:amplitude=0.4:d=${seconds}:r=48000`, '-af', `lowpass=${cut}`, '-ac', '2', '-c:a', 'pcm_s24le', wav)
+                if (peak !== undefined) {
+                    const louder = peak - (await measureTruePeak('ffmpeg', ['-i', wav]))!
+                    run('-f', 'lavfi', '-i', `anoisesrc=color=white:seed=${seed}:amplitude=0.4:d=${seconds}:r=48000`, '-af', `lowpass=${cut},volume=${louder}dB:precision=double`, '-ac', '2', '-c:a', 'pcm_s24le', wav)
+                }
+                run('-i', wav, '-c:a', 'aac', '-b:a', '384k', '-ar', '48000', '-ac', '2', ...aacOptions(), trial)
+                const before = (await measureTruePeak('ffmpeg', ['-i', wav]))!, after = (await measureTruePeak('ffmpeg', ['-i', trial]))!
+                if (after - before > 0.09 && after - before < 0.31) return before
+            }
+        }
+    } finally {
+        await rm(trial, { force: true })
+    }
+    throw new Error('No noise of the fixture has a peak that this AAC encoder raises by some tenths')
 }

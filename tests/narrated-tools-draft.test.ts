@@ -184,11 +184,16 @@ describe.skipIf(!ready)("narration tools: draft, probe, and record", () => {
         // Change only the metadata in an isolated tool copy, as a new package version could do.
         const copiedTools = join(folder, 'tools')
         await mkdir(copiedTools)
-        for (const name of ['verify.py', 'film.py', 'checks.py', 'mix.py', 'soundbed.py', 'studio.py', 'sounds.py', 'foley.py', 'acoustics.py']) await writeFile(join(copiedTools, name), await readFile(join(TOOLS, name)))
+        for (const name of ['verify.py', 'film.py', 'checks.py', 'mix.py', 'soundbed.py', 'studio.py', 'sounds.py', 'foley.py', 'acoustics.py', 'meter.py', 'fader.py', 'loudness.py']) await writeFile(join(copiedTools, name), await readFile(join(TOOLS, name)))
         const copiedState = () => JSON.parse(bare([join(copiedTools, 'verify.py'), folder, '--step', 'build', '--json']).stdout).mix.current
         expect(copiedState()).toBe(true)
         const metadata = await readFile(join(copiedTools, 'checks.py'), 'utf8')
         await writeFile(join(copiedTools, 'checks.py'), metadata.replace('"gain": 0.045', '"gain": 0.046'))
+        expect(copiedState()).toBe(false)
+        await writeFile(join(copiedTools, 'checks.py'), metadata)
+        expect(copiedState()).toBe(true)
+        // What measures the scenes also sets the level of a score that follows its target.
+        await writeFile(join(copiedTools, 'loudness.py'), `${await readFile(join(copiedTools, 'loudness.py'), 'utf8')}\n`)
         expect(copiedState()).toBe(false)
     }, 180_000)
 

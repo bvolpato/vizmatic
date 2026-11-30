@@ -54,6 +54,7 @@ def main(found, _words, options):
             "before": given.get("before", []),
             "marks": film.uses_marks(given),
             "scoreMarks": bool(film.plan_marks(found.plan)),
+            **({"peak": found.mix["peak"]} if found.mix["peak"] is not None else {}),
             **work(found),
         }))
     else:

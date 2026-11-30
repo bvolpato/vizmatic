@@ -16,7 +16,7 @@ import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
 import { availableParallelism, freemem, loadavg, totalmem } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { loadFilmDefinition, type FilmLoader } from './film-cli'
-import { chooseFilmMovie, filmMovieTracks, openFilmMovie, paintOf, planRender, renderChosenFilmMovie, type ChosenFilmMovie, type FilmMoviePlan, type FilmRenderOptions, type FilmVideoOutput, type OpenFilmMovie } from './stage/export'
+import { chooseFilmMovie, filmMovieSound, filmMovieTracks, openFilmMovie, paintOf, planRender, renderChosenFilmMovie, type ChosenFilmMovie, type FilmMoviePlan, type FilmRenderOptions, type FilmVideoOutput, type OpenFilmMovie } from './stage/export'
 import { GpuUnavailableError } from './stage/gpu-raster'
 import { sampleGpuFrames } from './stage/gpu-selection'
 import { rememberGpuSource } from './stage/gpu-source'
@@ -296,9 +296,10 @@ export async function renderFilmJobs(compiled: CompiledFilm, outputPath: string,
                 parts: parts.map((part) => ({ path: join(folder, partName(part)), frames: part.count })), fps: plan.fps, outputPath: path,
                 ...filmMovieTracks(compiled, plan, options), ffmpegPath: options.ffmpegPath, signal: options.signal,
             })
+            const sound = joined.sound ?? await filmMovieSound(joined.outputPath, plan, options)
             return {
                 width: plan.width, height: plan.height, frameCount: joined.frameCount, duration: joined.duration, fps: plan.fps, bytes: joined.bytes,
-                outputPath: joined.outputPath, audioIncluded: joined.audioIncluded, h264Encoder: isHardware(plan.encoder) ? plan.encoder : 'libx264',
+                outputPath: joined.outputPath, audioIncluded: joined.audioIncluded, ...(sound && { sound }), h264Encoder: isHardware(plan.encoder) ? plan.encoder : 'libx264',
                 title: compiled.title, workers: jobWorkers(options.workers, jobs) * jobs, motionBlur: plan.motionBlur, codec: 'h264',
                 backend: plan.backend, backendReason: plan.backendReason, ...paintOf(plan), jobs, parts: parts.length,
             }

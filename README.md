@@ -131,6 +131,7 @@ Verify speech, cues, and sound from the CLI (`npx vizmatic narrated` lists every
 - `vizmatic narrated beats <folder> --words` prints beat windows and spoken words to pick cues.
 - `vizmatic narrated stills <folder>` and `sheet <folder>` render per-beat full-resolution stills and contact sheets.
 - `vizmatic narrated transcribe <folder>`, `sync <folder>`, `lag <folder>`, and `probe <folder>` verify TTS pronunciation against `script.json`, measure audio-to-video alignment, and inspect streams, chapters, captions, and file hashes.
+- `vizmatic narrated loudness <folder>` measures the mix or, with `--movie`, the rendered movie as a broadcast meter does, and says how far the music is under the voice in each scene and what to change.
 - `vizmatic narrated resound <folder>` swaps an updated `narration.wav` into a rendered MP4 without re-rendering frames.
 - `vizmatic sounds list`, `vizmatic sounds render <name> --out cue.wav`, and `vizmatic sounds sheet` synthesize about 70 sound effects, such as dice, locks, water, machines and steps, with no sample. `vizmatic sounds bed --voice narration.wav --out bed.wav --palette warm --timing timing.json` generates a ducked stereo bed.
 
@@ -190,7 +191,7 @@ Browse the [component catalog](https://bvolpato.github.io/vizmatic/components.ht
 | `vizmatic preview <file> [--port <n>] [--open]` | Live browser player with timeline scrubbing and hot reload |
 | `vizmatic check <file-or-dir...> [--motion] [--json]` | Check films (`--motion`, `--text-gap`, `--text-size`, `--empty-space`, `--stepped`) or TSX frames (`--theme dark,light`) |
 | `vizmatic film <file...> [--out <dir>] [--jobs auto]` | Export MP4, WebM, GIF, PNG stills (`--frame`, `--every`, `--sheet`), SVG, posters, captions, and chapters. `--jobs` renders an MP4 in parts, in some processes at a time. `--cost` writes nothing and says how long a frame of each shot and the whole render take |
-| `vizmatic narrated <step> <folder>` | Build, voice, score, marks, mix, check, poster, stills, sheet, beats, transcribe, sync, lag, probe, or resound narrated lessons |
+| `vizmatic narrated <step> <folder>` | Build, voice, score, marks, mix, loudness, check, poster, stills, sheet, beats, transcribe, sync, lag, probe, or resound narrated lessons |
 | `vizmatic narrated batch <root>` / `vizmatic narrated gallery <root> --out <folder>` | Build every narrated lesson under a folder, and write one page to review them |
 | `vizmatic doctor [--probe-gpu] [--json]` | Check local CPU, FFmpeg, native hardware H.264 encoders, GPU browser, and `uv` readiness |
 | `vizmatic objects [--json]` / `vizmatic looks [--json]` | List stage domain objects and color looks |

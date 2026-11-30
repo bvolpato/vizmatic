@@ -8,6 +8,7 @@ import { basename, dirname, join, resolve } from 'path'
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises'
 import { Resvg } from '@resvg/resvg-js'
 import parseCssColor from 'parse-css-color'
+import { lowerForPeak, measureSound, measureTruePeak, soundInput, type MovieSound } from './audio-peak'
 import type { OverflowResult } from './autocrop'
 import type { WatermarkInput } from './brand'
 import { CanvasOverflowError, getResvgFontOptions, renderToSvg, type RenderBackground } from './render'
@@ -27,6 +28,7 @@ export interface VideoFrameInfo {
     fps: number
 }
 
+export type { MovieSound } from './audio-peak'
 export type VideoCodec = 'h264' | 'vp9'
 export type H264Encoder = 'libx264' | 'videotoolbox' | 'nvenc' | 'vaapi' | 'qsv' | 'amf'
 export type H264EncoderRequest = H264Encoder | 'auto'
@@ -47,6 +49,12 @@ export interface RgbaVideoOptions {
     audioPath?: string
     /** Seconds to skip in the audio file, for a render that starts partway through a timeline. */
     audioOffset?: number
+    /**
+     * Hold the true peak of the encoded sound at this limit, in dBFS, and measure it. When the codec raises the peaks of a
+     * sound that is under the limit, the movie has the sound some tenths of a decibel lower. Without a limit, nothing is
+     * measured, and the sound stays.
+     */
+    audioPeak?: number
     ffmpegPath?: string
     /** H.264 writes MP4. VP9 writes WebM. */
     codec?: VideoCodec
@@ -128,6 +136,8 @@ export interface RgbaVideoOutput {
     bytes: number
     outputPath: string
     audioIncluded: boolean
+    /** What a meter says of the sound, when audioPeak is given. */
+    sound?: MovieSound
     /** Full RGBA packets written when frameIsRepeat is supplied. */
     rgbaPackets?: number
     /** The encoder that produced the H.264 stream. Absent for other codecs. */
@@ -705,15 +715,32 @@ interface MovieTracks {
     inputs: string[]
     maps: string[]
     encoders: string[]
+    /** Measure the sound of the finished movie, when there is a limit for its peak. */
+    sound(movie: string): Promise<MovieSound | undefined>
     remove(): Promise<void>
 }
 
-type MovieTrackOptions = Pick<RgbaVideoOptions, 'audioPath' | 'audioOffset' | 'title' | 'chapters' | 'captions'>
+type MovieTrackOptions = Pick<RgbaVideoOptions, 'audioPath' | 'audioOffset' | 'audioPeak' | 'title' | 'chapters' | 'captions'>
 
-async function movieTracks(options: MovieTrackOptions & { ffmpegPath?: string }, codec: VideoCodec, duration: number, outputPath: string): Promise<MovieTracks> {
+async function movieTracks(options: MovieTrackOptions & { ffmpegPath?: string; signal?: AbortSignal }, codec: VideoCodec, duration: number, outputPath: string): Promise<MovieTracks> {
     const ffmpegPath = options.ffmpegPath ?? 'ffmpeg'
     const inputs: string[] = [], maps: string[] = [], encoders: string[] = [], sidecars: string[] = []
     const directory = dirname(outputPath)
+    // The sound comes first: a trial of its encoder can be stopped, and then no sidecar file is left.
+    const audioEncoder: string[] = []
+    if (options.audioPath) {
+        if (codec === 'vp9') audioEncoder.push('-c:a', 'libopus', '-b:a', '160k', '-ar', '48000', '-ac', '2')
+        // 384 kbit/s is what YouTube asks for in a stereo upload. A site encodes the sound again, so the file keeps more than a viewer needs.
+        else {
+            audioEncoder.push('-c:a', 'aac', '-b:a', '384k', '-ar', '48000', '-ac', '2')
+            // Noise reconstruction can produce isolated decoder-dependent spikes, even at this bitrate.
+            if (await hasFfmpegOption(ffmpegPath, 'encoder=aac', '-aac_pns')) audioEncoder.push('-aac_pns', '0')
+        }
+    }
+    const audioFilter = `asetpts=PTS-STARTPTS,apad,atrim=duration=${formatSeconds(duration)}`
+    const held = options.audioPath && options.audioPeak !== undefined
+        ? await holdPeak({ ffmpegPath, audioPath: resolve(options.audioPath), audioOffset: options.audioOffset, limit: options.audioPeak, filter: audioFilter, encoder: audioEncoder, codec, seconds: duration / 1_000, outputPath, signal: options.signal })
+        : {}
     let count = 1
     let audioInput = -1
     if (options.audioPath) {
@@ -742,23 +769,44 @@ async function movieTracks(options: MovieTrackOptions & { ffmpegPath?: string },
             captionInput = count++
         }
     }
-    if (options.audioPath) maps.push('-map', `${audioInput}:a:0`, '-af', `asetpts=PTS-STARTPTS,apad,atrim=duration=${formatSeconds(duration)}`)
+    if (options.audioPath) maps.push('-map', `${audioInput}:a:0`, '-af', `${audioFilter}${held.lowered === undefined ? '' : `,volume=${-held.lowered}dB`}`)
     if (captionInput >= 0) maps.push('-map', `${captionInput}:0`, '-c:s', 'mov_text', '-metadata:s:s:0', 'language=eng')
     if (metadataInput >= 0) maps.push('-map_metadata', String(metadataInput), '-map_chapters', String(metadataInput))
-    if (options.audioPath) {
-        if (codec === 'vp9') encoders.push('-c:a', 'libopus', '-b:a', '160k', '-ar', '48000', '-ac', '2')
-        // 384 kbit/s is what YouTube asks for in a stereo upload. A site encodes the sound again, so the file keeps more than a viewer needs.
-        else {
-            encoders.push('-c:a', 'aac', '-b:a', '384k', '-ar', '48000', '-ac', '2')
-            // Noise reconstruction can produce isolated decoder-dependent spikes, even at this bitrate.
-            if (await hasFfmpegOption(ffmpegPath, 'encoder=aac', '-aac_pns')) encoders.push('-aac_pns', '0')
-        }
-    }
+    encoders.push(...audioEncoder)
     if (codec === 'h264') {
         encoders.push('-movflags', '+faststart')
         if (metadataInput >= 0 && await hasMovieTimescale(ffmpegPath)) encoders.push('-movie_timescale', '1000')
     }
-    return { inputs, maps, encoders, remove: async () => { for (const path of sidecars) await rm(path, { force: true }) } }
+    const sound = async (movie: string): Promise<MovieSound | undefined> => (options.audioPath && options.audioPeak !== undefined
+        ? measureSound(ffmpegPath, movie, soundInput(resolve(options.audioPath), options.audioOffset, duration / 1_000), options.audioPeak, held, options.signal)
+        : undefined)
+    return { inputs, maps, encoders, sound, remove: async () => { for (const path of sidecars) await rm(path, { force: true }) } }
+}
+
+/** What to take from a sound so that its codec keeps a limit: only the sound is encoded to find it, before the picture is. A failure leaves the sound as it is. */
+async function holdPeak(of: { ffmpegPath: string; audioPath: string; audioOffset?: number; limit: number; filter: string; encoder: readonly string[]; codec: VideoCodec; seconds: number; outputPath: string; signal?: AbortSignal }): Promise<Pick<MovieSound, 'lowered' | 'problem'>> {
+    const { ffmpegPath, signal } = of
+    const trial = join(dirname(of.outputPath), `.${basename(of.outputPath)}.${randomUUID()}.tmp.${of.codec === 'vp9' ? 'webm' : 'm4a'}`)
+    const encode = async (lower: number): Promise<number | undefined> => {
+        await new Promise<void>((done, fail) => {
+            execFile(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', ...(of.audioOffset ? ['-ss', String(of.audioOffset)] : []), '-i', of.audioPath,
+                '-map', '0:a:0', '-af', `${of.filter}${lower ? `,volume=${-lower}dB` : ''}`, ...of.encoder, trial,
+            ], { signal, maxBuffer: 1 << 20 }, (error, _stdout, stderr) => {
+                if (!error) done()
+                else fail(signal?.aborted ? abortError() : new Error(stderr.trim() || error.message))
+            })
+        })
+        return measureTruePeak(ffmpegPath, ['-i', trial], signal)
+    }
+    try {
+        const lowered = await lowerForPeak(of.limit, encode, () => measureTruePeak(ffmpegPath, soundInput(of.audioPath, of.audioOffset, of.seconds), signal))
+        return lowered > 0 ? { lowered } : {}
+    } catch (error) {
+        if (signal?.aborted) throw error
+        return { problem: (error as Error).message }
+    } finally {
+        await rm(trial, { force: true })
+    }
 }
 
 /**
@@ -816,6 +864,9 @@ export async function renderRgbaVideo(
     if (options.audioPath !== undefined && (typeof options.audioPath !== 'string' || options.audioPath.length === 0)) {
         throw new Error('audioPath must be a non-empty path when provided')
     }
+    if (options.audioPeak !== undefined && !(Number.isFinite(options.audioPeak) && options.audioPeak <= 0)) {
+        throw new Error('audioPeak must be a true peak in dBFS, 0 or less, such as -1.5')
+    }
     if (options.signal?.aborted) throw abortError()
 
     if (codec !== 'h264' && (options.h264Encoder !== undefined || options.requireH264Encoder))
@@ -849,7 +900,13 @@ export async function renderRgbaVideo(
             : ['-f', 'rawvideo', '-pixel_format', 'rgba', '-video_size', `${width}x${height}`, '-framerate', String(fps)]),
         '-i', 'pipe:0',
     ]
-    const tracks = await movieTracks(options, codec, schedule.duration, outputPath)
+    let tracks: MovieTracks
+    try {
+        tracks = await movieTracks(options, codec, schedule.duration, outputPath)
+    } catch (error) {
+        await rm(tempPath, { force: true })
+        throw error
+    }
     args.push(...tracks.inputs, '-map', '0:v:0', ...tracks.maps)
     // VideoToolbox can reach the frame limit before FFmpeg finishes muxing AAC.
     // The input already ends at the last scheduled frame, including held frames.
@@ -1006,6 +1063,7 @@ export async function renderRgbaVideo(
         if (exit.code !== 0) throw describeExit(exit.code, exit.signal, stderr)
 
         if (h264Encoder !== 'libx264') await verifyHardwareFrames(ffmpegPath, tempPath, schedule.count, fps, options.signal)
+        const sound = await tracks.sound(tempPath)
         const outputStat = await stat(tempPath)
         // The temp file is private while it is incomplete. The finished video is a normal file.
         await chmod(tempPath, 0o644)
@@ -1019,6 +1077,7 @@ export async function renderRgbaVideo(
             bytes: outputStat.size,
             outputPath,
             audioIncluded: options.audioPath !== undefined,
+            ...(sound && { sound }),
             ...(repeat && { rgbaPackets: packets }),
             ...(codec === 'h264' ? { h264Encoder } : {}),
         }
@@ -1057,7 +1116,7 @@ export interface JoinVideoOptions extends MovieTrackOptions {
  * The parts must have one set of decoder settings, because a player reads them one time. Each frame of the joined movie
  * is compared with the parts, and has an even time, before the movie takes its name.
  */
-export async function joinVideoParts(options: JoinVideoOptions): Promise<{ frameCount: number; duration: number; bytes: number; outputPath: string; audioIncluded: boolean }> {
+export async function joinVideoParts(options: JoinVideoOptions): Promise<{ frameCount: number; duration: number; bytes: number; outputPath: string; audioIncluded: boolean; sound?: MovieSound }> {
     const { parts, fps, signal } = options
     const ffmpegPath = options.ffmpegPath ?? 'ffmpeg'
     if (parts.length === 0) throw new Error('A movie needs at least one part.')
@@ -1102,10 +1161,11 @@ export async function joinVideoParts(options: JoinVideoOptions): Promise<{ frame
         })
         const joined = await readPicturePackets(ffmpegPath, made, frameCount, fps, 'The joined movie is not whole', signal)
         if (joined.setup !== setup || joined.payloads.some((payload, index) => payload !== payloads[index])) throw new Error('The joined movie does not hold the frames of its parts.')
+        const sound = await tracks.sound(made)
         const { size } = await stat(made)
         await chmod(made, 0o644)
         await rename(made, outputPath)
-        return { frameCount, duration, bytes: size, outputPath, audioIncluded: options.audioPath !== undefined }
+        return { frameCount, duration, bytes: size, outputPath, audioIncluded: options.audioPath !== undefined, ...(sound && { sound }) }
     } finally {
         await rm(made, { force: true })
         await rm(list, { force: true })
