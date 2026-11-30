@@ -19,7 +19,7 @@ const CALLS: Readonly<Record<string, { at: number; none: number; fill: readonly 
     shadow: { at: 4, none: 44, fill: [null, null, '30.0', '0.02'] },
 }
 /** The functions that the library calls. */
-const ENTRIES = new Set(['light', 'paint', 'mainImage', 'map', 'land', 'air', 'airLight'])
+const ENTRIES = new Set(['light', 'paint', 'mainImage', 'map', 'land', 'air', 'airLight', 'shadowMap'])
 /** A loop of fewer turns than this is not what makes a picture slow. */
 const TURNS = 12
 
