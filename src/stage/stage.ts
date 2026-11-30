@@ -14,6 +14,8 @@ import { encloses } from './enclose'
 import { apply, compose, IDENTITY, invert, pathBounds, type Vec } from './geometry'
 import { settleLights, type Light, type MorphRecord } from './light'
 import { Block, nodesFor, oneNode, type LayoutItem } from './layout'
+import { shaderDefaults, type ShaderDefaults } from './shader-defaults'
+import type { FilmShot, ShotNode } from './shots'
 import { notAPlace, type MarkCall, type MarkPoint, type SoundMark } from './sound-marks'
 
 export type Aspect = '16:9' | '9:16' | '1:1' | '4:3' | '21:9'
@@ -42,6 +44,11 @@ export interface FilmOptions {
     bloom?: number
     /** Time in seconds of the frame to use as a poster. Defaults to the richest frame. */
     poster?: number
+    /**
+     * What each shader of the film has when it does not say: `{ shutter: 1 / 60, grain: 0.06, vignette: 0.3 }`. The glare,
+     * the vignette and the grain are for scenes in space, and not for a drawing with `paint`.
+     */
+    shader?: ShaderDefaults
 }
 
 export interface Chapter {
@@ -131,6 +138,14 @@ export class Stage {
     readonly checks: (() => void)[] = []
     /** The scenes of solids, and who draws them. */
     readonly solids: FilmSolids = { by: 'auto', scenes: [], others: null, reason: null }
+    /** What each shader of the film has when it does not say. */
+    readonly shader: ShaderDefaults
+    /** The shots of the film, in the order of the calls. `compiled.shots` has their names and their times. */
+    readonly shotNodes: ShotNode[] = []
+    /** True while the compiler looks at some frames of the film. It makes no shot for that. */
+    holdsShots = false
+    /** True when the callback of the film is done and its checks ran. */
+    complete = false
     time = 0
     private ending = 0
 
@@ -146,6 +161,7 @@ export class Stage {
         }
         this.font = options.font ?? null
         this.network = (options.imageNetwork ?? 'allow') === 'allow'
+        this.shader = shaderDefaults(options.shader)
         this.backdrop = backdropOf(options.background ?? this.look.background, this.look)
         this.root.mounted = true
         this.camera.mounted = true
@@ -171,6 +187,9 @@ export class Stage {
      * since the last call. A stage whose callback does not run leaves the clock alone.
      */
     private claim(): void {
+        if (clock.making !== null) {
+            throw new Error(`${clock.making} calls the stage while its nodes are made. The nodes of a shot are made when a frame needs them, so its function gives nodes and puts nothing on the timeline. Move the call out of the function, beside the list of shots, or make the nodes before and give them in place of the function: [3, nodes]`)
+        }
         if (building(this)) {
             setColorTokens(this.look.colors)
             clock.font = this.font
@@ -315,6 +334,11 @@ export class Stage {
         return this
     }
 
+    /** There is no such call: the message says what to write. */
+    shots(..._list: readonly unknown[]): never {
+        throw new Error("s.shots: cuts are a function that takes the stage: import { shots } from 'vizmatic/stage', and shots(s, [[0, () => wide()], [3, () => near()]], { end: 6 }). In a scene of a narrated film, use c.shots([...])")
+    }
+
     /** Show a caption until its duration ends or the next caption starts. Also exports as VTT. */
     caption(text: string, duration = 3): this {
         this.claim()
@@ -432,8 +456,7 @@ export class CompiledFilm {
     readonly clips: readonly Clip[]
     readonly captions: readonly Caption[]
     readonly stage: Stage
-    /** A frame of it had a picture that a GPU draws. */
-    drawsOnGpu = false
+    private drewOnGpu = false
 
     constructor(stage: Stage, options: FilmOptions, overrides: CompileOverrides) {
         this.allowImageNetwork = stage.network
@@ -464,6 +487,40 @@ export class CompiledFilm {
 
     get frameCount(): number {
         return Math.max(1, Math.round(this.duration * this.fps))
+    }
+
+    /** A frame of it had a picture that a GPU draws, or a shot of it that is not made can have one. */
+    get drawsOnGpu(): boolean {
+        return this.drewOnGpu || this.stage.shotNodes.some((shot) => !shot.made)
+    }
+
+    /** The shots of the film, in the order of their times. */
+    get shots(): readonly FilmShot[] {
+        return this.stage.shotNodes.map(({ name, start, end, scene }): FilmShot => ({ name, start, end: Math.min(end, this.duration), ...(scene === undefined ? {} : { scene }) }))
+            .filter(({ start }) => start < this.duration).sort((a, b) => a.start - b.start)
+    }
+
+    /**
+     * Make the shots that the film shows at some times, or from one time to another, with one frame of each. A frame makes the
+     * shot that it needs by itself. A render calls this before its first frame, so that a fault in a shot stops it then.
+     */
+    async prepare(shown: readonly number[] | { readonly from?: number; readonly to?: number } = {}): Promise<void> {
+        const { from = 0, to = this.duration } = Array.isArray(shown) ? {} : shown as { from?: number; to?: number }
+        for (const shot of this.stage.shotNodes) {
+            if (shot.made) continue
+            // The middle of what shows of it: at its start, the first shot of a film can be clear.
+            const time = Array.isArray(shown) ? (shown as readonly number[]).find((time) => time >= shot.start && time < shot.end) : shot.start < to && shot.end > from ? (Math.max(from, shot.start) + Math.min(to, shot.end, this.duration)) / 2 : undefined
+            while (time !== undefined) {
+                try {
+                    shot.make()
+                    this.frame(time)
+                    break
+                } catch (error) {
+                    if (!(error instanceof Suspend)) throw error
+                    await error.promise
+                }
+            }
+        }
     }
 
     private async prepareImage(image: StageImage): Promise<ImageAsset> {
@@ -525,6 +582,8 @@ export class CompiledFilm {
             if (at === undefined) return mark
             let last = 0
             const place = (moment: number): number => {
+                // The thing that a function follows can be in a shot.
+                if (typeof at === 'function') for (const shot of stage.shotNodes) if (shot.start <= moment && moment < shot.end) shot.make()
                 stage.at(moment, () => {
                     const point = typeof at === 'function' ? at(moment) : at
                     // A thing that goes behind the camera keeps the place that it had.
@@ -593,7 +652,7 @@ export class CompiledFilm {
                 return { ...op, image: { ...op.image, src: asset.src, asset } }
             }
             const preparedOps = ops.map(prepared)
-            if (gpu) this.drawsOnGpu = true
+            if (gpu) this.drewOnGpu = true
             return { width: stage.width, height: stage.height, background: this.background, bloom: this.ownBloom || this.bloom === 0 ? this.bloom : this.bloom * bloomBeside(preparedOps, stage.width, stage.height), dark: stage.look.dark, ops: preparedOps, ...(gpu ? { gpu } : {}) }
         } finally {
             setColorTokens(previous.colors)
@@ -748,6 +807,8 @@ export async function compileFilm(definition: FilmDefinition, overrides: Compile
             setColorTokens(stage.look.colors)
             // The timeline is complete, so each check and each light can ask what was on the stage at a time.
             for (const check of stage.checks) check()
+            for (const shot of stage.shotNodes) shot.finish()
+            stage.complete = true
             settleLights(stage)
             const compiled = new CompiledFilm(stage, options, overrides)
             end(build)
@@ -775,12 +836,15 @@ async function probe(film: CompiledFilm): Promise<void> {
     const samples = [0, 0.25, 0.5, 0.75, 1]
     for (const fraction of samples) {
         for (let attempt = 0; attempt < 16; attempt++) {
+            film.stage.holdsShots = true
             try {
                 film.frame(film.duration * fraction)
                 break
             } catch (error) {
                 if (!(error instanceof Suspend)) throw error
                 await error.promise
+            } finally {
+                film.stage.holdsShots = false
             }
         }
     }

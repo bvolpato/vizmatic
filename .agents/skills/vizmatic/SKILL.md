@@ -42,7 +42,7 @@ npm install vizmatic
    npx vizmatic film intro.ts --frame 2,5.5,9,12 --width 1280 --out stills
    npx vizmatic film intro.ts --every 4 --sheet --out stills
    ```
-   `--sheet` joins sampled frames into timestamped contact sheets (`--columns <n>` sets grid width). Use full-size stills for layout review and sheets for pacing. Also inspect browser playback and paused frames at the intended display size: controls and captions must not cover source notes, assumptions, or other essential text.
+   `--sheet` joins sampled frames into timestamped contact sheets (`--columns <n>` sets grid width). In a film with `shots`, `--every shot --sheet` shows each shot with its name. Use full-size stills for layout review and sheets for pacing. Also inspect browser playback and paused frames at the intended display size: controls and captions must not cover source notes, assumptions, or other essential text.
 5. Export when layout and pacing pass inspection:
    ```bash
    npx vizmatic film intro.ts --out dist/films --look midnight,paper --quality high --poster
@@ -74,7 +74,7 @@ npx vizmatic narrated build <folder> --draft   # local voice, sound mix, layout 
 npx vizmatic narrated build <folder>           # full delivery render
 ```
 
-`narrated({ title, timing, scenes })` renders the title card, manages scene entry and exit fades, attaches chapters and captions, and exposes phrase cues (`c.show`, `c.showWords`, `c.hide`, `c.swap`, `c.on`) that fail the build if a spoken phrase is missing or ambiguous. Put `{ after: true }` on computed results so numbers appear as the voice finishes saying them rather than spoiling the prediction.
+`narrated({ title, timing, scenes })` renders the title card, manages scene entry and exit fades, attaches chapters and captions, and exposes phrase cues (`c.show`, `c.showWords`, `c.hide`, `c.swap`, `c.on`, and `c.shots` for cuts from one picture to the next) that fail the build if a spoken phrase is missing or ambiguous. Put `{ after: true }` on computed results so numbers appear as the voice finishes saying them rather than spoiling the prediction.
 
 `build --changed` leaves a movie as it is when nothing of the film differs from its last build, and says what differs when it builds again. It sees the folder of the film, the modules that it imports, and Vizmatic. Declare files in other folders in `"inputs"` and variables in `"env"` of `film.json`. Build a film that reads the clock or a network without `--changed`.
 

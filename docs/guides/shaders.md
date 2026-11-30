@@ -64,6 +64,47 @@ Numbers are light: twice the number is twice the light, and there is no limit at
 
 The camera, and each of its values, can be a function of the time. `node.spot([x, y, z])` is `[x, y, scale]`: the place of a point of the scene on the stage, for a label or a mark of the film. It is null behind the camera.
 
+### A camera through poses
+
+`cameraPath` is a camera that goes through poses at times. It starts and ends at rest, and it goes through the poses between on one smooth line. Each value goes from pose to pose with no overshoot: it does not stop where it goes on in the same direction, and it stops where it turns around or comes to a rest. So a way with a corner is slow at the corner. For a round way, give more poses.
+
+```film paired label="The camera goes to a brass ball, past it, and shakes when a blow comes"
+import { cameraPath, film, hit, shader, type CameraPose } from 'vizmatic/stage'
+
+const wide: CameraPose = { eye: [-2, -9, 3.2], target: [0, 0, 1], lens: 1500, aperture: 0.03 }
+const near: CameraPose = { eye: [-0.8, -3.4, 1.3], target: [0, 0, 1], lens: 1800 }
+const past: CameraPose = { eye: [1.9, -2.2, 1.6], target: [0.6, 5, 0.8], roll: 0.04 }
+
+export default film({ fps: 30, bloom: 0, shader: { shutter: 1 / 60, grain: 0.05, vignette: 0.3 } }, (s) => {
+    s.add(shader({
+        camera: cameraPath([[0, wide], [2, near], [3.6, past]], { shake: (t) => hit(t, 2.2, { size: 0.01 }) }),
+        glsl: `
+        float map(vec3 p) {
+            vec3 q = vec3(abs(p.x) - 2.6, mod(p.y, 3.0) - 1.5, p.z);
+            return min(min(sdSphere(p - vec3(0.0, 0.0, 1.0), 0.7), p.z), length(q.xy) - 0.3);
+        }
+        vec3 light(Ray ray) {
+            vec3 toSun = normalize(vec3(-0.6, -0.5, 0.7)), air = vec3(0.30, 0.23, 0.16);
+            Hit hit = march(ray, 60.0);
+            if (!hit.found) return air;
+            Surface s = surface(vec3(0.40, 0.35, 0.30), 0.7);
+            if (length(hit.p - vec3(0.0, 0.0, 1.0)) < 0.72) s = surface(vec3(0.95, 0.6, 0.25), 0.2, 1.0);
+            vec3 c = shade(s, hit, ray, toSun, vec3(3.0, 2.6, 2.1)) * shadow(hit.p, toSun) + around(s, hit, ray, vec3(0.1, 0.13, 0.2), air, vec3(0.06)) * occlusion(hit.p, hit.n);
+            return mix(c, air, 1.0 - exp(-hit.t * 0.03));
+        }`,
+    }))
+    s.wait(4)
+})
+```
+
+- A pose has the values of a camera. `lens`, `roll`, `center` and `aperture` default to those of the pose before. `focus` is a point or a distance, and defaults to the target, which then stays sharp while the camera moves.
+- A time is seconds of the film, or what the voice says: `[c.cue('the bell'), near]`. Before the first time the camera is at the first pose, and after the last time at the last one. One pose is a camera that stays in its place.
+- A hand holds the camera. `hand` is how much it breathes, as a part of the distance to the target, so a wide shot and a macro shot breathe the same on the screen. It defaults to 0.0016, and 0 is a tripod.
+- `shake: (t) => size` is a tremble, also as a part of the distance. `hit(t, at, { size: 0.01 })` is a blow.
+- `ease` makes the camera stop at each pose, and goes from one to the next on a straight way with that ease: `{ ease: smoother }`.
+- The path is a function of the time. For another focus, change what it gives: `camera: (t) => ({ ...path(t), focus: rack(t) })`.
+- `solid3d({ camera: path })` takes the same camera, so solids and a shader are in one world.
+
 ## Values
 
 `uniforms` are values by their names in the GLSL, with no declaration there. A uniform can be a function of the time, or a value of the timeline.
@@ -176,6 +217,10 @@ Each pixel is the mean of several samples. They differ in their place in the pix
 - `samples` defaults to 16, and to 4 in a draft. A large preview that plays has 1, and a preview at rest has 4. A part of the picture with little noise gets fewer, 4 at least: most pictures of 16 samples draw 5 to 12 on average, and look the same. Give 48 or more for a picture that is far out of focus, or that uses `random` and `glossy`. `{ film: 16, most: 64 }` gives the parts with much noise up to 64, which in many pictures takes the time of 16 for each and has two thirds of the noise. `{ film: 64, draft: 8, least: 64 }` gives all parts 64.
 - `shutter` is how long the shutter is open, in seconds. It is open around the time of the frame, so a label at `node.spot` stays on a thing that moves. It defaults to 1 / 96, and 0 is off. An export with motion blur of its own, as `high` and `master` have, gives each of its pictures a part of the samples, so it does not cost more.
 - `random(k)` in the GLSL is a random number of the pixel and of the sample, for a soft shadow or a rough mirror. Its noise is fine, and more samples make it smaller.
+
+### What each shader of a film has
+
+A film gives the values of its lens and of its film stock one time: `film({ shader: { shutter: 1 / 60, grain: 0.06, vignette: 0.3, glare: 0.06, samples: 16 } })`, and the same in `narrated`. A shader that names one of them keeps its own. `glare`, `vignette` and `grain` are for scenes in space: a drawing with `paint` can be a small part of the frame, and it has only the `shutter` and the `samples` of the film.
 
 ## Tone
 

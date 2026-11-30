@@ -425,6 +425,33 @@ export default film({ fps: 30 }, (s) => {
 })
 ```
 
+### snap, settle, swing, and hit
+
+How a thing with weight moves, as plain functions of the time: `(t, at, { life, size })`. Use them where there is no `play`: in a camera, in a uniform of a shader, in a pose, in a `dynamic` drawing.
+
+```film paired label="A block snaps, a block settles, a line swings, and a light takes a hit"
+import { circle, dynamic, film, hit, line, rect, settle, snap, swing } from 'vizmatic/stage'
+
+export default film({ fps: 30 }, (s) => {
+    s.add(dynamic((t) => [
+        rect(150, 150, { fill: 'blue', stroke: null }).at(-660, -420 + 420 * snap(t, 0.5)),
+        rect(150, 150, { fill: 'teal', stroke: null }).at(-260, -420 + 420 * settle(t, 0.5)),
+        line([180, -420], [180 + 420 * Math.sin(swing(t, 0.5, { size: 0.5, life: 4 })), -420 + 420 * Math.cos(swing(t, 0.5, { size: 0.5, life: 4 }))], { stroke: 'ink', width: 8 }),
+        circle(110, { fill: 'yellow', stroke: null }).at(640, 0).opacity(0.15 + 0.85 * hit(t, 0.5)),
+    ]))
+    s.wait(4)
+})
+```
+
+| Function | What it does |
+|---|---|
+| `snap(t, at)` | From 0 to 1: a thing jumps into its place, goes a little past it, and comes back. `over` is how far, and defaults to 0.12. `life` defaults to 0.5. |
+| `settle(t, at)` | From 0 to 1: a heavy thing comes to its place, and does not go past it. `life` defaults to 1. |
+| `swing(t, at)` | Around 0: a swing that starts with a blow and dies. `rate` is how many times it goes there and back in one second, and defaults to 0.5. `life` defaults to 8. |
+| `hit(t, at)` | From 1 to 0: all of a blow at once, and then it dies. `life` defaults to 1. |
+
+`size` is how far it goes, and defaults to 1. `life` is the seconds until it is at rest. Before `at` and after its life, each one is at rest to the last bit, so a picture that it moves is at rest too, and is drawn one time. `at` is seconds of the film, or what the voice says: `hit(t, c.cue('it lands'))`. Add several for several blows.
+
 ## Easing
 
 Pass an `ease` to any animation. Names such as `smooth`, `smoother`, `easeOutCubic`, `rushInto`, `rushFrom`, and `bounce` are functions you import, and `overshoot()`, `spring()`, `wiggle()`, `cubicBezier()`, and `during()` build new ones.

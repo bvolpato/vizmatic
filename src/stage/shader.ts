@@ -14,6 +14,7 @@ import type { Develop, GpuLayer, GpuPicture } from './gpu-picture'
 import { isImageAsset, type ImageAsset } from './image'
 import { Node, objectName, type StageImage } from './node'
 import { joined, outlineOf } from './materials/outline'
+import { checkShares, checkShutter, samplesOf } from './shader-defaults'
 import { outlineSegments } from './outline-segments'
 import { penShape } from './three/sight'
 import { image } from './shapes'
@@ -85,10 +86,10 @@ export interface ShaderOptions {
     height?: number
     /** The axis that goes up in space. Defaults to 'z', as in `solid3d`. */
     up?: 'y' | 'z'
-    /** How long the shutter is open, in seconds, so that what moves has a blur. Defaults to 1 / 96. 0 is off. */
+    /** How long the shutter is open, in seconds, so that what moves has a blur. Defaults to that of the film, and to 1 / 96. 0 is off. */
     shutter?: number
     /**
-     * The samples of each pixel, for edges, focus and motion. Defaults to 16, and 4 in a draft. A part of the picture with
+     * The samples of each pixel, for edges, focus and motion. Defaults to those of the film, and to 16, and 4 in a draft. A part of the picture with
      * little noise gets as few as `least`, which defaults to 4. With `most`, a part with much noise gets more than `film`.
      */
     samples?: number | { film: number; draft?: number; least?: number; most?: number }
@@ -96,11 +97,11 @@ export interface ShaderOptions {
     tone?: Develop['tone']
     /** How much light there is, as a factor. Defaults to 1. */
     exposure?: Moving<number>
-    /** How much of the light the lens spreads around bright things, from 0 to 1. Defaults to 0.04 for light, and to 0 for paint. */
+    /** How much of the light the lens spreads around bright things, from 0 to 1. Defaults to that of the film, and to 0.04, for light, and to 0 for paint. */
     glare?: number
-    /** How dark the corners are, from 0 to 1. Defaults to 0. */
+    /** How dark the corners are, from 0 to 1. Defaults to that of the film for light, and to 0. */
     vignette?: number
-    /** How much grain there is, from 0 to 1. Defaults to 0. */
+    /** How much grain there is, from 0 to 1. Defaults to that of the film for light, and to 0. */
     grain?: number
     /** What a message calls it. */
     name?: string
@@ -256,10 +257,7 @@ export class ShaderNode extends Node {
         if (entry !== 'light' && options.points) throw new Error(`${who}: points need a scene in space. Write vec3 light(Ray ray) and give a camera`)
         if (entry !== 'light' && options.camera !== undefined) throw new Error(`${who}: ${entry} has no camera. Write vec3 light(Ray ray) for a scene in space, or leave the camera out`)
         if (options.up !== undefined && options.up !== 'y' && options.up !== 'z') throw new Error(`${who}: up is ${JSON.stringify(options.up)}. Give 'z', as in solid3d, or 'y'`)
-        for (const key of ['glare', 'vignette', 'grain'] as const) {
-            const value: unknown = options[key]
-            if (value !== undefined && !(typeof value === 'number' && value >= 0 && value <= 1)) throw new Error(`${who}: ${key} is ${typeof value === 'string' ? JSON.stringify(value) : String(value)}. Give a number from 0 to 1`)
-        }
+        checkShares(who, options)
         if (entry === 'light' && options.camera === undefined) throw new Error(`${who}: light(Ray ray) needs a camera. Give camera: { eye: [0, -6, 2], target: [0, 0, 1] }`)
         const width = options.width ?? clock.canvas?.width ?? 1920, height = options.height ?? clock.canvas?.height ?? 1080
         for (const [name, value] of [['width', width], ['height', height]] as const) if (!(value > 0) || !Number.isFinite(value)) throw new Error(`${who}: the ${name} is ${String(value)}. Give stage pixels, such as 1920`)
@@ -311,12 +309,14 @@ export class ShaderNode extends Node {
 
     private build(time: number, around?: Surroundings): GpuPicture {
         const { options, entry, who } = this, [width, height] = this.size
+        // A drawing on the stage can be a small part of the frame, so the lens and the grain of the film are not for it.
+        const film = clock.canvas?.shader ?? {}, lens = entry === 'light' ? film : {}
         const develop: Develop = {
-            tone: this.tone(), exposure: this.least('exposure', read(options.exposure ?? 1, time), time), glare: options.glare ?? (entry === 'light' ? 0.04 : 0),
-            vignette: options.vignette ?? 0, grain: options.grain ?? 0,
+            tone: this.tone(), exposure: this.least('exposure', read(options.exposure ?? 1, time), time), glare: options.glare ?? lens.glare ?? (entry === 'light' ? 0.04 : 0),
+            vignette: options.vignette ?? lens.vignette ?? 0, grain: options.grain ?? lens.grain ?? 0,
         }
-        const { least, most, ...samples } = this.samples(), shutter = clock.part?.open ?? options.shutter ?? 1 / 96
-        if (!(shutter >= 0) || !Number.isFinite(shutter)) throw new Error(`${who}: the shutter is ${String(shutter)}. Give the seconds that it is open, such as 1 / 96, or 0`)
+        const { least, most, ...samples } = samplesOf(who, options.samples ?? film.samples), shutter = clock.part?.open ?? options.shutter ?? film.shutter ?? 1 / 96
+        checkShutter(who, shutter)
         const uses = readsTime(options.glsl)
         const all = Math.max(1, Math.ceil(samples.film / (clock.part?.of ?? 1)))
         const moving = uses || moves(options.camera) || Object.values(options.camera ?? {}).some(moves) || Object.values(options.uniforms ?? {}).some(moves) || Object.values(options.points ?? {}).some((p) => Object.values(p).some(moves))
@@ -352,16 +352,6 @@ export class ShaderNode extends Node {
         const tone = this.options.tone ?? (this.entry === 'light' ? 'film' : 'plain')
         if (!['film', 'neutral', 'plain'].includes(tone)) throw new Error(`${this.who}: the tone is ${JSON.stringify(tone)}. Give 'film', 'neutral' or 'plain'`)
         return tone
-    }
-
-    private samples(): { film: number; draft: number; least: number; most: number } {
-        const given = this.options.samples ?? 16
-        if (typeof given === 'object') for (const key of Object.keys(given)) if (!['film', 'draft', 'least', 'most'].includes(key)) throw new Error(`${this.who}: the samples have no ${key}. They have film, draft, least and most`)
-        const film = typeof given === 'object' ? given.film : given, draft = (typeof given === 'object' ? given.draft : undefined) ?? Math.max(1, Math.ceil(film / 4))
-        const least = (typeof given === 'object' ? given.least : undefined) ?? Math.min(4, film), most = (typeof given === 'object' ? given.most : undefined) ?? film
-        for (const n of [film, draft, least, most]) if (!Number.isInteger(n) || n < 1 || n > 4096) throw new Error(`${this.who}: the samples are ${String(n)}. Give a whole number, such as 16, or { film: 64, draft: 8 }`)
-        if (least > film || most < film) throw new Error(`${this.who}: the samples are from ${least} to ${most}, and film is ${film}. Give a least that is not over film, and a most that is not under it`)
-        return { film, draft, least, most }
     }
 
     private number(name: string, value: number, time: number): number {
