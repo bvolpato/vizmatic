@@ -20,6 +20,7 @@
     "paths": {
       "vizmatic": ["./src/index.ts"],
       "vizmatic/stage": ["./src/stage/index.ts"],
+      "vizmatic/parts": ["./src/parts.ts"],
       "vizmatic/stage/export": ["./src/stage-export.ts"]
     },
     "types": ["node", "react"]

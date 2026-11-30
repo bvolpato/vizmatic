@@ -10,6 +10,8 @@ description: A picture whose pixels come from a few lines of GLSL. The library g
 
 `shader({ glsl })` is a node whose pixels come from GLSL of the film. Use it for what no mark and no mesh can be: a stone with a word in it, fog with light in it, a sea of lights, a night sky, a macro shot. It lies in the film as a picture does. It fades, moves, blends and has a matte, and the marks of the stage are over and under it.
 
+For a place with things in it, such as a studio with words on blocks, there are [parts](parts.html): `shader({ parts: [studio(), block({ words })] })` needs no GLSL.
+
 ```film paired label="A word in a stone, in the light of a low sun"
 import { film, letters, shader } from 'vizmatic/stage'
 

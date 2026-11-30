@@ -226,7 +226,7 @@ npx vizmatic narrated gallery videos --out review
 
 ### vizmatic looks and vizmatic objects
 
-List the looks and the object library. Use `--json` in scripts and agents.
+List the looks and the object library. `objects` also lists the [parts](parts.html) of `vizmatic/parts`. Use `--json` in scripts and agents: it has the options of each part, with their ranges and its cost.
 
 ```bash
 npx vizmatic looks --json

@@ -148,5 +148,6 @@ If any answer fails, revise the layout and inspect fresh renders. Return generat
 - `assets/animated-frame.tsx`: TSX timeline animation (`defineAnimation`) for `vizmatic gif` or `vizmatic video`.
 - `references/films.md`: stage engine rules, relational layout, worked `examples/films/` index, domain object patterns, and check codes.
 - `references/shaders.md`: `shader`, pictures from GLSL that a GPU draws, with the library of GLSL.
+- `references/parts.md`: worlds, things and people for `shader({ parts })`, from `vizmatic/parts`, with no GLSL of your own. Look here before you write a room, water, blocks with words, bells or a person in GLSL.
 - `references/lessons.md`: planning, checked teaching helpers, phrase-synced narration, motion scanning, and delivery verification.
 - `references/patterns.md`: TSX figure component selection, bare vs module frames, Mermaid/D2 import, and timeline animations.

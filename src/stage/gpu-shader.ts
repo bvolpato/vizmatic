@@ -1,5 +1,5 @@
 /** The painter of a `shader`: the GLSL of an author for each sample of each pixel, and many small lights. */
-import { authorError, glslFor, SHADER_HEAD } from './gpu-glsl'
+import { authorError, glslFor, SHADER_HEAD, texturesBySource, type GlslSource } from './gpu-glsl'
 import { drawPoints, padded, pointReader, pointTexture, SEEN_GLSL, type ShaderPoints } from './gpu-points'
 import { GpuPictureError, type Gpu, type GpuPainter, type GpuTarget, type GpuView } from './gpu-picture'
 import { tileTexture } from './tile'
@@ -49,6 +49,8 @@ export interface ShaderData {
     readonly times: readonly number[]
     /** The most light of one sample. */
     readonly mostLight?: number
+    /** The texts of the parts and of the film, where the GLSL has more than one. */
+    readonly sources?: readonly GlslSource[]
 }
 
 /** The functions that read the textures of an author. */
@@ -214,7 +216,7 @@ function tooMany(gpu: Gpu, who: string, data: ShaderData, fragment: string, auth
     const most = gpu.gl.getParameter(gpu.gl.MAX_TEXTURE_IMAGE_UNITS) as number
     if (!/texture image units|sampler/i.test(log)) return null
     const names = [...data.textures.map(({ name }) => name).filter((name) => new RegExp(`\\b${name}\\b`).test(author)), ...data.points.filter(({ read }) => read).map(({ name }) => `${name} (points)`), ...(/\bvz_volume\b/.test(fragment) ? ['the noise of tile'] : []), 'the noise of the library']
-    return names.length > most ? new GpuPictureError(`${who}: the GLSL reads ${names.length} textures, and this GPU has ${most} for one picture: ${names.join(', ')}. Put words on one sheet with letters(['ANNA', 'MARIA']), put numbers side by side in one grid, or draw a part of the picture in a shader of its own`) : null
+    return names.length > most ? new GpuPictureError(`${who}: the GLSL reads ${names.length} textures, and this GPU has ${most} for one picture: ${names.join(', ')}${data.sources ? `. Of these, the parts have ${texturesBySource(data.textures.map(({ name }) => name), data.sources)}` : ''}. Put words on one sheet with letters(['ANNA', 'MARIA']), put numbers side by side in one grid, or draw a part of the picture in a shader of its own`) : null
 }
 
 export const shaderPainter: GpuPainter<ShaderData> = {

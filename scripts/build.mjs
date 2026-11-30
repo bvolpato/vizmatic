@@ -35,11 +35,11 @@ await mkdir(join(root, 'dist', 'stage-browser'), { recursive: true })
 // Every task below writes to disjoint files under dist/.
 const nodeTasks = browserOnly ? [] : [
     tsup('esm', [
-        'src/index.ts', 'src/scene-runtime.ts', 'src/stage.ts', 'src/stage-export.ts', 'src/cli.ts', 'src/scene-cli.ts',
+        'src/index.ts', 'src/scene-runtime.ts', 'src/stage.ts', 'src/stage-export.ts', 'src/parts.ts', 'src/cli.ts', 'src/scene-cli.ts',
         '--format', 'esm', '--target', 'node20', '--external', 'react',
     ]),
     tsup('cjs', [
-        'src/index.ts', 'src/scene-runtime.ts', 'src/stage.ts', 'src/stage-export.ts',
+        'src/index.ts', 'src/scene-runtime.ts', 'src/stage.ts', 'src/stage-export.ts', 'src/parts.ts',
         '--format', 'cjs', '--target', 'node20', '--external', 'react', '--define.import.meta.url', 'undefined',
     ]),
     tsx('satori', 'scripts/build-satori.ts'),

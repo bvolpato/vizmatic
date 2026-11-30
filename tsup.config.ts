@@ -10,6 +10,12 @@ export default defineConfig({
         },
     },
     esbuildPlugins: [shortGlsl, {
+        // The parts and a film share one engine, because the engine has the clock.
+        name: 'parts-share-the-engine',
+        setup(context) {
+            context.onResolve({ filter: /^\.\.?\/stage$/ }, ({ importer }) => (/[\\/]src[\\/]parts(\.ts$|[\\/])/.test(importer) ? { path: context.initialOptions.format === 'cjs' ? './stage.cjs' : './stage.js', external: true } : undefined))
+        },
+    }, {
         name: 'bundled-satori',
         setup(context) {
             context.onResolve({ filter: /^satori$/ }, () => ({ path: './satori.cjs', external: true }))

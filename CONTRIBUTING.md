@@ -134,6 +134,24 @@ The first command uses installed Google Chrome. Omit `--channel chrome` to use P
 
 GPU commands run asynchronously. Low JavaScript time alone does not establish smooth playback; compare animation-frame intervals and inspect the film visually. Keep resolution, look, browser, profiling options, and machine load consistent between runs. Run the browser pixel tests when changing rendering code.
 
+## Parts
+
+`vizmatic/parts` has worlds, things and people for `shader({ parts })`. They are made from the stage, and they are not the engine. The code of a part is in `src/parts/`, and the guide is `docs/guides/parts.md`.
+
+Before you add a part, look if an object of the library is that already. If so, improve the object.
+
+1. Take it from a film where it looked right at full size, and make it general. No word, number or color of that film stays in it: they are options. Units are meters, and z is up.
+2. Write `src/parts/<name>.ts` with one function that returns `definePart({ ... })`. Import from `'../stage'` only, so that the package and the preview share one engine. Check each option with the functions of `src/parts/options.ts`: a wrong value stops with the name of the part, the option, and what to give.
+3. The first call with no options must look professional. All options have good defaults.
+4. It is a pure function of the time and of a seed. It does not read the clock of the machine or `Math.random`. Use `random(k)` and `hash` in the GLSL. A part that does not move must not have the word `time` in its GLSL, so that a picture at rest is drawn one time.
+5. Give a thing a tight `bound`, and a `block` with no detail for its shadows. Let detail fade with `fine(away, size)`, and give `tile` how wide a pixel is. The GLSL has no comments for the film: they cost room in the package.
+6. Many of one kind are places of one part (`at` and `each`), and not many parts.
+7. Export it in `src/parts/index.ts`, and write its record in `src/parts/records.ts`: the kind, one sentence that says what it is and when to take it, tags, each option with its default and its range, the cost, and traps.
+8. Write a whole, short film in `examples/parts/<name>.ts`. Render it at 1920 by 1080, and look at it at full size and at a 2x crop, in a bright and in a dark world. Measure a frame on an idle machine: a world with three things takes 1.2 seconds or less with 16 samples.
+9. Add it to the table of `docs/guides/parts.md` and to the skill, and run `pnpm exec vitest run tests/stage-parts.test.ts` and `VIZMATIC_BROWSER_TESTS=1 pnpm exec vitest run tests/stage-parts-browser.test.ts`.
+
+A part brings no asset with no free license, and nothing internal: no name of an employer, no path of a machine.
+
 ## Dependency updates
 
 Use pnpm so `package.json` and `pnpm-lock.yaml` stay synchronized:
