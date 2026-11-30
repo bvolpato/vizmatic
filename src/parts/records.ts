@@ -5,8 +5,8 @@
 
 export interface PartRecord {
     /** The export of `vizmatic/parts`. */
-    readonly name: 'studio' | 'stillWater' | 'block' | 'castBell' | 'coatFigure'
-    readonly kind: 'world' | 'thing' | 'person'
+    readonly name: 'studio' | 'stillWater' | 'block' | 'castBell' | 'coatFigure' | 'woodSkin' | 'metalSkin' | 'hotMetal' | 'stoneSkin' | 'paperSkin' | 'burnEdge'
+    readonly kind: 'world' | 'thing' | 'person' | 'material'
     readonly group: string
     /** The version that it came with. */
     readonly since: string
@@ -27,6 +27,7 @@ export interface PartRecord {
 
 /** What all of them have. */
 const OF_ALL = { group: 'Parts', since: '0.12.0', module: 'vizmatic/parts', needs: ['gpu'], guide: ['parts', 'The parts of the library'] } as const
+const OF_SKINS = { ...OF_ALL, kind: 'material', guide: ['parts', 'Skins'] } as const
 
 export const PART_RECORDS: readonly PartRecord[] = [
     {
@@ -48,14 +49,14 @@ export const PART_RECORDS: readonly PartRecord[] = [
         summary: 'Blocks of porcelain, wood or metal with a raised or carved word on the face and a second line on the front edge: take them for tokens, cards, keys and labels.',
         tags: 'token, card, key, label, tile, name plate, letters, word, number, porcelain, ceramic, wood, steel, brass, row, grid',
         notes: ['Call it in the film, because it measures the words. block(...).row has the places of the row, and block(...).widths how wide each block is.', 'A place can have word, edge, width, relief, paint, glow, color, ink, edgeColor and edgeInk. With scale: 0 it is not there. paint from 0 to 1 paints the front edge, and relief from 1 to 0 lets a word sink.', 'A place can show another word at another time, when the word is in words.', 'With more than 32 blocks, their places are read one time for a frame, so they have no motion blur.', 'One sheet has room for 256 different words.'],
-        related: ['studio', 'castBell', 'shader'],
+        related: ['studio', 'castBell', 'woodSkin', 'stoneSkin', 'shader'],
     },
     {
         ...OF_ALL, name: 'castBell', kind: 'thing', title: 'Cast bells', call: "shader({ camera, parts: [studio(), castBell({ words: ['AURORA'], green: 0.6 })] })",
         summary: 'Cast bells with a raised word, moldings, a crown and a clapper, from new bronze to green with age: take them for a thing with weight and a name.',
         tags: 'bell, bronze, brass, verdigris, patina, church, tower, ring, cast, name, hot metal, foundry',
         notes: ['It looks to -y. A place can have word, swing, clapper, green and heat. swing turns it around its ring, at 1.22 of its height.', 'It hangs from nothing: give it a beam of your own.', 'A long word is smaller, so that all of it is seen from one side.', 'Metal needs a world with a bright and a dark side to mirror.'],
-        related: ['studio', 'stillWater', 'shader'],
+        related: ['studio', 'stillWater', 'metalSkin', 'hotMetal', 'shader'],
     },
     {
         ...OF_ALL, name: 'coatFigure', kind: 'person', title: 'A person in a long coat', call: 'shader({ camera, parts: [stillWater(), coatFigure({ at: [0, 0, 0] })] })',
@@ -63,5 +64,47 @@ export const PART_RECORDS: readonly PartRecord[] = [
         tags: 'person, people, human, figure, man, woman, coat, hood, hat, stranger, crowd, walker, silhouette, from behind',
         notes: ['Never from in front: it has no eyes. Its hands are gloves with no fingers.', 'With no turn it looks to +y, away from most cameras.', 'A place can have look, weight, walk, step, reach, color and head. Put many persons into one part, with a place for each.', 'walk: 1 with a step that grows by 1 for each 1.37 meters is a walk.'],
         related: ['stillWater', 'studio', 'figure3d', 'shader'],
+    },
+    {
+        ...OF_SKINS, name: 'woodSkin', title: 'Wood for a 3D thing', call: "block({ words: ['OAK'], skin: woodSkin({ kind: 'oak' }) })",
+        summary: 'Oak, birch, boards that are grey with age, or boards with paint that peels, cut from one trunk so that all sides of a thing fit: take it for tables, floors, signs, crates and blocks.',
+        tags: 'wood, oak, birch, plank, board, timber, grain, rings, knot, nail, weathered, driftwood, barn, peeling paint, flaking paint, old paint, table, desk, floor, sign, crate, skin',
+        notes: ['It is for things of shader({ parts }) and for GLSL. For a shape on the stage, take material.', 'along is the way of the grain, and the longest side of the thing is the best one.', 'plank makes boards with joints. They are across the grain, from the middle of the thing, so a plate that is thinner than a plank is one board thick.', 'age is how much paint came off for painted, and how grey weathered is.', 'Rust runs down to -z of the thing.', 'painted costs the most of all skins.'],
+        related: ['stoneSkin', 'metalSkin', 'burnEdge', 'block', 'definePart', 'material'],
+    },
+    {
+        ...OF_SKINS, name: 'metalSkin', title: 'Metal for a 3D thing', call: "castBell({ skin: metalSkin({ kind: 'iron' }) })",
+        summary: 'Bronze that goes green, brass, steel with the lines of a brush, lead and cast iron, with scratches, tarnish and rust: take it for tools, weights, bells, plates and machines.',
+        tags: 'metal, bronze, verdigris, patina, brass, gold, steel, brushed, stainless, aluminium, lead, type metal, iron, cast iron, rust, tarnish, scratches, lathe, turned, skin',
+        notes: ['A metal is what it mirrors. It looks good in studio and under a window, and in a dark world it is dark.', "along: 'turned' is what a lathe leaves on a round thing, around z.", 'green is for bronze and brass, and age is the rust of steel and iron.', 'What is round gets dark at its sides, as from the black cards of a photographer.'],
+        related: ['hotMetal', 'castBell', 'woodSkin', 'definePart', 'glsl/windowSeen'],
+    },
+    {
+        ...OF_SKINS, name: 'hotMetal', title: 'Hot metal', call: "castBell({ skin: hotMetal({ heat: (t) => 1 - t / 10 }) })",
+        summary: 'Metal that glows from red to white, with dark scale that cracks while it cools, over the skin of the cold metal: take it for a forge, a casting, or a thing that was just made.',
+        tags: 'hot, glow, glowing, molten, lava, forge, foundry, casting, ember, red hot, white hot, incandescent, heat, cool down, scale, crust, skin',
+        notes: ['heat can be a function: 0 is cold, 0.3 is dark red, 0.6 is orange, and 1 is white.', 'It lights nothing by itself. Give the thing a lamp in lights, or glowOn.', 'It looks best in a dark world.', 'Do not open two films with it.'],
+        related: ['metalSkin', 'burnEdge', 'castBell', 'definePart', 'glsl/sparks'],
+    },
+    {
+        ...OF_SKINS, name: 'stoneSkin', title: 'Stone, brick, concrete and tiles', call: "block({ words: ['STONE'], skin: stoneSkin({ block: 'one' }) })",
+        summary: 'A wall of cut stone, of bricks, of concrete that was cast between boards, or of glazed tiles, with joints, chips, stains and water: take it for walls, floors, pillars and plinths.',
+        tags: 'stone, ashlar, masonry, wall, brick, brickwork, limewash, whitewash, concrete, board-formed, formwork, tile, glazed, ceramic, metro tile, kitchen, bathroom, castle, tower, floor, wet, skin',
+        notes: ['Courses lie on the sides of a thing, and go around its corners. A round wall has a seam where its side turns: give it a place that is unrolled.', "block: 'one' is one piece, for a thing that is smaller than a block.", 'relief(p, n) is how deep the face is, for a map: the joints then throw shadows. Give the skin bump: 0.4 with it.', 'wet is water that runs down, and lime is limewash on brick.'],
+        related: ['woodSkin', 'metalSkin', 'definePart', 'material/brick', 'glsl/carve'],
+    },
+    {
+        ...OF_SKINS, name: 'paperSkin', title: 'Paper for a 3D thing', call: "definePart({ name: 'sheet', kind: 'thing', bound: 0.2, skin: paperSkin(), glsl: `float map(vec3 p) { return sdBox(p, vec3(0.15, 0.1, 0.0005)); }` })",
+        summary: 'Paper of rags with fibers, specks and a tooth that the light rakes, from new to yellow: take it for sheets, cards, books, labels and boxes.',
+        tags: 'paper, sheet, page, letter, card, parchment, kraft, cardboard, rag, fiber, tooth, old paper, manuscript, document, skin',
+        notes: ['A sheet can curl, because the paper has no side.', "color: '#b8946a' is brown paper.", 'A thin sheet throws a better shadow with a shadowMap that is some millimeters thick.'],
+        related: ['burnEdge', 'woodSkin', 'definePart', 'material/old-paper', 'letters'],
+    },
+    {
+        ...OF_SKINS, name: 'burnEdge', title: 'Burning paper and brands', call: "definePart({ name: 'sheet', kind: 'thing', bound: 0.2, skins: { burn: burnEdge({ at: (t) => 0.02 * t }) }, glsl: `float map(vec3 p) { return max(sdBox(p, vec3(0.15, 0.1, 0.0005)), -burn_front(p)); } Surface skin(vec3 p, float id, inout vec3 n) { return burn(p, n); }` })",
+        summary: 'The edge of a fire on another skin, brown, black and then a line that glows, as a front, as a hole that grows, or around the letters of a brand: take it for what burns away or is burnt in.',
+        tags: 'burn, burning, fire, char, scorch, ember, brand, branding iron, burnt letters, hole, ash, smolder, letter that burns, destroy, dissolve, skin',
+        notes: ['A front moves with at. way is where it goes, from is the middle of a hole, and mark is the letters of a brand.', 'What is gone is cut by the map of the thing: max(sheet, -burn_front(p)).', 'ember: 0 is a burn that is out.', 'It can be on wood: burnEdge({ mark, skin: woodSkin() }).'],
+        related: ['paperSkin', 'hotMetal', 'woodSkin', 'letters', 'definePart', 'glsl/sparks'],
     },
 ]
