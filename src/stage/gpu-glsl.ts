@@ -109,7 +109,7 @@ export function glslFor(text: string, options: { who: string; up: 'y' | 'z'; own
     // A word behind a type is a name. A first word is the type, as in `Window day()`.
     for (const one of globals(plain).split(';')) if (/^\s*(?:const\s+)?(?:(?:highp|mediump|lowp)\s+)?\w+\b[^]*\bWindow\b/.test(one.replace(/^(\s*(?:const\s+)?)Window\b/, '$1_'))) own.add('Window')
     // A variable, a parameter or a field can have the name of a function. A macro can call one.
-    const macros = new Set([...plain.matchAll(/^[ \t]*#[ \t]*define[ \t]+\w+(.*)$/gm)].map(([, body]) => body!.replace(/^\([^()]*\)/, '').trim()))
+    const macros = new Set([...plain.matchAll(/^[ \t]*#[ \t]*define[ \t]+\w+(.*)$/gm)].map(([, body]) => /\w*$/.exec(body!.replace(/^\([^()]*\)/, '').trim())![0]))
     const called = (name: string) => THINGS.has(name) || new RegExp(`\\b${name}\\s*\\(`).test(plain) || macros.has(name)
     const wanted = GLSL_LIBRARY.filter(({ name, hidden }) => !hidden && used.has(name) && !own.has(name) && called(name))
     const needed = new Set<GlslPart>()

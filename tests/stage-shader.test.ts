@@ -566,8 +566,8 @@ describe('the GLSL of an author', () => {
             'float[2] normal(vec2 p) { return float[2](1.0, 2.0); }\nvec4 paint(vec2 at) { return vec4(normal(at)[0]); }',
             '#define normal(p) normalize(p)\nvec4 paint(vec2 at) { return vec4(normal(vec3(at, 1.0)), 1.0); }',
         ]) expect(of(text).names).not.toMatch(/normal|shadow|thin/)
-        // A macro can call a function of the library.
-        expect(of('#define bumpy noise\nvec4 paint(vec2 at) { return vec4(bumpy(at)); }').names).toContain('#define noise vz_noise')
+        // A macro can call a function of the library, also at the end of its body.
+        for (const body of ['noise', '0.5 * noise']) expect(of(`#define bumpy ${body}\nvec4 paint(vec2 at) { return vec4(bumpy(at)); }`).names).toContain('#define noise vz_noise')
     })
 
     it.each([
