@@ -192,6 +192,36 @@ export default film((s) => {
         expect(missing.stderr + missing.stdout).toContain('--empty-seconds needs a positive number of seconds')
     }, 120_000)
 
+    it('finds a flash with --motion, and looks at the pictures of the film with --look-report', async () => {
+        const directory = await tempDirectory()
+        await writeFile(join(directory, 'flash.ts'), `import { circle, film, rect, text } from 'vizmatic/stage'
+export default film({ fps: 20, bloom: 0, background: '#ffffff' }, (s) => {
+    const note = text('the note', { size: 60, color: '#b0b0b0' })
+    s.caption('the voice speaks for six seconds', 6)
+    s.add(rect(1800, 900, { fill: '#e0e0e0', stroke: null }), note)
+    s.at(3, () => s.remove(note))
+    s.at(3.5, () => s.add(note))
+    s.at(3.65, () => s.remove(note))
+    s.wait(6)
+})
+`)
+        const findings = (...args: string[]) => {
+            const result = cli(['check', 'flash.ts', ...args, '--json'], directory)
+            expect(result.status, result.stderr).toBe(0)
+            return (JSON.parse(result.stdout).files[0].diagnostics as { code: string }[]).filter(({ code }) => /flash|still|flat|repeat/.test(code))
+        }
+        expect(findings()).toEqual([])
+        expect(findings('--motion', '--reading-speed', '0')).toMatchObject([{ code: 'film.flash', severity: 'warning', time: 3.5, until: 3.6, text: 'the note' }])
+        expect(findings('--motion', '--flash-frames', '3')).toEqual([])
+        expect(findings('--look-report', '--still-seconds', '2.5')).toMatchObject([{ code: 'film.still', time: 0.25, until: 5.75 }, { code: 'film.flat' }])
+        expect(findings('--look-report', '--still-seconds', '0')).toMatchObject([{ code: 'film.flat' }])
+        for (const [option, value, message] of [['--flash-frames', '1.5', '--flash-frames needs a whole number of frames'], ['--flash-frames', '-1', '--flash-frames needs'], ['--still-seconds', 'long', '--still-seconds needs the seconds'], ['--still-seconds', '-1', '--still-seconds needs']] as const) {
+            const bad = cli(['check', 'flash.ts', option, value], directory)
+            expect(bad.status, option).not.toBe(0)
+            expect(bad.stderr + bad.stdout).toContain(message)
+        }
+    }, 120_000)
+
     it('emits structured JSON error diagnostics when a film throws during compile', async () => {
         const directory = await tempDirectory()
         await writeFile(join(directory, 'broken.ts'), `import { film } from 'vizmatic/stage'

@@ -131,6 +131,35 @@ npx vizmatic check lesson.ts --text-size 26 --empty-space 0.5
 npx vizmatic check lesson.ts --empty-space 0.5 --empty-seconds 2
 ```
 
+With `--motion`, the rule `film.flash` is on. It reports a thing that is on the screen for less than 4 frames at the frame rate of the film. A viewer cannot read it, and sees that something was there. In a film of less than 20 frames a second, it is fewer frames, so that a flash lasts 0.15 seconds at the most. `--flash-frames <n>` sets the number of frames, and 0 turns the rule off. The rule reports six cases:
+
+- A thing comes back after it left: `The text "the note" comes back for 2 frames, 0.5 s after it left.` The usual cause is a thing that lives longer than the border of its scene. The thing was there for 8 frames or more, it left 1.5 seconds before at the most, and it does not come again in one second.
+- A thing shows before it comes, with the same limits.
+- A thing stays for some frames after a cut, or it comes some frames before one. A cut is the border of a [shot](camera.md#cuts), or the frame in which one picture of the size of the frame takes the place of another. Two pictures that fade into each other are no cut.
+- A shot has less than 4 frames.
+- A picture of a twentieth of the frame or more, such as a `shader`, is there for less than 4 frames and at no other time. Pictures that follow each other, as in a flip book, are not reported.
+- The stage is bare for less than 4 frames between two pictures that do not fade. A longer gap is `film.blank`.
+
+A thing is a node, a mark of a `dynamic` drawing, or a row of a table that the GLSL of a `shader` reads. The rule has these limits:
+
+- A mark of a `dynamic` drawing goes by its words or its shape, its color and its place. So a mark that moves has no long life. One such mark can come to its place again on its way, so 6 marks or more must come back at one time. Over a cut, one mark is enough.
+- A table is a texture of `numbers` with rows of three or four, or a list of vectors in the uniforms. The texture is a function of the time and has 16,384 numbers at the most. 8 rows or more must come back at one time, and the table must have 8 rows more then. A table in which all rows move has no row that comes back.
+- What hides behind a picture of the size of the frame is not on the screen.
+- Sparks, the points of a `shader`, a blink, a letter that is typed, a subtitle that another one takes the place of, and a node that a verb such as `fadeIn` or `flash` shows or hides in these frames are meant, and they are not reported.
+
+`--look-report` draws the film small, two pictures for each second of it and one in the middle of each shot, and looks at them. A picture is 96 pixels wide. Three rules come with it, and each one gives a warning:
+
+- `film.still`: the picture stays the same for 4 seconds or more while the voice speaks. The voice is where the film has captions, and a silence of one second does not end it. A picture stays the same when less than 0.2% of it, which is a square of 64 pixels at 1920 by 1080, changes its brightness by more than 6%. Each picture is compared with the first one of the stretch, so a slow move adds up. `--still-seconds <s>` sets the time, and 0 turns the rule off. A film with no captions has no such finding. A lesson whose diagram waits for the voice has many of them.
+- `film.flat`: more than a third of the film has no dark side. A picture has a dark side when a twentieth of it is darker than 35% of white. The message gives the part of the film and its longest stretch. A film on a white page has this finding.
+- `film.repeat`: more than three shots have nearly the same picture. The message names the shots and their times. A shot is one that the film names, a scene of its chapters, or a part in which the same GPU pictures are there. The rule compares the middles of the shots, on a grid of 16 by 9 cells.
+
+The report costs little for a film of marks: 2 to 4 seconds for a film of ten minutes. The GPU pictures of a film need a browser with a GPU. A machine with no GPU draws them with its processor, which takes about one second for each picture, and some seconds more for each program. The noise of these pictures is the same at each time, so a picture at rest does not change. The report is not a part of a check that does not ask for it, and not a part of `checkFilm`, which draws no pixels.
+
+```bash
+npx vizmatic check film.ts --motion --look-report
+npx vizmatic check film.ts --motion --flash-frames 3 --look-report --still-seconds 6
+```
+
 ### vizmatic film
 
 Export a film. See [Exporting](exporting.md) for the options.
@@ -196,7 +225,7 @@ npx vizmatic narrated stills my-film --scene answer
 | `loudness` | How loud the mix is, as a broadcast meter hears it: the film, its true peak, and the music under the voice in each scene, with what to change. `--movie` measures the rendered movie after its codec, and `--draft` the draft. It takes `--json`, and it fails when something is outside [the target](narrated-films.md#how-loud-the-film-is). |
 | `score` | Compose the score of `score.json`, locked to the words of the voice. It puts the moments of the plan on the beat, says how far each one moved, and writes the WAV of the music. |
 | `draft` | A timing with estimated times and no sound. It never replaces a measured timing. |
-| `check` | The layout check, with `--motion`, `--json`, `--content-top`, `--text-margin`, `--reading-speed` and `--stepped`. |
+| `check` | The layout check, with `--motion`, `--json`, `--content-top`, `--text-margin`, `--reading-speed`, `--flash-frames`, `--look-report`, `--still-seconds` and `--stepped`. |
 | `cost` | How long one frame takes, what takes the time, and how long the render takes, with `--scene`, `--frame`, `--range`, `--every`, `--quality`, `--width`, `--most-cost` and `--json`. |
 | `poster` | `poster.png`, from `scenes/poster.ts` or from the moment that the film names. `--frame` and `--width` choose another moment and size. |
 | `stills`, `sheet` | One full-size still for each beat, and contact sheets. `--scene <id,...>` builds only those scenes. |

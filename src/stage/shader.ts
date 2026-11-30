@@ -337,6 +337,11 @@ function at<T>(time: number, run: () => T): T {
     try { return run() } finally { clock.now = before }
 }
 
+/** A table of things that the GLSL reads: the numbers of its rows, one after the other. */
+export interface ShaderTable { readonly name: string; readonly values: ArrayLike<number>; readonly channels: number }
+/** A table with more numbers than this is a picture, or a simulation. */
+const TABLE_MOST = 16384
+
 interface Kind { type: ShaderType; list: number; numbers: number[] }
 const say = ({ type, list, numbers }: Kind): string => (list > 0 ? `a list of ${list} ${type}` : type === 'float' && numbers.length > 1 ? `${numbers.length} numbers` : `a ${type}`)
 
@@ -399,7 +404,7 @@ export class ShaderNode extends Node {
             const [a, b, c, d, e, f] = matrix, x = -width / 2, y = -height / 2
             ops.push({
                 kind: 'image', image, matrix: [a, b, c, d, e + a * x + c * y, f + b * x + d * y],
-                alpha, blend: this.get('blend') !== 'normal' ? this.get('blend') : (blend ?? 'normal'), node: this,
+                alpha, blend: this.get('blend') !== 'normal' ? this.get('blend') : (blend ?? 'normal'), node: this, ...(clock.tables ? { tables: this.tablesAt(clock.now) } : {}),
             })
         } as Node['rawOps']
     }
@@ -412,6 +417,24 @@ export class ShaderNode extends Node {
         this.last = { time, part, picture }
         return picture
     }
+
+    /** The tables of things that the GLSL reads at a time: the lists of vectors, and the textures of numbers with rows of three or four. */
+    private tablesAt(time: number): ShaderTable[] {
+        const tables: ShaderTable[] = []
+        for (const [name, value] of Object.entries(this.options.uniforms ?? {})) if (moves(value)) {
+            const list = read<UniformValue>(value, time)
+            if (Array.isArray(list) && Array.isArray(list[0]) && list[0].length >= 3 && list.length * list[0].length <= TABLE_MOST) tables.push({ name, values: (list as readonly (readonly number[])[]).flat(), channels: list[0].length })
+        }
+        for (const [name, value] of Object.entries(this.options.textures ?? {})) if (moves(value) && !this.large.has(name)) {
+            const given = read<TextureValue>(value, time) as Partial<ShaderNumbers> | null
+            if (given?.kind !== 'numbers' || given.channels! < 3 || given.array!.length > TABLE_MOST) this.large.add(name)
+            else tables.push({ name, values: given.array!, channels: given.channels! })
+        }
+        return tables
+    }
+
+    /** The textures that are no table. They are not read for a check. */
+    private readonly large = new Set<string>()
 
     /** Where a point of the scene is on the stage, and how many pixels one unit is there. Null behind the camera. */
     spot(point: Vec3, time: number = clock.now): [x: number, y: number, scale: number] | null {

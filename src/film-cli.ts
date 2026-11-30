@@ -6,6 +6,7 @@ import { basename, dirname, extname, join, relative, resolve } from 'path'
 import { fileURLToPath } from 'url'
 import { soundLine } from './audio-peak'
 import type { FilmCompileOptions, FilmJobsOptions, JobsProgress } from './film-jobs'
+import { lookReport, type LookOptions } from './film-look'
 import { captionsToVtt, posterTime, renderFilmFrame, renderFilmGif, renderFilmSheet, renderFilmSvg, renderFilmVideo, type FilmRenderOptions, type FilmVideoOutput, type Quality, type RenderBackend, type H264EncoderRequest } from './stage/export'
 import { checkFilm, type FilmCheckOptions, type FilmCheckReport, type FilmDiagnostic } from './stage/check'
 import { GpuPictures } from './stage/gpu-pictures'
@@ -675,16 +676,24 @@ export async function checkFilmFile(
     file: string,
     load: FilmLoader,
     looks: readonly LookName[],
-    options: Pick<FilmCheckOptions, 'motion' | 'contentTop' | 'textMargin' | 'textGap' | 'textSize' | 'emptySpace' | 'emptySeconds' | 'readingSpeed' | 'stepped'> & { solids?: 'cpu' | 'gpu' } = {},
+    options: Pick<FilmCheckOptions, 'motion' | 'contentTop' | 'textMargin' | 'textGap' | 'textSize' | 'emptySpace' | 'emptySeconds' | 'readingSpeed' | 'flashFrames' | 'stepped'> & LookOptions & { solids?: 'cpu' | 'gpu'; lookReport?: boolean } = {},
 ): Promise<FilmCheckFileReport[]> {
     const definition = await loadFilmDefinition(file, load)
     const source = relative(process.cwd(), file)
     const reports: FilmCheckFileReport[] = []
     for (const look of looks.length > 0 ? looks : [undefined]) {
         const compiled = await definition.compile({ ...(look ? { look } : {}), ...(options.solids ? { solids: options.solids } : {}) })
-        reports.push({ source, title: compiled.title, ...await withGpuPictures(compiled, await checkFilm(compiled, options)) })
+        const report = await withGpuPictures(compiled, await checkFilm(compiled, options))
+        reports.push({ source, title: compiled.title, ...options.lookReport ? await withLook(compiled, report, options) : report })
     }
     return reports
+}
+
+/** Add what the look report finds. A film with a picture that nothing can draw has no pictures to look at. */
+async function withLook<T extends FilmCheckReport>(compiled: CompiledFilm, report: T, options: LookOptions): Promise<T> {
+    if (report.diagnostics.some(({ code }) => code === 'film.gpu_picture' || code === 'film.gpu_missing' || code === 'film.image_asset')) return report
+    const found = await lookReport(compiled, options)
+    return { ...report, diagnostics: [...report.diagnostics, ...found], summary: { ...report.summary, warnings: report.summary.warnings + found.length } }
 }
 
 /** The width at which a check draws a GPU picture, and the most moments at which it does. */

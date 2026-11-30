@@ -76,6 +76,33 @@ describe('the clock of the voice outside of a scene', () => {
         expect(clockOf(later, { lead: 3 }).word('intro', 0, 'climbs')).toBeCloseTo(3.7, 9)
         expect(() => clockOf(later).word('intro', 0, 'climbs')).toThrow('a lead of 0.6')
     })
+
+    it('is for the film that has its lead, when two films have one timing', async () => {
+        const shared: NarrationTiming = { ...timing, lead: 2, gap: 0.5 }, heard: number[] = []
+        /** A film with a clock for the top of its module, which it also asks on each frame. */
+        const filmOf = (lead: number) => {
+            const voice = clockOf(shared, { lead })
+            const at = voice.word('intro', 0, 'climbs')
+            return film({ fps: 10 }, (s) => { narration(s, shared, { lead }); s.add(dynamic(() => { heard.push(clockOf(shared, { lead }).word('intro', 0, 'climbs')); return circle(at) })) })
+        }
+        const [first, second] = [filmOf(2), filmOf(3)], compiled = [await compileFilm(first), await compileFilm(second)]
+        heard.length = 0
+        for (const one of [...compiled, compiled[0]!]) one.frame(1)
+        expect(heard).toEqual([2.7, 3.7, 2.7].map((time) => expect.closeTo(time, 9)))
+        // A third film with no clock of its own does not take the clock of another one for its own.
+        await expect(compileFilm(film({ fps: 10 }, (s) => { narration(s, shared, { lead: 4 }) }))).resolves.toBeDefined()
+        // A film that asks a clock with another lead still stops.
+        const wrong = await compileFilm(film({ fps: 10 }, (s) => { narration(s, shared, { lead: 5 }); s.add(dynamic(() => circle(clockOf(shared, { lead: 2 }).word('intro', 0, 'climbs')))) })).catch((error: Error) => error)
+        expect(() => { if (wrong instanceof Error) throw wrong; wrong.frame(1) }).toThrow('the narration of the film has a lead of 5')
+    })
+
+    it('places the scenes one time for all calls', () => {
+        const once: NarrationTiming = { lead: 1, gap: 0, scenes: timing.scenes.map((scene) => ({ ...scene })) }, voice = clockOf(once)
+        // Nothing of the scenes is read again.
+        once.scenes.forEach((scene) => Object.defineProperty(scene, 'beats', { get: () => { throw new Error('read again') } }))
+        expect(clockOf(once)).toBe(voice)
+        expect(() => clockOf(once, { lead: 9 })).toThrow('read again')
+    })
 })
 
 describe('narration', () => {

@@ -607,12 +607,9 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('a shader in a browse
                 let calls = 0, target = -1, lost = ''
                 const own = (name) => function (...args) { if (args[0] !== this.PIXEL_PACK_BUFFER && calls++ === target) { lost = name; return } return all[name].apply(this, args) }
                 for (const name of work) gl[name] = own(name)
-                fresh()
-                await read()
-                const made = calls, wrong = []
-                calls = 0
-                await read()
-                const kept = calls
+                // On a slow machine, a picture is drawn one more time now and then. The fewest calls are those of one try.
+                const fewest = async (start) => { let least = Infinity; for (let i = 0; i < 3; i++) { start(); calls = 0; await read(); least = Math.min(least, calls) } return least }
+                const made = await fewest(fresh), kept = await fewest(() => {}), wrong = []
                 let tried = 0
                 const many = ${kind === 'solids' ? 8 : 16}
                 for (let k = 0; k < many; k++) {
@@ -630,7 +627,7 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('a shader in a browse
                 return { calls: made, tried, wrong }`)
             expect(wrong).toEqual([])
             expect(calls).toBeGreaterThan(20)
-            expect(tried).toBeGreaterThan(3)
+            expect(tried).toBeGreaterThan(kind === 'solids' ? 6 : 12)
         }, 120_000)
 
         it('draws a slow program in parts, and frees what it does not need any more', async () => {
