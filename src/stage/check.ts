@@ -9,7 +9,7 @@ import { FlashScan, type Flash } from './check-flash'
 import type { FilmShot } from './shots'
 import { isFilm, isSuspend, Stage, type CompiledFilm, type CompileOverrides, type FilmDefinition } from './stage'
 
-export type FilmDiagnosticCode = 'film.off_canvas' | 'film.text_edge' | 'film.text_crowded' | 'film.text_overlap' | 'film.text_crossed' | 'film.text_brief' | 'film.text_small' | 'film.text_contrast' | 'film.empty_space' | 'film.missing_glyph' | 'film.blank' | 'film.image_asset' | 'film.flash' | 'film.still' | 'film.flat' | 'film.repeat' | 'film.gpu_picture' | 'film.gpu_missing'
+export type FilmDiagnosticCode = 'film.off_canvas' | 'film.text_edge' | 'film.text_crowded' | 'film.text_overlap' | 'film.text_crossed' | 'film.text_brief' | 'film.text_small' | 'film.text_contrast' | 'film.empty_space' | 'film.missing_glyph' | 'film.blank' | 'film.image_asset' | 'film.flash' | 'film.still_picture' | 'film.flat_light' | 'film.same_shots' | 'film.gpu_picture' | 'film.gpu_missing'
 
 export interface FilmDiagnostic {
     code: FilmDiagnosticCode
@@ -62,16 +62,17 @@ export interface FilmCheckOptions extends CompileOverrides {
      * Also inspect every frame. A problem that appears only while something moves is a warning, because
      * the check cannot tell a collision from one picture that replaces another. A stretch of 0.2 seconds
      * or more with nothing visible is reported as `film.blank`. Text that leaves before a viewer can read
-     * it is reported as `film.text_brief`, and a thing that shows for a few frames only as `film.flash`.
+     * it is reported as `film.text_brief`.
      */
     motion?: boolean
     /**
-     * For a motion scan, a thing that is on the screen for less than this many frames is a flash: it comes back
-     * after it left, or it shows before it comes, or it is a picture, or a shot, that is there for these frames only.
-     * Defaults to 4, and to fewer in a film of less than 20 frames a second, so that a flash lasts 0.15 seconds at
-     * the most. 0 turns the rule off.
+     * For a motion scan, report as `film.flash` a thing that shows for a few frames only at a border: it comes back
+     * after it left, or it shows before it comes, or it stays after a cut, or it is a picture, or a shot, that is there
+     * at no other time. It is off unless this is set, because a lamp that flickers looks the same.
      */
-    flashFrames?: number
+    flashes?: boolean
+    /** The seconds that a flash lasts at the most. Defaults to 0.13, which is 3 frames of 24 to 30 in a second. Requires `flashes`. */
+    flashSeconds?: number
     /**
      * For a motion scan, the characters that a viewer reads in one second. Text that leaves before a
      * reader at this speed gets to its end is reported as `film.text_brief`. Defaults to 20, the fastest
@@ -222,10 +223,8 @@ const BLANK_ALPHA = 0.25
 const BLANK_EDGE_SECONDS = 0.5
 // A quick change from one picture to the next dips for a few frames, and reads as a cut.
 const BLANK_MIN_SECONDS = 0.2
-// A thing that is on the screen for fewer frames than this is a flash. A viewer sees that something was there, and not what.
-// In a film with few frames in a second, a thing that is there for longer than this many seconds is a picture.
-const FLASH_FRAMES = 4
-const FLASH_SECONDS = 0.15
+// A thing that is on the screen for this long or less is a flash. A viewer sees that something was there, and not what.
+const FLASH_SECONDS = 0.13
 const CROSSING_ERROR_CONTRAST = 2
 // The fastest speed that subtitle guides allow for an adult viewer: 20 characters in one second.
 const READING_SPEED = 20
@@ -643,7 +642,7 @@ function withLetters(frame: Frame): Frame {
     return { ...frame, ops: frame.ops.map(markOf) }
 }
 
-function frameAt(film: CompiledFilm, time: number, late = 0, tables = false): Frame | Promise<Frame> {
+function frameAt(film: CompiledFilm, time: number, late = 0, tables: ReadonlySet<Node> | null = null): Frame | Promise<Frame> {
     try {
         return withLetters(film.frame(time, null, late, tables))
     } catch (error) {
@@ -1673,13 +1672,15 @@ function hasContent(frame: Frame, top: number): boolean {
 }
 
 /** What flashes, for a message: the first three things, and how many more there are. */
-function flashName({ marks, table }: Flash): { name: string; many: boolean } {
-    const shader = (mark: PathOp | ImageOp) => (mark.node as (Node & { options?: { name?: string } }) | undefined)?.options?.name
-    if (table) return { name: `A part of the picture${shader(marks[0]!) === undefined ? '' : ` ${JSON.stringify(shader(marks[0]!))}`} (${table.rows} rows of its table ${JSON.stringify(table.name)})`, many: false }
+function flashName({ things, table }: Flash): { name: string; many: boolean } {
+    const picture = (node: Node | null) => {
+        const name = (node as (Node & { options?: { name?: string } }) | null)?.options?.name
+        return `the picture${name === undefined ? whoOf(node ?? undefined) : ` ${JSON.stringify(name)}`}`
+    }
+    if (table) return { name: `A part of ${picture(things[0]!.node)} (${table.rows} rows of its table ${JSON.stringify(table.name)})`, many: false }
     const names = new Map<string, number>()
-    for (const mark of marks) {
-        const { node } = mark, block = node && mark.kind === 'path' && isGlyph(mark) ? textBlockOf(node) : null, source = block ? sourceOf(block) : ''
-        const name = source ? `the text ${JSON.stringify(source.length > 40 ? `${source.slice(0, 37)}...` : source)}` : mark.kind === 'image' ? `the picture${shader(mark) === undefined ? whoOf(node) : ` ${JSON.stringify(shader(mark))}`}` : `a mark${whoOf(node)}`
+    for (const { node, words, image } of things) {
+        const name = words ? `the text ${JSON.stringify(words.length > 40 ? `${words.slice(0, 37)}...` : words)}` : image ? picture(node) : `a mark${whoOf(node ?? undefined)}`
         names.set(name, (names.get(name) ?? 0) + 1)
     }
     const shown = [...names].slice(0, 3).map(([name, count]) => (count > 1 && name.startsWith('a mark') ? `${count} marks${name.slice(6)}` : name)), many = names.size > 1 || /^\d/.test(shown[0] ?? '')
@@ -1978,7 +1979,10 @@ function samePair(a: Finding, b: Finding): boolean {
 async function inspectFilm(film: FilmDefinition | CompiledFilm, options: FilmCheckOptions): Promise<FilmCheckReport> {
     const compiled = isFilm(film) ? await film.compile(options) : film
     const times = options.times ? [...options.times] : restingMoments(compiled, options.samples ?? 0)
-    const { textSize = 0, emptySpace: emptyLimit = 0, emptySeconds = SPACE_SECONDS } = options
+    const { textSize = 0, emptySpace: emptyLimit = 0, emptySeconds = SPACE_SECONDS, flashSeconds = FLASH_SECONDS } = options
+    if (options.flashes && !options.motion) throw new Error('checkFilm: flashes looks at each frame. Set motion: true too')
+    if (options.flashSeconds !== undefined && !options.flashes) throw new Error('checkFilm: flashSeconds needs flashes: true, which looks for things that show for a few frames')
+    if (!(Number.isFinite(flashSeconds) && flashSeconds > 0)) throw new Error('checkFilm: flashSeconds is the seconds that a flash lasts at the most, such as 0.13')
     if (!(Number.isFinite(textSize) && textSize >= 0)) throw new Error('checkFilm: textSize is the least size of text in pixels of a frame that is 1080 high, such as 26. 0 turns the rule off')
     if (!(Number.isFinite(emptyLimit) && emptyLimit >= 0 && emptyLimit < 1)) throw new Error('checkFilm: emptySpace is the largest part of the frame that may stay empty in one piece, from 0 to 1, such as 0.5. 0 turns the rule off')
     if (!(Number.isFinite(emptySeconds) && emptySeconds > 0)) throw new Error('checkFilm: emptySeconds is a positive number of seconds that a rectangle must stay empty, such as 4 or 2')
@@ -2083,9 +2087,7 @@ async function inspectFilm(film: FilmDefinition | CompiledFilm, options: FilmChe
         const gapFrames = Math.round(READING_GAP_SECONDS * compiled.fps)
         // A stepped film waits on the first frame of each chapter after the start, and on its last frame.
         // The player shows those frames.
-        const flashFrames = options.flashFrames ?? Math.min(FLASH_FRAMES, Math.floor(FLASH_SECONDS * compiled.fps + 1e-6) + 1)
-        if (!(Number.isInteger(flashFrames) && flashFrames >= 0)) throw new Error('checkFilm: flashFrames is a whole number of frames, such as 4. A thing that shows for fewer is a flash. 0 turns the rule off')
-        const flashScan = flashFrames > 1 ? new FlashScan(compiled.width, compiled.height, compiled.fps, flashFrames, new Set((compiled.shots ?? []).map(({ start }) => Math.round(start * compiled.fps)))) : null
+        const flashScan = options.flashes ? new FlashScan(compiled.width, compiled.height, compiled.fps, flashSeconds) : null
         const stops = new Set(options.stepped ? [...compiled.chapters.filter((chapter) => chapter.time > 0).map((chapter) => Math.round(chapter.time * compiled.fps)), frameCount - 1] : [])
         const schedule = staticSchedule(compiled)
         let prevFrame: Frame | null = null
@@ -2104,14 +2106,19 @@ async function inspectFilm(film: FilmDefinition | CompiledFilm, options: FilmChe
             }
         }
         for (let index = 0; index < frameCount; index++) {
-            // The time of a frame as a render has it. A product with the length of a frame can be a little under a cut.
-            const time = index / compiled.fps
+            // For a flash, the time of a frame is that of a render. A product with the length of a frame can be a little under a cut.
+            const time = flashScan ? index / compiled.fps : index * step
             const zoomed = zoomAt(compiled, time) !== 1
             const unchangedStatic: boolean = prevFrame !== null && schedule !== null && zoomed === prevZoomed && unchangedBetween(schedule, prevTime, time)
             // Each frame has its texts and its marks. A picture that a GPU draws is made for a look, and stands in for the frames up to the next one.
-            const frame: Frame = unchangedStatic ? prevFrame! : await frameAt(compiled, time, emptyIndices.has(index) || lookAt(index) >= 0 ? 0 : 1 / rate, flashScan !== null)
-            if (unchangedStatic) flashScan?.same(index)
-            else flashScan?.look(marksOf(frame), index)
+            const isLook = emptyIndices.has(index) || lookAt(index) >= 0
+            const frame: Frame = unchangedStatic ? prevFrame! : await frameAt(compiled, time, isLook ? 0 : 1 / rate, flashScan?.asks ?? null)
+            if (flashScan && unchangedStatic) flashScan.same(index)
+            else if (flashScan) for (const { node, from } of flashScan.look(marksOf(frame), index, isLook)) {
+                // Rows of a table left since the last look. Only then it is read in each frame, for a while, and in the frames since that look.
+                for (let k = from + 1; k < index; k++) flashScan.fill(marksOf(await frameAt(compiled, k / compiled.fps, 1 / rate, new Set([node]))), k, node)
+                flashScan.fill(marksOf(frame), index, node)
+            }
             const identical = unchangedStatic || (prevFrame !== null && zoomed === prevZoomed && sameFrameOps(prevFrame, frame))
             if (!identical) {
                 prevFrame = frame
@@ -2333,29 +2340,30 @@ async function inspectFilm(film: FilmDefinition | CompiledFilm, options: FilmChe
         }
         const canvas: Bounds = { x: 0, y: 0, width: compiled.width, height: compiled.height }
         const flashes = flashScan?.flashes(frameCount) ?? []
-        // A shot that is there for a few frames is a flash, whatever it shows.
-        for (const { name, start, end } of compiled.shots ?? []) {
-            const from = Math.round(start * compiled.fps), to = Math.min(frameCount, Math.round(end * compiled.fps)) - 1
-            if (flashScan && to >= from && to - from + 1 < flashFrames && to < frameCount - 1) merged.set(`film.flash:shot:${from}`, {
+        const said = (frames: number) => `${frames} ${frames === 1 ? 'frame' : 'frames'} (${two(frames * step)} s)`
+        // A shot that is there for a few frames is a flash, whatever it shows. Short shots in a row are a montage.
+        const shotFrames = flashScan ? (compiled.shots ?? []).map(({ name, start, end }) => ({ name, from: Math.round(start * compiled.fps), to: Math.min(frameCount, Math.round(end * compiled.fps)) - 1 })) : []
+        const isShort = shotFrames.map(({ from, to }) => to >= from && to < frameCount - 1 && (to - from + 1) * step <= flashSeconds + 1e-6)
+        shotFrames.forEach(({ name, from, to }, k) => {
+            if (!isShort[k] || isShort[k - 1] || isShort[k + 1]) return
+            merged.set(`film.flash:shot:${from}`, {
                 code: 'film.flash', severity: 'warning', time: from * step, until: to * step, box: canvas, stage: { x: 0, y: 0 },
-                message: `The shot ${JSON.stringify(name)} is on the screen for ${to - from + 1} ${to > from ? 'frames' : 'frame'}. A viewer sees a flash. Give it ${flashFrames} frames or more, or leave it out.`,
+                message: `The shot ${JSON.stringify(name)} is on the screen for ${said(to - from + 1)}. A viewer sees a flash. Give it more than ${flashSeconds} s, or leave it out.`,
             })
-        }
+        })
         flashes.forEach((flash, k) => {
-            const { from, to, how, apart, marks } = flash, frames = `${to - from + 1} ${to > from ? 'frames' : 'frame'}`, away = `${two(apart * step)} s`
-            if (how === 'only' && merged.has(`film.flash:shot:${from}`)) return
-            const boxes = marks.map((mark) => intersection(mark.kind === 'image' ? imageOpBounds(mark) : pathBounds(mark.path) ?? pathBounds(mark.strokePath) ?? canvas, canvas)).filter((box) => box !== null)
-            const block = marks.length === 1 && marks[0]!.node ? textBlockOf(marks[0]!.node) : null
+            const { from, to, how, apart, things } = flash, frames = said(to - from + 1), away = `${two(apart * step)} s`
+            if (how === 'only' && shotFrames.some((shot, n) => isShort[n] && shot.from <= from && shot.to >= to)) return
+            const boxes = things.map(({ box }) => box && intersection(box, canvas)).filter((box) => box !== null)
             const { name, many } = how === 'bare' ? { name: '', many: false } : flashName(flash), [it, its, left, comes] = many ? ['them', 'their', 'they left', 'they come'] : ['it', 'its', 'it left', 'it comes']
             merged.set(`film.flash:${from}:${k}`, {
                 code: 'film.flash', severity: 'warning', time: from * step, until: to * step, box: boxes.length > 0 ? boxes.reduce(union) : canvas, stage: { x: 0, y: 0 },
-                ...(block && sourceOf(block) ? { text: sourceOf(block) } : {}),
+                ...(things.length === 1 && things[0]!.words ? { text: things[0]!.words } : {}),
                 message: how === 'bare' ? `Nothing is on the screen for ${frames} between two pictures, so the stage flashes. Let the second one start when the first one ends.`
                     : how === 'back' ? `${name} ${many ? 'come' : 'comes'} back for ${frames}, ${away} after ${left}. A viewer sees a flash of ${it} over the next picture. End ${it} when ${its} picture ends.`
                     : how === 'late' ? `${name} ${many ? 'stay' : 'stays'} for ${frames} after a cut. A viewer sees a flash of ${it} over the next picture. End ${it} at the cut.`
-                    : how === 'soon' ? `${name} ${many ? 'come' : 'comes'} ${frames} before a cut. A viewer sees a flash of ${it} over the picture before. Let ${it} start at the cut.`
                     : how === 'early' ? `${name} ${many ? 'show' : 'shows'} for ${frames}, ${away} before ${comes}. A viewer sees a flash of ${it} over the picture before. Let ${it} start when ${comes}.`
-                    : `${name} ${many ? 'are' : 'is'} on the screen for ${frames}, and at no other time. A viewer sees a flash. Give ${it} ${flashFrames} frames or more, or leave ${it} out.`,
+                    : `${name} ${many ? 'are' : 'is'} on the screen for ${frames}, and at no other time. A viewer sees a flash. Give ${it} more than ${flashSeconds} s, or leave ${it} out.`,
             })
         })
         for (const run of blanks) {

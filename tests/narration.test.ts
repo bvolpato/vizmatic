@@ -91,6 +91,13 @@ describe('the clock of the voice outside of a scene', () => {
         expect(heard).toEqual([2.7, 3.7, 2.7].map((time) => expect.closeTo(time, 9)))
         // A third film with no clock of its own does not take the clock of another one for its own.
         await expect(compileFilm(film({ fps: 10 }, (s) => { narration(s, shared, { lead: 4 }) }))).resolves.toBeDefined()
+        // A clock that is made after the narration of its film is for that film too.
+        const afterwards: NarrationTiming = { ...timing, lead: 2, gap: 0.5 }, later = (lead: number) => compileFilm(film({ fps: 10 }, (s) => { narration(s, afterwards, { lead }) }))
+        await later(3)
+        const voice = clockOf(afterwards, { lead: 3 })
+        expect(voice.word('intro', 0, 'climbs')).toBeCloseTo(3.7, 9)
+        await expect(later(5)).resolves.toBeDefined()
+        expect(voice.word('intro', 0, 'climbs')).toBeCloseTo(3.7, 9)
         // A film that asks a clock with another lead still stops.
         const wrong = await compileFilm(film({ fps: 10 }, (s) => { narration(s, shared, { lead: 5 }); s.add(dynamic(() => circle(clockOf(shared, { lead: 2 }).word('intro', 0, 'climbs')))) })).catch((error: Error) => error)
         expect(() => { if (wrong instanceof Error) throw wrong; wrong.frame(1) }).toThrow('the narration of the film has a lead of 5')

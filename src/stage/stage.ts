@@ -612,10 +612,10 @@ export class CompiledFilm {
     /**
      * The draw list at a time in seconds. May throw Suspend if a drawing needs a new asset. `part` says that it is one
      * of several frames of one moment, whose mean is the motion blur of an export. `late` is the time that the picture
-     * of a shader or of solids may be late: a check of a film looks at each frame, and not at each of these pictures. With
-     * `tables`, the mark of a shader has the tables that its GLSL reads at that time.
+     * of a shader or of solids may be late: a check of a film looks at each frame, and not at each of these pictures. The
+     * marks of the shaders in `tables` have the tables that their GLSL reads at that time.
      */
-    frame(time: number, part: typeof clock.part = null, late = 0, tables = false): Frame {
+    frame(time: number, part: typeof clock.part = null, late = 0, tables: typeof clock.tables = null): Frame {
         const t = Math.max(0, Math.min(this.duration, time))
         const stage = this.stage
         const previous = { mode: clock.mode, now: clock.now, font: clock.font, canvas: clock.canvas, part: clock.part, late: clock.late, tables: clock.tables, colors: getColorTokens() }

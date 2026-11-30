@@ -1,11 +1,11 @@
 /**
- * What a critic sees in the pictures of a film, and no rule of the marks does: `vizmatic check --look-report`.
+ * What a critic sees in the pictures of a film, and no rule of the marks does: `vizmatic check --picture-report`.
  *
  * It draws the film small, two pictures for each second of it and one in the middle of each shot. With three rules:
  *
- * - `film.still`: the picture stays the same for seconds while the voice speaks.
- * - `film.flat`: much of the film has no dark side.
- * - `film.repeat`: more than three shots have nearly the same picture.
+ * - `film.still_picture`: the picture stays the same for seconds while the voice speaks.
+ * - `film.flat_light`: much of the film has no dark side.
+ * - `film.same_shots`: more than three shots have nearly the same picture.
  */
 import type { CostShot } from './film-cost'
 import type { FilmDiagnostic } from './stage/check'
@@ -24,12 +24,12 @@ export interface SmallPicture {
     light: Float32Array
 }
 
-export interface LookOptions {
+export interface PictureOptions {
     /** The seconds that a picture may stay the same while the voice speaks. 0 turns the rule off. */
     stillSeconds?: number
 }
 
-type LookFinding = Pick<FilmDiagnostic, 'code' | 'message' | 'time' | 'until'>
+type PictureFinding = Pick<FilmDiagnostic, 'code' | 'message' | 'time' | 'until'>
 
 /** The longer side of a small picture, in pixels. A side of a cell is this many of them. */
 const SIDE = 96, CELL = 6
@@ -101,17 +101,17 @@ function voiceOf(film: Pick<CompiledFilm, 'captions'>): { from: number; to: numb
 }
 
 /** The pictures are in the order of the film. */
-export function stillFindings(film: Pick<CompiledFilm, 'captions'>, pictures: readonly SmallPicture[], seconds: number): LookFinding[] {
-    const found: LookFinding[] = [], voice = voiceOf(film)
+export function stillFindings(film: Pick<CompiledFilm, 'captions'>, pictures: readonly SmallPicture[], seconds: number): PictureFinding[] {
+    const found: PictureFinding[] = [], voice = voiceOf(film)
     for (let i = 0; i < pictures.length - 1;) {
         let j = i + 1
         // All of them are like the first one, so that a slow move adds up.
         while (j < pictures.length && changed(pictures[i]!, pictures[j]!) <= CHANGED) j++
         const from = pictures[i]!.time, to = pictures[j - 1]!.time
-        const spoken = voice.map((part) => ({ from: Math.max(from, part.from), to: Math.min(to, part.to) })).find((part) => part.to - part.from > seconds - 1e-6)
-        if (spoken) {
+        // One picture can stay for two parts of the voice.
+        for (const spoken of voice.map((part) => ({ from: Math.max(from, part.from), to: Math.min(to, part.to) }))) if (spoken.to - spoken.from > seconds - 1e-6) {
             const long = Math.round((spoken.to - spoken.from) * 10) / 10
-            found.push({ code: 'film.still', time: spoken.from, until: spoken.to, message: `The voice speaks for ${long} s, and the picture stays the same: less than ${CHANGED * 100}% of it changes. The limit is ${seconds} s. Let the thing that the voice names move, or cut to another picture.` })
+            found.push({ code: 'film.still_picture', time: spoken.from, until: spoken.to, message: `The voice speaks for ${long} s, and the picture stays the same: less than ${CHANGED * 100}% of it changes. The limit is ${seconds} s. Let the thing that the voice names move, or cut to another picture.` })
         }
         i = to - from >= seconds ? Math.max(i + 1, j - 1) : i + 1
     }
@@ -122,15 +122,17 @@ export function stillFindings(film: Pick<CompiledFilm, 'captions'>, pictures: re
 
 /** A picture has a dark side when a twentieth of it is darker than this. A third of a film may have none. */
 const DARK = 0.35, DARKEST = 0.05, MOST_FLAT = 1 / 3
+/** A film of fewer seconds is a title or a sample, and has no light of its own. */
+const LEAST_FILM = 2
 
 /** How dark the dark side of a picture is. */
 export function darkSide({ light }: SmallPicture): number {
     return Float32Array.from(light).sort()[Math.floor((light.length - 1) * DARKEST)]!
 }
 
-export function flatFindings(pictures: readonly SmallPicture[], clock: (time: number) => string): LookFinding[] {
+export function flatFindings(pictures: readonly SmallPicture[], clock: (time: number) => string): PictureFinding[] {
     const flat = pictures.map((picture) => darkSide(picture) > DARK), share = flat.filter(Boolean).length / Math.max(1, flat.length)
-    if (share <= MOST_FLAT) return []
+    if (share <= MOST_FLAT || pictures.length * STEP < LEAST_FILM) return []
     let best = { from: 0, to: -1 }
     for (let i = 0; i < flat.length; i++) if (flat[i]) {
         let j = i
@@ -139,7 +141,7 @@ export function flatFindings(pictures: readonly SmallPicture[], clock: (time: nu
         i = j
     }
     const time = pictures[best.from]!.time, until = pictures[best.to]!.time
-    return [{ code: 'film.flat', time, until, message: `${Math.round(share * 100)}% of the film has no dark side: no twentieth of the picture is darker than ${DARK * 100}% of white. The longest part is from ${clock(time)} to ${clock(until)}. Give such a picture a shadow, or one dark thing that is near.` }]
+    return [{ code: 'film.flat_light', time, until, message: `${Math.round(share * 100)}% of the film has no dark side: no twentieth of the picture is darker than ${DARK * 100}% of white. The longest part is from ${clock(time)} to ${clock(until)}. Give such a picture a shadow, or one dark thing that is near.` }]
 }
 
 // ── The same picture again ──────────────────────────────────────────────────
@@ -183,8 +185,8 @@ export function alike(a: SmallPicture, b: SmallPicture): boolean {
 }
 
 /** `shots` are parts of the film, and `pictures` has one for each of them. */
-export function repeatFindings(shots: readonly Pick<CostShot, 'name' | 'from'>[], pictures: readonly SmallPicture[], clock: (time: number) => string): LookFinding[] {
-    const near = pictures.map((a) => pictures.map((b) => a === b || alike(a, b))), left = new Set(pictures.keys()), found: LookFinding[] = []
+export function repeatFindings(shots: readonly Pick<CostShot, 'name' | 'from'>[], pictures: readonly SmallPicture[], clock: (time: number) => string): PictureFinding[] {
+    const near = pictures.map((a) => pictures.map((b) => a === b || alike(a, b))), left = new Set(pictures.keys()), found: PictureFinding[] = []
     for (;;) {
         let group: number[] = []
         for (const i of left) {
@@ -194,7 +196,7 @@ export function repeatFindings(shots: readonly Pick<CostShot, 'name' | 'from'>[]
         if (group.length <= MOST_ALIKE) return found
         for (const i of group) left.delete(i)
         const names = group.map((i) => `${clock(shots[i]!.from)}${shots[i]!.name === undefined ? '' : ` ${JSON.stringify(shots[i]!.name)}`}`)
-        found.push({ code: 'film.repeat', time: pictures[group[0]!]!.time, until: pictures[group[group.length - 1]!]!.time, message: `${group.length} shots have nearly the same picture: ${names.slice(0, 8).join(', ')}${names.length > 8 ? ` and ${names.length - 8} more` : ''}. ${MOST_ALIKE} may. Give the others another place, distance or light.` })
+        found.push({ code: 'film.same_shots', time: pictures[group[0]!]!.time, until: pictures[group[group.length - 1]!]!.time, message: `${group.length} shots have nearly the same picture: ${names.slice(0, 8).join(', ')}${names.length > 8 ? ` and ${names.length - 8} more` : ''}. ${MOST_ALIKE} may. Give the others another place, distance or light.` })
     }
 }
 
@@ -204,8 +206,8 @@ export function repeatFindings(shots: readonly Pick<CostShot, 'name' | 'from'>[]
 const clock = (time: number): string => `${Math.floor(Math.round(time * 10) / 600)}:${((Math.round(time * 10) % 600) / 10).toFixed(1).padStart(4, '0')}`
 
 /** Draw a film small, and look at its pictures. */
-export async function lookReport(film: CompiledFilm, { stillSeconds = 4 }: LookOptions = {}): Promise<FilmDiagnostic[]> {
-    if (!(Number.isFinite(stillSeconds) && stillSeconds >= 0)) throw new Error('lookReport: stillSeconds is the seconds that a picture may stay the same while the voice speaks, such as 4. 0 turns the rule off')
+export async function pictureReport(film: CompiledFilm, { stillSeconds = 4 }: PictureOptions = {}): Promise<FilmDiagnostic[]> {
+    if (!(Number.isFinite(stillSeconds) && stillSeconds >= 0)) throw new Error('pictureReport: stillSeconds is the seconds that a picture may stay the same while the voice speaks, such as 4. 0 turns the rule off')
     const { costShots } = await import('./film-cost')
     const { duration, width, height } = film, even = Array.from({ length: Math.max(1, Math.floor(duration / STEP)) }, (_, k) => (k + 0.5) * STEP)
     const shots = costShots(film, 0, duration).filter(({ from, to }) => to - from >= SHORT), middles = shots.map(({ from, to }) => (from + to) / 2)
@@ -215,6 +217,6 @@ export async function lookReport(film: CompiledFilm, { stillSeconds = 4 }: LookO
     const shotAt = (time: number) => (film.shots ?? []).find(({ start, end }) => start <= time && time < end)?.name
     return found.map((one) => ({
         ...one, severity: 'warning', time: Math.round(one.time * 1000) / 1000, until: Math.round(one.until * 1000) / 1000,
-        box: { x: 0, y: 0, width, height }, stage: { x: 0, y: 0 }, ...(one.code === 'film.still' && shotAt(one.time) !== undefined ? { shot: shotAt(one.time)! } : {}),
+        box: { x: 0, y: 0, width, height }, stage: { x: 0, y: 0 }, ...(one.code === 'film.still_picture' && shotAt(one.time) !== undefined ? { shot: shotAt(one.time)! } : {}),
     }))
 }

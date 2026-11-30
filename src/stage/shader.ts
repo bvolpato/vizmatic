@@ -346,6 +346,14 @@ function at<T>(time: number, run: () => T): T {
 export interface ShaderTable { readonly name: string; readonly values: ArrayLike<number>; readonly channels: number }
 /** A table with more numbers than this is a picture, or a simulation. */
 const TABLE_MOST = 16384
+const isRows = ({ array, channels }: { readonly array: Float32Array; readonly channels: number }): boolean => channels >= 3 && array.length <= TABLE_MOST
+const isTable = ({ type, list, values }: ShaderUniform): boolean => list > 0 && (type === 'vec3' || type === 'vec4') && values.length <= TABLE_MOST
+const uniformTable = ({ name, type, values, moments }: ShaderUniform): ShaderTable => ({ name, values: moments > 1 ? values.subarray(0, values.length / moments) : values, channels: type === 'vec3' ? 3 : 4 })
+
+/** The tables that the GLSL of a picture reads: its lists of vectors, and its textures of numbers with rows of three or four. */
+export function tablesOf({ uniforms, textures }: ShaderData): ShaderTable[] {
+    return [...uniforms.filter(isTable).map(uniformTable), ...textures.flatMap((one) => (one.kind === 'numbers' && isRows(one) ? [{ name: one.name, values: one.array, channels: one.channels }] : []))]
+}
 
 interface Kind { type: ShaderType; list: number; numbers: number[] }
 const say = ({ type, list, numbers }: Kind): string => (list > 0 ? `a list of ${list} ${type}` : type === 'float' && numbers.length > 1 ? `${numbers.length} numbers` : `a ${type}`)
@@ -410,14 +418,15 @@ export class ShaderNode extends Node {
         this.who = who
         objectName(this, 'shader')
         this.rawOps = function (this: ShaderNode, matrix, alpha, ops, blend, around) {
-            let { drawn } = this
-            if (drawn && drawn.part === clock.part && standsIn(drawn.time)) this.reads(clock.now)
+            let { drawn } = this, tables: ShaderTable[] | null = null
+            if (drawn && drawn.part === clock.part && standsIn(drawn.time)) tables = this.reads(clock.now)
             else this.drawn = drawn = { time: clock.now, part: clock.part, image: { src: '', width, height, gpu: this.pictureAt(clock.now, around) } }
             const { image } = drawn
+            if (clock.tables?.has(this)) tables ??= tablesOf(image.gpu!.data as ShaderData)
             const [a, b, c, d, e, f] = matrix, x = -width / 2, y = -height / 2
             ops.push({
                 kind: 'image', image, matrix: [a, b, c, d, e + a * x + c * y, f + b * x + d * y],
-                alpha, blend: this.get('blend') !== 'normal' ? this.get('blend') : (blend ?? 'normal'), node: this, ...(clock.tables ? { tables: this.tablesAt(clock.now) } : {}),
+                alpha, blend: this.get('blend') !== 'normal' ? this.get('blend') : (blend ?? 'normal'), node: this, ...(tables ? { tables } : {}),
             })
         } as Node['rawOps']
     }
@@ -431,24 +440,6 @@ export class ShaderNode extends Node {
         return picture
     }
 
-    /** The tables of things that the GLSL reads at a time: the lists of vectors, and the textures of numbers with rows of three or four. */
-    private tablesAt(time: number): ShaderTable[] {
-        const tables: ShaderTable[] = []
-        for (const [name, value] of Object.entries(this.options.uniforms ?? {})) if (moves(value)) {
-            const list = read<UniformValue>(value, time)
-            if (Array.isArray(list) && Array.isArray(list[0]) && list[0].length >= 3 && list.length * list[0].length <= TABLE_MOST) tables.push({ name, values: (list as readonly (readonly number[])[]).flat(), channels: list[0].length })
-        }
-        for (const [name, value] of Object.entries(this.options.textures ?? {})) if (moves(value) && !this.large.has(name)) {
-            const given = read<TextureValue>(value, time) as Partial<ShaderNumbers> | null
-            if (given?.kind !== 'numbers' || given.channels! < 3 || given.array!.length > TABLE_MOST) this.large.add(name)
-            else tables.push({ name, values: given.array!, channels: given.channels! })
-        }
-        return tables
-    }
-
-    /** The textures that are no table. They are not read for a check. */
-    private readonly large = new Set<string>()
-
     /** Where a point of the scene is on the stage, and how many pixels one unit is there. Null behind the camera. */
     spot(point: Vec3, time: number = clock.now): [x: number, y: number, scale: number] | null {
         if (this.entry !== 'light') throw new Error(`${this.who}: spot needs a scene in space, and this picture has no camera`)
@@ -459,12 +450,20 @@ export class ShaderNode extends Node {
         return [x, y, k * matScale(m)]
     }
 
-    /** Read the values at a time, and stop at one that is wrong, with no picture. */
-    private reads(time: number): void {
-        const { exposure = 1, uniforms = {} } = this.options
+    /** Read the values at a time, and stop at one that is wrong, with no picture. Gives the tables to a check that asks for those of this node. */
+    private reads(time: number): ShaderTable[] | null {
+        const { exposure = 1, uniforms = {}, textures = {} } = this.options, tables: ShaderTable[] | null = clock.tables?.has(this) ? [] : null
         this.least('exposure', read(exposure, time), time)
-        for (const [name, value] of Object.entries(uniforms)) if (moves(value)) this.uniform(name, value, [time])
+        for (const [name, value] of Object.entries(uniforms)) if (moves(value)) {
+            const made = this.uniform(name, value, [time])
+            if (tables && isTable(made)) tables.push(uniformTable(made))
+        }
         if (this.entry === 'light') at(time, () => this.cameraAt(time))
+        if (tables) for (const [name, value] of Object.entries(textures)) if (moves(value) && this.drawn?.image.gpu && (this.drawn.image.gpu.data as ShaderData).textures.some((one) => one.name === name && one.kind === 'numbers' && isRows(one))) {
+            const given = at(time, () => read<TextureValue>(value, time)) as Partial<ShaderNumbers> | null
+            if (given?.kind === 'numbers' && isRows(given as ShaderNumbers)) tables.push({ name, values: given.array!, channels: given.channels! })
+        }
+        return tables
     }
 
     private build(time: number, around?: Surroundings): GpuPicture {
