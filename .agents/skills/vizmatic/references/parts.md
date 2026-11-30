@@ -1,0 +1,54 @@
+# Parts: worlds, things and people with no GLSL
+
+`shader({ camera, parts: [world, thing, ...] })` puts parts from `vizmatic/parts` into one picture. They share light, shadows, mirrors and air, and do not know of each other. `vizmatic objects` lists them, and `--json` has notes: read them before you use one. The types have the options with their ranges and defaults, and a wrong option stops with what to give.
+
+```ts
+import { cameraPath, film, shader, snap } from 'vizmatic/stage'
+import { block, studio } from 'vizmatic/parts'
+
+export default film({ fps: 30, bloom: 0, shader: { grain: 0.04, vignette: 0.15 } }, (s) => {
+    const words = block({
+        words: ['Each', 'word', 'has', 'its', 'block'], edges: ['1', '2', '3', '4', '5'], edgeColor: '#1d3f8f',
+        at: (t, row) => row.map((place, i) => ({ ...place, at: [place.at[0], place.at[1], 0.4 * (1 - snap(t, 0.2 * i))], scale: t < 0.2 * i ? 0 : 1, paint: snap(t, 1.6 + 0.2 * i) })),
+    })
+    s.add(shader({
+        camera: cameraPath([[0, { eye: [0.6, -2.2, 0.86], target: [0.02, 0.12, 0.17], lens: 2500, aperture: 0.01, focus: [0, -0.05, 0.08] }], [5, { eye: [0.35, -1.95, 0.78], target: [0, 0.12, 0.16] }]]),
+        parts: [studio({ light: 'day' }), words],
+    }))
+    s.wait(5)
+})
+```
+
+- Worlds (one for each picture): `studio({ light: 'day' | 'evening', wall, floor, side, sun: 0 to 1, gloss, size })` is a bright product studio with a window at the side. `size: 3` is for a person. `stillWater({ light: 'white' | 'gold' | 'grey' | 'night', fog, swell, sun })` is water in fog that mirrors all.
+- Things: `block({ words, edges, material: 'porcelain' | 'wood' | 'metal', relief: 'raised' | 'carved' | 'flat', slope, size, color, ink, edgeColor })`, `castBell({ words, height, green, heat })`. A person: `coatFigure({ at, head: 'hood' | 'hat' | 'hair', color, alive })`, from behind or from the side only.
+- Units are meters and z is up. Blocks and bells look to -y, to the camera. A person looks to +y, away from it. Stand them around 0, 0, 0: the sun of a studio comes there.
+- `at` is a point, a place `{ at, turn, lean, roll, scale }`, a list of both, or a function of the time that gives one of these. With `scale: 0` a thing is not there. A place of a block also has `word`, `edge`, `width`, `relief`, `paint`, `glow`, `color`, `ink`, `edgeColor`. A bell has `word`, `swing`, `green`, `heat`. A person has `look`, `weight`, `walk`, `step`, `reach`, `color`, `head`.
+- Many of one kind are one part with many places. Give two parts of one kind a `name` when the film calls their functions.
+- Call a part with words inside of `film()`. `block(...).row` and `block(...).widths` are its places and widths.
+- A part is a start. Choose the colors, the lens and the place in the picture for your film, or it looks like each other film with that part.
+
+A part of your own is plain data. `definePart` is in `vizmatic/stage`. All names in its GLSL are its own, also apart from those of the film:
+
+```ts
+import { definePart, film, shader } from 'vizmatic/stage'
+import { studio } from 'vizmatic/parts'
+
+const coins = definePart({
+    name: 'coin', kind: 'thing', bound: [[-0.06, -0.06, -0.01], [0.06, 0.06, 0.02]],
+    at: Array.from({ length: 7 }, (_, i) => ({ at: [0.02 * Math.sin(i * 2), 0, 0.011 * i + 0.006] as const, turn: i })),
+    each: { worn: [0.1, 0.6, 0.3, 0.8, 0.2, 0.5, 0.4] }, // float worn in the GLSL
+    glsl: `
+    float map(vec3 p) { return sdCylinder(p, 0.048, 0.004) - 0.0012 - 0.0006 * smoothstep(0.002, 0.0, abs(length(p.xy) - 0.042)); }
+    Surface skin(vec3 p, float id, inout vec3 n) { return surface(vec3(0.85, 0.6, 0.25) * (1.0 - 0.4 * worn), 0.2 + 0.3 * worn + 0.1 * tile(p * 60.0, footprint(away) * 60.0).x, 1.0); }`,
+})
+
+export default film({ bloom: 0 }, (s) => {
+    s.add(shader({ camera: { eye: [0.1, -0.7, 0.3], target: [0, 0, 0.04], lens: 2600, aperture: 0.004 }, parts: [studio({ size: 0.4 }), coins] }))
+    s.wait(2)
+})
+```
+
+- A thing has `float map(vec3 p)` (or `vec2 map`, with a number of its material in y, or `bool meet(Ray r, inout Hit h)`), `Surface skin(vec3 p, float id, inout vec3 n)` and a `bound`. `float shadowMap(vec3 p)` is a simple form for shadows: give one when the map has detail. `int nth` is the place, `away` how far the eye is, `here` the place in the world. `lights: [{ at, color, reach, radius }]` are lamps that move with it.
+- A world has `env(p, d, rough)`, `toSun(p)`, `sun(p)`, `fill(p, n)`, and may have `meet(Ray)` with `skin` or `ground`, `vec4 air(Ray r, float t)`, `area`, `lamps`. `ground` gives its light without its mirror. Kinds `skin`, `air` (`vec4 through(Ray r, float t)`) and `tool` are there too. The guide "Parts" has all of it.
+- A part cannot call `march`, `shadow` and `occlusion`. A skin calls `open(p, toLight)`, `contact(p, n)` and `near(p)`, in its own space.
+- A film can write `vec3 light(Ray ray)` in `glsl` and call `see(ray)`, `meetAll(ray, far)`, `lit(hit, ray)`, `<part>_is(hit)`, `placeOf(hit)` and `<part>_<function>`.

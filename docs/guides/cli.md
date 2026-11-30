@@ -280,7 +280,7 @@ npx vizmatic catalog still requestQueue --out stills --width 1280
 
 ### vizmatic looks and vizmatic objects
 
-List the looks and the object library. Use `--json` in scripts and agents.
+List the looks and the object library. `objects` also lists the [parts](parts.html) of `vizmatic/parts`. Use `--json` in scripts and agents: it has what each part is, its shortest call, and notes to read before you use it.
 
 ```bash
 npx vizmatic looks --json

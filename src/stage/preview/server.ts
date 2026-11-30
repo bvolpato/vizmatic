@@ -5,6 +5,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { withParts } from '../parts-entry'
 import { previewPage } from './page'
 
 export interface PreviewOptions {
@@ -210,7 +211,7 @@ export async function startPreview(options: PreviewOptions): Promise<PreviewHand
         plugins: [{
             name: 'vizmatic-preview',
             setup(build: {
-                onResolve: (options: { filter: RegExp }, callback: (args: { path: string }) => unknown) => void
+                onResolve: (options: { filter: RegExp }, callback: (args: { path: string; importer: string }) => unknown) => void
                 onLoad: (options: { filter: RegExp }, callback: (args: { path: string }) => Promise<unknown>) => void
             }) {
                 // `new URL('./fonts/Anton.ttf', import.meta.url)` is a file beside the module, and the page has one module.
@@ -221,8 +222,9 @@ export async function startPreview(options: PreviewOptions): Promise<PreviewHand
                 })
                 // Films share the page's engine, because the engine's clock is module state.
                 build.onResolve({ filter: /^vizmatic\/stage$/ }, () => ({ path: '/stage/stage.js', external: true }))
+                withParts(build, '/stage/stage.js')
                 build.onResolve({ filter: /^vizmatic(\/stage\/export)?$/ }, (args) => ({
-                    errors: [{ text: `A film preview runs in the browser, so it can only import "vizmatic/stage", not "${args.path}".` }],
+                    errors: [{ text: `A film preview runs in the browser, so it can only import "vizmatic/stage" and "vizmatic/parts", not "${args.path}".` }],
                 }))
             },
         }],

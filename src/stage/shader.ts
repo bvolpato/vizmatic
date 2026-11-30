@@ -5,7 +5,7 @@
 import { linear } from './color'
 import { drawingOps, marksBounds, type DrawOp, type Surroundings } from './display'
 import { apply, IDENTITY, matScale, pathBounds, rectPath, type Bounds, type Path } from './geometry'
-import { argumentsOf, functionsOf, GLSL_FUNCTIONS, inputsOf, readsTime, uniformsOf } from './gpu-glsl'
+import { argumentsOf, functionsOf, GLSL_FUNCTIONS, inputsOf, readsTime, uniformsOf, type GlslSource } from './gpu-glsl'
 import { GLSL_LIBRARY } from './gpu-glsl-library'
 import { sameOps } from './gpu-same'
 import type { ShaderPoints } from './gpu-points'
@@ -15,6 +15,7 @@ import { isImageAsset, type ImageAsset } from './image'
 import { Node, objectName, type StageImage } from './node'
 import { joined, outlineOf } from './materials/outline'
 import { checkShares, checkShutter, samplesOf } from './shader-defaults'
+import { composeParts, type ShaderPart } from './shader-parts'
 import { outlineSegments } from './outline-segments'
 import { penShape } from './three/sight'
 import { image } from './shapes'
@@ -71,8 +72,10 @@ export interface ShaderPointsOptions {
 }
 
 export interface ShaderOptions {
-    /** `vec3 light(Ray ray)` for a scene in space, or `vec4 paint(vec2 at)` for a drawing on the stage. */
-    glsl: string
+    /** `vec3 light(Ray ray)` for a scene in space, or `vec4 paint(vec2 at)` for a drawing on the stage. With `parts`, it can be left out. */
+    glsl?: string
+    /** Parts of the picture: one world, and things, persons and air in it, such as `[studio(), block({ words: ['HELLO'] })]` from `vizmatic/parts`. */
+    parts?: readonly ShaderPart[]
     /** The camera of a scene in space. */
     camera?: Moving<ShaderCamera>
     /** Values by their names in the GLSL. Each can be a function of the time, or a value of the timeline. */
@@ -89,7 +92,7 @@ export interface ShaderOptions {
     /** How long the shutter is open, in seconds, so that what moves has a blur. Defaults to that of the film, and to 1 / 96. 0 is off. */
     shutter?: number
     /**
-     * The samples of each pixel, for edges, focus and motion. Defaults to those of the film, and to 16, and 4 in a draft. A part of the picture with
+     * The samples of each pixel, for edges, focus and motion. Defaults to those of the film, and to 16, and 4 in a draft, and with `parts` to { film: 16, most: 32 }. A part of the picture with
      * little noise gets as few as `least`, which defaults to 4. With `most`, a part with much noise gets more than `film`.
      */
     samples?: number | { film: number; draft?: number; least?: number; most?: number }
@@ -97,7 +100,7 @@ export interface ShaderOptions {
     tone?: Develop['tone']
     /** How much light there is, as a factor. Defaults to 1. */
     exposure?: Moving<number>
-    /** The most light that one sample can give, as a factor of white, such as 8. A tiny mirror of a lamp is then no white speck that boils. Off by default. */
+    /** The most light that one sample can give, as a factor of white, such as 8. A tiny mirror of a lamp is then no white speck that boils. Off by default, and 12 with `parts`. */
     mostLight?: number
     /** How much of the light the lens spreads around bright things, from 0 to 1. Defaults to that of the film, and to 0.04, for light, and to 0 for paint. */
     glare?: number
@@ -109,7 +112,7 @@ export interface ShaderOptions {
     name?: string
 }
 
-const KEYS: readonly (keyof ShaderOptions)[] = ['glsl', 'camera', 'uniforms', 'textures', 'points', 'width', 'height', 'up', 'shutter', 'samples', 'tone', 'exposure', 'mostLight', 'glare', 'vignette', 'grain', 'name']
+const KEYS: readonly (keyof ShaderOptions)[] = ['glsl', 'parts', 'camera', 'uniforms', 'textures', 'points', 'width', 'height', 'up', 'shutter', 'samples', 'tone', 'exposure', 'mostLight', 'glare', 'vignette', 'grain', 'name']
 const CAMERA_KEYS: readonly (keyof ShaderCamera)[] = ['eye', 'target', 'roll', 'lens', 'center', 'focus', 'aperture']
 
 // ── Textures ────────────────────────────────────────────────────────────────
@@ -327,6 +330,8 @@ const NAME = /^[A-Za-z][A-Za-z0-9_]*$/
 const WORDS = new Set('attribute const uniform varying break continue do for while if else in out inout float int uint void bool true false discard return mat2 mat3 mat4 vec2 vec3 vec4 ivec2 ivec3 ivec4 bvec2 bvec3 bvec4 sampler2D sampler3D struct union filter sample input output texture common active smooth flat'.split(' '))
 /** The error of a part of a picture with few samples, on a screen from 0 to 1. Two levels are less than the noise of 16 samples in most pictures. */
 const ERROR = 0.008
+/** What a picture of parts has where nobody says: more samples where a light is wide, and a limit for a tiny mirror of a lamp. */
+const PART_SAMPLES = { film: 16, most: 32 }, PART_LIGHT = 12
 /** More numbers than this of one uniform are read one time for a frame, and not for each sample. */
 const MANY = 256
 
@@ -357,11 +362,17 @@ export class ShaderNode extends Node {
     private last: { time: number; part: unknown; picture: GpuPicture } | null = null
     private drawn: { time: number; part: unknown; image: StageImage } | null = null
 
-    constructor(readonly options: ShaderOptions) {
-        const who = `shader${options?.name ? ` '${options.name}'` : ''}`
-        if (!options || typeof options !== 'object') throw new Error('shader: give options with the GLSL: shader({ glsl: `vec4 paint(vec2 at) { return vec4(1.0); }` })')
-        for (const key of Object.keys(options)) if (!KEYS.includes(key as keyof ShaderOptions)) throw new Error(`${who}: there is no option ${key}. The options are ${KEYS.join(', ')}`)
-        if (typeof options.glsl !== 'string' || options.glsl.trim() === '') throw new Error(`${who}: there is no GLSL. Give it in glsl: shader({ glsl: \`vec3 light(Ray ray) { ... }\` })`)
+    /** The options with the GLSL of all parts. */
+    readonly options: ShaderOptions & { readonly glsl: string }
+    private readonly sources: readonly GlslSource[] | undefined
+
+    constructor(given: ShaderOptions) {
+        const who = `shader${given?.name ? ` '${given.name}'` : ''}`
+        if (!given || typeof given !== 'object') throw new Error('shader: give options with the GLSL: shader({ glsl: `vec4 paint(vec2 at) { return vec4(1.0); }` })')
+        for (const key of Object.keys(given)) if (!KEYS.includes(key as keyof ShaderOptions)) throw new Error(`${who}: there is no option ${key}. The options are ${KEYS.join(', ')}`)
+        if (given.parts === undefined ? typeof given.glsl !== 'string' || given.glsl.trim() === '' : given.glsl !== undefined && typeof given.glsl !== 'string') throw new Error(`${who}: there is no GLSL. Give it in glsl: shader({ glsl: \`vec3 light(Ray ray) { ... }\` })`)
+        const made = given.parts === undefined ? null : composeParts(who, given)
+        const options = (made ? { ...given, glsl: made.glsl, uniforms: made.uniforms, textures: made.textures, points: made.points } : given) as ShaderOptions & { glsl: string }
         const found = functionsOf(options.glsl)
         if (found.has('main')) throw new Error(`${who}: there is no main() and no gl_FragColor. Write vec3 light(Ray ray) { ... } for a scene in space, or vec4 paint(vec2 at) { ... } for a drawing on the stage, and return the color`)
         const entry = found.has('light') ? 'light' : found.has('paint') ? 'paint' : found.has('mainImage') ? 'mainImage' : null
@@ -391,6 +402,8 @@ export class ShaderNode extends Node {
         const width = options.width ?? clock.canvas?.width ?? 1920, height = options.height ?? clock.canvas?.height ?? 1080
         for (const [name, value] of [['width', width], ['height', height]] as const) if (!(value > 0) || !Number.isFinite(value)) throw new Error(`${who}: the ${name} is ${String(value)}. Give stage pixels, such as 1920`)
         super(rectPath(-width / 2, -height / 2, width, height))
+        this.options = options
+        this.sources = made?.sources
         this.size = [width, height]
         this.entry = entry
         this.returns = entry === 'mainImage' ? 'vec4' : returns as 'vec3' | 'vec4'
@@ -462,9 +475,9 @@ export class ShaderNode extends Node {
             tone: this.tone(), exposure: this.least('exposure', read(options.exposure ?? 1, time), time), glare: options.glare ?? lens.glare ?? (entry === 'light' ? 0.04 : 0),
             vignette: options.vignette ?? lens.vignette ?? 0, grain: options.grain ?? lens.grain ?? 0,
         }
-        const { least, most, ...samples } = samplesOf(who, options.samples ?? film.samples), shutter = clock.part?.open ?? options.shutter ?? film.shutter ?? 1 / 96
+        const { least, most, ...samples } = samplesOf(who, options.samples ?? film.samples ?? (this.sources ? PART_SAMPLES : undefined)), shutter = clock.part?.open ?? options.shutter ?? film.shutter ?? 1 / 96
         checkShutter(who, shutter)
-        const uses = readsTime(options.glsl)
+        const uses = readsTime(options.glsl), mostLight = options.mostLight ?? (this.sources ? PART_LIGHT : undefined)
         const all = Math.max(1, Math.ceil(samples.film / (clock.part?.of ?? 1)))
         const moving = uses || moves(options.camera) || Object.values(options.camera ?? {}).some(moves) || Object.values(options.uniforms ?? {}).some(moves) || Object.values(options.points ?? {}).some((p) => Object.values(p).some(moves))
         // The shutter is open around the time of the picture, so that what moves is where `spot` says. A film has no time before 0.
@@ -480,7 +493,7 @@ export class ShaderNode extends Node {
         const points = Object.entries(options.points ?? {}).map(([name, value]) => spending(who, `points ${name}`, () => this.points(name, value, time, shutter)))
         const layers: GpuLayer[] = []
         const textures = Object.entries(options.textures ?? {}).map(([name, value]) => spending(who, `texture ${name}`, () => this.texture(name, at(time, () => read(value, time)), layers, around)))
-        const data: ShaderData = { glsl: options.glsl, entry, returns: this.returns, up: options.up ?? 'z', uniforms, textures, points, camera, times: uses ? times : times.map(() => 0), ...(options.mostLight !== undefined && develop.exposure! > 0 ? { mostLight: options.mostLight / develop.exposure! } : {}) }
+        const data: ShaderData = { glsl: options.glsl, entry, returns: this.returns, up: options.up ?? 'z', uniforms, textures, points, camera, times: uses ? times : times.map(() => 0), ...(this.sources ? { sources: this.sources } : {}), ...(mostLight !== undefined && develop.exposure! > 0 ? { mostLight: mostLight / develop.exposure! } : {}) }
         // What is at rest keeps its noise, so that it is drawn one time. With a shutter that is shut, nobody knows if it is at rest.
         const rests = !moving || times.length > 1 && !uses && still && uniforms.every((u) => u.moments === 1) && points.every((p) => p.at === p.to)
         const seed = rests ? 0 : Math.round((time - (clock.part ? clock.part.index * clock.part.open : 0)) * 60)

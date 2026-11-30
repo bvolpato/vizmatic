@@ -387,13 +387,21 @@ function resolveSelfImportSpecifier(): string {
     return entry ? pathToFileURL(entry).href : 'vizmatic'
 }
 
+/** What a film imports beside the figures: its name in the package, and its source. */
+const STAGE_ENTRIES = {
+    stage: { bundle: 'stage', source: 'stage/index.ts' },
+    'stage/export': { bundle: 'stage-export', source: 'stage-export.ts' },
+    parts: { bundle: 'parts', source: 'parts.ts' },
+} as const
+type StageEntry = keyof typeof STAGE_ENTRIES
+
 /** Find the engine beside the CLI, so a film works without a local install of the package. */
-function resolveStageImportSpecifier(subpath: 'stage' | 'stage/export'): string {
-    const moduleDir = dirname(fileURLToPath(import.meta.url))
-    const bundled = join(moduleDir, subpath === 'stage' ? 'stage.js' : 'stage-export.js')
-    if (existsSync(bundled)) return pathToFileURL(bundled).href
-    const source = join(moduleDir, subpath === 'stage' ? 'stage/index.ts' : 'stage-export.ts')
-    if (existsSync(source)) return pathToFileURL(source).href
+function resolveStageImportSpecifier(subpath: StageEntry): string {
+    const moduleDir = dirname(fileURLToPath(import.meta.url)), { bundle, source } = STAGE_ENTRIES[subpath]
+    for (const candidate of [`${bundle}.js`, source]) {
+        const path = join(moduleDir, candidate)
+        if (existsSync(path)) return pathToFileURL(path).href
+    }
     return `vizmatic/${subpath}`
 }
 
@@ -403,11 +411,9 @@ function resolveReactImportSpecifier(): string {
 }
 
 /** CommonJS entry of the engine beside this CLI, for a film loaded without a local install. */
-function resolveStageEntry(subpath: 'stage' | 'stage/export'): string | undefined {
-    const moduleDir = dirname(fileURLToPath(import.meta.url))
-    for (const candidate of subpath === 'stage'
-        ? ['stage.cjs', 'stage/index.ts']
-        : ['stage-export.cjs', 'stage-export.ts']) {
+function resolveStageEntry(subpath: StageEntry): string | undefined {
+    const moduleDir = dirname(fileURLToPath(import.meta.url)), { bundle, source } = STAGE_ENTRIES[subpath]
+    for (const candidate of [`${bundle}.cjs`, source]) {
         const path = join(moduleDir, candidate)
         if (existsSync(path)) return path
     }
@@ -419,6 +425,7 @@ function resolveFrameDependency(request: string): string | undefined {
         if (request === 'vizmatic') return resolveSelfEntry()
         if (request === 'vizmatic/stage') return resolveStageEntry('stage')
         if (request === 'vizmatic/stage/export') return resolveStageEntry('stage/export')
+        if (request === 'vizmatic/parts') return resolveStageEntry('parts')
         if (request === 'react' || request.startsWith('react/')) return cliRequire.resolve(request)
     } catch {
         return undefined
@@ -618,19 +625,11 @@ function rewritePackageImports(source: string, packageName: string, replacement:
 function rewriteFrameModuleImports(source: string): string {
     const selfImport = JSON.stringify(resolveSelfImportSpecifier())
     const reactImport = JSON.stringify(resolveReactImportSpecifier())
-    const rewritten = rewritePackageImports(
-        rewritePackageImports(
-            rewritePackageImports(
-                rewritePackageImports(source, 'vizmatic', selfImport),
-                'vizmatic/stage',
-                JSON.stringify(resolveStageImportSpecifier('stage')),
-            ),
-            'vizmatic/stage/export',
-            JSON.stringify(resolveStageImportSpecifier('stage/export')),
-        ),
-        'react',
-        reactImport,
+    const own = (Object.keys(STAGE_ENTRIES) as StageEntry[]).reduce(
+        (text, entry) => rewritePackageImports(text, `vizmatic/${entry}`, JSON.stringify(resolveStageImportSpecifier(entry))),
+        rewritePackageImports(source, 'vizmatic', selfImport),
     )
+    const rewritten = rewritePackageImports(own, 'react', reactImport)
     const hasReactBinding = hasReactImportBinding(rewritten)
     return `/** @jsxRuntime classic */\n${hasReactBinding ? '' : 'const React = globalThis.React\n'}${rewritten}`
 }

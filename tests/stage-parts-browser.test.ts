@@ -1,0 +1,235 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { decode } from 'fast-png'
+import { chromium } from 'playwright'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { block, castBell, coatFigure, stillWater, studio } from '../src/parts'
+import { compileFilm, film, shader, type ShaderOptions, type ShaderPart } from '../src/stage'
+import { renderFilmFrame } from '../src/stage/export'
+
+const SKIN = 'Surface skin(vec3 p, float id, inout vec3 n) { return surface(tint, 1.0); }'
+/** A world with no light but the one of `fill`, so that a thing has its own color. Its floor is at z = -1. */
+const dark = (more: Partial<ShaderPart> = {}, glsl = ''): ShaderPart => ({
+    name: 'dark', kind: 'world', reach: 0.001, ...more,
+    glsl: `vec3 env(vec3 p, vec3 d, float rough) { return vec3(0.0); }\nvec3 toSun(vec3 p) { return vec3(0.0, 0.0, 1.0); }\nvec3 sun(vec3 p) { return vec3(0.0); }\nvec3 fill(vec3 p, vec3 n) { return vec3(1.0); }\n${glsl}`,
+})
+const ball = (name: string, tint: string, more: Partial<ShaderPart> = {}): ShaderPart => ({ name, kind: 'thing', bound: 0.6, uniforms: { tint }, glsl: `const float SIZE = 0.5;\nfloat shape(vec3 p) { return length(p) - SIZE; }\nfloat map(vec3 p) { return shape(p); }\n${SKIN}`, ...more })
+
+describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('parts in a browser', () => {
+    let folder = ''
+    beforeAll(async () => {
+        vi.stubEnv('VIZMATIC_BROWSER_EXECUTABLE_PATH', process.env.VIZMATIC_BROWSER_EXECUTABLE_PATH ?? chromium.executablePath())
+        folder = await mkdtemp(join(tmpdir(), 'vizmatic-parts-'))
+    })
+    afterAll(async () => {
+        await rm(folder, { recursive: true, force: true })
+        vi.unstubAllEnvs()
+    })
+
+    /** A still of 160 by 90. The camera looks along y, and a unit at y = 0 is 10 pixels. */
+    async function stillOf(parts: () => readonly ShaderPart[], more: Partial<ShaderOptions> = {}, time = 1) {
+        const compiled = await compileFilm(film({ width: 160, height: 90, fps: 30, bloom: 0, background: '#000000' }, (s) => {
+            s.add(shader({ camera: { eye: [0, -10, 0], target: [0, 0, 0], lens: 100 }, samples: 1, shutter: 0, tone: 'plain', glare: 0, ...more, parts: parts() }))
+            s.wait(2)
+        }))
+        const { outputPath } = await renderFilmFrame(compiled, time, join(folder, `${Math.round(performance.now() * 1000)}.png`), { width: 160, dither: false })
+        const { data, channels } = decode(await readFile(outputPath))
+        return { at: (x: number, y: number) => [0, 1, 2].map((c) => data[(y * 160 + x) * channels + c]!), mean: Uint8Array.from(data).reduce((sum, v) => sum + v, 0) / data.length }
+    }
+    // A surface gives back a little less than its color, because it also mirrors.
+    const near = (a: readonly number[], b: readonly number[], by = 6) => a.forEach((v, i) => expect(Math.abs(v - b[i]!), `${a} and ${b}`).toBeLessThanOrEqual(by))
+    const BLACK = [0, 0, 0]
+
+    it('draws things with the same names, each with its own color, at its places', async () => {
+        const still = await stillOf(() => [
+            dark(),
+            ball('red', '#ff0000', { at: [-4, 0, 0] }),
+            ball('green', '#00ff00', { at: [{ at: [0, 0, 0], scale: 2 }, { at: [0, 0, 3], scale: 0 }] }),
+            // A bar that is turned a quarter to the left, so that its end is away from the camera, and one that is not.
+            ball('blue', '#0000ff', { bound: [[-0.2, -0.2, -0.2], [2, 0.2, 0.2]], at: [{ at: [4, 0, 2] }, { at: [4, 0, -2], turn: Math.PI / 2 }], each: { more: ['#000000', '#ff0000'] }, glsl: `float map(vec3 p) { return sdBox(p - vec3(1.0, 0.0, 0.0), vec3(1.0, 0.2, 0.2)); }\nSurface skin(vec3 p, float id, inout vec3 n) { return surface(tint + more + (nth == 1 ? vec3(0.0, 1.0, 0.0) : vec3(0.0)), 1.0); }` }),
+        ])
+        near(still.at(40, 45), [255, 0, 0])
+        near(still.at(80, 45), [0, 255, 0])
+        near(still.at(88, 45), [0, 255, 0])
+        near(still.at(80, 15), BLACK)
+        near(still.at(135, 25), [0, 0, 255])
+        near(still.at(135, 65), BLACK)
+        near(still.at(120, 65), [255, 255, 255])
+    }, 60_000)
+
+    it('draws many places from a texture, in groups', async () => {
+        const at = Array.from({ length: 60 }, (_, i) => [(i % 12) - 5.5, 0, Math.floor(i / 12) - 2] as const)
+        const still = await stillOf(() => [dark(), ball('dot', '#ffffff', { at, each: { shade: at.map((_, i) => (i % 2 === 0 ? 1 : 0.2)) }, bound: 0.4, glsl: 'float map(vec3 p) { return length(p) - 0.35; }\nSurface skin(vec3 p, float id, inout vec3 n) { return surface(vec3(shade, nth % 2 == 0 ? 1.0 : 0.2, shade) * tint, 1.0); }' })])
+        for (const [i, [x, , z]] of at.entries()) near(still.at(Math.floor(80 + x * 10), Math.floor(45 - z * 10)), i % 2 === 0 ? [255, 255, 255] : [124, 124, 124])
+        near(still.at(80, 40), BLACK)
+    }, 60_000)
+
+    it('has a world that mirrors things, shadows, lamps and air', async () => {
+        const floor = 'float meet(Ray r) { return r.direction.z < 0.0 ? (-1.0 - r.origin.z) / r.direction.z : -1.0; }'
+        // A mirror: what is over the floor is in it, in place of the blue world.
+        const blue = dark({}, `${floor}\nvec3 ground(Ray r, float t, float open, out vec3 m, out float shine) { m = reflect(r.direction, UP); shine = 1.0; return vec3(0.0, 0.2, 0.0); }`)
+        const mirror = await stillOf(() => [{ ...blue, glsl: blue.glsl.replace('return vec3(0.0); }', 'return vec3(0.0, 0.0, rough < 0.5 ? 0.5 : 0.0); }') }, ball('red', '#ff0000', { at: [0, 0, 0.5] })])
+        near(mirror.at(80, 40), [255, 0, 0])
+        near(mirror.at(80, 70), [255, 124, 0])
+        near(mirror.at(40, 70), [0, 124, 188])
+        // A floor that is lit as a thing: the sun from above, and the shadow of the ball.
+        const lit = (parts: readonly ShaderPart[], glsl = '') => stillOf(() => [dark({}, `${floor}\nSurface skin(vec3 p, float t, inout vec3 n) { return surface(vec3(0.5), 1.0); }\n${glsl}`), ...parts], { camera: { eye: [0, -10, 4], target: [0, 0, -1], lens: 100 } })
+        const sunny = { name: 'sunny', kind: 'world', glsl: `vec3 env(vec3 p, vec3 d, float rough) { return vec3(0.0); }\nvec3 toSun(vec3 p) { return vec3(0.0, 0.0, 1.0); }\nvec3 sun(vec3 p) { return vec3(1.0); }\nvec3 fill(vec3 p, vec3 n) { return vec3(0.0); }\n${floor}\nSurface skin(vec3 p, float t, inout vec3 n) { return surface(vec3(0.5), 1.0); }` } as const
+        const shade = await stillOf(() => [sunny, ball('red', '#ff0000', { at: [0, 0, 0.5] })], { camera: { eye: [0, -10, 4], target: [0, 0, -1], lens: 100 } })
+        near(shade.at(80, 45), BLACK, 8)
+        expect(shade.at(40, 45)[0]!).toBeGreaterThan(150)
+        // A lamp of a part, and air in front.
+        const none = await lit([]), lamp = await lit([{ name: 'lamp', kind: 'tool', glsl: '', lights: [{ at: [-2, 0, 0], color: [0, 0, 4], reach: 3 }] }])
+        expect(lamp.at(60, 45)[2]! - none.at(60, 45)[2]!).toBeGreaterThan(20)
+        near(lamp.at(140, 45), none.at(140, 45))
+        const air = await lit([{ name: 'haze', kind: 'air', glsl: 'vec4 through(Ray r, float t) { return vec4(0.0, 0.2, 0.0, 0.0); }' }])
+        near(air.at(80, 45), [0, 124, 0])
+    }, 60_000)
+
+    it('gives a film the parts, for a light of its own', async () => {
+        const still = await stillOf(() => [dark(), ball('red', '#ff0000', { at: [[-3, 0, 0], [0, 0, 0]] })], { glsl: 'vec3 light(Ray ray) { Hit h = meetAll(ray, 100.0); if (!h.found) return vec3(red_shape(vec3(0.5 + 0.1, 0.0, 0.0))); return placeOf(h) == 1 && red_is(h) ? vec3(0.0, 0.0, 1.0) : lit(h, ray); }' })
+        near(still.at(50, 45), [255, 0, 0])
+        near(still.at(80, 45), [0, 0, 255])
+        near(still.at(120, 45), [89, 89, 89])
+    }, 60_000)
+
+    it('stops at the line of a part that does not compile', async () => {
+        await expect(stillOf(() => [dark(), ball('red', '#ff0000', { glsl: `float map(vec3 p) {\n    return length(p) - siz;\n}\n${SKIN}` })])).rejects.toThrow(/red, line 2: siz: undeclared identifier/)
+        await expect(stillOf(() => [dark(), ball('red', '#ff0000')], { glsl: 'float extra() { return 1.0; }\nvec3 light(Ray ray) { return see(ray) * oops; }' })).rejects.toThrow(/\n {2}line 2: oops: undeclared identifier/)
+    }, 60_000)
+
+    it('has its own place in space: the nearer of two, its normal, its eye and its questions', async () => {
+        // A large ball behind a small plate: the way in its own space is half as long.
+        const order = await stillOf(() => [dark(), ball('back', '#0000ff', { at: [{ at: [0, 4, 0], scale: 2 }] }), ball('plate', '#00ff00', { glsl: `float map(vec3 p) { return sdBox(p, vec3(0.5, 0.05, 0.5)); }\n${SKIN}` })])
+        near(order.at(80, 45), [0, 255, 0])
+        // A side that a formula gives is turned with its thing, and so is the way to the eye. Its light is from the left.
+        const left: ShaderPart = { name: 'left', kind: 'world', glsl: 'vec3 env(vec3 p, vec3 d, float rough) { return vec3(0.0); }\nvec3 toSun(vec3 p) { return vec3(-1.0, 0.0, 0.0); }\nvec3 sun(vec3 p) { return vec3(1.0); }\nvec3 fill(vec3 p, vec3 n) { return vec3(0.0); }' }
+        const flat = (more: Partial<ShaderPart>) => ({ name: 'flat', kind: 'thing', bound: 1.5, glsl: `bool meet(Ray r, inout Hit h) { Hit b = hitBall(r, vec3(0.0), 1.0); if (!b.found) return false; h = b; h.n = vec3(0.0, -1.0, 0.0); return true; }\nSurface skin(vec3 p, float id, inout vec3 n) { return surface(vec3(0.5), 1.0); }`, ...more }) as ShaderPart
+        const turned = async (turn: number) => (await stillOf(() => [left, flat({ at: [{ at: [0, 0, 0], turn }] })])).at(80, 45)[0]!
+        expect(await turned(-Math.PI / 2)).toBeGreaterThan(120)
+        expect(await turned(0)).toBeLessThan(60)
+        const eye = await stillOf(() => [dark(), ball('eye', '#ffffff', { at: [{ at: [-3, 0, 0], turn: Math.PI / 2 }, { at: [3, 0, 0] }], glsl: 'float map(vec3 p) { return length(p) - 0.5; }\nSurface skin(vec3 p, float id, inout vec3 n) { return surface(step(vec3(0.7), abs(toEye)) * tint, 1.0); }' })])
+        near(eye.at(50, 45), [255, 0, 0])
+        near(eye.at(110, 45), [0, 255, 0])
+        // A skin that asks about all things asks in its own space, and keeps its own values. A roof is over the first one only.
+        const asks = (more = '') => stillOf(() => [
+            dark(), ball('roof', '#ffffff', { at: [-3, 0, 3], bound: 1, glsl: `float map(vec3 p) { return sdBox(p, vec3(0.9, 0.9, 0.1)); }\n${SKIN}` }),
+            ball('asks', '#ffffff', { at: [{ at: [-3, 0, 0], scale: 2 }, { at: [1, 0, 0], turn: 2 }, { at: [4, 0, 0] }], each: { own: ['#ff0000', '#00ff00', '#0000ff'] }, glsl: `float map(vec3 p) { return length(p) - 0.5; }\nSurface skin(vec3 p, float id, inout vec3 n) { float o = open(vec3(0.0, 0.0, 0.6), vec3(0.0, 0.0, 1.0), 10.0, 0.01)${more}; return surface(own * (0.2 + 0.8 * o), 1.0); }` }),
+        ])
+        const still = await asks()
+        near(still.at(50, 45), [121, 0, 0], 12)
+        near(still.at(90, 45), [0, 250, 0])
+        near(still.at(120, 45), [0, 0, 250])
+        const other = await asks(' * (contact(vec3(0.0, 0.0, 9.0), vec3(0.0, 0.0, 1.0)) > 0.5 ? 1.0 : 0.0) * (near(vec3(0.0, 0.0, 9.0)) > 0.4 ? 1.0 : 0.0)')
+        near(other.at(90, 45), [0, 250, 0])
+        // A question that goes past the other places of the thing itself.
+        near((await asks(' * (open(vec3(0.0), vec3(1.0, 0.0, 0.0), 20.0, 0.01) < 2.0 ? 1.0 : 0.0)')).at(50, 45), [121, 0, 0], 12)
+        for (const ask of ['contact(vec3(2.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0)) < 2.0', 'near(vec3(2.0, 0.0, 0.0)) < 2.0']) near((await asks(` * (${ask} ? 1.0 : 0.0)`)).at(50, 45), [121, 0, 0], 12)
+        // Its place in the world.
+        const here = await stillOf(() => [dark(), ball('here', '#ffffff', { at: [{ at: [4, 0, 0], turn: 1 }], glsl: 'float map(vec3 p) { return length(p) - 0.5; }\nSurface skin(vec3 p, float id, inout vec3 n) { return surface(vec3(here.x / 8.0), 1.0); }' })])
+        near(here.at(120, 45), [185, 185, 185])
+    }, 120_000)
+
+    it('has what a world and a thing may have', async () => {
+        const floor = 'float meet(Ray r) { return r.direction.z < 0.0 ? (-1.0 - r.origin.z) / r.direction.z : -1.0; }', over = { camera: { eye: [0, -10, 4], target: [0, 0, -1], lens: 100 } } as const
+        const matte = (more = '', part: Partial<ShaderPart> = {}) => ({ ...dark(part, `${floor}\nSurface skin(vec3 p, float t, inout vec3 n) { return surface(vec3(0.5), 1.0); }\n${more}`) })
+        const black = (world: ShaderPart) => ({ ...world, glsl: world.glsl.replace('vec3 fill(vec3 p, vec3 n) { return vec3(1.0); }', 'vec3 fill(vec3 p, vec3 n) { return vec3(0.0); }') })
+        const sunny = (soft: number) => ({ ...black(matte('', { soft })), glsl: black(matte()).glsl.replace('vec3 sun(vec3 p) { return vec3(0.0); }', 'vec3 sun(vec3 p) { return vec3(1.0); }') })
+        // The light of a window, with its shadow.
+        const area = 'vec3 area(vec3 p, vec3 n, out vec3 to, out float far, out float soft) { to = vec3(0.0, 0.0, 1.0); far = 20.0; soft = 0.02; return vec3(1.0); }'
+        const window = await stillOf(() => [black(matte(area)), ball('red', '#ff0000', { at: [0, 0, 0.5] })], over)
+        near(window.at(80, 45), BLACK, 12)
+        expect(window.at(40, 45)[0]!).toBeGreaterThan(150)
+        // A wide sun has a soft shadow, and a form for shadows can be another one than that of the eye.
+        const edge = async (soft: number) => { const still = await stillOf(() => [sunny(soft), ball('red', '#ff0000', { at: [0, 0, 1.5] })], over); return Array.from({ length: 20 }, (_, i) => still.at(80 + i, 45)[0]!) }, [softly, hard] = [await edge(0.4), await edge(0.01)]
+        expect(softly.reduce((sum, v, i) => sum + Math.abs(v - hard[i]!), 0)).toBeGreaterThan(100)
+        const wide = (glsl: string) => stillOf(() => [sunny(0.01), ball('red', '#ff0000', { at: [0, 0, 0.5], bound: 2, glsl: `float map(vec3 p) { return length(p) - 0.5; }\n${glsl}\n${SKIN}` })], over)
+        near((await wide('float shadowMap(vec3 p) { return length(p) - 1.8; }')).at(95, 45), BLACK, 12)
+        expect((await wide('')).at(95, 45)[0]!).toBeGreaterThan(150)
+        // What stands near takes the light from all around, as far as the world says.
+        const round = async (reach: number) => (await stillOf(() => [matte('', { reach }), ball('red', '#ff0000', { at: [0, 0, -0.4] })], over)).at(88, 46)[0]!
+        expect(await round(2)).toBeLessThan(await round(0.01) - 25)
+        // A thing that glows on others, and how near the next thing is.
+        const glow = await stillOf(() => [black(matte()), ball('lamp', '#ffffff', { at: [2, 0, 0], glsl: `float map(vec3 p) { return length(p) - 0.5; }\nvec3 glowOn(vec3 p, vec3 n) { return vec3(0.0, 0.0, step(length(p), 1.6)); }\n${SKIN}` })], over)
+        expect(glow.at(100, 48)[2]!).toBeGreaterThan(100)
+        near(glow.at(60, 48), BLACK)
+        const ring = await stillOf(() => [matte('').glsl ? { ...matte(''), glsl: matte('').glsl.replace('return surface(vec3(0.5), 1.0); }', 'return surface(vec3(near(p) < 0.6 ? 1.0 : 0.0), 1.0); }') } : matte(''), ball('red', '#ff0000', { at: [0, 0, 0] })], over)
+        expect(ring.at(40, 45)[1]!).toBeLessThan(20)
+        expect(ring.at(80, 45)[1]!).toBeGreaterThan(200)
+        // Another skin for a thing.
+        const skin: ShaderPart = { name: 'green', kind: 'skin', glsl: 'Surface skin(vec3 p, float id, inout vec3 n) { return surface(vec3(0.0, 1.0, 0.0), 1.0); }' }
+        near((await stillOf(() => [dark(), ball('red', '#ff0000', { skin })])).at(80, 45), [0, 255, 0])
+        // Two airs, and that of a world: the light behind goes through all of them.
+        const haze = (name: string, light: string): ShaderPart => ({ name, kind: 'air', glsl: `vec4 through(Ray r, float t) { return vec4(${light}, 0.5); }` })
+        near((await stillOf(() => [dark(), ball('red', '#ff0000'), haze('one', '0.2, 0.0, 0.0'), haze('two', '0.0, 0.4, 0.0')])).at(80, 45), [172, 124, 0], 8)
+        near((await stillOf(() => [dark({}, 'vec4 air(Ray r, float t) { return vec4(0.0, 0.0, 0.2, 0.25); }'), ball('red', '#ff0000')])).at(80, 45), [134, 0, 124], 8)
+        // In a mirror, the way of the eye is the whole way, and a thing is not brighter than a limit.
+        const water = { ...dark({}, `${floor}\nvec3 ground(Ray r, float t, float open, out vec3 m, out float shine) { m = reflect(r.direction, UP); shine = 0.1; return vec3(0.0); }`) }
+        const far = async (glow: string) => (await stillOf(() => [water, ball('red', '#ff0000', { at: [0, 0, 0.5], glsl: `float map(vec3 p) { return length(p) - 0.5; }\nSurface skin(vec3 p, float id, inout vec3 n) { return Surface(vec3(0.0), 1.0, 0.0, ${glow}); }` })], over)).at(80, 58)[0]!
+        expect(await far('vec3(away > 10.0 ? 1.5 : 0.0)')).toBeGreaterThan(80)
+        expect(await far('vec3(away > 20.0 ? 1.5 : 0.0)')).toBeLessThan(20)
+        expect(await far('vec3(900.0)')).toBeLessThan(125)
+    }, 120_000)
+
+    it('keeps the functions of a film and those of the parts apart', async () => {
+        const own = (glsl: string, uniforms: ShaderOptions['uniforms'] = {}) => stillOf(() => [dark(), ball('red', '#ff0000', { glsl: `float map(vec3 p) { return smin(length(p) - 0.5, length(p) - 0.4, 0.01); }\n${SKIN}` })], { uniforms, glsl: `${glsl}\nvec3 light(Ray ray) { return see(ray) * own(); }` })
+        for (const glsl of ['float smin(float a, float b, float k) { return 1.0; }\nfloat own() { return smin(0.0, 0.0, 0.0); }', 'float near(vec3 p) { return 1.0; }\nvec3 lit(vec3 c) { return c; }\nfloat own() { return near(lit(vec3(0.0))); }', 'float shade(vec3 n) { return 1.0; }\nfloat red_map(vec3 p) { return 1.0; }\nfloat own() { return shade(vec3(0.0)) * red_map(vec3(0.0)); }']) near((await own(glsl)).at(80, 45), [255, 0, 0])
+        near((await own('float own() { return away * heat[heatCount - 1]; }', { away: 0.5, heat: [0, 0, 0, 0, 2] })).at(80, 45), [255, 0, 0])
+        // A field of a struct keeps its name, where a function has it too.
+        near((await own('struct Look { float shade; vec3 heat; };\nfloat shade(vec3 n) { return 1.0; }\nfloat own() { Look l = Look(shade(vec3(0.0)), heat[0] * vec3(1.0)); return l.shade * l.heat.x; }', { heat: ['#ffffff'] })).at(80, 45), [255, 0, 0])
+        near((await stillOf(() => [dark(), ball('red', '#ff0000', { glsl: `struct Span { highp float near, open[2]; float contact; };\nfloat map(vec3 p) { Span s; s.near = 0.5; s.open[1] = 0.0; s.contact = 0.0; return length(p) - s.near - s.open[1] - s.contact; }\nSurface skin(vec3 p, float id, inout vec3 n) { Span s; s.near = near(vec3(0.0, 0.0, 9.0)); return surface(tint * (s.near > 0.5 ? 1.0 : 0.0), 1.0); }` })])).at(80, 45), [255, 0, 0])
+        await expect(own('float smin(float a) { return a; }\nfloat own() { return smin(1.0) * oops; }')).rejects.toThrow(/\n {2}line 2: oops: undeclared identifier/)
+    }, 60_000)
+
+    it('says which part has too many values for the GPU', async () => {
+        const list = (name: string, n: number) => ball(name, '#ff0000', { uniforms: { tint: '#ff0000', list: Array.from({ length: n }, (_, i) => [i, 0, 0, 1]) }, glsl: `float map(vec3 p) { return length(p) - 0.5 - list[int(p.x)].x * 0.0; }\n${SKIN}` })
+        await expect(stillOf(() => [dark(), list('one', 5000), list('two', 3000)])).rejects.toThrow(/the values of the picture take 8\d{3} vectors, and this GPU has \d+ for one picture: one 5\d{3}, two 3\d{3}.*Give a long list as a texture/)
+        // Many places are in textures before that.
+        const many = (k: number) => ball(`set${k}`, '#ff0000', { at: Array.from({ length: 30 }, (_, i) => [i - 15, 0, k] as const), each: { a: Array.from({ length: 30 }, () => [1, 1, 1, 1]), b: Array.from({ length: 30 }, () => [1, 1, 1, 1]), c: Array.from({ length: 30 }, () => [1, 1, 1, 1]) }, glsl: `float map(vec3 p) { return length(p) - 0.4 * a.x * b.x * c.x; }\n${SKIN}` })
+        near((await stillOf(() => [dark(), ...[0, 1, 2, 3, 4, 5, 6, 7].map(many)])).at(80, 45), [255, 0, 0])
+        // Where the parts have no texture left, their places stay values.
+        const reads = (k: number) => ball(`set${k}`, '#ff0000', { textures: { word: [[1, 2, 3]], edge: [[4, 5, 6]] }, at: Array.from({ length: 10 }, (_, i) => [i - 5, 0, k] as const), each: { a: Array.from({ length: 10 }, () => [1, 1, 1, 1]), b: Array.from({ length: 10 }, () => [1, 1, 1, 1]), c: Array.from({ length: 10 }, () => [1, 1, 1, 1]), d: Array.from({ length: 10 }, () => [1, 1, 1, 1]), e: Array.from({ length: 10 }, () => [1, 1, 1, 1]) }, glsl: `float map(vec3 p) { return length(p) - 0.4 * a.x * b.x * c.x * d.x * e.x + min(0.0, word(0).x + edge(0).x); }\n${SKIN}` })
+        near((await stillOf(() => [dark(), ...[0, 1, 2, 3, 4, 5, 6].map(reads)])).at(80, 45), [255, 0, 0])
+    }, 60_000)
+
+    it('has water that hides the sun behind things, with no edge at its horizon', async () => {
+        const camera = { eye: [0, -8, 1.2], target: [0, 0, 1.2], lens: 250 } as const, sun = [0, 1, 0.1] as const
+        const wall = ball('wall', '#000000', { at: [0, -5, 1.2], bound: 1, glsl: `float map(vec3 p) { return sdBox(p, vec3(0.6, 0.1, 0.8)); }\n${SKIN}` })
+        for (const light of ['gold', 'night'] as const) {
+            const open = await stillOf(() => [stillWater({ light, sun, swell: 0 })], { camera, tone: 'film' }), hidden = await stillOf(() => [stillWater({ light, sun, swell: 0 }), wall], { camera, tone: 'film' }), lum = (c: readonly number[]) => c[0]! + c[1]! + c[2]!
+            // The disc is at 25 pixels over the horizon. On the wall before it there is none.
+            expect(lum(open.at(80, 20)), light).toBeGreaterThan(lum(open.at(40, 20)) + 60)
+            expect(Math.abs(lum(hidden.at(80, 20)) - lum(hidden.at(72, 20))), light).toBeLessThan(18)
+            // The way of light is not in the image of the wall.
+            expect(Math.abs(lum(hidden.at(80, 66)) - lum(hidden.at(74, 66))), light).toBeLessThan(30)
+            // The sky and the water meet in one color.
+            for (const x of [10, 150]) { near(open.at(x, 44), open.at(x, 46), 7); near(open.at(x, 44), open.at(x, 38), 7) }
+        }
+        // Water that moves does not see what is under it.
+        const deep = ball('deep', '#ff0000', { bound: [[-9, -9, -3], [9, 9, 0]], glsl: `float map(vec3 p) { return sdBox(p - vec3(0.0, 0.0, -1.03), vec3(8.0, 8.0, 1.0)); }\n${SKIN}` })
+        const low = { camera: { eye: [0, -7, 0.05], target: [0, 0, 0.05], lens: 250 }, tone: 'film' } as const, without = await stillOf(() => [stillWater({ swell: 1 })], low), under = await stillOf(() => [stillWater({ swell: 1 }), deep], low)
+        for (const y of [52, 56, 60]) for (let x = 2; x < 160; x += 3) near(under.at(x, y), without.at(x, y), 12)
+    }, 120_000)
+
+    it('has a studio where a thing before a far wall is not in fog, with no edge to its side', async () => {
+        const black = ball('black', '#000000', { at: [0, 7.5, 0.3], bound: 1.2, glsl: 'float map(vec3 p) { return length(p) - 1.0; }\nSurface skin(vec3 p, float id, inout vec3 n) { return surface(vec3(0.0), 1.0); }' })
+        const far = await stillOf(() => [studio({ back: 9 }), black], { camera: { eye: [0, -1, 1.2], target: [0, 7.5, 0], lens: 250 }, tone: 'film' })
+        expect(far.at(80, 43)[1]!).toBeLessThan(40)
+        expect(far.at(140, 35)[1]!).toBeLessThan(195)
+        // A dark floor in a view to the side goes over into the bright room in many rows.
+        const side = await stillOf(() => [studio({ sun: 0, floor: '#403830' })], { camera: { eye: [-3, -1, 0.4], target: [0, -1, 0.3], lens: 150 }, tone: 'film' })
+        for (let y = 20; y < 70; y++) near(side.at(80, y), side.at(80, y + 1), 35)
+    }, 60_000)
+
+    it('draws the parts of the library in both worlds', async () => {
+        const things = () => [block({ words: ['ONE', 'TWO'], edges: ['1', '2'], at: (_, row) => row.map((place) => ({ ...place, at: [place.at[0], place.at[1] - 0.5, 0.5] })) }), castBell({ words: ['AUBE'], height: 0.8, at: [-0.7, 0, 0.1] }), coatFigure({ at: [{ at: [0.6, 0, 0] }] })]
+        for (const world of [() => studio({ size: 3 }), () => stillWater(), () => studio({ light: 'evening', size: 3 }), () => stillWater({ light: 'night' })]) {
+            const camera = { eye: [0.2, -4.5, 1.5], target: [0, 0, 0.8], lens: 170 } as const, empty = await stillOf(() => [world()], { camera, tone: 'film' }), full = await stillOf(() => [world(), ...things()], { camera, tone: 'film' })
+            // The coat is where it stands, and the world is at its side.
+            expect(Math.abs(full.at(103, 40)[1]! - empty.at(103, 40)[1]!), `${world}`).toBeGreaterThan(2)
+            near(full.at(5, 5), empty.at(5, 5), 2)
+            expect(full.mean).not.toBeCloseTo(empty.mean, 2)
+        }
+    }, 240_000)
+})

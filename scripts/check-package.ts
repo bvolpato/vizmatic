@@ -12,7 +12,7 @@ interface PackResult {
 const limits = {
     size: 9_200_000,
     unpackedSize: 27_500_000,
-    entryCount: 312,
+    entryCount: 335,
 }
 
 // Inspect the existing build. npm also runs prepare for a dry run unless suppressed.

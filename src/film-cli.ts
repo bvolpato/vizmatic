@@ -13,6 +13,7 @@ import { GpuPictures } from './stage/gpu-pictures'
 import { chooseSolids } from './stage/solids'
 import { LOOKS, type LookName } from './stage/look'
 import { FILM_TEMPLATES } from './stage/templates'
+import { PART_RECORDS } from './parts/records'
 import { FILM_OBJECTS } from './stage/catalog'
 import { LOOK_WORDS } from './catalog/families'
 import { isFilm, isSuspend, type CompiledFilm, type FilmDefinition } from './stage/stage'
@@ -850,7 +851,7 @@ export function runObjectsCommand(argv: readonly string[]): void {
     const present = new Set(exported)
     const objects = FILM_OBJECTS.filter((entry) => present.has(entry.name))
     if (json) {
-        process.stdout.write(`${JSON.stringify({ objects, otherExports: exported.filter((name) => !known.has(name)).sort() }, null, 2)}\n`)
+        process.stdout.write(`${JSON.stringify({ objects, parts: PART_RECORDS, otherExports: exported.filter((name) => !known.has(name)).sort() }, null, 2)}\n`)
         return
     }
     const groups = new Map<string, typeof objects>()
@@ -860,7 +861,10 @@ export function runObjectsCommand(argv: readonly string[]): void {
         for (const entry of entries) console.log(`  ${entry.name.padEnd(18)}${entry.usage}`)
         console.log('')
     }
-    console.log(`Import everything from 'vizmatic/stage'. Add --json for a machine-readable list.\nTo search this and more by meaning, with parameters and examples: vizmatic catalog search "a queue that fills up"`)
+    console.log(`Parts of a picture from GLSL, for shader({ parts: [...] }). Import them from 'vizmatic/parts'`)
+    for (const { name, call, summary } of PART_RECORDS) console.log(`  ${name.padEnd(18)}${call}: ${summary}`)
+    console.log('')
+        console.log(`Import everything else from 'vizmatic/stage'. Add --json for a machine-readable list.\nTo search this and more by meaning, with parameters and examples: vizmatic catalog search "a queue that fills up"`)
 }
 
 /** Report local CPU, FFmpeg, native hardware H.264 encoders, GPU browser, and uv readiness. */

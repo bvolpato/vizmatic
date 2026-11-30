@@ -1,5 +1,5 @@
 /** The painter of a `shader`: the GLSL of an author for each sample of each pixel, and many small lights. */
-import { authorError, glslFor, SHADER_HEAD } from './gpu-glsl'
+import { authorError, bySource, glslFor, SHADER_HEAD, type GlslSource } from './gpu-glsl'
 import { drawPoints, padded, pointReader, pointTexture, SEEN_GLSL, type ShaderPoints } from './gpu-points'
 import { GpuPictureError, type Gpu, type GpuPainter, type GpuTarget, type GpuView } from './gpu-picture'
 import { tileTexture } from './tile'
@@ -49,6 +49,8 @@ export interface ShaderData {
     readonly times: readonly number[]
     /** The most light of one sample. */
     readonly mostLight?: number
+    /** The texts of the parts and of the film, where the GLSL has more than one. */
+    readonly sources?: readonly GlslSource[]
 }
 
 /** The functions that read the textures of an author. */
@@ -214,7 +216,15 @@ function tooMany(gpu: Gpu, who: string, data: ShaderData, fragment: string, auth
     const most = gpu.gl.getParameter(gpu.gl.MAX_TEXTURE_IMAGE_UNITS) as number
     if (!/texture image units|sampler/i.test(log)) return null
     const names = [...data.textures.map(({ name }) => name).filter((name) => new RegExp(`\\b${name}\\b`).test(author)), ...data.points.filter(({ read }) => read).map(({ name }) => `${name} (points)`), ...(/\bvz_volume\b/.test(fragment) ? ['the noise of tile'] : []), 'the noise of the library']
-    return names.length > most ? new GpuPictureError(`${who}: the GLSL reads ${names.length} textures, and this GPU has ${most} for one picture: ${names.join(', ')}. Put words on one sheet with letters(['ANNA', 'MARIA']), put numbers side by side in one grid, or draw a part of the picture in a shader of its own`) : null
+    return names.length > most ? new GpuPictureError(`${who}: the GLSL reads ${names.length} textures, and this GPU has ${most} for one picture: ${names.join(', ')}${data.sources ? `. Of these, the parts have ${bySource(data.textures.map(({ name }) => [name, 1]), data.sources)}` : ''}. Put words on one sheet with letters(['ANNA', 'MARIA']), put numbers side by side in one grid, or draw a part of the picture in a shader of its own`) : null
+}
+
+/** The error for a picture with more values than the GPU has room for. It has the parts, or the largest lists. */
+function tooLarge(gpu: Gpu, who: string, data: ShaderData, log: string): GpuPictureError | null {
+    if (!/uniform/i.test(log) || !/exceed|too many/i.test(log)) return null
+    const most = gpu.gl.getParameter(gpu.gl.MAX_FRAGMENT_UNIFORM_VECTORS) as number, rows = { mat2: 2, mat3: 3, mat4: 4 } as Record<string, number>
+    const sizes = data.uniforms.map(({ name, type, list }) => [name, (rows[type] ?? 1) * Math.max(1, list)] as const).sort((a, b) => b[1] - a[1]), all = sizes.reduce((sum, [, size]) => sum + size, 0)
+    return new GpuPictureError(`${who}: the values of the picture take ${all} vectors, and this GPU has ${most} for one picture: ${data.sources ? bySource(sizes, data.sources) : sizes.slice(0, 4).map(([name, size]) => `${name} ${size}`).join(', ')}. Give a long list as a texture, textures: { name: list }, or draw some of it in a picture of its own`)
 }
 
 export const shaderPainter: GpuPainter<ShaderData> = {
@@ -223,7 +233,7 @@ export const shaderPainter: GpuPainter<ShaderData> = {
         const textures = data.textures.map((texture) => textureOf(gpu, texture, view))
         const key = `${data.entry} ${data.returns} ${data.up} ${data.mostLight !== undefined} ${declared(data)} ${readers(data)} ${data.points.map(pointReader).join('')} ${data.glsl}`
         const { fragment, author } = gpu.keep(key, 'glsl', () => assemble(data, view.name), 0, () => {})
-        const program = gpu.program(fragment, undefined, (log) => tooMany(gpu, view.name, data, fragment, author, log) ?? authorError(view.name, log, author, data))
+        const program = gpu.program(fragment, undefined, (log) => tooMany(gpu, view.name, data, fragment, author, log) ?? tooLarge(gpu, view.name, data, log) ?? authorError(view.name, log, author, data))
         const volume = program.has('vz_volume') ? tileTexture(gpu) : null
         const m = view.matrix, p = view.toPixels, moments = data.times.length, moment = Math.min(moments - 1, Math.floor(view.shutter * moments))
         const common: Record<string, number | ArrayLike<number>> = {
