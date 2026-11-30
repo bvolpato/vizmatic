@@ -123,7 +123,8 @@ export class ShotNode extends Node {
     /** When the timeline is complete: a shot that no frame shows stops the film, and one that ends with the film stays in its last picture. */
     finish(): void {
         const { duration, fps } = this.stage, seconds = (time: number) => Math.round(time * 100) / 100
-        if (this.start > duration - 0.5 / fps) {
+        // A film has one frame at least.
+        if (this.start > Math.max(duration, 1 / fps) - 0.5 / fps) {
             throw new Error(`${this.where}: the shot "${this.name}" starts at ${seconds(this.start)} s, and the film ends at ${seconds(duration)} s, so no frame shows it. Say how long it stays: give the end of the last shot, such as { end: ${seconds(this.start + 3)} }, or wait after the list with s.wait(3)`)
         }
         if (this.until < duration - EARLY) return

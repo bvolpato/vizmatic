@@ -2262,10 +2262,10 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
     {
         name: 'checkFilm', kind: 'helper', group: FILM, since: '0.5.0',
         call: 'const report = await checkFilm(draft, { motion: true })',
-        summary: 'Find layout defects of a film in code: clipped, crossed and brief text, and blank frames.',
-        tags: 'test, validate, lint, overlap, diagnostics, quality, review',
+        summary: 'Find layout defects of a film in code: clipped, crossed and brief text, and blank frames. With flashes: true, also things that flash.',
+        tags: 'test, validate, lint, overlap, diagnostics, quality, review, flash, flicker',
         notes: [
-            'vizmatic check film.ts --json does the same from the command line.',
+            'vizmatic check film.ts --json does the same from the command line. With --picture-report, it also draws the film small, and finds still, flat and repeated pictures.',
             'readingSeconds(text) is the time that a viewer needs to read a text.',
         ],
         related: ['film'],

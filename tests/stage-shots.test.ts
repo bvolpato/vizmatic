@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Box, checkFilm, circle, clockOf, compileFilm, dynamic, fadeIn, film, group, isSuspend, mesh3d, narrated, narration, part3d, place, rect, shader, shots, solid3d, text, type CompiledFilm, type ImageOp, type NarratedOptions, type Node, type PathOp, type SceneClock, type Solid3D, type Stage, type TimingFile } from '../src/stage'
+import { Box, checkFilm, circle, clockOf, compileFilm, dynamic, fadeIn, film, group, isSuspend, mesh3d, narrated, narration, part3d, place, rect, shader, shots, solid3d, text, type CompiledFilm, type ImageOp, type NarratedOptions, type Node, type PathOp, type SceneClock, type Solid3D, type Stage, type TimingFile, Value } from '../src/stage'
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -115,6 +115,10 @@ describe('shots in a film', () => {
             await expect(found).rejects.toThrow(/shots: the shot "shot 1" changes .*on the stage while its nodes are made/)
         }
         await expect(run((s) => { const value = s.value(0); return [[0, () => { value.set(1); return full('#f00') }]] })).rejects.toThrow('changes a value of the timeline while its nodes are made')
+        // A value that the function makes is its own.
+        await run(() => [[0, () => full(new Value(0).set(1).value === 1 ? '#f00' : 'no color')]])
+        const kept: Value[] = []
+        await expect(run(() => [[0, () => { kept.push(new Value(0)); return full('#f00') }], [1, () => { kept[0]!.set(1); return full('#0f0') }]])).rejects.toThrow('shot "shot 2" changes a value of the timeline')
         await expect(run(() => [['the bell' as never, () => full('#f00')]])).rejects.toThrow('the time of shot 0 is "the bell". Give seconds')
         // Nodes in place of a function are there from the start, so a play can move them.
         const compiled = await compileFilm(film({ fps: 10 }, (s) => {
@@ -129,7 +133,10 @@ describe('shots in a film', () => {
     it('stop the film when no frame shows them, and stay in its last picture when they end with it', async () => {
         const run = (list: Parameters<typeof shots>[1], end?: number, wait = 0) => compileFilm(film({ fps: 10 }, (s) => { shots(s, list, end === undefined ? {} : { end }); if (wait) s.at(0, () => s.wait(wait)) }))
         await expect(run([[0, () => full('#f00')], [3, () => full('#0f0')]])).rejects.toThrow('shots: the shot "shot 2" starts at 3 s, and the film ends at 3 s, so no frame shows it. Say how long it stays: give the end of the last shot, such as { end: 6 }, or wait after the list with s.wait(3)')
-        await expect(run([[0, () => full('#f00')]])).rejects.toThrow('so no frame shows it')
+        // A film has one frame at least, so one shot is a still.
+        const still = await run([[0, () => full('#f00')]])
+        expect([colors(still, 0), still.frameCount, still.shots]).toEqual([[RED], 1, [{ name: 'shot 1', start: 0, end: 0.1 }]])
+        await expect(run([[0.1, () => full('#f00')]])).rejects.toThrow('so no frame shows it')
         await expect(run([[0, () => full('#f00')], [3, full('#0f0')]], undefined, 3.04)).rejects.toThrow('so no frame shows it')
         const whole = await run([[0, () => full('#f00')], [3, () => full('#0f0')]], 4)
         expect([3.9, 4].map((t) => colors(whole, t))).toEqual([[GREEN], [GREEN]])
@@ -256,6 +263,10 @@ describe('shots of a narrated scene', () => {
         // A text that is behind the pictures is a text that nobody sees.
         await expect(compile({ one: (s, c) => { s.add(text('hidden words')); c.shots([[0, red]]) }, two: nothing })).rejects.toThrow('narration: scene "one": shots: the text "hidden words" is in the scene before its shots, so the pictures are over it. Call c.shots first')
         await expect(compile({ one: (s, c) => { s.add(full('#111')); c.shots([[0, red]]); s.add(text('seen')) }, two: nothing })).resolves.toBeDefined()
+        // With a z over 0, a text that comes before them is in front of them.
+        const heading = await compile({ one: (s, c) => { s.add(text('seen', { color: '#fff' }).zIndex(2)); c.shots([[0, red]]) }, two: nothing })
+        expect(colors(heading, 1)).toEqual([RED, WHITE, WHITE, WHITE, WHITE])
+        await expect(compile({ one: (s, c) => { s.add(group(text('hidden words').zIndex(2))); c.shots([[0, red]]) }, two: nothing })).rejects.toThrow('the text "hidden words" is in the scene before its shots')
         await expect(compile({ one: nothing, two: (_s, c) => { c.shots([[0, red]]).shots([[0, red]]) } })).rejects.toThrow('the scene has shots already')
     })
 

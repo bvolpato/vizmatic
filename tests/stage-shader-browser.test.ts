@@ -616,11 +616,18 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('a shader in a browse
                 let tried = 0
                 const many = ${kind === 'solids' ? 8 : 16}
                 for (let k = 0; k < many; k++) {
-                    // Half of the pictures start in a new context, where all is made.
-                    if (k % 2 === 0) fresh()
-                    calls = 0; lost = ''; target = Math.floor((k + 0.5) * (k % 2 === 0 ? made : kept) / many)
-                    const bytes = await read().catch((error) => error.message)
-                    target = -1
+                    // A slow machine draws a picture one more time now and then, so one read has more calls than the next. After a
+                    // read that had fewer calls than the target, the target is one of those that it had.
+                    let bytes, count = k % 2 === 0 ? made : kept
+                    lost = ''
+                    for (let again = 0; again < 4 && lost === '' && count > 0; again++) {
+                        // Half of the pictures start in a new context, where all is made.
+                        if (k % 2 === 0) fresh()
+                        calls = 0; target = Math.floor((k + 0.5) * count / many)
+                        bytes = await read().catch((error) => error.message)
+                        target = -1
+                        count = calls
+                    }
                     if (lost === '') continue
                     tried++
                     if (typeof bytes === 'string' || bytes.some((v, i) => Math.abs(v - right[i]) > 1)) wrong.push(lost + ' ' + k + ' ' + (typeof bytes === 'string' ? bytes : ''))
