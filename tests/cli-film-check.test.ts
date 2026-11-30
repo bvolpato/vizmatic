@@ -211,13 +211,13 @@ export default film({ fps: 20, bloom: 0, background: '#ffffff' }, (s) => {
             return (JSON.parse(result.stdout).files[0].diagnostics as { code: string }[]).filter(({ code }) => /flash|still|flat|same/.test(code))
         }
         expect(findings('--motion')).toEqual([])
-        expect(findings('--motion', '--flashes')).toMatchObject([{ code: 'film.flash', severity: 'warning', time: 3.5, until: 3.55, text: 'the note' }])
+        expect(findings('--flashes')).toMatchObject([{ code: 'film.flash', severity: 'warning', time: 3.5, until: 3.55, text: 'the note' }])
         expect(findings('--motion', '--flashes', '--flash-seconds', '0.06')).toEqual([])
         expect(findings('--picture-report', '--still-seconds', '2.5')).toMatchObject([{ code: 'film.still_picture', time: 0.25, until: 5.75 }, { code: 'film.flat_light' }])
         expect(findings('--picture-report', '--still-seconds', '0')).toMatchObject([{ code: 'film.flat_light' }])
         for (const [args, message] of [
             [['--motion', '--flashes', '--flash-seconds', '0'], '--flash-seconds needs the seconds that a flash lasts'], [['--picture-report', '--still-seconds', 'long'], '--still-seconds needs the seconds'],
-            [['--flashes'], '--flashes looks at each frame. Add --motion'], [['--motion', '--flash-seconds', '0.2'], '--flash-seconds needs --flashes'], [['--still-seconds', '6'], '--still-seconds needs --picture-report'],
+            [['--motion', '--flash-seconds', '0.2'], '--flash-seconds needs --flashes'], [['--still-seconds', '6'], '--still-seconds needs --picture-report'],
         ] as const) {
             const bad = cli(['check', 'flash.ts', ...args], directory)
             expect(bad.status, args.join(' ')).not.toBe(0)

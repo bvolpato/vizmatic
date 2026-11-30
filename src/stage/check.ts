@@ -66,7 +66,7 @@ export interface FilmCheckOptions extends CompileOverrides {
      */
     motion?: boolean
     /**
-     * For a motion scan, report as `film.flash` a thing that shows for a few frames only at a border: it comes back
+     * With a motion scan, which this turns on, report as `film.flash` a thing that shows for a few frames only at a border: it comes back
      * after it left, or it shows before it comes, or it stays after a cut, or it is a picture, or a shot, that is there
      * at no other time. It is off unless this is set, because a lamp that flickers looks the same.
      */
@@ -1976,11 +1976,12 @@ function samePair(a: Finding, b: Finding): boolean {
     return a.key === b.key && a.code === b.code && !!a.pairs?.some((mark) => b.pairs?.includes(mark))
 }
 
-async function inspectFilm(film: FilmDefinition | CompiledFilm, options: FilmCheckOptions): Promise<FilmCheckReport> {
+async function inspectFilm(film: FilmDefinition | CompiledFilm, given: FilmCheckOptions): Promise<FilmCheckReport> {
+    // The rule for flashes looks at each frame.
+    const options = given.flashes ? { ...given, motion: true } : given
     const compiled = isFilm(film) ? await film.compile(options) : film
     const times = options.times ? [...options.times] : restingMoments(compiled, options.samples ?? 0)
     const { textSize = 0, emptySpace: emptyLimit = 0, emptySeconds = SPACE_SECONDS, flashSeconds = FLASH_SECONDS } = options
-    if (options.flashes && !options.motion) throw new Error('checkFilm: flashes looks at each frame. Set motion: true too')
     if (options.flashSeconds !== undefined && !options.flashes) throw new Error('checkFilm: flashSeconds needs flashes: true, which looks for things that show for a few frames')
     if (!(Number.isFinite(flashSeconds) && flashSeconds > 0)) throw new Error('checkFilm: flashSeconds is the seconds that a flash lasts at the most, such as 0.13')
     if (!(Number.isFinite(textSize) && textSize >= 0)) throw new Error('checkFilm: textSize is the least size of text in pixels of a frame that is 1080 high, such as 26. 0 turns the rule off')

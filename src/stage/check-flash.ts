@@ -278,9 +278,12 @@ export class FlashScan {
         this.found.push({ how, life, apart })
     }
 
-    /** Did another thing come after a frame, and is it there while this one flashes, and after it? */
-    private newcomer(after: number, { from, to, kind }: Life): boolean {
-        const { long } = this.frames, comes = (other: Life, end: number) => other.from > after && other.from <= from && end >= to && end - other.from + 1 >= long && (other.kind !== kind || kind === 0)
+    /**
+     * Did another thing come that stays? The next picture can come while the old one leaves, as in a crossfade, and a flash in
+     * place of it can end it. A like mark of a drawing is one that moved, or a lamp that is off.
+     */
+    private newcomer(after: number, { from, kind }: Life): boolean {
+        const { long, gone } = this.frames, comes = (other: Life, end: number) => other.from > after - gone && other.from <= from && end >= from - 1 && end - other.from + 1 >= long && (kind === 0 || other.kind !== kind)
         for (const lives of [this.nodes, this.marks] as Lives<unknown>[]) for (const other of lives.alive.values()) if (comes(other, other.seen)) return true
         return this.stays.some(({ life, to: end }) => comes(life, end))
     }
@@ -425,8 +428,8 @@ export class FlashScan {
             if (op.clips && op.clips.length > 0 || op.blend !== undefined && op.blend !== 'normal') continue
             let box: Bounds | null
             if (op.kind === 'image') {
-                // A picture of a shader that returns an alpha can be clear.
-                if (op.alpha < HIDES || (op.image.gpu?.data as { returns?: string } | undefined)?.returns === 'vec4') continue
+                // A picture of a shader that returns an alpha can be clear. The data of solids is made when it is read, so it is not.
+                if (op.alpha < HIDES || op.image.gpu?.painter === 'shader' && (op.image.gpu.data as ShaderData).returns === 'vec4') continue
                 box = imageOpBounds(op)
             } else {
                 if (!op.fill || op.fillAlpha < HIDES || op.path.length !== 1 || op.path[0]!.p.length > 80) continue

@@ -280,7 +280,7 @@ Frames:
   --empty-space <part> turns on the rule for empty space: the largest part of the frame that may stay empty in one piece for 4 seconds. Try 0.5.
   --empty-seconds <s> sets how long that rectangle must stay empty. Defaults to 4. Use with --empty-space.
   With --motion, text that leaves before a viewer can read it is a warning. --reading-speed sets the characters per second. The default is 20, and 0 turns the rule off.
-  --flashes turns on the rule for flashes, with --motion: a thing that comes back for a few frames after its scene, stays over a cut, or is there for a few frames only.
+  --flashes turns on --motion and the rule for flashes: a thing that comes back for a few frames after its scene, stays over a cut, or is there for a few frames only.
   --flash-seconds <s> sets how long a flash lasts at the most. Defaults to 0.13. Use with --flashes.
   --picture-report draws the film small, two pictures for each second, and reports a picture that stays the same while the voice speaks, a film with no dark side, and shots with nearly the same picture.
   --still-seconds <s> sets how long a picture may stay the same there. Defaults to 4, and 0 turns the rule off. Use with --picture-report.
@@ -1208,7 +1208,8 @@ async function parseCheckArgs(argv: string[]): Promise<CheckArgs> {
         } else if (arg === '--stepped') {
             stepped = true
         } else if (arg === '--flashes') {
-            flashes = true
+            // The rule looks at each frame.
+            flashes = motion = true
         } else if (arg === '--flash-seconds') {
             flashSeconds = Number(argv[++index])
             if (!Number.isFinite(flashSeconds) || flashSeconds <= 0) throw new Error('--flash-seconds needs the seconds that a flash lasts at the most, such as 0.13. Use it with --flashes')
@@ -1229,7 +1230,6 @@ async function parseCheckArgs(argv: string[]): Promise<CheckArgs> {
 
     if (inputs.length === 0) usage()
     // An option that does nothing without its switch hides a mistake.
-    if (flashes && !motion) throw new Error('--flashes looks at each frame. Add --motion')
     if (flashSeconds !== undefined && !flashes) throw new Error('--flash-seconds needs --flashes, which looks for things that show for a few frames')
     if (stillSeconds !== undefined && !pictureReport) throw new Error('--still-seconds needs --picture-report, which looks at the pictures of the film')
     return { inputs, themes, background, json, looks, explicitTheme, motion, contentTop, textMargin, textGap, textSize, emptySpace, emptySeconds, readingSpeed, flashes, flashSeconds, pictureReport, stillSeconds, stepped, solids }

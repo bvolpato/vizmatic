@@ -36,7 +36,7 @@ npm install vizmatic
    npx vizmatic check intro.ts --json
    npx vizmatic check intro.ts --motion --text-gap 0.3 --text-size 26 --empty-space 0.5 --json
    ```
-   `--motion` scans every frame for crossfade collisions (`film.text_overlap`), blank gaps (`film.blank`), and text that leaves too fast to read (`film.text_brief`). `--flashes` with it also finds things that flash for some frames at a border (`film.flash`). `--picture-report` draws a film of pictures small, and reports stretches where nothing changes while the voice speaks, a film with no dark side, and shots with the same picture. Pass `--content-top 200` when a pinned heading stays visible, `--stepped` for chapter decks, and `--look midnight,paper` to verify multiple looks.
+   `--motion` scans every frame for crossfade collisions (`film.text_overlap`), blank gaps (`film.blank`), and text that leaves too fast to read (`film.text_brief`). `--flashes` turns it on too, and finds things that flash for some frames at a border (`film.flash`). `--picture-report` draws a film of pictures small, and reports stretches where nothing changes while the voice speaks, a film with no dark side, and shots with the same picture. Pass `--content-top 200` when a pinned heading stays visible, `--stepped` for chapter decks, and `--look midnight,paper` to verify multiple looks.
 4. Inspect rendered stills and contact sheets visually before full video encoding:
    ```bash
    npx vizmatic film intro.ts --frame 2,5.5,9,12 --width 1280 --out stills

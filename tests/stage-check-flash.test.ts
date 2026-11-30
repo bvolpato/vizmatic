@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { checkFilm, circle, compileFilm, dynamic, fadeIn, fadeOut, film, flash, group, line, numbers, rect, shader, shots, text, type FilmCheckOptions, type Node, type Stage } from '../src/stage'
+import { checkFilm, circle, compileFilm, dynamic, fadeIn, fadeOut, film, flash, group, line, numbers, rect, rectPath, shader, shots, text, type FilmCheckOptions, type ImageOp, type Node, type Stage } from '../src/stage'
+import { FlashScan } from '../src/stage/check-flash'
 import { clock } from '../src/stage/track'
 
 const check = async (build: (s: Stage) => void, options: FilmCheckOptions = {}, fps = 30) => (await checkFilm(film({ fps, bloom: 0 }, build), { motion: true, readingSpeed: 0, ...options })).diagnostics
@@ -29,7 +30,7 @@ describe('a thing that comes back for some frames', () => {
         expect(await found(flashes)).toEqual([{ frames: [60, 61], message: 'The text "old a", the text "old b", the text "old c" and 5 more come back for 2 frames (0.07 s), 0.67 s after they left. A viewer sees a flash of them over the next picture. End them when their picture ends.' }])
         expect(await check(flashes)).toEqual([])
         expect(await found(pictures(() => false))).toEqual([])
-        await expect(check(flashes, { flashes: true, motion: false })).rejects.toThrow('checkFilm: flashes looks at each frame. Set motion: true too')
+        expect(await check(flashes, { flashes: true, motion: false })).toHaveLength(1)
         await expect(check(flashes, { flashSeconds: 0.2 })).rejects.toThrow('checkFilm: flashSeconds needs flashes: true')
         for (const flashSeconds of [0, -1, Number.NaN]) await expect(found(flashes, { flashSeconds })).rejects.toThrow('checkFilm: flashSeconds is the seconds that a flash lasts at the most, such as 0.13')
     })
@@ -39,6 +40,22 @@ describe('a thing that comes back for some frames', () => {
         for (const fps of [24, 30, 60, 120]) expect([await lasts(0.1, fps), await lasts(0.17, fps)], `${fps}`).toEqual([1, 0])
         expect([await lasts(1 / 12, 12), await lasts(2 / 12, 12)]).toEqual([1, 0])
         expect([await lasts(0.17, 30, { flashSeconds: 0.2 }), await lasts(0.07, 30, { flashSeconds: 0.04 })]).toEqual([1, 0])
+    })
+
+    it('is found however the next picture came', async () => {
+        const note = () => text('the note', { size: 60 }), ball = () => circle(60, { fill: 'red' }).at(300, 0), back = (s: Stage, node: Node) => { s.at(2.5, () => s.add(node)); s.at(2.5 + 2 / 30, () => s.remove(node)); s.at(6, () => {}) }
+        const ways: Record<string, (s: Stage) => void> = {
+            // It comes while the old one leaves, before it leaves, or under it.
+            crossfade: (s) => { const [a, b] = [note(), ball()]; s.add(a); s.wait(2); s.play(fadeOut(a), fadeIn(b), { duration: 0.5 }); s.wait(0.5); s.add(a.opacity(1)); s.wait(2 / 30); s.remove(a); s.wait(2) },
+            before: (s) => { const [a, b] = [note(), ball()]; s.add(a); s.at(1.9, () => s.add(b)); s.at(2, () => s.remove(a)); back(s, a) },
+            over: (s) => { const [a, b] = [image('0.1').set('z', 2), image('0.2')]; s.add(a); s.at(1.5, () => s.add(b)); s.at(2, () => s.remove(a)); back(s, a) },
+            // The old one comes in place of it.
+            'in place': (s) => { const [a, b] = [image('0.1'), image('0.2')]; s.add(a); s.at(2, () => { s.remove(a); s.add(b) }); s.at(2.5, () => { s.remove(b); s.add(a) }); s.at(2.5 + 2 / 30, () => { s.remove(a); s.add(b) }); s.at(5, () => {}) },
+            'in a drawing': (s) => { s.add(dynamic((t) => { const frame = Math.round(t * 30); return frame < 60 || frame === 75 || frame === 76 ? old() : Array.from({ length: 8 }, (_, k) => rect(60, 60, { fill: '#0af' }).at(k * 120 - 500, -200)) })); s.wait(5) },
+        }
+        for (const [way, build] of Object.entries(ways)) expect((await found(build)).map(({ frames }) => frames), way).toEqual([way === 'crossfade' ? [90, 91] : [75, 76]])
+        // What came a long time before is no next picture.
+        expect(await found((s) => { const [a, b] = [note(), ball()]; s.add(a); s.at(0.5, () => s.add(b)); s.at(2, () => s.remove(a)); back(s, a) })).toEqual([])
     })
 
     it('is not a flash where nothing else came, long after it left, or when it comes again', async () => {
@@ -51,6 +68,8 @@ describe('a thing that comes back for some frames', () => {
         }), `${signs}`).toEqual([])
         expect(await found(pictures((frame) => frame >= 100 && frame < 102))).toEqual([])
         for (const back of [(frame: number) => frame % 8 < 2, (frame: number) => [60, 61, 75, 76].includes(frame)]) expect(await found(pictures(back))).toEqual([])
+        // The lights of a disk, and a small one in place of them while they are off.
+        expect(await found((s) => { s.add(dynamic((t) => ([[0, 1], [1.4, 1.5]].some(([from, to]) => t >= from! && t < to!) ? Array.from({ length: 12 }, (_, k) => circle(10, { fill: '#0f0' }).at(k * 60 - 360, 0)) : [circle(3, { fill: '#555' }).at(0, 300)]))); s.wait(5) })).toEqual([])
         // A cursor blinks, and the screen is cleared soon after it came.
         expect(await found((s) => {
             const cursor = rect(20, 40, { fill: '#fff', stroke: null }), words = text('$ make test').at(0, 100)
@@ -115,7 +134,9 @@ describe('a thing that comes back for some frames', () => {
         expect(await run(false)).toEqual([{ frames: [45, 46], message: 'The text "the note" comes back for 2 frames (0.07 s), 0.5 s after it left. A viewer sees a flash of it over the next picture. End it when its picture ends.' }])
         expect(await run(true)).toEqual([])
         // Pictures with an alpha, with a clip or with a blend do not hide it.
-        for (const clear of [shader({ glsl: 'vec4 paint(vec2 at) { return vec4(0.0); }' }), image('0.0').set('blend', 'screen')]) expect(await found((s) => {
+        const cutOut = image('0.0')
+        cutOut.clipPath = rectPath(300, -100, 600, 200)
+        for (const clear of [shader({ glsl: 'vec4 paint(vec2 at) { return vec4(0.0); }' }), cutOut, image('0.0').set('blend', 'screen')]) expect(await found((s) => {
             const note = text('the note', { size: 60 })
             s.add(note, clear.set('z', 5))
             s.at(1, () => { s.remove(note); s.add(circle(40, { fill: 'red' }).at(400, 0)) })
@@ -284,14 +305,14 @@ describe('rows of a table that the GLSL reads', () => {
         return [...list.flat(), ...new Array<number>((32 - list.length) * 4).fill(0)]
     }
     let calls = 0
-    const table = (back: boolean, as: 'texture' | 'list', count = 12) => (s: Stage) => {
+    const table = (back: boolean, as: 'texture' | 'list', count = 12, seconds = 4) => (s: Stage) => {
         s.add(shader({
             name: 'room', ...(as === 'texture' ? { textures: { things: (t: number) => { calls++; return numbers(Float32Array.from(rows(t, back, count)), { size: [32, 1], channels: 4, smooth: false }) } } } : { uniforms: { things: (t: number) => { calls++; return Array.from({ length: 32 }, (_, k) => rows(t, back, count).slice(k * 4, k * 4 + 4) as unknown as [number, number, number, number]) } } }),
             // Sparks come and go, and they are meant.
             points: { sparks: { at: (t: number) => Array.from({ length: 20 }, (_, k): [number, number, number] => (Math.round(t * 30) % 50 === 0 ? [k, 1, 0] : [k, 9, -50])) } },
             camera: { eye: [0, -6, 2], target: [0, 0, 1] }, glsl: `vec3 light(Ray ray) { return ${as === 'texture' ? 'things(0)' : 'things[0]'}.rgb; }`,
         }))
-        s.wait(4)
+        s.wait(seconds)
     }
 
     it('come back for some frames, and some numbers that are those of before do not', async () => {
@@ -315,14 +336,22 @@ describe('rows of a table that the GLSL reads', () => {
 
     it('are read when a picture is made, and in each frame only after rows left', async () => {
         const count = async (build: (s: Stage) => void, options: FilmCheckOptions) => { calls = 0; await check(build, options); return calls }
-        const all = 4 * 30
         for (const as of ['texture', 'list'] as const) {
             const steady = (s: Stage) => { s.add(shader({ ...(as === 'texture' ? { textures: { things: () => { calls++; return numbers(Float32Array.from({ length: 128 }, (_, k) => k), { size: [32, 1], channels: 4 }) } } } : { uniforms: { things: () => { calls++; return Array.from({ length: 32 }, (_, k): [number, number, number, number] => [k, 1, 1, 1]) } } }), glsl: `vec3 paint(vec2 at) { return ${as === 'texture' ? 'things(0)' : 'things[0]'}.rgb; }` })); s.wait(4) }
             expect(await count(steady, { flashes: true }), as).toBe(await count(steady, {}))
-            const off = await count(table(true, as), {}), on = await count(table(true, as), { flashes: true })
+            const off = await count(table(true, as, 12, 10), {}), on = await count(table(true, as, 12, 10), { flashes: true })
             expect(on, as).toBeGreaterThan(off)
-            expect(on - off, as).toBeLessThan(all)
+            // It has 300 frames, and rows left two times, at 1.3 s and at 2.2 s.
+            expect(on - off, as).toBeLessThan(150)
         }
+    })
+
+    it('are not those of solids, whose data is made when somebody reads it', () => {
+        const gpu = { painter: 'solids', get data(): never { throw new Error('the data of the solids') } }
+        const picture = { kind: 'image', image: { src: '', width: 1920, height: 1080, gpu }, matrix: [1, 0, 0, 1, 0, 0], alpha: 1, node: circle(9) } as unknown as ImageOp
+        const scan = new FlashScan(1920, 1080, 30, 0.13)
+        for (let index = 0; index < 20; index++) scan.look([picture], index, true)
+        expect(scan.flashes(20)).toEqual([])
     })
 
     it('are on the marks of a shader that a check asks for, and the clock forgets them', async () => {
