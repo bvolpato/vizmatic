@@ -233,7 +233,7 @@ def master_advice(found, report):
         if found.mix["peak"] is None:
             said.append(f'{wrong}. Give "target": {{ "peak": {target["peak"]:g} }} in the mix of film.json: then the mix and the build hold it.')
         elif report["sound"] != "narration.wav":
-            said.append(f"{wrong}. Put the sound in again, which holds it: {found.next('resound')}.")
+            said.append(f"{wrong}. Put the sound in again: {found.next('resound')}. If it is still over, lower mix.loudness by {over + film.NEAR:.1f}.")
         else:
             said.append(f"{wrong}. Lower mix.loudness by {over + film.NEAR:.1f}.")
     return said

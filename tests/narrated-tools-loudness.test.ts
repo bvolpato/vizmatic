@@ -335,7 +335,7 @@ def film(levels, seconds=24.0, swell=None):
             "gain": [float(ride.gain[int((scene.start + scene.end) / 2 * 48000)]) for scene in scenes], "kept": ride.kept, "held": ride.held,
             "before": int(np.argmax(moments.loudest(np.zeros(len(place)))[0])), "after": int(np.argmax(moments.loudest(place)[0]))}
 print(json.dumps({"level": film([15.0, 15.0, 15.0]), "apart": film([6.0, 10.0, 15.0]), "rest": film([10.0, None, 14.5]), "far": film([0.0, 10.0, 25.0]), "short": film([6.0, 15.0, 6.0, 15.0], 5.0), "none": film([None, None]),
-                  "quiet": film([10.0, 10.0, 16.0, 10.0, 10.0]), "silent": film([10.0, 10.0, 25.0, 25.0, 10.0]),
+                  "quiet": film([10.0, 10.0, 16.0, 10.0, 10.0]), "groups": film([10.0, 10.0, 20.0, 20.0, 20.0]), "silent": film([10.0, 10.0, 25.0, 25.0, 10.0]),
                   "down": film([14.0, 10.0, 5.0, 13.0], swell={1: 4.0, 2: 0.0}), "up": film([10.0, 10.0, 15.0], swell={1: 4.0, 2: 8.0}), "even": film([10.0, 10.0, 10.0])}))`) as Record<string, { level: number; moves: number[]; under: (number | null)[]; speed: number; inside: number; middles: number[]; gain: number[]; kept: number | null; held: boolean; before: number; after: number }>
         const of = (name: string) => heard[name]!
         // Scenes that are near to each other have one level, in the middle of the target.
@@ -352,6 +352,11 @@ print(json.dumps({"level": film([15.0, 15.0, 15.0]), "apart": film([6.0, 10.0, 1
         // A move is half done in the pause between two scenes, which is the second before the next one.
         expect(of('apart').middles.length).toBeGreaterThan(0)
         for (const middle of of('apart').middles) expect(Math.abs(middle + 0.5)).toBeLessThan(0.1)
+        // Two groups of scenes that are far from each other are both brought inside, also where most scenes are in one of them.
+        for (const under of of('groups').under) {
+            expect(under).toBeGreaterThan(7.94)
+            expect(under).toBeLessThan(12.06)
+        }
         // A scene with no music moves nothing, and is not lifted.
         expect(of('rest').under[1]).toBeNull()
         expect(Math.abs(of('rest').gain[1]! - of('rest').level)).toBeLessThan(3)
@@ -418,7 +423,7 @@ print(json.dumps({"level": film([15.0, 15.0, 15.0]), "apart": film([6.0, 10.0, 1
         await writeFile(join(folder, 'film.json'), JSON.stringify({ output: 'Tiny-Film', mix: { seed: 3, loudness: -12, target: { peak: -9 } } }))
         const over = tool('loudness', folder, movie)
         expect(over.status).toBe(1)
-        expect(over.said.at(-1)).toMatch(/dB over the target of -9, after the codec\. Put the sound in again, which holds it: vizmatic narrated resound/)
+        expect(over.said.at(-1)).toMatch(/dB over the target of -9, after the codec\. Put the sound in again: vizmatic narrated resound .*If it is still over, lower mix\.loudness by [\d.]+\.$/)
         expect(over.stdout).toContain('note: the sound that is there is not the mix of now')
         // Without a mix there is nothing to measure.
         const empty = await filmFolder()

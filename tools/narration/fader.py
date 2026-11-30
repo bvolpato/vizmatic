@@ -113,7 +113,8 @@ def ride(voice, music, scenes, limits, measured):
     scored = [k for k, level in enumerate(levels) if level is not None]
     if not scored:
         return Ride(np.zeros(len(music), dtype=np.float32), 0.0, [0.0] * len(scenes), levels)
-    level = base([levels[k] for k in scored], low, high)
+    # Where most scenes are far away from the others, the level still leaves each near scene in the reach of its own move.
+    level = min(base([levels[k] for k in scored], low, high), min(levels[k] for k in scored) - low + MOST)
     places = (np.arange(len(music)) / meter.RATE) * FRAMES
     stretch = lambda gain: np.interp(places, np.arange(frames) + 0.5, gain).astype(np.float32)
     moments = Moments(music, scenes)
