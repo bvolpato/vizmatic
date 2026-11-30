@@ -538,7 +538,7 @@ The build runs these steps in the folder, in this order. It skips a step that ha
 3. `mix` places the recorded voice, background pad or score, and selected sound effects on the timeline. When an effect is on a mark of the picture, `marks` runs before it and reads the marks of the scenes. It writes `narration.wav`. The build reuses that file while the timing, mix settings, and authored WAVs are current.
 4. `beats` prints where each beat starts and ends, when the timing is new.
 5. `check` checks the layout of the film at rest and in every frame. A finding stops the build before the render, because a render takes minutes. `--allow-findings` builds with them.
-6. `cost` measures the frames of a film with a budget: `"render": { "mostCost": 1.2 }` in `film.json` is the most seconds that a frame may take. A moment over it stops the build before the render. A draft is not measured, and a film without a budget has no such step.
+6. `cost` measures the frames of a film with a budget: `"render": { "mostCost": 1.2 }` in `film.json` is the most seconds that a frame may take. A moment over it stops the build before the render, and `--allow-findings` builds with it. A moment that other programs or a machine with no GPU can have made slow is a warning. In a [batch](#many-films), one film at a time measures. A draft is not measured, and a film without a budget has no such step.
 7. The render writes the movie under its name, with the title, the chapters, and the captions inside it.
 8. `record` writes `<name>.timing.json` beside the movie: the timing that its picture was rendered with.
 
@@ -617,7 +617,7 @@ Every key has a default. `render` has the threads, and `"solids": "cpu"` or `"gp
 
 `"render": { "jobs": "auto" }` renders the movie in [parts](exporting.html#a-movie-in-parts), in some processes at a time, and a number in place of `"auto"` sets how many. Use it for a film with heavy frames. `--jobs` of the build replaces it, and `--jobs 1` is one process. `workers` and `draftWorkers` are the raster threads of all processes together.
 
-`"render": { "mostCost": 1.2 }` is the most seconds that [one frame may take](exporting.html#what-the-frames-cost). A build of the delivered movie measures the film before the render and stops when a moment is over it, and `npx vizmatic narrated cost .` ends with an exit code.
+`"render": { "mostCost": 1.2 }` is the most seconds that [one frame may take](exporting.html#what-the-frames-cost). A build of the delivered movie measures the film before the render and stops when a moment is surely over it, and `npx vizmatic narrated cost .` ends with an exit code.
 
 ## Sound
 

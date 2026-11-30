@@ -665,7 +665,10 @@ export class CompiledFilm {
         }
     }
 
-    /** The draw list at a time, and what its JavaScript takes. */
+    /**
+     * Internal. The draw list at a time, and what its JavaScript takes. `vizmatic film --cost` calls it, and it can change.
+     * @internal
+     */
     costOf(time: number, part: typeof clock.part = null): { frame: Frame; spent: readonly Spent[] } {
         const spent: Spent[] = clock.spent = []
         try {

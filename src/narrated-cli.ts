@@ -19,6 +19,7 @@ import { readFile } from 'fs/promises'
 import { basename, join, relative, resolve } from 'path'
 import { fileURLToPath } from 'url'
 import { filmHashes, lastWrite, movieState, POSTER_SOURCE, removeBuildRecord, writeBuildRecord, type CheckFinding, type FilmMovie, type MovieState } from './narrated-record'
+import type { FilmCost } from './film-cost'
 import type { Quality } from './stage/export'
 import { LOOKS, type LookName } from './stage/look'
 import { narration, type NarrationTiming } from './stage/narration'
@@ -121,6 +122,8 @@ export type NarratedStep = (
     | { kind: 'run'; label: string; command: string; args: string[]; words: string[]; env?: Record<string, string> }
     /** The layout check of a build. A finding stops the build, unless the author allows findings. */
     | { kind: 'check'; label: string; command: string; args: string[]; words: string[]; allowFindings: boolean }
+    /** The budget of a build. A frame that is too slow stops the build, unless the author allows findings. */
+    | { kind: 'cost'; label: string; command: string; args: string[]; words: string[]; allowFindings: boolean }
 ) & {
     /** For a step of a build: why it runs. */
     why?: string
@@ -274,6 +277,15 @@ function costArgs(request: NarratedRequest, film: NarratedParticulars, more: rea
     return ['film', film.entry, '--cost', '--look', film.look, ...(most === undefined ? [] : ['--most-cost', String(most)]), ...solidsArgs(request, film), ...more]
 }
 
+/** The step of a build that measures the frames before the render, with what the render has. */
+function costStep(request: NarratedRequest, film: NarratedParticulars, self: readonly string[], more: readonly string[], draft: boolean): NarratedStep {
+    const { label, command, args, words } = vizmatic(self, 'cost', costArgs(request, film, more))
+    return {
+        kind: 'cost', label, command, args, words, allowFindings: request.options.has('--allow-findings'),
+        ...(draft ? { skip: `a draft draws fewer samples. To measure the delivered movie: vizmatic narrated cost ${request.shown}` } : { why: `film.json says that a frame takes ${film.render.mostCost} s at the most` }),
+    }
+}
+
 function checkArgs(request: NarratedRequest, film: NarratedParticulars, more: readonly string[] = []): string[] {
     return ['check', film.entry, '--look', film.look, ...film.check, ...solidsArgs(request, film), ...more]
 }
@@ -341,11 +353,12 @@ export function buildSteps(request: NarratedRequest, film: NarratedParticulars, 
     const check = checkArgs(request, film, ['--motion'])
     const range = partial ? sceneRange(film, target.scenes) : undefined
     const movie = join('dist', `${target.name}.mp4`)
+    // The render takes the dither options as they are, in the order given: its last one decides.
+    const dither = [...request.options.keys()].filter((name) => name === '--dither' || name === '--no-dither')
     const render = vizmatic(self, 'render', [
         'film', film.entry, '--name', target.name, '--quality', target.quality, '--out', 'dist', '--look', film.look, '--format', 'mp4', '--workers', workers, ...(jobs === '1' ? [] : ['--jobs', jobs]), '--audio', 'narration.wav', ...solidsArgs(request, film),
         ...(range ? ['--range', `${range[0]}:${range[1]}`] : []),
-        // The render takes the dither options as they are, in the order given: its last one decides.
-        ...[...request.options.keys()].filter((name) => name === '--dither' || name === '--no-dither'),
+        ...dither,
     ], partial ? { VIZMATIC_SCENES: target.scenes.join(',') } : undefined)
     const again = `vizmatic narrated beats ${request.shown}`
     const composed = score ?? { ran: film.score?.current === false, moved: film.score?.moves ?? false }
@@ -365,10 +378,7 @@ export function buildSteps(request: NarratedRequest, film: NarratedParticulars, 
         partial
             ? { kind: 'check', label: 'check', command: node!, args: [...script, ...check], words: ['vizmatic', ...check], allowFindings: true, skip: `a check of some scenes would report the other scenes as empty frames. To check the film: vizmatic narrated check ${request.shown} --motion` }
             : { kind: 'check', label: 'check', command: node!, args: [...script, ...check], words: ['vizmatic', ...check], allowFindings: request.options.has('--allow-findings'), why: 'the picture can change with any file of the film' },
-        ...(film.render.mostCost === undefined ? [] : [{
-            ...vizmatic(self, 'cost', costArgs(request, film, ['--quality', target.quality])),
-            ...(target.draft ? { skip: `a draft draws fewer samples. To measure the delivered movie: vizmatic narrated cost ${request.shown}` } : { why: `film.json says that a frame takes ${film.render.mostCost} s at the most` }),
-        }]),
+        ...(film.render.mostCost === undefined ? [] : [costStep(request, film, self, ['--quality', target.quality, '--workers', workers, ...dither], target.draft)]),
         // The render writes the movie under its own name. No step writes to the path of another movie.
         { ...render, why: partial ? `a draft of ${target.scenes.join(', ')} alone` : target.draft ? 'a draft of the whole film' : 'the delivered movie' },
         { ...tool('record', request.folder, [movie]), ...(partial ? { skip: 'a movie of some scenes has no timing of its own' } : { why: 'the movie keeps the timing of its picture, for the resound and sync steps' }) },
@@ -555,19 +565,51 @@ export function checkOutcome(report: CheckReport, allowFindings: boolean): { lin
     return { lines, stop: `the check has ${lines.length} finding(s), so the build stops before the render. Fix them, or build with them: add --allow-findings` }
 }
 
-/** Run the layout check of a build. The findings are in what it returns, and so is the reason to stop the build. */
-async function runCheck(step: Extract<NarratedStep, { kind: 'check' }>, request: NarratedRequest, runner: StepRunner): Promise<{ findings: CheckFinding[]; stop?: string }> {
-    const result = await runCommand(step.command, [...step.args, '--json'], request, runner, stepEnvironment(request), true)
-    let report: CheckReport | undefined
-    const stdout = result.stdout
+/** The report that a command printed as JSON. The film can print before it. */
+function reportIn<T>(stdout: string, right: (parsed: T) => boolean): T | undefined {
     for (let start = stdout.indexOf('{'); start >= 0; start = stdout.indexOf('{', start + 1)) {
         try {
-            const parsed = JSON.parse(stdout.slice(start)) as CheckReport
-            if (parsed && Array.isArray(parsed.files)) { report = parsed; break }
+            const parsed = JSON.parse(stdout.slice(start)) as T
+            if (parsed && right(parsed)) return parsed
         } catch {
             // Skip earlier braces printed by user code before the JSON report.
         }
     }
+    return undefined
+}
+
+/**
+ * What the budget of a build says, and if the build stops. A moment that other programs or a machine with no GPU can have
+ * made slow is a warning: a build must not stop for what the film is not.
+ */
+export function budgetOutcome(cost: Pick<FilmCost, 'over' | 'unsure' | 'mostCost'>, allowFindings: boolean): { lines: string[]; stop?: string } {
+    const sure = cost.over - cost.unsure, lines = cost.unsure > 0 ? [`cost: warning: ${cost.unsure} moment${cost.unsure === 1 ? '' : 's'} over ${cost.mostCost} s ${cost.unsure === 1 ? 'does' : 'do'} not count, because other programs or a machine with no GPU can be the reason`] : []
+    if (sure === 0) return { lines: [...lines, `cost: no ${cost.unsure > 0 ? 'other ' : ''}moment takes more than ${cost.mostCost} s`] }
+    const said = `${sure} moment${sure === 1 ? ' takes' : 's take'} more than ${cost.mostCost} s`
+    if (allowFindings) return { lines: [...lines, `cost: ${said}, allowed by --allow-findings`] }
+    return { lines, stop: `${said}, so the build stops before the render. Make them faster, raise render.mostCost in film.json, or build with them: add --allow-findings` }
+}
+
+/** Measure the frames of a build. The table goes to the log, and the reason to stop the build is in what it returns. */
+async function runCost(step: Extract<NarratedStep, { kind: 'cost' }>, request: NarratedRequest, runner: StepRunner): Promise<string | undefined> {
+    const release = await runner.turn?.(step.label)
+    try {
+        const result = await runCommand(step.command, [...step.args, '--json'], request, runner, stepEnvironment(request), true)
+        if (runner.signal?.aborted) throw stopped()
+        const report = reportIn<{ films: (FilmCost & { source: string })[] }>(result.stdout, ({ films }) => Array.isArray(films)), cost = report?.films[0]
+        if (!cost) throw failure(step, result) ?? new Error('the cost printed no report')
+        const { costLines } = await import('./film-cost'), outcome = budgetOutcome(cost, step.allowFindings)
+        for (const line of [...costLines(cost.source, cost), ...outcome.lines]) runner.line(line)
+        return outcome.stop
+    } finally {
+        release?.()
+    }
+}
+
+/** Run the layout check of a build. The findings are in what it returns, and so is the reason to stop the build. */
+async function runCheck(step: Extract<NarratedStep, { kind: 'check' }>, request: NarratedRequest, runner: StepRunner): Promise<{ findings: CheckFinding[]; stop?: string }> {
+    const result = await runCommand(step.command, [...step.args, '--json'], request, runner, stepEnvironment(request), true)
+    const { stdout } = result, report = reportIn<CheckReport>(stdout, ({ files }) => Array.isArray(files))
     if (!report) {
         // The check prints its reason as the report. A log of a batch must hold it.
         if (runner.log !== undefined && stdout) runner.line(stdout.trim())
@@ -701,6 +743,9 @@ export async function runBuild(request: NarratedRequest, self: readonly string[]
                         const outcome = await runCheck(step, request, runner)
                         findings = outcome.findings
                         if (outcome.stop) throw new BuildError(outcome.stop, step.label, outcome.findings)
+                    } else if (step.kind === 'cost') {
+                        const stop = await runCost(step, request, runner)
+                        if (stop) throw new BuildError(stop, step.label, findings)
                     } else {
                         await runStep(step, request, runner)
                     }

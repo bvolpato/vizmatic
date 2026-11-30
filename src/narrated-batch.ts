@@ -249,14 +249,14 @@ export function batchTable(films: readonly FilmReport[]): string {
     ].join('\n')
 }
 
-/** One film at a time for the steps that take the whole machine: the voice model is one of them. */
+/** One film at a time for the steps that take the whole machine: the voice model, and the cost, which is wrong beside another one. */
 export function turns(): (label: string) => Promise<() => void> {
-    let last: Promise<void> = Promise.resolve()
+    const last = new Map<string, Promise<void>>([['voice', Promise.resolve()], ['cost', Promise.resolve()]])
     return async (label) => {
-        if (label !== 'voice') return () => {}
-        const before = last
+        const before = last.get(label)
+        if (!before) return () => {}
         let give = () => {}
-        last = new Promise((done) => { give = done })
+        last.set(label, new Promise((done) => { give = done }))
         await before
         return give
     }

@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'fs/pr
 import { tmpdir } from 'os'
 import { join, resolve } from 'path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { movieOptions, buildReport, buildSteps, checkOutcome, findingLines, movieName, parseNarratedArgs, planNarrated, stepLine, stillTimes, type NarratedParticulars, type NarratedStep } from '../src/narrated-cli'
+import { budgetOutcome, movieOptions, buildReport, buildSteps, checkOutcome, findingLines, movieName, parseNarratedArgs, planNarrated, stepLine, stillTimes, type NarratedParticulars, type NarratedStep } from '../src/narrated-cli'
 import { startPreview, type PreviewHandle } from '../src/stage/preview/server'
 
 // Every step checks the files of the film with a Python tool first, which uv runs.
@@ -73,6 +73,21 @@ const timing = {
         { id: 'close', beats: [{ say: 'Three.', duration: 1.5, hold: 0.5, words: [word('Three', 0.1)] }] },
     ],
 }
+
+describe('the budget of a build', () => {
+    it('stops for a frame that the film makes slow, and warns of one that other programs can have made slow', () => {
+        expect(budgetOutcome({ over: 0, unsure: 0, mostCost: 1.2 }, false)).toEqual({ lines: ['cost: no moment takes more than 1.2 s'] })
+        const warned = budgetOutcome({ over: 2, unsure: 2, mostCost: 1.2 }, false)
+        expect(warned.stop).toBeUndefined()
+        expect(warned.lines).toEqual(['cost: warning: 2 moments over 1.2 s do not count, because other programs or a machine with no GPU can be the reason', 'cost: no other moment takes more than 1.2 s'])
+        const stops = budgetOutcome({ over: 3, unsure: 1, mostCost: 1.2 }, false)
+        expect(stops.stop).toBe('2 moments take more than 1.2 s, so the build stops before the render. Make them faster, raise render.mostCost in film.json, or build with them: add --allow-findings')
+        expect(stops.lines).toHaveLength(1)
+        const allowed = budgetOutcome({ over: 1, unsure: 0, mostCost: 1.2 }, true)
+        expect(allowed.stop).toBeUndefined()
+        expect(allowed.lines).toEqual(['cost: 1 moment takes more than 1.2 s, allowed by --allow-findings'])
+    })
+})
 
 describe('the steps of vizmatic narrated', () => {
     it('builds a film in one command: the voice, the mix, the beat list, the check with motion, the render, and the record of its timing', () => {
@@ -202,7 +217,9 @@ describe('the steps of vizmatic narrated', () => {
         // With a budget in film.json, a build of the delivered movie measures before it renders. A draft does not.
         const budget = { render: { workers: 6, draftWorkers: 3, mostCost: 1.2 } }, labels = (argv: string[]) => plan(argv, budget).map((step) => step.label)
         expect(labels(['build', '.']).slice(-3)).toEqual(['cost', 'render', 'record'])
-        expect(words(plan(['build', '.', '--quality', 'high'], budget)).at(-3)).toBe('vizmatic film film.ts --cost --look midnight --most-cost 1.2 --quality high')
+        // It has the threads and the dither of the render.
+        expect(words(plan(['build', '.', '--quality', 'high', '--workers', '4', '--no-dither'], budget)).at(-3)).toBe('vizmatic film film.ts --cost --look midnight --most-cost 1.2 --quality high --workers 4 --no-dither')
+        expect(plan(['build', '.', '--allow-findings'], budget).at(-3)).toMatchObject({ kind: 'cost', allowFindings: true })
         expect(plan(['build', '.', '--draft'], budget).at(-3)!.skip).toBe('a draft draws fewer samples. To measure the delivered movie: vizmatic narrated cost .')
         expect(plan(['build', '.', '--draft'], budget).at(-3)!.label).toBe('cost')
         // Who draws the solids is the same for the check, the render and the stills. The option of a command comes first.

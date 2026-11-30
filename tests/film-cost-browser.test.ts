@@ -1,7 +1,7 @@
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { filmCost } from '../src/film-cost'
-import { compileFilm, film, shader, type ShaderOptions } from '../src/stage'
+import { compileFilm, dynamic, film, rect, shader, type ShaderOptions } from '../src/stage'
 import { gpuPicturesOf } from '../src/stage/frame-cost'
 import { GpuPictures } from '../src/stage/gpu-pictures'
 
@@ -34,6 +34,20 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('the cost of a shader
         expect(inTime[1]!.compile).toBe(0)
         expect(inTime[2]!.compile).toBe(0)
         expect(cost.render!.start).toBeGreaterThanOrEqual(inTime[0]!.compile)
+    }, 120_000)
+
+    it('counts a picture at rest behind a mark that moves one time', async () => {
+        const made = await compileFilm(film({ width: 320, height: 180, fps: 30, bloom: 0, background: '#000000' }, (s) => {
+            s.add(shader({ name: 'rock', samples: 16, glsl: half.replace('fract(time)', '0.5') }))
+            s.add(dynamic((time) => rect(20 + 20 * time, 20, { fill: '#ff8800' })))
+            s.wait(3)
+        }))
+        const cost = await filmCost(made, { every: 1, ffmpegPath: '/missing/ffmpeg' }), inTime = [...cost.moments].sort((a, b) => a.time - b.time)
+        for (const one of inTime) expect(one).toMatchObject({ gpu: 0, still: false, pictures: [{ name: 'rock', rests: true }] })
+        // It is drawn at the first moment of the film, and it is there for the others.
+        expect(inTime[0]!.once).toBeGreaterThan(0)
+        expect(inTime.slice(1).map(({ once }) => once)).toEqual([0, 0])
+        expect(cost.render!.start).toBeGreaterThanOrEqual(inTime[0]!.once)
     }, 120_000)
 
     it('draws the same bytes with and without the question, and forgets the question', async () => {
