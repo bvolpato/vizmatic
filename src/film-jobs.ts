@@ -298,7 +298,7 @@ export async function renderFilmJobs(compiled: CompiledFilm, outputPath: string,
             })
             return {
                 width: plan.width, height: plan.height, frameCount: joined.frameCount, duration: joined.duration, fps: plan.fps, bytes: joined.bytes,
-                outputPath: joined.outputPath, audioIncluded: joined.audioIncluded, h264Encoder: isHardware(plan.encoder) ? plan.encoder : 'libx264',
+                outputPath: joined.outputPath, audioIncluded: joined.audioIncluded, ...(joined.sound && { sound: joined.sound }), h264Encoder: isHardware(plan.encoder) ? plan.encoder : 'libx264',
                 title: compiled.title, workers: jobWorkers(options.workers, jobs) * jobs, motionBlur: plan.motionBlur, codec: 'h264',
                 backend: plan.backend, backendReason: plan.backendReason, ...paintOf(plan), jobs, parts: parts.length,
             }

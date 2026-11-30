@@ -64,9 +64,27 @@ class Film:
             "chimes": mix.get("chimes"),
             "effects": mix.get("effects"),
             # -13 and -13.0 are one level, and a mix does not go stale when one is written as the other.
-            "music": {key: value if key == "wav" else float(value) for key, value in {**checks.MUSIC, **mix["music"]}.items()} if "music" in mix else None,
+            "music": {key: value if isinstance(value, str) else float(value) for key, value in {**checks.MUSIC, **mix["music"]}.items()} if "music" in mix else None,
             "polish": mix.get("polish", False),
-            "loudness": float(mix["loudness"]) if "loudness" in mix else None,
+            # A film that names its loudness in the target only is made at that loudness.
+            "loudness": next((float(given["loudness"]) for given in (mix, mix.get("target", {})) if "loudness" in given), None),
+            "peak": float(mix["target"]["peak"]) if "peak" in mix.get("target", {}) else None,
+            # The target is what a mix is measured against, so a change of it is a new mix only where the mix follows it.
+            "under": self.target["under"] if mix.get("music", {}).get("level") == "auto" else None,
+        }
+
+    @property
+    def target(self):
+        """What the mix is measured against: how far the music is under the voice, the loudness, and the true peak. A pad is
+        a floor under the film and not a score, so with no target of its own it is only held off the voice."""
+        mix = self.given.get("mix", {})
+        given = mix.get("target", {})
+        low, high = given.get("under", checks.TARGET["under"])
+        scored = "music" in mix or self.plan is not None
+        return {
+            "under": [float(low), float(high) if scored or "under" in given else None],
+            "loudness": float(given.get("loudness", mix.get("loudness", checks.TARGET["loudness"]))),
+            "peak": float(given.get("peak", checks.TARGET["peak"])),
         }
 
     @property
@@ -293,7 +311,7 @@ def mix_record(root):
 
 def mix_inputs(found):
     """A short name for all that a mix is made from: the timing, the mix of film.json, and the tools that mix."""
-    names = ("mix.py", "soundbed.py", "studio.py", "checks.py", "film.py", "sounds.py", "foley.py", "acoustics.py")
+    names = ("mix.py", "soundbed.py", "studio.py", "checks.py", "film.py", "sounds.py", "foley.py", "acoustics.py", "meter.py", "fader.py")
     tools = hashlib.sha256(b"".join((Path(__file__).parent / name).read_bytes() for name in names)).hexdigest()
     path = found.root / checks.MARKS
     # A mark that moves moves its sound. A film with no effect on a mark does not read the file.

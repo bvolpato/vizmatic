@@ -9,7 +9,8 @@ These tools make the sound of a narrated film and check the result. `vizmatic na
 | `draft.py` | `draft` | Writes a timing with estimated times and no sound, for a look at the scenes without the voice model. Beside a measured timing, it writes `timing.draft.json` and leaves `timing.json`. |
 | `score.py` | `score` | Composes the score of `score.json`. It puts the moments of the plan on the beat, prints how far each one moved, and writes `audio/score.wav`, or the WAV that `mix.music` names. A comment in the WAV says what it was composed from. |
 | (the command line) | `marks` | Compiles the film and writes the marks of the scenes, from `c.mark`, to `audio/marks.json`. The mix reads it when an effect is on a mark, and the score when the plan names one. |
-| `mix.py` | `mix` | Lays the takes on the timeline, adds the pad of `soundbed.py` or the score of the film, and the selected effects or legacy chimes, and writes `narration.wav`. It writes `audio/mix.json`, which says what the mix was made from. |
+| `mix.py` | `mix` | Lays the takes on the timeline, adds the pad of `soundbed.py` or the score of the film, and the selected effects or legacy chimes, and writes `narration.wav`. It writes `audio/mix.json`, which says what the mix was made from, and prints the report of `loudness.py`. `--json` prints it as data. |
+| `loudness.py` | `loudness` | Measures `narration.wav`, or with `--movie` the sound of a movie after its codec: the loudness, the true peak, and for each scene the voice, the music under it, the nearest beat and the loudest effect. It says what to change, and fails when something is outside `mix.target`. |
 | `beats.py` | `beats` | Prints where each beat starts and ends, or the spoken words of a scene with their times. |
 | `transcribe.py` | `transcribe` | Transcribes each take with `faster-whisper` and shows the words that differ from the script. |
 | `record.py` | a step of `build` | Writes `<name>.timing.json` beside a rendered movie: the timing that its picture was rendered with, and the hash of the picture. |
@@ -18,7 +19,7 @@ These tools make the sound of a narrated film and check the result. `vizmatic na
 | `probe.py` | `probe` | Prints the streams, the chapters, the caption count and the hash of a movie, and if its picture was rendered with the timing of the folder. |
 | `resound.py` | `resound` | Puts a new `narration.wav` into a rendered movie without a new render of the picture. |
 
-`checks.py` holds the checks of the files, in one place. Its `SOUND_EFFECTS` metadata shares the names, descriptions, durations, and default gains without audio dependencies. `film.py` holds what the tools share: the checked film, the place of each beat on the timeline, the records of a mix and of a picture, and how a tool reads its options. `soundbed.py` makes the pad and the first five effects. `foley.py` makes the others, from `acoustics.py`, which has modes, noise that moves, many small events, and the room. `sounds.py` lays them on the timeline, with their length, their place and their distance, and makes room in the beds for the voice. `soundsheet.py` writes the page of `vizmatic sounds sheet`. `studio.py` makes room for a voice in a score, and polishes a voice. The score step has six modules: `tempo.py` puts words on the beat, `harmony.py` reads chords and leads voices, `forms.py` gives each section its shape and its breaths, and keeps its rests, its stops and its hits, `compose.py` writes the notes, `instruments.py` plays them, and `desk.py` mixes them. The first three and `compose.py` have no dependency. The checks use `tempo.py` and `harmony.py`.
+`checks.py` holds the checks of the files, in one place. Its `SOUND_EFFECTS` metadata shares the names, descriptions, durations, and default gains without audio dependencies. `film.py` holds what the tools share: the checked film, the place of each beat on the timeline, the records of a mix and of a picture, and how a tool reads its options. `soundbed.py` makes the pad and the first five effects. `foley.py` makes the others, from `acoustics.py`, which has modes, noise that moves, many small events, and the room. `sounds.py` lays them on the timeline, with their length, their place and their distance, and makes room in the beds for the voice. `soundsheet.py` writes the page of `vizmatic sounds sheet`. `studio.py` makes room for a voice in a score, and polishes a voice. `meter.py` is the meter (ITU-R BS.1770). `fader.py` finds the levels of `"level": "auto"`. The score step has six modules: `tempo.py` puts words on the beat, `harmony.py` reads chords and leads voices, `forms.py` gives each section its shape and its breaths, and keeps its rests, its stops and its hits, `compose.py` writes the notes, `instruments.py` plays them, and `desk.py` mixes them. The first three and `compose.py` have no dependency. The checks use `tempo.py` and `harmony.py`.
 
 - Every tool checks the files of the film before it does anything, so a mistake in a file is one line and never a stack. This holds for a `timing.json` that was changed by hand too.
 - A tool refuses an option that it does not have.
@@ -51,7 +52,7 @@ In `script.json`, `timeline.pause` is the silence between the title card and the
 - The pad rises to 15 dB below the voice only in a pause longer than about 1 second. `pause` sets this.
 - The pad rises to 10 dB below the voice under a title card and after the last word. `card` sets this. Each rise is one entry of `swells`.
 - The pad has no loop. The chord changes where a beat of the narration starts, a seeded random walk picks each chord from nine, and each scene has its own texture. `seed` picks the walk. Without a seed, the name of the film picks it, so two films do not share their chords.
-- An agent cannot hear the mix. `mix.py` prints the levels, and writes the voice alone, the pad alone and the mix before the loudness pass under `stills/`. Check the pitch of the pad in `stills/bed-only.wav`.
+- An agent cannot hear the mix. `mix.py` prints how loud it is, and writes the voice, the pad and the effects alone, and the mix before the loudness pass, under `stills/`. Check the pitch of the pad in `stills/bed-only.wav`.
 
 ## The mix in film.json
 
@@ -96,7 +97,7 @@ A chime also takes `gain` (0.11 by default), `notes` (three frequencies in hertz
 | Key | What it is | Default |
 |---|---|---|
 | `wav` | A mono or stereo WAV, as a path relative to `film.json`. It starts with the film. | none |
-| `level` | The level of the score, in decibels below the voice. | -13 |
+| `level` | The level of the score, in decibels below the voice. `"auto"` finds the one that brings each scene inside `mix.target`. | -13 |
 | `carve` | Decibels that the score gives up in the band of the voice, in the middle of the image, while the voice speaks. | 9 |
 | `duck` | Decibels that the whole score gives up while the voice speaks. | 1.5 |
 | `attack` | Seconds in which the score makes room before a word, when it has come back all the way. | 2 |
@@ -111,7 +112,9 @@ The middle and the sides of a score are the sum and the difference of its two ch
 
 No step needs the WAV before the mix, so a score can be composed to `timing.json`. When the lengths of the score and of the film differ by more than 0.25 seconds, `mix.py` prints both. A longer score fades out over the last 2 seconds of the film.
 
-The levels are averages over the parts of the score that sound. `mix.py` prints the levels in the band of the voice, and each beat where the score is less than 18 dB below the voice there. Its last line names the beat where the score is nearest. It says so when the score is less than 18 dB below the voice in that band on average, or less than 10 dB in one beat. The loudness pass uses one gain and a limiter, so it does not change the difference between two scenes.
+The levels are averages over the parts of the score that sound. The loudness pass uses one gain and a limiter, so it does not change the difference between two scenes.
+
+With `"level": "auto"`, `fader.py` measures the score at a level of 0 under each scene. It takes the level that leaves the least outside the target and puts the music near its middle. A scene that is still outside gets a move beside it, to 0.3 LU inside the limit and 6 dB at most. A move is a raised cosine over two seconds for each decibel and 4 seconds or more, with its middle in the pause between the two scenes. Two moves beside a short scene get longer until their sum is not faster than 1 dB in a second. The levels are found in some turns, because a move takes a part of the words at its sides. A scene with no music is on the way from one scene to the next.
 
 ### A score that the step composes
 
@@ -123,7 +126,7 @@ The levels are averages over the parts of the score that sound. `mix.py` prints 
 - **The desk.** A section is played by itself. `desk.CHANNELS` has the filter, the equalizer, the width and the sends of each part, and its level beside the other parts. The parts that stay are measured and set to that level. A drum has a fixed gain, and the kit is pressed and put back under itself. Then the section gets its loudness, from -32.5 LUFS at energy 0 to -11 at energy 1, what `desk.NEAR` adds to a tense mood, and the shape of `forms.py`, before the whole score is set to its peak. `desk.correction` moves the balance of a section a part of the way to the balance of a record, by 4 dB at most. A stop shuts the music by 60 dB in a twentieth of a second, and its reverb by 30 dB in three tenths. Before an impact, `forms.hush` takes 10 dB from both for about two seconds, and from the riser.
 - **The breaths.** `compose.sentences` finds the ends of the sentences: the times of a voice have no punctuation, so it counts the words of the text. `forms.breaths` steps back at some of them, by 5 dB at most.
 - **The mark.** The WAV has a RIFF comment: a name for the times of the voice, the plan, the seed and the tools, a second name for all of that without the tools, and the hash of the samples. The second name tells a plan with `"keep": true` if its WAV is of this timing. The mark stays with the file in another clone. A WAV with no mark, or whose samples changed, is music that the author chose. The step leaves it, and `film.score_state` calls it current.
-- **The level.** A composed score with no `mix.music.level` gets the level at which the voice is clear by half a decibel more than `mix.py` asks for: 18 dB on average and 10 dB in the nearest beat, in the band of the voice.
+- **The level.** A composed score with no `mix.music.level` gets the level at which it is 18.5 dB under the voice on average and 10.5 dB in the nearest beat, in the band of the voice (300 to 4000 hertz). That is quieter than `mix.target` in most films, and it stays so that a film keeps its sound. `"level": "auto"` follows the target.
 - **The memory.** A score takes about 1.6 GB for 5 minutes of film, and 6 GB for one scene of 15 minutes. The parts of a section are summed as they are made.
 
 To hear one part, or to change a level, edit `desk.CHANNELS` and compose again. A change of a tool makes each score stale, beside one whose plan has `"keep": true`.
@@ -132,7 +135,21 @@ To hear one part, or to change a level, edit `desk.CHANNELS` and compose again. 
 
 `"polish": true` gives the voice the chain of a studio: less rumble and mud, more presence and air, a tamed "s", an even level, and a small room. The level and the time of the voice stay. It works with the pad and with a score.
 
-`"loudness"` is the loudness of the mix in LUFS. The default is -16. Use -14 for a copy that goes to a video site. With a score, the mix is measured after the limiter and corrected one time. When it is more than 0.5 LU from the loudness, the step says so.
+`"loudness"` is the loudness of the mix in LUFS. The default is -16. Use -14 for a copy that goes to a video site. With a score, the mix is measured after the limiter and corrected one time.
+
+### The target
+
+`"target"` is what the mix is measured against. Each key is optional.
+
+| Key | What it is | Default |
+|---|---|---|
+| `under` | How far the music of a scene may be under the voice, in LU: the nearest and the farthest. A pad is judged by the nearest only, until the film gives this key. | [8, 12] |
+| `loudness` | The loudness of the film in LUFS. The mix is made at it when `mix.loudness` does not say another. | `mix.loudness`, or -14 |
+| `peak` | The highest true peak in dBFS, of `narration.wav` and of the movie after its codec. With this key, the limiter of the mix is set again until it holds. | -1.5 |
+
+`meter.py` is the meter of ITU-R BS.1770: the weighting, the sum of the channels, blocks of 400 ms, the gate at -70 LUFS and the one 10 LU under the rest, and the true peak at four times the rate. A track of one channel is measured as it plays, at both sides. Over a scene, the meter reads the samples of the words of `timing.json`, weighted before they are cut, so the voice and the music have the same samples. Music that is more than 30 LU under the voice is no music. Each scene has the gain that the loudness pass gave it, so the table says how loud a part is in the film. `resound.py` and the build read the true peak with the `ebur128` filter of FFmpeg.
+
+A scene is outside when it is 0.05 LU over a limit, and the loudness when it is 0.5 LU off. There is no check of the band of the voice. In the 439 beats of 13 delivered films, the music is 6.3 dB or more under the voice in that band, and the figure there is never more than 3.2 dB smaller than the one of the meter. So the near limit of `under` protects the words.
 
 ### Sound effects
 

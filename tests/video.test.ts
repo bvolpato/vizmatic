@@ -4,6 +4,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { afterEach, describe, expect, it } from 'vitest'
 import React from 'react'
+import { measureTruePeak } from '../src/audio-peak'
 import { defineAnimation, hold, tween, type AnimationFrameContext } from '../src/timeline'
 import { renderAnimationVideo, renderRgbaVideo, resolveH264Encoder, videoFrameSchedule } from '../src/video'
 import { aacWaveformError, syntheticAacFixture, writeFfmpegWithoutPns } from './aac-fixture'
@@ -300,6 +301,48 @@ describe('RGBA video export', () => {
         expect(error.peak).toBeLessThan(0.06)
         expect(error.maxMillisecondRms).toBeLessThan(0.025)
     }, 60_000)
+
+    it.skipIf(!hasFfmpeg || !hasFfprobe)('takes from the sound what the codec added to its peaks, and copies the picture', async () => {
+        const directory = await tempDirectory()
+        const audioPath = join(directory, 'noise.wav')
+        // The AAC encoder changes each wave of noise, so some of its peaks are higher after it.
+        const noise = spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'anoisesrc=color=white:seed=1:amplitude=0.4:d=4:r=48000', '-ac', '2', '-c:a', 'pcm_s24le', audioPath])
+        expect(noise.status).toBe(0)
+        const packets = (path: string) => spawnSync('ffmpeg', ['-v', 'error', '-i', path, '-map', '0:v', '-c', 'copy', '-f', 'framecrc', '-'], { encoding: 'utf8' }).stdout
+        const limit = (await measureTruePeak('ffmpeg', ['-i', audioPath]))!
+        const movie = async (name: string, audioPeak?: number) => {
+            const outputPath = join(directory, name)
+            let shade = 0
+            const made = await renderRgbaVideo(() => new Uint8Array(64 * 48 * 4).fill((shade += 11) % 256), {
+                width: 64, height: 48, duration: 4000, fps: 10, threads: 1, outputPath, audioPath, audioPeak, title: 'A title',
+                chapters: [{ title: 'One', time: 0 }, { title: 'Two', time: 2 }], captions: [{ t0: 1, t1: 3, text: 'a caption' }],
+            })
+            return { ...made, peak: (await measureTruePeak('ffmpeg', ['-i', outputPath]))! }
+        }
+        // Without a limit nothing is measured, and the codec is over the peak of the file.
+        const plain = await movie('plain.mp4')
+        expect(plain.sound).toBeUndefined()
+        expect(plain.peak).toBeGreaterThan(limit + 0.05)
+        // A limit that the codec keeps leaves the movie as it is, to the byte.
+        const under = await movie('under.mp4', Math.ceil(plain.peak) + 1)
+        expect(under.sound).toEqual({ truePeak: plain.peak, limit: Math.ceil(plain.peak) + 1 })
+        expect((await readFile(under.outputPath)).equals(await readFile(plain.outputPath))).toBe(true)
+        // A limit that only the codec breaks costs some tenths of a decibel of the sound, and no packet of the picture.
+        const held = await movie('held.mp4', limit)
+        expect(held.sound).toMatchObject({ limit, source: limit })
+        expect(held.sound!.lowered!).toBeGreaterThan(plain.peak - limit)
+        expect(held.sound!.lowered!).toBeLessThan(1)
+        expect(held.peak).toBeLessThanOrEqual(limit + 0.05)
+        expect(packets(held.outputPath)).toBe(packets(plain.outputPath))
+        const tracks = (path: string) => JSON.parse(spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name,channels,sample_rate,nb_frames', '-show_chapters', '-show_entries', 'format_tags=title', '-of', 'json', path], { encoding: 'utf8' }).stdout)
+        expect(tracks(held.outputPath)).toEqual(tracks(plain.outputPath))
+        // A sound that is over the limit by itself is as its author made it.
+        const loud = await movie('loud.mp4', limit - 2)
+        expect(loud.sound).toEqual({ truePeak: plain.peak, limit: limit - 2, source: limit })
+        expect((await readFile(loud.outputPath)).equals(await readFile(plain.outputPath))).toBe(true)
+        expect((await readdir(directory)).sort()).toEqual(['held.mp4', 'loud.mp4', 'noise.wav', 'plain.mp4', 'under.mp4'])
+        await expect(movie('wrong.mp4', 2)).rejects.toThrow('audioPeak must be a true peak in dBFS, 0 or less, such as -1.5')
+    }, 120_000)
 
     it.skipIf(!hasFfmpeg || !hasFfprobe)('keeps a chapter of some minutes in a movie with captions and sound', async () => {
         const directory = await tempDirectory()

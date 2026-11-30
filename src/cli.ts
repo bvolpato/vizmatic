@@ -233,7 +233,7 @@ const framesNeedingGlobalReact = new WeakSet<object>()
 function usageText() {
     return `Films:
   vizmatic new <name> [--template explainer|equation|architecture|chart|deck|story|narrated] [--force]
-  vizmatic narrated <build|voice|score|marks|mix|check|poster|stills|sheet|beats|transcribe|sync|lag|probe|resound|draft> <folder> [options of the step] [--dry-run]
+  vizmatic narrated <build|voice|score|marks|mix|loudness|check|poster|stills|sheet|beats|transcribe|sync|lag|probe|resound|draft> <folder> [options of the step] [--dry-run]
   vizmatic narrated batch <folder of films> [--films <n>|auto] [--jobs <n>|auto] [--only <id ...>] [--changed] [--draft] [--check-only] [--json]
   vizmatic narrated gallery <folder of films> --out <folder> [--draft] [--copy] [--title <text>]
   vizmatic preview <file> [--port <n>] [--open]
@@ -241,7 +241,7 @@ function usageText() {
   vizmatic film <file...> [--out <dir>] [--look midnight,paper] [--format mp4,webm,gif,png,svg] [--quality draft|standard|high|master]
                 [--backend auto|cpu|gpu] [--solids cpu|gpu] [--encoder auto|libx264|nvenc|videotoolbox|vaapi|qsv|amf]
                 [--dither|--no-dither] [--fps <n>] [--width <n>] [--motion-blur <n>] [--shutter <0-1>] [--range a:b] [--frame t[,t]] [--every <seconds>]
-                [--sheet] [--columns <n>] [--poster] [--marks <file.json>] [--workers <n>] [--jobs <n>|auto] [--audio <file>] [--name <output name>] [--background <color|none>]
+                [--sheet] [--columns <n>] [--poster] [--marks <file.json>] [--workers <n>] [--jobs <n>|auto] [--audio <file>] [--audio-peak <dBFS>] [--name <output name>] [--background <color|none>]
                 [--ffmpeg <path>] [--json]
   vizmatic doctor [--probe-gpu] [--ffmpeg <path>] [--json]
   vizmatic looks [--json]

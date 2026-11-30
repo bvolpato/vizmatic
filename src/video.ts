@@ -8,6 +8,7 @@ import { basename, dirname, join, resolve } from 'path'
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises'
 import { Resvg } from '@resvg/resvg-js'
 import parseCssColor from 'parse-css-color'
+import { holdTruePeak, measureTruePeak, type MovieSound } from './audio-peak'
 import type { OverflowResult } from './autocrop'
 import type { WatermarkInput } from './brand'
 import { CanvasOverflowError, getResvgFontOptions, renderToSvg, type RenderBackground } from './render'
@@ -27,6 +28,7 @@ export interface VideoFrameInfo {
     fps: number
 }
 
+export type { MovieSound } from './audio-peak'
 export type VideoCodec = 'h264' | 'vp9'
 export type H264Encoder = 'libx264' | 'videotoolbox' | 'nvenc' | 'vaapi' | 'qsv' | 'amf'
 export type H264EncoderRequest = H264Encoder | 'auto'
@@ -47,6 +49,12 @@ export interface RgbaVideoOptions {
     audioPath?: string
     /** Seconds to skip in the audio file, for a render that starts partway through a timeline. */
     audioOffset?: number
+    /**
+     * Measure the true peak of the encoded sound, and hold it at this limit, in dBFS. When the codec raises the peaks of a
+     * sound that is under the limit, the sound of an MP4 is encoded again a little lower, and its picture is copied.
+     * Without a limit, nothing is measured.
+     */
+    audioPeak?: number
     ffmpegPath?: string
     /** H.264 writes MP4. VP9 writes WebM. */
     codec?: VideoCodec
@@ -128,6 +136,8 @@ export interface RgbaVideoOutput {
     bytes: number
     outputPath: string
     audioIncluded: boolean
+    /** What a meter says of the sound, when audioPeak is given. */
+    sound?: MovieSound
     /** Full RGBA packets written when frameIsRepeat is supplied. */
     rgbaPackets?: number
     /** The encoder that produced the H.264 stream. Absent for other codecs. */
@@ -708,7 +718,7 @@ interface MovieTracks {
     remove(): Promise<void>
 }
 
-type MovieTrackOptions = Pick<RgbaVideoOptions, 'audioPath' | 'audioOffset' | 'title' | 'chapters' | 'captions'>
+type MovieTrackOptions = Pick<RgbaVideoOptions, 'audioPath' | 'audioOffset' | 'audioPeak' | 'title' | 'chapters' | 'captions'>
 
 async function movieTracks(options: MovieTrackOptions & { ffmpegPath?: string }, codec: VideoCodec, duration: number, outputPath: string): Promise<MovieTracks> {
     const ffmpegPath = options.ffmpegPath ?? 'ffmpeg'
@@ -759,6 +769,44 @@ async function movieTracks(options: MovieTrackOptions & { ffmpegPath?: string },
         if (metadataInput >= 0 && await hasMovieTimescale(ffmpegPath)) encoders.push('-movie_timescale', '1000')
     }
     return { inputs, maps, encoders, remove: async () => { for (const path of sidecars) await rm(path, { force: true }) } }
+}
+
+/**
+ * Measure the sound of a movie that is complete and not in its place yet, and hold its true peak at the limit. The movie is
+ * written again with a lower sound only when the codec raised its peaks over it, and each packet of the picture is compared.
+ */
+async function holdMoviePeak(movie: string, tracks: MovieTracks, options: MovieTrackOptions & { ffmpegPath?: string; signal?: AbortSignal }, codec: VideoCodec, frames: number, fps: number): Promise<MovieSound | undefined> {
+    const { audioPath, audioPeak, signal } = options, ffmpegPath = options.ffmpegPath ?? 'ffmpeg'
+    if (audioPath === undefined || audioPeak === undefined) return undefined
+    const seconds = formatSeconds(frames * 1_000 / fps)
+    const made = `${movie}.sound.mp4`
+    const encode = async (lower: number): Promise<number | undefined> => {
+        const maps = tracks.maps.map((word, index) => (tracks.maps[index - 1] === '-af' ? `${word},volume=${-lower}dB` : word))
+        await new Promise<void>((done, fail) => {
+            execFile(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-abort_on', 'empty_output',
+                '-i', movie, ...tracks.inputs, '-map', '0:v:0', ...maps, '-c:v', 'copy', ...tracks.encoders, made,
+            ], { signal, maxBuffer: 1 << 20 }, (error, _stdout, stderr) => {
+                if (!error) done()
+                else fail(signal?.aborted ? abortError() : new Error(`FFmpeg could not encode the sound of the movie again: ${stderr.trim() || error.message}`))
+            })
+        })
+        return measureTruePeak(ffmpegPath, ['-i', made], signal)
+    }
+    try {
+        const sound = await holdTruePeak(audioPeak,
+            () => measureTruePeak(ffmpegPath, ['-i', movie], signal),
+            () => measureTruePeak(ffmpegPath, [...(options.audioOffset ? ['-ss', String(options.audioOffset)] : []), '-t', seconds, '-i', resolve(audioPath)], signal),
+            // A WebM has no sound that is written again.
+            codec === 'h264' ? encode : undefined)
+        if (sound?.lowered !== undefined) {
+            const [before, after] = [await readPicturePackets(ffmpegPath, movie, frames, fps, 'The movie is not whole', signal), await readPicturePackets(ffmpegPath, made, frames, fps, 'The movie with the lower sound is not whole', signal)]
+            if (before.setup !== after.setup || before.payloads.some((payload, index) => payload !== after.payloads[index])) throw new Error('The movie with the lower sound does not hold the picture of the movie.')
+            await rename(made, movie)
+        }
+        return sound
+    } finally {
+        await rm(made, { force: true })
+    }
 }
 
 /**
@@ -815,6 +863,9 @@ export async function renderRgbaVideo(
     if (!Number.isSafeInteger(threads) || threads < 1) throw new Error('threads must be a positive safe integer')
     if (options.audioPath !== undefined && (typeof options.audioPath !== 'string' || options.audioPath.length === 0)) {
         throw new Error('audioPath must be a non-empty path when provided')
+    }
+    if (options.audioPeak !== undefined && !(Number.isFinite(options.audioPeak) && options.audioPeak <= 0)) {
+        throw new Error('audioPeak must be a true peak in dBFS, 0 or less, such as -1.5')
     }
     if (options.signal?.aborted) throw abortError()
 
@@ -1006,6 +1057,7 @@ export async function renderRgbaVideo(
         if (exit.code !== 0) throw describeExit(exit.code, exit.signal, stderr)
 
         if (h264Encoder !== 'libx264') await verifyHardwareFrames(ffmpegPath, tempPath, schedule.count, fps, options.signal)
+        const sound = await holdMoviePeak(tempPath, tracks, options, codec, schedule.count, fps)
         const outputStat = await stat(tempPath)
         // The temp file is private while it is incomplete. The finished video is a normal file.
         await chmod(tempPath, 0o644)
@@ -1019,6 +1071,7 @@ export async function renderRgbaVideo(
             bytes: outputStat.size,
             outputPath,
             audioIncluded: options.audioPath !== undefined,
+            ...(sound && { sound }),
             ...(repeat && { rgbaPackets: packets }),
             ...(codec === 'h264' ? { h264Encoder } : {}),
         }
@@ -1057,7 +1110,7 @@ export interface JoinVideoOptions extends MovieTrackOptions {
  * The parts must have one set of decoder settings, because a player reads them one time. Each frame of the joined movie
  * is compared with the parts, and has an even time, before the movie takes its name.
  */
-export async function joinVideoParts(options: JoinVideoOptions): Promise<{ frameCount: number; duration: number; bytes: number; outputPath: string; audioIncluded: boolean }> {
+export async function joinVideoParts(options: JoinVideoOptions): Promise<{ frameCount: number; duration: number; bytes: number; outputPath: string; audioIncluded: boolean; sound?: MovieSound }> {
     const { parts, fps, signal } = options
     const ffmpegPath = options.ffmpegPath ?? 'ffmpeg'
     if (parts.length === 0) throw new Error('A movie needs at least one part.')
@@ -1102,10 +1155,11 @@ export async function joinVideoParts(options: JoinVideoOptions): Promise<{ frame
         })
         const joined = await readPicturePackets(ffmpegPath, made, frameCount, fps, 'The joined movie is not whole', signal)
         if (joined.setup !== setup || joined.payloads.some((payload, index) => payload !== payloads[index])) throw new Error('The joined movie does not hold the frames of its parts.')
+        const sound = await holdMoviePeak(made, tracks, options, 'h264', frameCount, fps)
         const { size } = await stat(made)
         await chmod(made, 0o644)
         await rename(made, outputPath)
-        return { frameCount, duration, bytes: size, outputPath, audioIncluded: options.audioPath !== undefined }
+        return { frameCount, duration, bytes: size, outputPath, audioIncluded: options.audioPath !== undefined, ...(sound && { sound }) }
     } finally {
         await rm(made, { force: true })
         await rm(list, { force: true })

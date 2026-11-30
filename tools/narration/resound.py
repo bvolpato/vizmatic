@@ -15,14 +15,21 @@ The picture and the captions are copied as they are. The title and the chapters 
 and written again. The new movie is written under a name of its own, it is checked (its streams, its
 length, its chapters and its picture), and only then one rename puts it in the place of the old one.
 
+A codec can raise the peaks of a sound. When the true peak after the codec is over mix.target.peak, and
+the sound was under it before, the sound is encoded again with some tenths of a decibel less.
+
 Usage: resound.py <folder> [movie.mp4 | --draft]. The default is the delivered film in dist/."""
 import json
 import os
+import re
 import subprocess
 import tempfile
 from pathlib import Path
 
 import film
+
+NEAR = 0.05   # A meter shows one decimal, so a figure that is nearer to the limit than this is on it.
+MOST = 1.0    # A codec adds some tenths of a decibel. When it adds more, less sound is not the answer.
 
 
 def ffprobe(movie, *args):
@@ -116,15 +123,39 @@ def aac_options():
     return ["-aac_pns", "0"] if listed.returncode == 0 and "-aac_pns" in listed.stdout else []
 
 
-def remux(movie, sound, info, made):
-    """Write the movie again with the new sound, into `made`. The picture is copied as it is."""
+def true_peak(sound):
+    """The true peak of a sound or of the sound of a movie in dBFS (BS.1770), or None when this FFmpeg cannot measure it."""
+    said = subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-i", str(sound), "-map", "0:a:0", "-af", "ebur128=peak=true:framelog=verbose", "-f", "null", "-"], capture_output=True, encoding="utf-8", errors="replace").stderr
+    found = re.search(r"Peak:\s*(-?[\d.]+|-inf) dBFS", said[said.rfind("Summary:"):]) if "Summary:" in said else None
+    return float(found[1]) if found else None
+
+
+def hold_peak(movie, sound, info, made, limit):
+    """Write the movie with the new sound, and hold its true peak at the limit. Returns one sentence about the peak."""
+    remux(movie, sound, info, made)
+    first = peak = true_peak(made)
+    if peak is None:
+        return "Its true peak was not measured, because this FFmpeg has no ebur128 filter."
+    before, lower = true_peak(sound), 0.0
+    while peak > limit + NEAR and before <= limit + NEAR and lower + peak - limit + NEAR <= MOST:
+        lower = round(lower + peak - limit + NEAR, 2)
+        remux(movie, sound, info, made, lower)
+        peak = true_peak(made)
+    if lower:
+        return f"The codec raised the true peak to {first:.1f} dBFS, so the sound was encoded again {lower:.2f} dB lower: {peak:.1f} dBFS (limit {limit:g})."
+    over = f", {peak - limit:.1f} dB over it: {sound.name} has {before:.1f} dBFS before the codec. Run vizmatic narrated loudness to see what to change" if peak > limit + NEAR else ""
+    return f"Its true peak is {peak:.1f} dBFS after the codec (limit {limit:g}){over}."
+
+
+def remux(movie, sound, info, made, lower=0.0):
+    """Write the movie again with the new sound, into `made`, `lower` decibels quieter. The picture is copied as it is."""
     notes = temporary(movie, ".resound.txt")
     try:
         notes.write_text(metadata(info))
         subprocess.run([
             "ffmpeg", "-y", "-loglevel", "warning", "-i", str(movie), "-i", str(sound), "-f", "ffmetadata", "-i", str(notes),
             "-map", "0:v:0", "-map", "1:a:0", "-map", "0:s?", "-map_metadata", "2", "-map_chapters", "2",
-            "-af", f"asetpts=PTS-STARTPTS,apad,atrim=duration={info['format']['duration']}",
+            "-af", f"asetpts=PTS-STARTPTS,apad,atrim=duration={info['format']['duration']}{f',volume={-lower:g}dB' if lower else ''}",
             "-c:v", "copy", "-c:s", "copy",
             "-c:a", "aac", "-b:a", "384k", "-ar", "48000", "-ac", "2", *aac_options(), *millisecond_scale(), "-movflags", "+faststart", "-f", "mp4", str(made),
         ], check=True)
@@ -153,7 +184,7 @@ def main(found, words, options):
     picture = film.picture_of(movie)
     made = temporary(movie, ".resound.mp4")
     try:
-        remux(movie, sound, info, made)
+        peak = hold_peak(movie, sound, info, made, found.target["peak"])
         wrong = defects(info, ffprobe(made, "-show_format", "-show_streams", "-show_chapters"), picture, film.picture_of(made), chapter_track_entries(made))
         if wrong:
             film.fail(f"the movie with the new sound is not right: {'; '.join(wrong)}. {movie.name} was not replaced")
@@ -163,7 +194,7 @@ def main(found, words, options):
         made.unlink(missing_ok=True)
     film.verdict(f"{movie.name} has the new sound. The new file was checked before it took the place of the old one: its picture, its captions, "
                  f"its {len(info.get('chapters', []))} chapters and its length are as they were. Its picture was rendered with the timing of timing.json, "
-                 f"by the record that the build keeps beside it. Next: {found.next('sync')}{draft}")
+                 f"by the record that the build keeps beside it. {peak} Next: {found.next('sync')}{draft}")
 
 
 if __name__ == "__main__":

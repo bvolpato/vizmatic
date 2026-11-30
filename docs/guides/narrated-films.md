@@ -493,7 +493,7 @@ The build runs these steps in the folder, in this order. It skips a step that ha
 3. `mix` places the recorded voice, background pad or score, and selected sound effects on the timeline. When an effect is on a mark of the picture, `marks` runs before it and reads the marks of the scenes. It writes `narration.wav`. The build reuses that file while the timing, mix settings, and authored WAVs are current.
 4. `beats` prints where each beat starts and ends, when the timing is new.
 5. `check` checks the layout of the film at rest and in every frame. A finding stops the build before the render, because a render takes minutes. `--allow-findings` builds with them.
-6. The render writes the movie under its name, with the title, the chapters, and the captions inside it.
+6. The render writes the movie under its name, with the title, the chapters, and the captions inside it. It measures the true peak of the sound [after the codec](#how-loud-the-film-is).
 7. `record` writes `<name>.timing.json` beside the movie: the timing that its picture was rendered with.
 
 A run with no change still runs the check, the render and the record. It skips the voice, the score, the mix and the beat list. `--changed` leaves a movie as it is when nothing of the film differs from its last build, and it says what differs when it builds again.
@@ -532,7 +532,8 @@ Each step also runs alone: `npx vizmatic narrated <step> .`
 | `voice` | The voice and `timing.json`. |
 | `draft` | A timing with estimated times and no sound, for a look at the scenes on a machine that has no voice model. It never replaces a measured timing: beside one, it writes `timing.draft.json`. |
 | `score` | The score of `score.json`, locked to the words of the voice. |
-| `mix` | The sound mix. |
+| `mix` | The sound mix, and [how loud it is](#how-loud-the-film-is). `--json` prints the report as data. |
+| `loudness` | How loud the mix that is there is. It mixes nothing. `--movie` reads the sound of the delivered movie after its codec, `--draft` that of the draft, and a path that movie. It takes `--json` too. |
 | `check` | Run the layout check. Use `--text-size 26` for small labels or `--empty-space 0.5` for unused space. Add `--empty-seconds 2` to use a two-second window. The check also accepts `--motion`, `--json`, `--content-top`, `--text-margin`, `--reading-speed` and `--stepped`. |
 | `poster` | `poster.png`, the still of a thumbnail. See [The poster](#the-poster). |
 | `stills` | One full-size still for each beat. `--scene <id,...>` builds only those scenes, which is fast. `--frame`, `--name` and `--width` choose the times, the folder and the size. |
@@ -545,8 +546,8 @@ Each step also runs alone: `npx vizmatic narrated <step> .`
 
 - Before any step, the files of the film are checked in one place. A mistake in `film.json`, `script.json`, `score.json` or `timing.json` is one line: the file, the field, what is wrong, and what to do.
 - An option that a step does not have is an error that names the options of the step.
-- Each step ends with one line on the error stream: what passed, what did not, and the next command. A check that did not pass ends with a failure. The output of `check --json` and of `probe` is the data and nothing else.
-- `sync`, `probe` and `resound` read the delivered movie. `--draft` reads the draft, and a path reads that movie.
+- Each step ends with one line on the error stream: what passed, what did not, and the next command. A check that did not pass ends with a failure. The output of `check --json`, `mix --json`, `loudness --json` and `probe` is the data and nothing else.
+- `sync`, `probe`, `resound` and `loudness --movie` read the delivered movie. `--draft` reads the draft, and a path reads that movie.
 - `--dry-run` checks the files, prints the steps of a command with the reason of each, and runs none.
 
 ### The particulars of a film
@@ -664,7 +665,7 @@ ffmpeg -v error -i voice.flac -ar 24000 -c:a pcm_s16le -f wav pipe:1 |
 - The pad has no loop. The chord changes where a beat of the narration starts, a seeded random walk picks each chord from nine, and each scene has its own texture. `seed` picks the walk. Without a seed, the name of the film picks it, so two films do not share their chords.
 - A film can move the levels (`levels`), and place its own rises (`swells`) and bells (`chimes`). Each one names a time in the film, a share of the title card, or a beat, with a spoken word if you want. `tools/narration/README.md` in the package describes each key.
 - Keep a bell away from a name. A transcript of one film heard a name wrong with a bell under it. A chime with `until` is silent from the time that you give.
-- You cannot hear the mix, and an agent cannot either. `mix` prints the levels, and it writes the voice alone, the pad alone, and the mix under `stills/`. Its last line says how far the pad is under the voice, and says so when that is too near.
+- You cannot hear the mix, and an agent cannot either. `mix` prints [how loud the film is](#how-loud-the-film-is), and it writes the voice, the pad, the effects and the mix under `stills/`, each one alone.
 - When only the sound changed, `resound` puts the new `narration.wav` into the rendered movie. The picture is not rendered again.
 
 `resound` must not put a sound into a picture that does not fit it, because the picture and the captions follow the voice. So it checks three things before it replaces a movie, and stops with one line when one of them is wrong:
@@ -687,11 +688,44 @@ A film can bring its own music in place of the pad. The build can [compose it](#
 - The score keeps its `level`, in decibels below the voice. While the voice speaks, the score makes room in the band of the voice, in the middle of the image: `carve` says how many decibels. `duck` lowers the whole score while the voice speaks, by 1.5 dB as a default. Raise it for a score that is busy from bass to air, or that plays at its sides.
 - The score does not come up between two sentences. It comes back only in a pause that is longer than `minPause` (2.5 seconds of silence): a little in a pause of 3 seconds, and all the way in a pause of 5. It comes back over `release` (3 seconds), and it makes room again over `attack` (2 seconds) before the next word. A take has about 0.75 seconds of silence of its own, so a beat with a `hold` of 2 has a pause of about 2.8 seconds.
 - Make the large moments in the score. Where the picture speaks and the voice does not, raise the score before you save it, and bring it back before the next words. Put a sound that the viewer must hear in a short pause, such as the ring of a phone, in `effects`: the mix makes no room in them.
-- `"polish": true` gives the voice the chain of a studio, with a small room. `"loudness": -14` is for a copy that goes to a video site. The mix says so when its peaks keep it more than 0.5 LU from the loudness.
+- `"level": "auto"` finds the level that brings each scene inside [the target](#how-loud-the-film-is). A scene that is too near or too far gets a level of its own beside it, and no more than it needs. The fader moves one time at a change of scene, over 4 seconds or more and by 1 dB in a second at most, and it never follows the voice. A scene moves by 6 dB at most beside the others: when that is not enough, the mix names the scene, and the score must change there.
+- `"polish": true` gives the voice the chain of a studio, with a small room. `"loudness": -14` is for a copy that goes to a video site.
 - `effects` and `chimes` add their sounds to the score. Without them, a film with a score has no bell. `seed`, `levels` and `swells` shape the pad, so they stop the build beside `music`.
 - An edit of the WAV makes the mix again on the next build.
 
-The last line of `mix` says how far the music is under the voice, and in which beat it is nearest. Then `npx vizmatic narrated sync .` transcribes the sound of the movie. Read what it finds: a word that the transcript misses is a word that the score covers.
+The table of `mix` says how far the music is under the voice in each scene. Then `npx vizmatic narrated sync .` transcribes the sound of the movie. Read what it finds: a word that the transcript misses is a word that the score covers.
+
+### How loud the film is
+
+`mix` measures what it made as a broadcast meter does (ITU-R BS.1770), and `npx vizmatic narrated loudness .` measures it again without a mix. The scene that is the farthest outside the target comes first:
+
+```text
+narration.wav: -14.0 LUFS (target -14), true peak -1.6 dBFS (target -1.5 or less)
+over the words of each scene: the voice and the music in LUFS, and how far the music is under the voice in LU (target 8 to 12)
+scene  voice  music  under  nearest beat   loudest effect
+end    -13.0  -28.7   15.7  end/1    15.3   -27.4 at 224.1s   3.7 LU too far
+again  -13.4  -27.4   14.0  again/3  10.1   -13.0 at 35.1s    2.0 LU too far
+racks  -13.3  -24.9   11.6  racks/1   9.4   -17.5 at 168.3s
+same   -13.3  -23.2    9.9  same/2    7.5   -16.6 at 52.0s
+```
+
+- The voice is measured over the words that it says, and the music over the same samples. A rest of the music does not make it quiet, and a scene with no music is not judged.
+- A meter weights a sound for the ear and adds both channels. So the number is not an RMS, and not the level of `film.json`. Do not mix the channels to one before you measure with another tool: a wide score then reads 1 to 2 LU quieter than it plays.
+- The nearest beat and the loudest effect are there to look at. A beat can be nearer than its scene, as a blow of the score on a word is. A beat where the music is louder than the voice is reported.
+- The last line names each scene that is outside, and says by how much to change which option: one level when that is enough, and `"level": "auto"` or the sections of `score.json` when the scenes are too far apart. It does the same for the loudness and for the true peak. `loudness` fails when something is outside, so a script can stop there.
+- Music at 15 LU under a voice is hardly heard, and music at 8 LU under it leaves the words clear. In seven delivered films, the transcripts of the 59 beats with the nearest music, with the music and without it, differ in one short word.
+
+The target is 8 to 12 LU, -14 LUFS, and a true peak of -1.5 dBFS or less. A film can have another one, whole or in part:
+
+```json
+{ "mix": { "target": { "under": [8, 12], "loudness": -14, "peak": -1.5 } } }
+```
+
+- `under` is for a score. The pad is quieter by design, so it is only held at 8 LU or more, until the film gives `under` itself.
+- `loudness` is also what the mix is made at, when `mix.loudness` does not say it. A film with `mix.loudness` alone has that as its target.
+- `peak` is also held by the limiter of the mix, and by the build in the movie. Without it, the limiter works as it always did, and can leave some tenths of a decibel over.
+
+A codec can raise a peak that is under the limit in `narration.wav`. The build measures the true peak of each movie after its encoder, and when the codec raised it over the limit, it encodes the sound again with some tenths of a decibel less and copies the picture. `resound` does the same.
 
 ### Compose a score
 
@@ -707,7 +741,7 @@ Three lines are a complete plan. Each scene is then one section of the music, an
 }
 ```
 
-`film.json` needs no line for it. The step writes `audio/score.wav`, which git ignores with the takes, and the mix plays it in place of the pad. The mix gives it the largest level that leaves the voice clear, and prints that level. The keys of `mix.music`, such as `level` and `carve`, choose another: `"mix": { "polish": true, "music": { "level": -11 } }`. Another `wav` is another place for the WAV. It has 17 MB for each minute, so tell git to ignore it.
+`film.json` needs no line for it. The step writes `audio/score.wav`, which git ignores with the takes, and the mix plays it in place of the pad. The mix gives it the largest level that leaves the voice clear in its own band, and prints that level. That is quieter than the target in most films. The keys of `mix.music`, such as `level` and `carve`, choose another: `"mix": { "polish": true, "music": { "level": "auto" } }` brings each scene inside the target. Another `wav` is another place for the WAV. It has 17 MB for each minute, so tell git to ignore it.
 
 A plan with sections says where the music changes and how. A plan with moments says which words land on the beat:
 
@@ -959,9 +993,10 @@ Then read the whole film as contact sheets, for its pace: `npx vizmatic narrated
 ## After the render
 
 1. `npx vizmatic narrated probe .` prints the streams, the chapters, and the caption count, and says what a narrated film has and this movie does not. A film of 1080p at 60 frames per second must report H.264 level 42 or lower, because QuickTime can refuse a higher level. A larger picture may have the level that it needs: a film of 3840x2160 at 60 frames per second needs level 52.
-2. `npx vizmatic narrated sync .` compares the timing that the picture was rendered with and the timing of now, scene by scene. Then it transcribes the movie and compares the voice with the timeline. `lag` gives the lag of each take to a sample. Each one fails, and says why in its last line, when the movie is not in step.
-3. Extract frames of the movie around each change of scene, and read them. An encoded movie can show a blank frame that a scan of the source missed.
-4. Write the README of the film: its status, what it covers, how to build it, what was checked, and what was not checked. Record the hash of the movie with each review.
+2. `npx vizmatic narrated loudness . --movie` measures the sound of the movie after its codec, and each scene of it.
+3. `npx vizmatic narrated sync .` compares the timing that the picture was rendered with and the timing of now, scene by scene. Then it transcribes the movie and compares the voice with the timeline. `lag` gives the lag of each take to a sample. Each one fails, and says why in its last line, when the movie is not in step.
+4. Extract frames of the movie around each change of scene, and read them. An encoded movie can show a blank frame that a scan of the source missed.
+5. Write the README of the film: its status, what it covers, how to build it, what was checked, and what was not checked. Record the hash of the movie with each review.
 
 A check finds layout and encoding defects. It does not find a wrong explanation or a dull scene. Nobody has watched a film until a person watches the movie at full speed with sound. Say in the README if that has happened.
 

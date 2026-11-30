@@ -136,6 +136,28 @@ await joinVideoParts({
 npx vizmatic film my-film.ts --audio narration.wav
 ```
 
+A codec can raise the peaks of a sound, and a player can clip them. The command measures the true peak of the movie after its codec (ITU-R BS.1770), and prints it. The limit is -1.5 dBFS, and `--audio-peak` gives another one. When the file is under the limit and the codec is over it, the sound of an MP4 is encoded again with that much less, by 1 dB at most, and the picture is copied. A file that is over the limit by itself keeps its sound, and the command says by how much to lower it.
+
+```text
+  sound: true peak -1.6 dBFS after the codec (limit -1.5). The codec raised the peaks of narration.wav, so the sound was encoded again 0.35 dB lower. The picture was not encoded again.
+```
+
+In code, `audioPeak` is the limit, and the output has what was measured and what was done:
+
+```ts
+import { renderFilmVideo } from 'vizmatic/stage/export'
+import { film, text } from 'vizmatic/stage'
+
+const hello = film({ title: 'Hello' }, (s) => {
+    s.add(text('Hello'))
+    s.wait(2)
+})
+const movie = await renderFilmVideo(hello, 'hello.mp4', { audioPath: 'narration.wav', audioPeak: -2 })
+console.log(movie.sound?.truePeak, movie.sound?.lowered ?? 0)
+```
+
+`joinVideoParts` and `renderRgbaVideo` take `audioPeak` too, and measure nothing without it.
+
 Captions from `s.caption` export as a WebVTT file beside the video.
 
 ## From code

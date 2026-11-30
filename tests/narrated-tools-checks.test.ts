@@ -275,8 +275,8 @@ describe.skipIf(!ready)('the checks of the files of a film', () => {
         // The voice step makes the whole film: a voice of one scene had a file that no step read.
         expect(plain('voice', folder, '--scene', 'hook').said).toEqual(['voice: unknown option --scene. The options of this step are: none'])
         expect(tool('record', folder, 'dist/x.mp4', '--timing').said).toEqual(['record: --timing needs a value'])
-        expect(tool('mix', folder, '--seed', '3').said).toEqual(['mix: unknown option --seed. The options of this step are: none'])
-        expect(tool('mix', folder, 'hook').said).toEqual(['mix: "hook" is one word too many: this step takes the folder and no other word. Its options are: none'])
+        expect(tool('mix', folder, '--seed', '3').said).toEqual(['mix: unknown option --seed. The options of this step are: --json'])
+        expect(tool('mix', folder, 'hook').said).toEqual(['mix: "hook" is one word too many: this step takes the folder and no other word. Its options are: --json'])
     }, 120_000)
 })
 

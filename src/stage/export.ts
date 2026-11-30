@@ -3,6 +3,7 @@ import { totalmem } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import { encode as encodePng } from 'fast-png'
 import * as gifenc from 'gifenc'
+import { AUDIO_PEAK } from '../audio-peak'
 import { HARDWARE_H264_ENCODERS, renderRgbaVideo, resolveH264Encoder, type H264Encoder, type H264EncoderRequest, type HardwareH264Encoder, type RgbaVideoOptions, type RgbaVideoOutput, type VideoCodec, type VideoFrameInfo } from '../video'
 import { parseColor } from './color'
 import { frameToSvg, type Frame } from './display'
@@ -15,7 +16,7 @@ import { film as defineFilm, isFilm, isSuspend, type CompiledFilm, type CompileO
 import { text } from './text'
 
 export type Quality = 'draft' | 'standard' | 'high' | 'master'
-export type { H264Encoder, H264EncoderRequest, VideoCodec } from '../video'
+export type { H264Encoder, H264EncoderRequest, MovieSound, VideoCodec } from '../video'
 
 export type RenderBackend = 'auto' | 'cpu' | 'gpu'
 
@@ -48,6 +49,8 @@ export interface FilmRenderOptions extends CompileOverrides {
     /** Set to false to leave the caption track out of an MP4. The WebVTT sidecar is not affected. */
     embedCaptions?: boolean
     audioPath?: string
+    /** The highest true peak of the sound after its codec, in dBFS. Defaults to -1.5. The output says what was measured, and what was done. */
+    audioPeak?: number
     ffmpegPath?: string
     /** Encoder threads. Rasterizing is usually the slower step, so a few are enough. */
     threads?: number
@@ -392,7 +395,7 @@ export interface OpenFilmMovie {
     readonly page?: string
     /** Paint frames and drop them, and return the milliseconds that they took. */
     probe(first: number, count: number): Promise<number>
-    encode(part: FilmMoviePart, tracks?: Pick<RgbaVideoOptions, 'audioPath' | 'audioOffset' | 'title' | 'chapters' | 'captions' | 'duration'>): Promise<RgbaVideoOutput>
+    encode(part: FilmMoviePart, tracks?: Pick<RgbaVideoOptions, 'audioPath' | 'audioOffset' | 'audioPeak' | 'title' | 'chapters' | 'captions' | 'duration'>): Promise<RgbaVideoOutput>
     close(): Promise<void>
 }
 
@@ -481,11 +484,12 @@ export async function openFilmMovie(
 }
 
 /** What an MP4 carries beside its picture. A range render shifts the chapters and the captions to its own start. */
-export function filmMovieTracks(compiled: CompiledFilm, plan: FilmMoviePlan, options: FilmRenderOptions): Pick<RgbaVideoOptions, 'audioPath' | 'audioOffset' | 'title' | 'chapters' | 'captions'> {
+export function filmMovieTracks(compiled: CompiledFilm, plan: FilmMoviePlan, options: FilmRenderOptions): Pick<RgbaVideoOptions, 'audioPath' | 'audioOffset' | 'audioPeak' | 'title' | 'chapters' | 'captions'> {
     const { from, to, count, fps } = plan
     return {
         audioPath: options.audioPath,
         audioOffset: from > 0 ? from : undefined,
+        audioPeak: options.audioPeak ?? AUDIO_PEAK,
         title: compiled.title,
         chapters: options.chapters === false ? [] : shiftedChapters(compiled, from),
         captions: options.embedCaptions === false ? [] : shiftedCaptions(compiled, from, Math.min(to, from + count / fps)),

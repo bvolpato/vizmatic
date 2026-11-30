@@ -49,6 +49,8 @@ export interface NarratedParticulars {
     marks?: boolean
     /** True when score.json names a mark of the picture, so the score needs the marks of the film. */
     scoreMarks?: boolean
+    /** The highest true peak of the sound of the movie after its codec, when film.json gives one. */
+    peak?: number
     /** For a build: is narration.wav the mix of this timing and of the mix of film.json, and why. */
     mix: { current: boolean; why: string }
     /** Where each scene is in the film, in seconds, when the timing is current: its first word, and the end of its last hold. */
@@ -76,7 +78,8 @@ export const NARRATED_STEPS = {
     draft: { note: 'Write a timing with estimated times and no sound, for a first look at the scenes.', options: DRY_RUN },
     score: { note: 'Compose the score of score.json, locked to the words of timing.json. Puts its moments on the beat, and writes audio/score.wav, or the WAV that mix.music of film.json names.', options: DRY_RUN },
     marks: { note: 'Write the moments that the scenes mark for the sound, with c.mark, to audio/marks.json. The mix puts an effect with a "mark" there.', options: DRY_RUN },
-    mix: { note: 'Mix the voice, the background pad or the score of the film, and selected sound effects into narration.wav.', options: DRY_RUN },
+    mix: { note: 'Mix the voice, the background pad or the score of the film, and selected sound effects into narration.wav. It says how loud the film is and how far the music is under the voice in each scene.', options: { '--json': '', ...DRY_RUN } },
+    loudness: { note: 'Measure narration.wav as a broadcast meter does, and mix nothing: the loudness, the true peak, and the music under the voice in each scene. With --movie, the sound of the rendered movie after its codec.', options: { '--movie': '', '--draft': '', '--json': '', ...DRY_RUN }, words: 'movie.mp4' },
     check: {
         note: 'Check the layout of the film, at rest and with --motion in every frame.',
         options: {
@@ -321,7 +324,7 @@ export function buildSteps(request: NarratedRequest, film: NarratedParticulars, 
     const range = partial ? sceneRange(film, target.scenes) : undefined
     const movie = join('dist', `${target.name}.mp4`)
     const render = vizmatic(self, 'render', [
-        'film', film.entry, '--name', target.name, '--quality', target.quality, '--out', 'dist', '--look', film.look, '--format', 'mp4', '--workers', workers, ...(jobs === '1' ? [] : ['--jobs', jobs]), '--audio', 'narration.wav', ...solidsArgs(request, film),
+        'film', film.entry, '--name', target.name, '--quality', target.quality, '--out', 'dist', '--look', film.look, '--format', 'mp4', '--workers', workers, ...(jobs === '1' ? [] : ['--jobs', jobs]), '--audio', 'narration.wav', ...(film.peak === undefined ? [] : ['--audio-peak', String(film.peak)]), ...solidsArgs(request, film),
         ...(range ? ['--range', `${range[0]}:${range[1]}`] : []),
         // The render takes the dither options as they are, in the order given: its last one decides.
         ...[...request.options.keys()].filter((name) => name === '--dither' || name === '--no-dither'),
@@ -398,6 +401,7 @@ export function planNarrated(request: NarratedRequest, film: NarratedParticulars
             return [picturesStep(request, film, self, ['--sheet', ...optionWords(request, ['--every', '--range', '--frame', '--columns', '--width'])])]
         case 'sync':
         case 'probe':
+        case 'loudness':
             // The tool runs in the folder of the film, so the path of a movie is made absolute from where the person is.
             return [tool(request.command, request.folder, [...request.words.map((word) => resolve(word)), ...optionWords(request)])]
         default:
