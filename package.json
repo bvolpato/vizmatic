@@ -108,6 +108,16 @@
         "default": "./dist/parts.cjs"
       }
     },
+    "./tabletop": {
+      "import": {
+        "types": "./dist/tabletop.d.ts",
+        "default": "./dist/tabletop.js"
+      },
+      "require": {
+        "types": "./dist/tabletop.d.cts",
+        "default": "./dist/tabletop.cjs"
+      }
+    },
     "./stage/export": {
       "import": {
         "types": "./dist/stage-export.d.ts",

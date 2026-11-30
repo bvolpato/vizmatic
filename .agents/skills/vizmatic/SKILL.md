@@ -139,6 +139,7 @@ If any answer fails, revise the layout and inspect fresh renders. Return generat
 
 - "Explain this math, proof, or optimization" -> film (`vizmatic/stage`) with `axes`, `plane`, `projectionMark`, `tex`, `morphMatching`, or `scene3d`, driven by `s.value` and `dynamic`.
 - "Teach this topic with voiceover" -> narrated film (`npx vizmatic new <name> --template narrated`). Follow `references/lessons.md`.
+- "Explain how this works so that anybody understands it" -> film with `tabletop` from `vizmatic/tabletop`: text, numbers, tables, bars and a machine as things on a table. Follow `references/tabletop.md`.
 - "Animate a systems trace, queue, or protocol" -> film with `lanes`, `pipeline`, `requestQueue`, `ringBuffer`, `boundary`, `stateGrid`, `bitField`, `eventLog`, `terminal`, or `connector.send`.
 - "Animate a model, tokenizer, or eval table" -> film with `layerStack`, `tokens`, `attentionMatrix`, `heatmap`, `matrixProduct`, `barChart`, `scatter`, `tree`, or `table`.
 - "Examine claims, quotes, or history" -> film with `passage`, `quote`, `quotePair`, `dateLine`, `tagTrack`, and `sceneKit`.
@@ -154,5 +155,6 @@ If any answer fails, revise the layout and inspect fresh renders. Return generat
 - `references/films.md`: stage engine rules, relational layout, worked `examples/films/` index, domain object patterns, and check codes.
 - `references/shaders.md`: `shader`, pictures from GLSL that a GPU draws, with the library of GLSL.
 - `references/parts.md`: worlds, things and people for `shader({ parts })`, from `vizmatic/parts`, with no GLSL of your own. Look here before you write a room, water, blocks with words, bells or a person in GLSL.
+- `references/tabletop.md`: explainers from plain things in stage pixels, from `vizmatic/tabletop`, with a flat view to test what the film teaches and a solid view for the film.
 - `references/lessons.md`: planning, checked teaching helpers, phrase-synced narration, motion scanning, and delivery verification.
 - `references/patterns.md`: TSX figure component selection, bare vs module frames, Mermaid/D2 import, and timeline animations.

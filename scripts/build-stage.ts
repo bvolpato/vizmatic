@@ -158,7 +158,7 @@ export async function buildStageBundle(options: StageBuildOptions = {}): Promise
             metafile: true,
             // Chunks stay beside stage.js, because the engine locates fonts relative to its own module URL.
             chunkNames: '[name]-[hash]',
-            alias: { 'vizmatic/stage': './src/stage/index.ts', 'vizmatic/parts': './src/parts.ts' },
+            alias: { 'vizmatic/stage': './src/stage/index.ts', 'vizmatic/parts': './src/parts.ts', 'vizmatic/tabletop': './src/tabletop.ts' },
             plugins: [splitStageBarrelPlugin()],
             logLevel: 'warning',
         }),

@@ -165,6 +165,16 @@ Before you add a part, look if an object of the library is that already. If so, 
 
 A part brings no asset with no free license, and nothing internal: no name of an employer, no path of a machine.
 
+## Tabletop
+
+`vizmatic/tabletop` is in `src/tabletop/`, and the guide is `docs/guides/tabletop.md`. It imports from `'../stage'` only. `state.ts` makes atoms from the things of a film, in stage pixels. `flat.ts` draws the atoms as marks, and `pack.ts` with `world.ts` makes the picture of them. A new kind goes through all of them: its options in `things.ts`, its atoms in `state.ts`, the flat view, the solid view, and the shapes that `guards.ts` measures come from `pack.ts`. Prefer atoms that exist.
+
+1. A kind, a look, a theme and a place have no word, number or color of one film in them.
+2. Both views have the same layout in the `wide` shot. `VIZMATIC_BROWSER_TESTS=1 pnpm exec vitest run tests/tabletop-browser.test.ts` measures it. Add the new kind there.
+3. The defaults have no finding of `vizmatic check` in each look and each place.
+4. A place has its own ground, light and surroundings, and nobody takes it for another one in a small picture.
+5. Keep the program short, and call `made`, `lit_` and `comes` from one place only. The light is found before the materials, so that the program has little to keep while it looks: with more, a GPU gave other pixels each time. Draw stills in each place two times, and compare their bytes. Measure a frame before and after the change.
+
 ## Dependency updates
 
 Use pnpm so `package.json` and `pnpm-lock.yaml` stay synchronized:

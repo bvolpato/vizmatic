@@ -9,6 +9,7 @@ import type { FilmShot } from './shots'
 import { isFilm, isSuspend, Stage, type CompiledFilm, type CompileOverrides, type FilmDefinition } from './stage'
 
 export type FilmDiagnosticCode = 'film.off_canvas' | 'film.text_edge' | 'film.text_crowded' | 'film.text_overlap' | 'film.text_crossed' | 'film.text_brief' | 'film.text_small' | 'film.text_contrast' | 'film.empty_space' | 'film.missing_glyph' | 'film.blank' | 'film.image_asset' | 'film.gpu_picture' | 'film.gpu_missing'
+    | 'film.tabletop'
 
 export interface FilmDiagnostic {
     code: FilmDiagnosticCode
@@ -36,6 +37,9 @@ export interface FilmDiagnostic {
     /** The name of the shot that is on the stage at `time`, in a film with shots. */
     shot?: string
 }
+
+/** What an object finds in its own picture: a place in stage pixels from the middle of the frame. */
+interface OwnFinding { severity: 'error' | 'warning'; message: string; time: number; until: number; x: number; y: number; width: number; height: number; text?: string; other?: string }
 
 export interface FilmCheckReport {
     ok: boolean
@@ -2356,6 +2360,11 @@ async function inspectFilm(film: FilmDefinition | CompiledFilm, options: FilmChe
             if (space.share > emptyLimit + 1e-9) run = { from: recent[0]!.time, to: time, taken: window, space }
         }
         flush()
+    }
+    // An object can know more of its picture than its marks say, such as a table whose words are in GLSL.
+    if (!options.times) for (const node of compiled.stage.root.all()) {
+        const ask = node.data['findings'] as ((seconds: number) => readonly OwnFinding[]) | undefined
+        for (const [index, { x, y, width, height, ...finding }] of (ask?.(compiled.duration) ?? []).entries()) merged.set(`film.tabletop:${finding.time}:${index}:${finding.message}`, { ...finding, code: 'film.tabletop', box: { x: x + compiled.width / 2, y: y + compiled.height / 2, width, height }, stage: { x: 0, y: 0 } })
     }
     const round = (value: number) => Math.round(value * 100) / 100
     const shots = compiled.shots ?? [], shotAt = (time: number) => shots.find(({ start, end }) => start <= time && time < end)?.name

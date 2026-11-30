@@ -9,6 +9,7 @@ import { escapeHtml, slugify, type Heading } from './site-markdown'
 const ENTRIES = [
     { file: 'src/stage/index.ts', module: 'vizmatic/stage' },
     { file: 'src/parts.ts', module: 'vizmatic/parts' },
+    { file: 'src/tabletop.ts', module: 'vizmatic/tabletop' },
     { file: 'src/stage-export.ts', module: 'vizmatic/stage/export' },
     { file: 'src/stage/player.ts', module: 'browser player' },
 ]
@@ -22,6 +23,7 @@ const GROUPS: [RegExp, string][] = [
     [/\/stage\/objects/, 'Objects'],
     [/\/stage\/(three|scene3d|camera3d|view3d)/, '3D'],
     [/\/src\/parts\/|\/stage\/shader-parts\.ts$/, 'Parts'],
+    [/\/src\/tabletop\//, 'Tabletop'],
     [/\/stage\/(text|tex|font)\.ts$/, 'Text and math'],
     [/\/stage\/ease\.ts$/, 'Easing'],
     [/\/stage\/(color|look)\.ts$/, 'Color and looks'],

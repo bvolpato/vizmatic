@@ -4,6 +4,7 @@
  * Studio's own origin, its storage, or anything else on the site.
  */
 import * as parts from '../parts'
+import * as tabletop from '../tabletop'
 import * as stage from '../stage/index'
 import { compileFilm, isFilm, setAssetBase, type CompiledFilm, type LookName } from '../stage/index'
 import { exportFilm, ExportCancelled, type ExportSettings } from './export'
@@ -72,7 +73,8 @@ async function run(code: string, runId: number, look: LookName | null): Promise<
         const require = (name: string) => {
             if (name === 'vizmatic/stage') return stage
             if (name === 'vizmatic/parts') return parts
-            throw new Error(`Studio films can import from 'vizmatic/stage' and 'vizmatic/parts' only, not '${name}'.`)
+            if (name === 'vizmatic/tabletop') return tabletop
+            throw new Error(`Studio films can import from 'vizmatic/stage', 'vizmatic/parts' and 'vizmatic/tabletop' only, not '${name}'.`)
         }
         // Everything stays on line 1 of the wrapper, so error lines match the editor.
         const wrapped = `(function (require, exports, module) {${code}\n})\n//# sourceURL=film.tsx`

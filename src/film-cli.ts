@@ -8,11 +8,13 @@ import { soundLine } from './audio-peak'
 import type { FilmCompileOptions, FilmJobsOptions, JobsProgress } from './film-jobs'
 import { captionsToVtt, posterTime, renderFilmFrame, renderFilmGif, renderFilmSheet, renderFilmSvg, renderFilmVideo, type FilmRenderOptions, type FilmVideoOutput, type Quality, type RenderBackend, type H264EncoderRequest } from './stage/export'
 import { checkFilm, type FilmCheckOptions, type FilmCheckReport, type FilmDiagnostic } from './stage/check'
+import { flatOps } from './stage/display'
 import { GpuPictures } from './stage/gpu-pictures'
 import { chooseSolids } from './stage/solids'
 import { LOOKS, type LookName } from './stage/look'
 import { FILM_TEMPLATES } from './stage/templates'
 import { PART_RECORDS } from './parts/records'
+import { TABLETOP_RECORDS } from './tabletop/records'
 import { FILM_OBJECTS } from './stage/catalog'
 import { LOOK_WORDS } from './catalog/families'
 import { isFilm, isSuspend, type CompiledFilm, type FilmDefinition } from './stage/stage'
@@ -690,6 +692,13 @@ export async function checkFilmFile(
 
 /** The width at which a check draws a GPU picture, and the most moments at which it does. */
 const GPU_CHECK_WIDTH = 320, GPU_CHECK_MOMENTS = 8
+/** The width at which an object looks at its own picture. */
+const LOOK_WIDTH = 960
+/** What an object looks for in its own picture, and when. A place is in stage pixels from the middle of the frame. */
+interface PictureLook {
+    times(seconds: number): readonly number[]
+    at(time: number, pixels: { readonly width: number; readonly height: number; readonly data: ArrayLike<number> }): readonly { severity: 'error' | 'warning'; message: string; x: number; y: number; width: number; height: number }[]
+}
 
 /** Draw the GPU pictures of a film, small and at a few moments, so that a check finds GLSL that does not compile, and solids that nothing can draw. */
 async function withGpuPictures(compiled: CompiledFilm, report: FilmCheckReport): Promise<FilmCheckReport & { solids?: string }> {
@@ -710,14 +719,25 @@ async function withGpuPictures(compiled: CompiledFilm, report: FilmCheckReport):
             if (name !== 'GpuPictureError' && !missing(name)) throw error
             add(0, 'film.gpu_picture', 'error', message)
         }
-        if (compiled.drawsOnGpu && found.size === 0) for (const time of report.sampled.filter((_, index) => index % step === 0)) {
+        // An object can look at its own picture, such as a table whose words are in GLSL, at moments of its own.
+        const lookers = compiled.stage.root.all().filter((node) => node.data['looks']).map((node) => ({ node, look: node.data['looks'] as PictureLook }))
+        const moments = [...new Set([...report.sampled.filter((_, index) => index % step === 0), ...lookers.flatMap(({ look }) => look.times(compiled.duration))])].sort((a, b) => a - b)
+        if (compiled.drawsOnGpu && found.size === 0) for (const time of moments) {
             let frame
             try { frame = compiled.frame(time) } catch (error) {
                 if (!isSuspend(error)) throw error
                 await error.promise
                 continue
             }
-            try { await pictures.frame(frame, GPU_CHECK_WIDTH, 'live') } catch (error) {
+            try {
+                const drawn = await pictures.frame(frame, lookers.length > 0 ? LOOK_WIDTH : GPU_CHECK_WIDTH, 'live')
+                for (const op of flatOps(drawn.ops)) for (const { node, look } of lookers) if (op.kind === 'image' && op.node === node && op.image.pixels) for (const { x, y, width, height, message, severity } of look.at(time, op.image.pixels)) {
+                    // One finding for a text, with its first moment.
+                    const key = message.replace(/[\d.]+, and /, ''), known = found.get(key)
+                    if (known) known.until = time
+                    else found.set(key, { code: 'film.tabletop', severity, message, time, until: time, box: { x: x + compiled.width / 2, y: y + compiled.height / 2, width, height }, stage: { x: x + width / 2, y: y + height / 2 } })
+                }
+            } catch (error) {
                 const { name, message } = error as Error
                 if (missing(name)) {
                     // The film can be right. A machine with no browser checks the rest of it.
@@ -842,7 +862,7 @@ export function runObjectsCommand(argv: readonly string[]): void {
     const present = new Set(exported)
     const objects = FILM_OBJECTS.filter((entry) => present.has(entry.name))
     if (json) {
-        process.stdout.write(`${JSON.stringify({ objects, parts: PART_RECORDS, otherExports: exported.filter((name) => !known.has(name)).sort() }, null, 2)}\n`)
+        process.stdout.write(`${JSON.stringify({ objects, parts: PART_RECORDS, tabletop: TABLETOP_RECORDS, otherExports: exported.filter((name) => !known.has(name)).sort() }, null, 2)}\n`)
         return
     }
     const groups = new Map<string, typeof objects>()
@@ -854,6 +874,8 @@ export function runObjectsCommand(argv: readonly string[]): void {
     }
     console.log(`Parts of a picture from GLSL, for shader({ parts: [...] }). Import them from 'vizmatic/parts'`)
     for (const { name, call, summary } of PART_RECORDS) console.log(`  ${name.padEnd(18)}${call}: ${summary}`)
+    console.log(`\nA table with the things of an explainer. Import it from 'vizmatic/tabletop'`)
+    for (const { name, call, summary } of TABLETOP_RECORDS) console.log(`  ${name.padEnd(18)}${call}: ${summary}`)
     console.log('')
         console.log(`Import everything else from 'vizmatic/stage'. Add --json for a machine-readable list.\nTo search this and more by meaning, with parameters and examples: vizmatic catalog search "a queue that fills up"`)
 }
