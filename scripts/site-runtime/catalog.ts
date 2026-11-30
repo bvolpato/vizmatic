@@ -2,6 +2,14 @@
 import { CatalogSearch, strongHits } from '../../src/catalog/search'
 import type { Catalog, CatalogEntry, CatalogParam } from '../../src/catalog/types'
 
+/** The entry that the link names. A link with a broken escape names none. */
+const hashId = (): string => {
+    try {
+        return decodeURIComponent(location.hash.slice(1))
+    } catch {
+        return ''
+    }
+}
 const find = <T extends Element = HTMLElement>(selector: string, root: ParentNode = document): T => {
     const found = root.querySelector<T>(selector)
     if (!found) throw new Error(`The page of the catalog has no ${selector}`)
@@ -156,13 +164,13 @@ function fill(entry: CatalogEntry, data: Catalog): void {
 
 /** The entry of the fragment of the address is open. */
 async function followAddress(): Promise<void> {
-    const id = decodeURIComponent(location.hash.slice(1))
+    const id = hashId()
     if (!cardOf.has(id)) {
         if (dialog.open) dialog.close()
         return
     }
     const data = await ready, entry = data.entries.find((one) => one.id === id)
-    if (!entry || decodeURIComponent(location.hash.slice(1)) !== id) return
+    if (!entry || hashId() !== id) return
     fill(entry, data)
     if (!dialog.open) dialog.showModal()
     body.scrollTop = 0
@@ -170,12 +178,12 @@ async function followAddress(): Promise<void> {
 }
 
 function step(by: number): void {
-    const at = listed.indexOf(decodeURIComponent(location.hash.slice(1))), next = listed[(at + by + listed.length) % listed.length]
+    const at = listed.indexOf(hashId()), next = listed[(at + by + listed.length) % listed.length]
     if (next !== undefined) location.replace(`#${next}`)
 }
 
 dialog.addEventListener('close', () => {
-    const card = cardOf.get(decodeURIComponent(location.hash.slice(1)))
+    const card = cardOf.get(hashId())
     // Back to the list, with no entry in the address and the focus where it was.
     history.replaceState(history.state, '', `${location.pathname}${location.search}`)
     card?.focus({ preventScroll: true })

@@ -22,7 +22,7 @@ const COMPONENT_NOISE = new Set(['children', 'colors', 'style', 'key'])
 const GROUP_TAGS: Readonly<Record<string, string>> = { 'Systems and computer science': 'systems', '3D': '3d', 'Math objects': 'math', 'Light and particles': 'effects', 'Bring in existing work': 'import', Shapes: 'shapes', 'Reveal and dismiss': 'reveal', Change: 'change', Emphasis: 'emphasis', Timing: 'timing', Camera: 'camera' }
 const OBJECT_ORDER = ['3d', 'effects', 'systems', 'math', 'import', 'shapes']
 
-const words = (name: string): string => name.replace(/3d$/, ' 3D').replace(/([a-z0-9])([A-Z])/g, (_all, a: string, b: string) => `${a} ${b.toLowerCase()}`).replace(/[-_]/g, ' ').replace(/\s+/g, ' ').trim()
+const words = (name: string): string => name.replace(/([a-z0-9])([A-Z])/g, (_all, a: string, b: string) => `${a} ${b.toLowerCase()}`).replace(/3d$/, ' 3D').replace(/[-_]/g, ' ').replace(/\s+/g, ' ').trim()
 const title = (name: string): string => { const said = words(name); return said[0]!.toUpperCase() + said.slice(1) }
 const sentence = (text: string): string => { const said = text.trim(); const first = said[0]!.toUpperCase() + said.slice(1); return /[.!?]$/.test(first) ? first : `${first}.` }
 const tagsOf = (...lists: readonly string[]): string[] => [...new Set(lists.flatMap((list) => list.split(',')).map((tag) => tag.trim().toLowerCase()).filter(Boolean))]
