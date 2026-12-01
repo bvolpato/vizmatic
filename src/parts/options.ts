@@ -1,5 +1,5 @@
 /** What the options of the parts share: checks with a message that says what to give. */
-import type { PartPlace, Value } from '../stage'
+import type { HourLight, Hours, PartPlace, Value } from '../stage'
 
 export type Vec3 = readonly [number, number, number]
 /** A value, or a function of the time of the film in seconds. */
@@ -59,3 +59,16 @@ export function placesOf<P extends PartPlace>(part: string, value: unknown, keys
 
 /** A value for the GLSL, which has a point. */
 export const glsl = (value: number): string => { const text = String(value); return /[.e]/.test(text) ? text : `${text}.0` }
+
+const LIGHT_KEYS: readonly (keyof HourLight)[] = ['toSun', 'sun', 'sky', 'low', 'fog', 'exposure', 'lamps']
+/** Hours with all that a world asks for, or null for a light by its name. */
+export function hoursOf(part: string, value: unknown): Hours | null {
+    const given = value as Hours | undefined
+    if (typeof given !== 'function' || typeof given.mix !== 'function' || !given.uniforms) return null
+    for (const key of LIGHT_KEYS) if (!(key in given.uniforms)) throw new Error(`${part}: light is hours with no ${key}. Begin them with one of the library, such as hours([[0, { hour: 'day', ... }]])`)
+    return given
+}
+/** A light of the hours with less of its color, and as strong as `by` says. */
+export const pale = (light: Vec3, by: number, color = 0.5): Vec3 => { const l = 0.2126 * light[0] + 0.7152 * light[1] + 0.0722 * light[2]; return light.map((v) => (l + (v - l) * color) * by) as unknown as Vec3 }
+/** What a world reads from the hours: a value of its own at each time. */
+export const fromHours = <T>(hours: Hours, make: (light: HourLight) => T) => (time: number): T => make(hours(time) as HourLight)

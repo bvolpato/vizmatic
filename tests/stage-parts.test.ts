@@ -353,7 +353,7 @@ describe('the parts of the library', () => {
         for (const { name, kind, call, tags, related, module, summary } of PART_RECORDS) {
             if (kind === 'object') expect(await inFilm(() => parts.overlay(parts.stream())), name).toBeInstanceOf(stage.ShaderNode)
             else {
-                const part = await inFilm(() => made[name]!(name === 'block' ? { words: ['A'] } : {}))
+                const part = await inFilm(() => made[name]!(name === 'block' ? { words: ['A'] } : name === 'cellPanel' ? { values: [1, -1] } : {}))
                 expect(part.kind, name).toBe(kind === 'person' ? 'thing' : kind)
                 expect(part.name, name).toBe(name)
             }

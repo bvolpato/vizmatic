@@ -1,5 +1,5 @@
 /** How a tabletop looks, as data: the things with their materials, inks and font, and the place with its ground and its light. */
-import { css, lerp, mixColor, parseColor, type FontFamily } from '../stage'
+import { css, lerp, mixColor, parseColor, type FontFamily, type HourLight, type Hours } from '../stage'
 import type { TablePlace } from './places'
 
 export type TableVec = readonly [number, number, number]
@@ -150,10 +150,24 @@ export const mixLight = (a: FullLight, b: FullLight, u: number): FullLight => {
     }
 }
 
-/** The light at each time: one name, or names with their times. Between two, the light goes over in `OVER` seconds. */
-export type TableLightPlan = string | TableLight | readonly (readonly [at: number, light: string | TableLight])[]
+/** The light at each time: one name, names with their times, or the hours of the film. Between two names, the light goes over in `OVER` seconds. */
+export type TableLightPlan = string | TableLight | readonly (readonly [at: number, light: string | TableLight])[] | Hours
 const OVER = 2.4
+/** The keys of a table light that hours can have too, beside those of the library. */
+const OF_TABLE = ['lamp', 'lampAt', 'pool', 'pane', 'open', 'dark', 'glow'] as const
+/** The light of an hour on a table: where it is dark, print is light, and the lamp over the table is lit. */
+function hourLight(h: HourLight): FullLight {
+    const luma = (v: TableVec) => 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2], times = (v: TableVec, by: number, color = 1): TableVec => v.map((x) => (luma(v) + (x - luma(v)) * color) * by) as unknown as TableVec
+    const room = times(mix3(h.sky, h.low, 0.5), 1.35, 0.6), u = Math.max(0, Math.min(1, (0.17 - luma(room)) / 0.09)), dark = u * u * (3 - 2 * u), own = h as HourLight & Partial<FullLight>
+    return { ...fullLight({ sun: h.toSun, light: times(h.sun, 2.4), sky: times(h.sky, 0.46), room, lamp: times([1, 0.69, 0.4], 3.2 * h.lamps * (1 - 0.9 * dark) + 0.3 * dark), dark, glow: 1 + 1.6 * dark }), ...Object.fromEntries(OF_TABLE.flatMap((key) => (own[key] === undefined ? [] : [[key, own[key]]]))) }
+}
 export function lightAt(place: TablePlace, plan: TableLightPlan | undefined): (t: number) => FullLight {
+    if (typeof plan === 'function') {
+        const missing = typeof plan.mix !== 'function' ? 'uniforms' : (['toSun', 'sun', 'sky', 'low', 'lamps'] as const).find((key) => !(key in plan.uniforms))
+        if (missing) throw new Error(typeof plan.mix !== 'function' ? "tabletop: light is a function. Give hours([[0, 'day'], [14, 'gold']]), or names with their times: [[0, 'noon'], [14, 'gold']]" : `tabletop: light is hours with no ${missing}. Begin them with one of the library, such as hours([[0, { hour: 'day' }]])`)
+        let last: { hour: unknown; light: FullLight } | null = null
+        return (t) => { const hour = plan(t); if (last?.hour !== hour) last = { hour, light: hourLight(hour as HourLight) }; return last!.light }
+    }
     const named = (value: string | TableLight): FullLight => {
         if (typeof value !== 'string') return fullLight(value)
         const light = place.lights[value]

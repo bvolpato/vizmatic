@@ -16,8 +16,8 @@
     "previews": 27
   },
   "helper": {
-    "examples": 1,
-    "previews": 1
+    "examples": 3,
+    "previews": 3
   },
   "layout": {
     "examples": 9,
@@ -56,8 +56,8 @@
     "previews": 13
   },
   "thing": {
-    "examples": 45,
-    "previews": 45
+    "examples": 47,
+    "previews": 47
   },
   "world": {
     "examples": 3,

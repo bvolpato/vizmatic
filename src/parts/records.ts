@@ -5,7 +5,7 @@
 
 export interface PartRecord {
     /** The export of `vizmatic/parts`. */
-    readonly name: 'studio' | 'stillWater' | 'block' | 'castBell' | 'coatFigure' | 'woodSkin' | 'metalSkin' | 'hotMetal' | 'stoneSkin' | 'paperSkin' | 'burnEdge' | 'flyingDrops' | 'stream' | 'swarm' | 'dustPuffs' | 'smokeWisps' | 'lightShafts' | 'lensBurst' | 'overlay'
+    readonly name: 'studio' | 'stillWater' | 'block' | 'cellPanel' | 'thingGrid' | 'castBell' | 'coatFigure' | 'woodSkin' | 'metalSkin' | 'hotMetal' | 'stoneSkin' | 'paperSkin' | 'burnEdge' | 'flyingDrops' | 'stream' | 'swarm' | 'dustPuffs' | 'smokeWisps' | 'lightShafts' | 'lensBurst' | 'overlay'
     readonly kind: 'world' | 'thing' | 'person' | 'skin' | 'air' | 'object'
     readonly group: string
     /** The version that it came with. */
@@ -44,6 +44,20 @@ export const PART_RECORDS: readonly PartRecord[] = [
         tags: 'lake, sea, fog, mist, morning, sunrise, sunset, moon, night, mirror, reflection, calm, horizon, silhouette',
         notes: ['The water is at z = 0. A thing that goes under it stands in it.', 'Put something dark near the camera, or the picture has no black.', 'A sun in front of the camera makes silhouettes. Turn it with sun for things that must show their color.'],
         related: ['studio', 'coatFigure', 'castBell', 'shader'],
+    },
+    {
+        ...OF_ALL, name: 'cellPanel', kind: 'thing', title: 'A panel of numbers as cells', call: "shader({ camera, parts: [studio({ light: 'evening', sun: 0.3 }), cellPanel({ values: vector })] })",
+        summary: 'A list of numbers as a panel of cells: lights behind dark glass, tiles of enamel, or print. Warm is plus, cool is minus, and brighter is larger: take it for a vector, an activation, a row of weights, from one cell to a wall of panels.',
+        tags: 'vector, embedding, activation, weights, tensor, array, list of numbers, cells, pixels, led, lights, display, matrix, heatmap, tiles, mosaic, print, neurons, hidden state, features',
+        notes: ['A list of lists is many panels, in one part. A place has list, lit and filled besides its turn.', 'filled from 0 to 1 lets the cells come as one reads. One that is not there yet is an empty frame, and no zero. values can be a function of the time, with max.', 'Far away a cell stands for its neighbors with the sign of the larger ones, so nothing flickers and orange and blue stay.', 'Lights show best in a dim room. Their light falls on what is before them: glow.', 'cellColor has the same colors for a flat heatmap, and its glsl() for a picture of your own.'],
+        related: ['cellColor', 'thingGrid', 'heatmap', 'block', 'studio', 'shader'], guide: ['parts', 'Numbers as cells'],
+    },
+    {
+        ...OF_ALL, name: 'thingGrid', kind: 'thing', title: 'Very many of one thing', call: "shader({ camera, parts: [studio(), thingGrid({ count: 50257, pitch: 0.05, high: (t, i, j) => 0.02 + 0.2 * snap(t, 0.01 * j), lit: shares })] })",
+        summary: 'Tens of thousands of boxes, posts, domes or things of your own in rows and columns, each with its own height, light, tone and presence: take it for the true scale, a vocabulary, all users, all weights, a hall of machines, a wood.',
+        tags: 'many, thousands, million, crowd, field, grid, array, instances, bars, columns, skyline, city, vocabulary, tokens, servers, seats, shafts, trees, forest, orchard, true scale, how many, bar chart 3d, terrain, wave',
+        notes: ['It has up to 2048 by 2048. With count as one number, the last row is not full.', 'A value is a number, a list, or a function of the time, the column, the row and the number. A function runs for each thing in each frame: give lists for what does not move.', 'shape can be GLSL with float shape(vec3 p). It can read high, lit, tone, seed and number of its thing.', 'A block or a person in up to 1024 places of its own is at: [...] of that part.', 'Far away a thing stands for its neighbors. Over 2,000 things, shadows have hard edges, which is fast.'],
+        related: ['cellPanel', 'stateGrid', 'studio', 'shader'], guide: ['parts', 'Very many things'],
     },
     {
         ...OF_ALL, name: 'block', kind: 'thing', title: 'Blocks with words', call: "shader({ camera, parts: [studio(), block({ words: ['The', 'quick', 'fox'], edges: ['1', '2', '3'] })] })",

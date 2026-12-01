@@ -1,10 +1,10 @@
 /** A bright, quiet studio for things on a floor: a plaster wall, a soft floor, and a window at the side. */
-import { definePart, type ShaderPart } from '../stage'
-import { colorOf, known, oneOf, within } from './options'
+import { definePart, type HourLight, type Hours, type ShaderPart } from '../stage'
+import { colorOf, fromHours, hoursOf, known, oneOf, pale, within, type Vec3 } from './options'
 
 export interface StudioOptions {
-    /** The light. Defaults to 'day'. */
-    light?: 'day' | 'evening'
+    /** The light: a name, or hours() for a light that changes. Defaults to 'day'. */
+    light?: 'day' | 'evening' | Hours
     /** The color of the wall. Defaults to that of the light. */
     wall?: string
     /** The color of the floor. Defaults to that of the light. */
@@ -31,6 +31,11 @@ const LIGHT = {
 } as const
 /** How far the window is to the side, and half of its width and height. */
 const AWAY = 2.6, HALF = [1.15, 1.45] as const
+/** The way to the sun of an hour in a room: as high as the hour says, as far as it comes through the window, and through the side of the window onto the middle of the floor. The sun goes a little around the room with the hour. */
+function throughWindow([x, y, z]: Vec3, side: number): Vec3 {
+    const up = Math.min(Math.tan(43 * Math.PI / 180), Math.max(Math.tan(20 * Math.PI / 180), z / Math.max(1e-6, Math.hypot(x, y)))), back = -0.42 + 0.08 * Math.max(-1, Math.min(1, y)), long = Math.hypot(1, back), n = Math.hypot(1, back, up * long)
+    return [-side / n, back / n, up * long / n]
+}
 
 /**
  * A bright studio: a plaster wall that goes over into a soft floor, and a window at the side. The sun comes through its panes, and
@@ -38,7 +43,7 @@ const AWAY = 2.6, HALF = [1.15, 1.45] as const
  */
 export function studio(options: StudioOptions = {}): ShaderPart {
     known('studio', options, KEYS)
-    const light = LIGHT[oneOf('studio', 'light', options.light ?? 'day', ['day', 'evening'])], side = oneOf('studio', 'side', options.side ?? 'left', ['left', 'right']) === 'left' ? 1 : -1
+    const day = hoursOf('studio', options.light), light = LIGHT[day ? 'day' : oneOf('studio', 'light', options.light ?? 'day', ['day', 'evening'])], side = oneOf('studio', 'side', options.side ?? 'left', ['left', 'right']) === 'left' ? 1 : -1
     const { wall = light.wall, floor = light.floor, panes = [3, 4] } = options, size = within('studio', 'size', options.size ?? 1, 0.01, 100), sun = within('studio', 'sun', options.sun ?? 1, 0, 1), back = within('studio', 'back', options.back ?? 1.5, 0.2, 50) * size
     colorOf('studio', 'wall', wall)
     colorOf('studio', 'floor', floor)
@@ -47,12 +52,17 @@ export function studio(options: StudioOptions = {}): ShaderPart {
     const n = Math.hypot(...light.to), to = light.to.map((v) => v / n), far = AWAY / -to[0]!
     // The sun that comes through the middle of the window comes to the middle of the room.
     const middle = [to[1]! * far + 0.30, Math.max(to[2]! * far + 0.35, HALF[1] + 0.3)]
+    /** What the hours give: the sun, the sky in the window, and the light of the room, which has less color than the sky. */
+    const ofHours = (by: Hours) => {
+        const of = (make: (h: HourLight) => Vec3) => fromHours(by, make)
+        return { sunWay: of((h) => throughWindow(h.toSun, side)), sunLight: of((h) => h.sun.map((v) => v * sun * 0.85) as unknown as Vec3), skyLight: of((h) => pale(h.sky, 3.2 * (2.3 - 1.3 * sun), 0.6)), above: of((h) => pale(h.low, 0.40 * (1.35 - 0.35 * sun)).map((v, i) => v + pale(h.sky, 0.36, 0.5)[i]!) as unknown as Vec3), below: of((h) => pale(h.low, 0.44 * (1.35 - 0.35 * sun), 0.4)) }
+    }
     return definePart({
         name: 'studio', kind: 'world', soft: light.soft, reach: 0.16 * size,
         uniforms: {
             wallColor: wall, floorColor: floor, sunWay: [to[0]! * side, to[1]!, to[2]!], sunLight: light.sun.map((v) => v * sun), // Without its sun, a day has more light of the sky.
             skyLight: light.sky.map((v) => v * (2.3 - 1.3 * sun)), above: light.above.map((v) => v * (1.35 - 0.35 * sun)), below: light.below.map((v) => v * (1.35 - 0.35 * sun)),
-            win: [-AWAY * side * size, middle[0]! * size, middle[1]! * size], half_: [HALF[0] * size, HALF[1] * size], panes: [panes[0], panes[1]], bar: 0.07 * size, side, unit: size, back, cove: Math.min(0.45 * size, back * 0.6), gloss: within('studio', 'gloss', options.gloss ?? 0.3, 0, 1), softness: light.soft,
+            win: [-AWAY * side * size, middle[0]! * size, middle[1]! * size], half_: [HALF[0] * size, HALF[1] * size], panes: [panes[0], panes[1]], bar: 0.07 * size, side, unit: size, back, cove: Math.min(0.45 * size, back * 0.6), gloss: within('studio', 'gloss', options.gloss ?? 0.3, 0, 1), softness: light.soft, ...(day ? ofHours(day) : {}),
         },
         gives: ['windowAt', 'patch'],
         glsl: `

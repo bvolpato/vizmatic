@@ -34,7 +34,7 @@ export interface TabletopOptions {
     theme?: 'signal' | 'warm' | TableTheme
     /** Where the things are: 'daylight', 'workbench', 'nightHall', or a place of your own, with GLSL. Defaults to the place of the materials. */
     place?: 'daylight' | 'workbench' | 'nightHall' | TablePlace
-    /** The light by its name, or names with their times: [[0, 'noon'], [14, 'gold']]. Defaults to the first light of the place. */
+    /** The light by its name, names with their times: [[0, 'noon'], [14, 'gold']], or hours(). Defaults to the first light of the place. */
     light?: TableLightPlan
     /** The font. Defaults to that of the film, and to that of the materials. */
     font?: FontFamily
