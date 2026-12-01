@@ -294,7 +294,7 @@ npx vizmatic catalog still requestQueue --out stills --width 1280
 | `catalog` | `--json`. |
 | `catalog search <words>` | `--kind`, `--tag`, `--limit`, `--json`. With `--kind` or `--tag`, the words can be left out. |
 | `catalog show <id>` | `--json`. |
-| `catalog example <id>` | `--out <file>` writes a new file, and draws the pictures that the example has beside it. Without it, the example is printed. |
+| `catalog example <id>` | `--out <file>` writes a new file. If the example has pictures, they are drawn into a folder of their own beside it, and a run that could not draw them goes on when you give the same command again. Without it, the example is printed. |
 | `catalog still <id>` | `--out <folder>`, `stills` by default, and `--width`, 960 by default. |
 
 ### vizmatic looks and vizmatic objects

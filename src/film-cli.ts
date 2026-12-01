@@ -531,10 +531,10 @@ async function writeMarks(args: FilmArgs, file: string, load: FilmLoader): Promi
     console.log([...said, `${marks.length} mark${marks.length === 1 ? '' : 's'} in ${relative(process.cwd(), args.marks!)}`].join('\n'))
 }
 
-/** Draw the pictures of an example of the catalog beside its film. It gives the names of their files. */
-export async function drawFilmPlates(file: string, load: FilmLoader): Promise<string[]> {
+/** Draw the pictures of an example of the catalog, in a folder beside its film. It gives the names of their files. */
+export async function drawFilmPlates(file: string, load: FilmLoader, folder: string): Promise<string[]> {
     await loadFilmDefinition(file, load)
-    return (await drawExamplePlates(file, await load(file))).map((name) => join('plates', `${name}.png`))
+    return (await drawExamplePlates(file, await load(file), folder)).map((name) => join(folder, `${name}.png`))
 }
 
 /** Draw one moment of a film as a PNG, for a look at it. Without a time, it is the moment of its poster. */

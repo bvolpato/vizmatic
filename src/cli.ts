@@ -2426,7 +2426,7 @@ async function main() {
         const { runCatalogCommand } = await import('./catalog-cli')
         await runCatalogCommand(rest, {
             film: async (file, path, options) => (await loadFilmCli()).drawFilmStill(file, importFrame, path, options),
-            plates: async (file) => (await loadFilmCli()).drawFilmPlates(file, importFrame),
+            plates: async (file, folder) => (await loadFilmCli()).drawFilmPlates(file, importFrame, folder),
             frame: (file, outDir) => renderCommand([file, '--out', outDir, '--theme', 'dark']),
         })
     } else if (!command || command === 'help' || command === '--help' || command === '-h') {

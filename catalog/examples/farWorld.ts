@@ -1,8 +1,8 @@
 // still: 3
-// The pictures are in the folder plates beside the film: `vizmatic catalog example farWorld --out lake.ts` draws them.
+// The pictures are in ./plates/ beside the film: `vizmatic catalog example farWorld --out lake.ts` draws them, in a folder of their own.
 // After a change of the hours or of the lake, draw them again: npx tsx plates.mjs. A film does not do it, because a preview runs it in a browser.
 //     import { renderPlates } from 'vizmatic/stage/export'
-//     import { plates } from './lake.ts'
+//     import { plates } from './lake.ts' // This film.
 //     await renderPlates(new URL('./plates/', import.meta.url), plates, { width: 1280 })
 import { cameraPath, film, hours, shader } from 'vizmatic/stage'
 import { coatFigure, farWorld } from 'vizmatic/parts'

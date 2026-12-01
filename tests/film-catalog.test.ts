@@ -1,6 +1,6 @@
 import { spawnSync } from 'child_process'
 import { existsSync } from 'fs'
-import { mkdtemp, readFile, rm } from 'fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join, resolve } from 'path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -279,14 +279,33 @@ describe('vizmatic catalog', () => {
         expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([320, 180])
     }, 60_000)
 
-    it('draws the pictures that an example needs beside its file', async () => {
-        const folder = await newFolder(), asked: string[] = [], drawer = { film: async () => {}, frame: async () => {}, plates: async (file: string) => { asked.push(file); return ['plates/sky-dawn.png'] } }, said = vi.spyOn(console, 'log').mockImplementation(() => {})
+    it('draws the pictures of an example in a folder of their own, and goes on after a run that could not', async () => {
+        const folder = await newFolder(), asked: string[][] = [], said = vi.spyOn(console, 'log').mockImplementation(() => {}), file = join(folder, 'the lake.ts')
+        let names: string[] | null = null
+        const drawer = { film: async () => {}, frame: async () => {}, plates: async (...args: string[]) => { asked.push(args); if (!names) throw new Error('no browser'); return names } }, make = (id: string, out = file) => runCatalogCommand(['example', id, '--out', out], drawer)
         try {
-            for (const [id, name] of [['farWorld', 'lake.ts'], ['circle', 'circle.ts']] as const) await runCatalogCommand(['example', id, '--out', join(folder, name)], drawer)
-            expect(asked).toEqual([join(folder, 'lake.ts')])
-            expect(said.mock.calls.some(([line]) => /^drew .*plates\/sky-dawn\.png$/.test(String(line).replaceAll('\\', '/')))).toBe(true)
+            await make('circle', join(folder, 'circle.ts'))
+            expect(asked).toEqual([])
+            await expect(make('farWorld')).rejects.toThrow('no browser')
+            const text = await readFile(file, 'utf8')
+            expect(text).toContain("new URL('./the-lake-plates/', import.meta.url)")
+            expect(text).not.toContain('./plates/')
+            // The next run draws what is missing. When all is there, the file is taken.
+            names = ['the-lake-plates/sky-dawn.png']
+            await make('farWorld')
+            expect(said.mock.calls.some(([line]) => /^drew .*the-lake-plates\/sky-dawn\.png$/.test(String(line).replaceAll('\\', '/')))).toBe(true)
+            names = []
+            await expect(make('farWorld')).rejects.toThrow('the lake.ts is there already')
+            expect(asked).toEqual(Array.from({ length: 3 }, () => [file, 'the-lake-plates']))
+            // A film that an author has changed, and the pictures of another film, stay.
+            await writeFile(file, `${text}// Mine.\n`)
+            await expect(make('farWorld')).rejects.toThrow('the lake.ts is there already')
+            await mkdir(join(folder, 'pond-plates'))
+            await expect(make('farWorld', join(folder, 'pond.mjs'))).rejects.toThrow('pond-plates is there already. Give --out another name')
+            expect(existsSync(join(folder, 'pond.mjs'))).toBe(false)
+            expect(asked).toHaveLength(3)
             await runCatalogCommand(['still', 'farWorld', '--out', join(folder, 'stills')], drawer)
-            expect(asked).toHaveLength(2)
+            expect(asked[3]![1]).toBe('plates')
         } finally { said.mockRestore() }
     })
 

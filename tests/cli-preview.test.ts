@@ -1,4 +1,4 @@
-import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'fs/promises'
 import { request } from 'http'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -127,6 +127,15 @@ export default film((s) => { s.add(text('A', { font: square })); s.add(text("new
         const dot = await get('./dot.png')
         expect([dot.status, dot.headers.get('content-type'), await dot.text()]).toEqual([200, 'image/png', 'dot'])
         expect(await (await get('../outside.png')).text()).toBe(`The preview serves a picture from the folder of the film, or from a folder in it. Move this picture there: ${join(await realpath(directory), 'outside.png')}`)
+        // A link counts as the file at its end.
+        await writeFile(join(directory, 'outside.txt'), 'outside')
+        for (const [from, to] of [['outside.png', 'out.png'], ['outside.txt', 'text.png'], ['film/secret.txt', 'secret.png'], ['film/secret.txt', 'secret.ttf'], ['film/dot.png', 'in.png']] as const) await symlink(join(directory, from), join(directory, 'film', to))
+        await symlink(directory, join(directory, 'film', 'up'))
+        expect(await (await get('./in.png')).text()).toBe('dot')
+        // A linked folder of fonts is served, and only its fonts.
+        const linked = await get('./up/outside.ttf')
+        expect([linked.status, linked.headers.get('content-type')]).toEqual([200, 'font/ttf'])
+        for (const path of ['./out.png', './text.png', './secret.png', './secret.ttf', './up/outside.png', './up/outside.txt']) expect((await get(path)).status, path).toBe(404)
         for (const path of ['./secret.txt', './intro.ts', '../outside.ttf', './fonts/none.ttf', './fonts/%2e%2e/%2e%2e/outside.ttf', './fonts/..%2f..%2foutside.ttf']) expect((await get(path)).status, path).toBe(404)
         expect(await (await get('../outside.ttf')).text()).toBe(`The preview serves a font from the folder of the film, or from a folder in it. Move this font there: ${join(await realpath(directory), 'outside.ttf')}`)
         // A font that was not there, and then an edit of the font builds the film again, at an address that the page has not read.

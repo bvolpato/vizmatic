@@ -1,8 +1,8 @@
 /** `vizmatic catalog`: what a film or a figure can use. It reads one file, and it does not load the engine. */
 import { existsSync, readFileSync } from 'fs'
-import { mkdir, mkdtemp, rm, writeFile } from 'fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
-import { dirname, join, relative, resolve } from 'path'
+import { basename, dirname, extname, join, relative, resolve } from 'path'
 import { fileURLToPath } from 'url'
 import { CatalogSearch, strongHits, type SearchHit } from './catalog/search'
 import { CATALOG_KINDS, CATALOG_SCHEMA, type Catalog, type CatalogEntry, type CatalogParam } from './catalog/types'
@@ -14,8 +14,8 @@ const LINE = 118
 /** What `catalog still` and `catalog example` need from the command line of films and frames. */
 export interface StillDrawer {
     film: (file: string, path: string, options: { time?: number; width: number }) => Promise<void>
-    /** Draw the pictures that an example needs, beside its file. */
-    plates: (file: string) => Promise<string[]>
+    /** Draw the pictures that an example needs, in a folder beside its file. */
+    plates: (file: string, folder: string) => Promise<string[]>
     frame: (file: string, outDir: string) => Promise<void>
 }
 
@@ -186,17 +186,28 @@ async function runExample(argv: readonly string[], drawer: StillDrawer): Promise
     const { words, out } = parse('example', argv, ['--out'])
     const entry = entryOf(words[0], 'example')
     if (entry.example === null) throw withoutExample(entry)
-    const source = `${entry.example.trimEnd()}\n`
+    let source = `${entry.example.trimEnd()}\n`
     if (!out) {
         process.stdout.write(source)
         return
     }
-    const path = resolve(out)
-    if (existsSync(path)) throw new Error(`${relative(process.cwd(), path)} is there already. Give --out another name.`)
-    await mkdir(dirname(path), { recursive: true })
-    await writeFile(path, source)
-    console.log(`wrote ${relative(process.cwd(), path)}`)
-    if (hasPlates(source)) for (const name of await drawer.plates(path)) console.log(`drew ${relative(process.cwd(), join(dirname(path), name))}`)
+    const path = resolve(out), shown = (at: string) => relative(process.cwd(), at), taken = (at: string) => new Error(`${shown(at)} is there already. Give --out another name.`)
+    // Two films in one folder each have their own pictures.
+    const plates = hasPlates(source) ? `${basename(path, extname(path)).replace(/[^\w.-]+/g, '-')}-plates` : null
+    if (plates) source = source.replaceAll('./plates/', `./${plates}/`)
+    // After a run that could not draw them all, the next one goes on.
+    const again = plates !== null && existsSync(path) && await readFile(path, 'utf8') === source
+    if (existsSync(path) && !again) throw taken(path)
+    if (!again) {
+        if (plates && existsSync(join(dirname(path), plates))) throw taken(join(dirname(path), plates))
+        await mkdir(dirname(path), { recursive: true })
+        await writeFile(path, source)
+        console.log(`wrote ${shown(path)}`)
+    }
+    if (!plates) return
+    const drawn = await drawer.plates(path, plates)
+    if (again && drawn.length === 0) throw taken(path)
+    for (const name of drawn) console.log(`drew ${shown(join(dirname(path), name))}`)
 }
 
 async function runStill(argv: readonly string[], drawer: StillDrawer): Promise<void> {
@@ -213,7 +224,7 @@ async function runStill(argv: readonly string[], drawer: StillDrawer): Promise<v
         if (frame) await drawer.frame(file, out)
         else {
             const path = join(resolve(out), `${name}.png`)
-            if (hasPlates(entry.example)) await drawer.plates(file)
+            if (hasPlates(entry.example)) await drawer.plates(file, 'plates')
             await drawer.film(file, path, { time: entry.preview?.time, width: width ?? 960 })
             console.log(`drew ${relative(process.cwd(), path)}`)
         }
