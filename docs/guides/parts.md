@@ -184,9 +184,10 @@ export default film({ bloom: 0.12 }, (s) => {
 })
 ```
 
-- `of` is the piece, as in `glass`, and `shape`, `words` and the other options are those of `glass`. It breaks as it is at the time of the blow.
-- There are many small pieces at the blow, `from`, and long ones far from it. `power`, `gravity` and `spin` are how they fly. `floor` is where they lie down.
-- Without `back` they are gone after `life` seconds. 130 pieces cost about 0.2 s for a frame of 1920 by 1080.
+- `of` is the piece, as in `glass`, and `shape`, `words` and the other options are those of `glass`. It breaks where it is at the time of the blow. Its pieces go on as it moved and turned, and with `back` they come to the place that it has then.
+- The blow comes from `from`, and hits the nearest place of the piece. There are many small pieces at that place, and long ones far from it. `power`, `gravity` and `spin` are how they fly. `floor` is where they lie down.
+- Without `back` they are gone after `life` seconds. 130 pieces cost 0.25 to 0.30 s for a frame of 1920 by 1080.
+- A picture has up to 5 parts of `splinters`, or 4 with words: each takes 3 or 4 of the 16 textures of a picture.
 
 ## Arithmetic that one sees
 

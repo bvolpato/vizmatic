@@ -398,12 +398,13 @@ ${shape === 'ring' ? `                // The inner wall throws light back, and w
                 }
 ` : ''}            }
 ${broken ? `            // Each piece is a small dark on what it lies on, with its color in the sun.
+            float pile = 1.0;
             for (int i = 0; i < many(); i++) {
                 vec4 m = at_(i, 6);
                 vec3 l = m.xyz - p;
                 float far = dot(l, l) / (m.w * m.w), show_ = at_(i, 0).w;
                 if (far > 40.0 || show_ < 0.004) continue;
-                c -= low * 0.35 * show_ * exp(-0.9 * far);
+                pile *= 1.0 - 0.35 * show_ * exp(-0.9 * far);
                 float along_ = dot(l, way);
                 if (along_ < -m.w || luma(day) < 0.004) continue;
                 vec3 off = l - way * along_;
@@ -413,7 +414,7 @@ ${broken ? `            // Each piece is a small dark on what it lies on, with i
                 none *= 1.0 - cover;
             }
 ` : ''}            if (none < 1.0) c += day * (rest * mix(1.0, mix(0.85, 0.6 + 0.7 * crawl, min(caustics, 1.0)) * max(caustics, 1.0), 1.0 - none) - 1.0) * 0.94;
-            return c - low * 0.6 * (1.0 - foot);
+            return c - low * ${broken ? '(1.0 - max(pile, 0.15) * (0.4 + 0.6 * foot))' : '0.6 * (1.0 - foot)'};
         }`
 
 /** What the parts of glass have in common, checked. */
@@ -424,11 +425,11 @@ export function glassOf(who: string, options: Omit<GlassOptions, 'at'>, most: nu
     const { numbers: named, sheet } = sheetOf(who, words, { weight: 700 }), piece = new Float32Array(most * ROWS * 4), cores = new Float32Array(most * CELLS * 4)
     /** Write one piece, and give half of its sizes. `middle` is where a piece of it is, and how large. */
     const write = (one: GlassPiece, i: number, at: Vec3 = one.at as Vec3, turn: Quat = turnOf(one), middle: readonly number[] = [0, 0, 0, 0]): Vec3 => {
-        const of = `of piece ${i}`, num = (key: 'lit' | 'fill' | 'show' | 'run', or: number, low: number, high: number): number => within(who, `${key} ${of}`, one[key] ?? or, low, high)
+        const own = most > SHARDS ? 'the piece' : `piece ${i}`, of = `of ${own}`, num = (key: 'lit' | 'fill' | 'show' | 'run', or: number, low: number, high: number): number => within(who, `${key} ${of}`, one[key] ?? or, low, high)
         const [x, y, z] = one.size ? sizeOf(who, `size ${of}`, one.size, ring) : size, k = one.scale ?? 1, half: Vec3 = ring ? [k * x / 2, k * (x / 2 - y), k * z / 2] : [k * x / 2, k * y / 2, k * z / 2], thin = ring ? k * Math.min(y, z) : 2 * Math.min(...half)
         const light = linearColor(one.color === undefined ? color : colorOf(who, `color ${of}`, one.color)), top = Math.max(...light.slice(0, 3), 1e-4), hue = [0, 1, 2].map((c) => light[c]! / top), cells = one.cells ?? [], mean = [0, 0, 0]
         if (!Array.isArray(cells) || cells.length > CELLS) throw new Error(`${who}: cells ${of} is ${said(cells)}. Give up to ${CELLS} colors or numbers`)
-        if (one.bare && (ring || !one.word)) throw new Error(`${who}: piece ${i} is bare, and it has no word. Give a block with a word`)
+        if (one.bare && (ring || !one.word)) throw new Error(`${who}: ${own} is bare, and it has no word. Give a block with a word`)
         if (one.word !== undefined && one.word !== '' && !named.has(one.word)) throw new Error(`${who}: word ${of} is ${said(one.word)}, and words has ${[...named.keys()].map((word) => JSON.stringify(word)).join(', ') || 'none'}. Give all words of the part: words: [${said(one.word)}]`)
         cells.forEach((cell: unknown, n) => {
             if (typeof cell === 'number' && !Number.isFinite(cell)) throw new Error(`${who}: cell ${n} ${of} is ${cell}. Give a number from -1 to 1, or a color`)

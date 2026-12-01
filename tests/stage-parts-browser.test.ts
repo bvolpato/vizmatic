@@ -924,6 +924,9 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('parts in a browser',
         // The pieces that lie on the floor take the sun from it, and not only the light of the room.
         const low = await of(1.15)
         expect(low.pixels.filter((p, i) => i >= 160 * 63 && bare.pixels[i]![0]! - p[0]! > 12).length).toBeGreaterThan(930)
+        // The floor under a heap of them is dark, and never darker than no light: what air adds in front of it is all there.
+        const veil: ShaderPart = { name: 'veil', kind: 'air', glsl: 'vec4 through(Ray r, float t) { return vec4(vec3(0.2), 1.0); }' }, heap = (time: number) => stillOf(() => [room, veil, splinters({ dust: 0, of: { at: [0, 0, -2], size: [2, 1.7, 2], color: '#ff8a3c' }, at: 0.1, many: 160, floor: -3, gravity: 30, power: 0.4 })], more, time)
+        for (const time of [0.3, 1.5]) { const { pixels } = await heap(time); for (const k of [0, 1, 2]) expect(Math.min(...pixels.map((p) => p[k]!)), `${time} ${k}`).toBeGreaterThan(121) }
     }, 180_000)
 
     it('has numbers in glass that are read on each color, lit and not, by day and by night', async () => {
