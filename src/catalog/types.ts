@@ -12,6 +12,7 @@ export const CATALOG_KINDS = {
     motion: { title: 'Motion', about: 'How things move: what s.play plays, the camera, cuts, springs, and their order.' },
     material: { title: 'Materials', about: 'Surfaces that look real, with light and relief.' },
     skin: { title: 'Skins', about: 'What the things of a picture from GLSL are made of.' },
+    air: { title: 'Air', about: 'What flies through a picture: sparks, snow, streams of light and swarms.' },
     world: { title: 'Worlds', about: 'A place with its light and its air.' },
     thing: { title: 'Things', about: 'Props for a 3D scene, in meters.' },
     person: { title: 'People', about: 'Persons for a 3D scene, and how they move.' },
@@ -30,7 +31,7 @@ export type CatalogKind = keyof typeof CATALOG_KINDS
 export type CatalogNeed = 'gpu' | 'uv' | 'font' | 'node'
 
 /** The kinds whose entries must each have an example that runs, and a preview of it. */
-export const DRAWN_KINDS: readonly CatalogKind[] = ['object', 'chart', 'text', 'layout', 'material', 'skin', 'world', 'thing', 'person']
+export const DRAWN_KINDS: readonly CatalogKind[] = ['object', 'chart', 'text', 'layout', 'material', 'skin', 'air', 'world', 'thing', 'person']
 
 /** What a person writes about an export. The parameters, the guide and the example come from the code and the examples. */
 export interface CatalogRecord<Name extends string = string> {

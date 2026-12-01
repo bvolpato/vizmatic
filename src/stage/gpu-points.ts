@@ -27,6 +27,14 @@ export interface ShaderPoints {
     readonly shown: boolean
     /** The GLSL of the author reads their picture. */
     readonly read: boolean
+    /** Each is a streak, whose other end is in `to`. */
+    readonly streak: boolean
+    /** How much thinner and darker a streak is at its tail. */
+    readonly taper: number
+    /** How much it hides of what is behind it. */
+    readonly cover: number
+    /** The sizes are pixels of the stage at the distance that is sharp. */
+    readonly pixels: boolean
 }
 
 /** What the rays of a picture see, for the lights: the distance on the ray, the direction of the surface, its color, and what is left of its light on the way to the eye. */
@@ -113,6 +121,75 @@ void main() {
     color = vec4(light * share * mix(point, wide, w), 0.0);
 }`
 
+/** A streak: a soft line from one place to another one, with the size and the focus of each end. */
+const STREAK_VERTEX = `#version 300 es
+precision highp float;
+precision highp int;
+uniform highp sampler2D pointAt, pointTo, pointColor, pointSize;
+uniform bool oneColor, oneSize, pixels;
+uniform float strength, fade, vz_lens, vz_focus, vz_open, vz_scale, vz_many;
+uniform vec3 vz_eye, vz_right, vz_upward, vz_forward;
+uniform vec2 vz_center, target;
+uniform mat3 vz_toPixel;
+flat out vec3 light;
+flat out vec4 ends; // The radius and the disc of the lens of the head, and those of the tail.
+flat out vec3 span; // How long it is, and how far each end is from the eye.
+out vec2 off;
+ivec2 cell(int i) { return ivec2(i % 1024, i / 1024); }
+void main() {
+    int i = gl_InstanceID;
+    vec3 a = texelFetch(pointAt, cell(i), 0).xyz - vz_eye, b = texelFetch(pointTo, cell(i), 0).xyz - vz_eye;
+    float da = dot(a, vz_forward), db = dot(b, vz_forward), size = texelFetch(pointSize, cell(oneSize ? 0 : i), 0).r, least = 0.75 / vz_scale, soon = 0.02 * vz_focus;
+    vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1 & 1) * 2.0 - 1.0;
+    light = texelFetch(pointColor, cell(oneColor ? 0 : i), 0).rgb * strength;
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    if (size <= 0.0 || max(da, db) <= soon) return;
+    // What is behind the lens is cut away.
+    if (da < soon) { a = mix(a, b, (soon - da) / (db - da)); da = soon; }
+    if (db < soon) { b = mix(b, a, (soon - db) / (da - db)); db = soon; }
+    vec2 pa = vz_center + vec2(dot(a, vz_right), -dot(a, vz_upward)) * vz_lens / da, pb = vz_center + vec2(dot(b, vz_right), -dot(b, vz_upward)) * vz_lens / db, way = pb - pa;
+    float unit = pixels ? vz_focus : vz_lens, open_ = vz_open * vz_lens * vz_many;
+    ends = vec4(size * unit / da, open_ * abs(1.0 / da - 1.0 / vz_focus), size * unit / db, open_ * abs(1.0 / db - 1.0 / vz_focus));
+    span = vec3(length(way), length(a), length(b));
+    light *= exp(-fade * 0.5 * (span.y + span.z));
+    way = span.x > 1e-4 ? way / span.x : vec2(1.0, 0.0);
+    float room = max(ends.y + 3.0 * sqrt(ends.x * ends.x + least * least), ends.w + 3.0 * sqrt(ends.z * ends.z + least * least));
+    off = vec2(corner.x < 0.0 ? -room : span.x + room, corner.y * room);
+    vec2 pixel = (vz_toPixel * vec3(pa + way * off.x + vec2(-way.y, way.x) * off.y, 1.0)).xy;
+    gl_Position = vec4(2.0 * pixel.x / target.x - 1.0, 1.0 - 2.0 * pixel.y / target.y, 0.0, 1.0);
+}`
+
+const STREAK = `#version 300 es
+precision highp float;
+uniform highp sampler2D seen;
+uniform bool hides;
+uniform float vz_scale, taper, cover;
+flat in vec3 light;
+flat in vec4 ends;
+flat in vec3 span;
+in vec2 off;
+out vec4 color;
+// The light of a soft line up to a place, so that two lines that meet are one.
+float upTo(float x) { return tanh(clamp(1.2 * x, -8.0, 8.0)); }
+void main() {
+    float h = clamp(off.x / max(span.x, 1e-4), 0.0, 1.0);
+    if (hides) {
+        float t = texelFetch(seen, ivec2(gl_FragCoord.xy), 0).r, far = mix(span.y, span.z, h);
+        if (t >= 0.0 && t < far * 0.999 - 0.002 * min(far, 1.0)) discard;
+    }
+    float r = mix(ends.x, ends.z, h) * mix(1.0, 0.45, h * taper), disc = mix(ends.y, ends.w, h), least = 0.75 / vz_scale, soft = sqrt(r * r + least * least), w = clamp(disc / soft - 0.6, 0.0, 1.0);
+    // Sharp, it is a soft line. Out of focus, it is a line of discs of the lens.
+    float wide = mix(soft, sqrt(disc * disc + 0.6 * soft * soft), w), along = 0.5 * (upTo(off.x / wide) - upTo((off.x - span.x) / wide)) / max(upTo(0.5 * span.x / wide), 1e-4);
+    if (span.x < 0.02 * wide) { float e = off.x / wide; along = exp(-e * e); }
+    float d = length(vec2(off.x - clamp(off.x, 0.0, span.x), off.y)), across = exp(-off.y * off.y / (soft * soft)), round_ = 1.0 - smoothstep(disc - soft, disc + soft, d);
+    // A thing that covers has an edge, and light has none.
+    float edge = 1.0 - smoothstep(max(r - least, 0.0), r + least, d);
+    float form = mix(mix(across * along, edge, smoothstep(0.8, 1.0, cover) * step(least, r)), round_, w), share = min(r / wide, 1.0) * min((r + span.x) / (wide + span.x), 1.0) * pow(1.0 - h * taper, 1.5);
+    // The head of a streak of light that gets thinner is hot.
+    vec3 hot = mix(light, vec3(max(light.r, max(light.g, light.b))), 0.6 * taper * step(cover, 0.99) * (1.0 - h) * (1.0 - w) * exp(-5.0 * off.y * off.y / (soft * soft)));
+    color = vec4(hot * share * form, cover * clamp(share * form, 0.0, 1.0));
+}`
+
 const POOL = `${SHADER_HEAD}
 uniform highp sampler2D seen, tint;
 uniform float reach;
@@ -158,13 +235,14 @@ export function padded(array: Float32Array, channels: number): Float32Array {
 type Common = Readonly<Record<string, number | ArrayLike<number>>>
 
 function draw(gpu: Gpu, points: ShaderPoints, view: GpuView, common: Common, fragment: string, reach: number, textures: Record<string, WebGLTexture>, hides: boolean): void {
+    if (fragment === DISC && points.streak) fragment = STREAK
     const { gl } = gpu, list = (array: Float32Array, channels: number) => {
         const rows = padded(array, channels)
         return gpu.texture(rows, { width: 1024, height: rows.length / channels / 1024, channels, filter: 'near' })
     }
-    gpu.program(fragment, VERTEX).use().set({
-        ...common, shutter: view.shutter, reach, hides, strength: points.strength, fade: points.fade, target: [view.width, view.height],
-        oneColor: points.color.length <= 3, oneSize: points.size.length <= 1,
+    gpu.program(fragment, fragment === STREAK ? STREAK_VERTEX : VERTEX).use().set({
+        ...common, shutter: points.streak ? 0 : view.shutter, reach, hides, strength: points.strength, fade: points.fade, target: [view.width, view.height],
+        oneColor: points.color.length <= 3, oneSize: points.size.length <= 1, ...(fragment === STREAK ? { taper: points.taper, cover: points.cover, pixels: points.pixels } : {}),
     }).textures({ pointAt: list(points.at, 3), pointTo: list(points.to, 3), pointColor: list(points.color, 3), pointSize: list(points.size, 1), vz_grain: gpu.noise, ...textures })
     gl.enable(gl.BLEND)
     gl.blendEquation(gl.FUNC_ADD)
@@ -188,11 +266,24 @@ export function pointTexture(gpu: Gpu, points: ShaderPoints, index: number, view
 
 /** Add what was seen, what the lights light, and the lights. */
 export function drawPoints(gpu: Gpu, all: readonly ShaderPoints[], seen: GpuSurface, target: GpuTarget, view: GpuView, common: Common): void {
-    target.begin()
+    const { gl } = gpu
+    // What covers is drawn over one sample, and not over the sum of those before it.
+    const mixed = all.some(({ cover }) => cover > 0) ? gpu.surface('mixed', view.width, view.height, ['rgba16f']) : null
+    if (mixed) {
+        gpu.into(mixed)
+        gl.disable(gl.BLEND)
+        gl.disable(gl.DEPTH_TEST)
+    } else target.begin()
     gpu.program(COPY).use().textures({ source: seen.textures[0]! })
     gpu.fill(view.width, view.height, true)
     for (const points of all) {
+        if (mixed) gl.blendFunc(gl.ONE, gl.ONE)
         if (points.reach > 0) draw(gpu, points, view, common, POOL, points.reach, { seen: seen.textures[1]!, tint: seen.textures[2]! }, false)
+        if (mixed) gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
         if (points.shown) draw(gpu, points, view, common, DISC, 0, { seen: seen.textures[1]! }, true)
     }
+    if (!mixed) return
+    target.begin()
+    gpu.program(COPY).use().textures({ source: mixed.textures[0]! })
+    gpu.fill(view.width, view.height, true)
 }

@@ -5,8 +5,8 @@
 
 export interface PartRecord {
     /** The export of `vizmatic/parts`. */
-    readonly name: 'studio' | 'stillWater' | 'block' | 'castBell' | 'coatFigure' | 'woodSkin' | 'metalSkin' | 'hotMetal' | 'stoneSkin' | 'paperSkin' | 'burnEdge'
-    readonly kind: 'world' | 'thing' | 'person' | 'skin'
+    readonly name: 'studio' | 'stillWater' | 'block' | 'castBell' | 'coatFigure' | 'woodSkin' | 'metalSkin' | 'hotMetal' | 'stoneSkin' | 'paperSkin' | 'burnEdge' | 'flyingDrops' | 'stream' | 'swarm' | 'overlay'
+    readonly kind: 'world' | 'thing' | 'person' | 'skin' | 'air' | 'object'
     readonly group: string
     /** The version that it came with. */
     readonly since: string
@@ -27,6 +27,7 @@ export interface PartRecord {
 
 /** What all of them have. */
 const OF_ALL = { group: 'Parts', since: '0.12.0', module: 'vizmatic/parts', needs: ['gpu'], guide: ['parts', 'The parts of the library'] } as const
+const OF_AIR = { ...OF_ALL, kind: 'air', guide: ['parts', 'Air'] } as const
 const OF_SKINS = { ...OF_ALL, kind: 'skin', guide: ['parts', 'Skins'] } as const
 
 export const PART_RECORDS: readonly PartRecord[] = [
@@ -106,5 +107,33 @@ export const PART_RECORDS: readonly PartRecord[] = [
         tags: 'burn, burning, fire, char, scorch, ember, brand, branding iron, burnt letters, hole, ash, smolder, letter that burns, destroy, dissolve, skin',
         notes: ['A front moves with gone. way is where it goes, and gone: 0 is in the middle of the thing: a sheet that is 0.3 wide burns from -0.15 to 0.15. from is the middle of a hole, and mark is the letters of a brand.', 'What is gone is cut by the map of the thing: max(sheet, -burn_front(p)).', 'ember: 0 is a burn that is out.', 'It can be on wood: burnEdge({ mark, skin: woodSkin() }).'],
         related: ['paperSkin', 'hotMetal', 'woodSkin', 'letters', 'definePart', 'glsl/sparks'],
+    },
+    {
+        ...OF_AIR, name: 'flyingDrops', title: 'Sparks, embers, spray, crumbs, snow, motes', call: "shader({ camera, parts: [studio(), flyingDrops({ kind: 'sparks', from: [0, 0, 0.1], at: 2 })] })",
+        summary: 'Small things that fly, such as sparks and spray of a blow, crumbs that fall, embers that rise, snow, and dust that hangs in the light: take them for air and matter, so that in each shot something small moves in depth.',
+        tags: 'particles, sparks, embers, fire, burst, hit, blow, spray, water drops, splash, crumbs, debris, snow, snowfall, dust, motes, bokeh, depth, air, weather, emitter',
+        notes: ['from is a point, points, or a function of one of them and the time that it leaves, so that they come from a hand that moves. wide is how wide the place is. For snow and motes it is the place that they fill.', 'at is when they start, and at: [2, 3.5] are two blows. until ends the kinds that go on.', 'Sizes are pixels of the stage where the camera is sharp, so they look the same in a scene of meters and in one of millimeters. reach is how far they fly: give it in a scene that is much larger or smaller than a table.', 'clock: (t) => Math.min(t, 4) lets snow stand still at 4 s.', 'With an aperture, near ones are soft discs.', 'A frame at 1920 takes about 0.007 s more on an Apple M5 Max.'],
+        related: ['stream', 'swarm', 'overlay', 'hotMetal', 'studio', 'shader'],
+    },
+    {
+        ...OF_AIR, name: 'stream', title: 'A stream of light', call: 'shader({ camera, parts: [studio(), stream({ from: [-0.6, 0, 0.15], to: [0.6, 0, 0.15], amount: 0.96, at: 2, arrive: 3 })] })',
+        summary: 'Threads and drops of light that run along a way, as wide as a number and in the colors of a list of values, with a head that arrives at a time and a tail that leaves: take it for something that goes from one thing to another one.',
+        tags: 'flow, light, beam, energy, data flow, value, attention, pour, river, threads, fibers, ribbon, wire, connection, edge, path, trail, rush, many to one, shares, sankey, particles',
+        notes: ['from and to are points or lists of points: many to one, one to many, or pairs. path is a curve through points.', 'amount is how wide it is as a part of width. A list is one for each way, such as the shares of a whole. A function of the time changes it.', 'values are numbers: each is a band of threads, whose color says the sign and whose light says the size.', 'at is when it leaves, arrive when its head is there, and until when nothing more leaves. Give them from the words of the voice.', 'bow is how far it bends up. weave: 0 is a flat band where the bands of values stay side by side.', 'It lights what it goes by, and things hide it. In a bright room its colors are deep, and it glows less.', 'A frame at 1920 takes about 0.016 s more on an Apple M5 Max, also for 128 ways.'],
+        related: ['flyingDrops', 'swarm', 'overlay', 'block', 'shader'],
+    },
+    {
+        ...OF_AIR, name: 'swarm', title: 'A swarm from one shape to another one', call: "shader({ camera, parts: [studio(), swarm({ stops: [{ shape: 'key' }, { shape: 'value', at: 3 }] })] })",
+        summary: 'Thousands of small things that go from one shape to the next one in one unbroken motion: words, drawings, points, or places that a function says. It shows that one thing is the other one: take it for a transformation.',
+        tags: 'particles, morph, transformation, turn into, flock, murmuration, birds, letters, text particles, dissolve, assemble, form, scatter, points, data to chart, sand',
+        notes: ['A stop is { shape, at, leave, to, size, turn, color, strength }. at is when it is there. It leaves 1.4 s before the next one is there, or at leave.', 'A function (i, n) says the place of one of the many, so numbers can become bars, a grid or a map.', 'Letters are filled evenly, and they are read when the word is at most as long as half of the picture is wide. More than 7000 make them finer.', 'swirl: 0 is a straight way.', 'Call it in the film, because it measures the words.', 'A frame at 1920 takes about 0.01 s more on an Apple M5 Max.'],
+        related: ['stream', 'flyingDrops', 'overlay', 'studio', 'shader'],
+    },
+    {
+        ...OF_AIR, kind: 'object', name: 'overlay', title: 'Air over the stage', call: 's.add(overlay(stream({ from: [-400, 0], to: [400, 80] })))',
+        summary: 'Streams, sparks, snow and swarms over what is on the stage, with no scene: take it for a flat picture, a diagram or a tabletop.',
+        tags: 'screen space, on top, 2d, flat, stage, over a diagram, over a picture, light over the page, particles over text',
+        notes: ['A point [x, y] of a part is a place of the stage in pixels. A point [x, y, z] has its depth in y, and z goes up.', "over: 'light' is for a bright page, where light would not be seen: it is paint with the color of the light.", 'A list of parts is one picture, which is cheaper than one picture for each.', 'A frame at 1920 takes about 0.01 s.'],
+        related: ['stream', 'flyingDrops', 'swarm', 'shader'],
     },
 ]

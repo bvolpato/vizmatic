@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { decode } from 'fast-png'
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { block, burnEdge, castBell, coatFigure, hotMetal, metalSkin, paperSkin, stillWater, stoneSkin, studio, woodSkin } from '../src/parts'
+import { block, burnEdge, castBell, coatFigure, flyingDrops, hotMetal, metalSkin, overlay, paperSkin, stillWater, stoneSkin, studio, woodSkin } from '../src/parts'
 import { compileFilm, film, letters, shader, type ShaderOptions, type ShaderPart } from '../src/stage'
 import { renderFilmFrame } from '../src/stage/export'
 
@@ -269,6 +269,49 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('parts in a browser',
         const side = await stillOf(() => [studio({ sun: 0, floor: '#403830' })], { camera: { eye: [-3, -1, 0.4], target: [0, -1, 0.3], lens: 150 }, tone: 'film' })
         for (let y = 20; y < 70; y++) near(side.at(80, y), side.at(80, y + 1), 35)
     }, 60_000)
+
+    describe('streaks', () => {
+        const air = (points: NonNullable<ShaderPart['points']>[string]): ShaderPart => ({ name: 'air', kind: 'air', glsl: '', points: { p: points } }), sum = (still: { at(x: number, y: number): readonly number[] }, x: number) => Array.from({ length: 40 }, (_, i) => still.at(x, 25 + i)[0]!).reduce((a, b) => a + b, 0)
+        const behind = (z: number) => ball('wall', '#808080', { bound: [[-9, 1, -9], [9, 2, 9]], glsl: `float map(vec3 p) { return sdBox(p - vec3(0.0, 1.5, ${z.toFixed(1)}), vec3(8.0, 0.4, 8.0)); }\n${SKIN}` })
+
+        it('are lines with no beads, also from many pieces, and hidden by what is before them', async () => {
+            const cut = Array.from({ length: 9 }, (_, i) => -6 + 12 * i / 8), many = await stillOf(() => [dark(), air({ at: cut.slice(1).map((x) => [x, 0, 0] as const), tail: cut.slice(0, -1).map((x) => [x, 0, 0] as const), color: '#808080', size: 0.15 })]), one = await stillOf(() => [dark(), air({ at: [[6, 0, 0]], tail: [[-6, 0, 0]], color: '#808080', size: 0.15 })])
+            const rows = Array.from({ length: 100 }, (_, i) => sum(many, 30 + i)), mean = rows.reduce((a, b) => a + b, 0) / rows.length
+            expect(mean).toBeGreaterThan(60)
+            for (const [i, v] of rows.entries()) { expect(Math.abs(v / mean - 1), `${30 + i}`).toBeLessThan(0.06); expect(Math.abs(v / sum(one, 30 + i) - 1)).toBeLessThan(0.08) }
+            for (const x of [5, 155]) expect(sum(one, x)).toBe(0)
+            // A wall before one half of it.
+            const hidden = await stillOf(() => [dark(), ball('wall', '#000000', { bound: [[0, -2, -2], [8, -1, 2]], glsl: `float map(vec3 p) { return sdBox(p - vec3(4.0, -1.5, 0.0), vec3(4.0, 0.4, 2.0)); }\n${SKIN}` }), air({ at: [[6, 0, 0]], tail: [[-6, 0, 0]], color: '#808080', size: 0.15 })])
+            expect(sum(hidden, 40)).toBeGreaterThan(60)
+            expect(sum(hidden, 110)).toBe(0)
+        }, 60_000)
+
+        it('of light add, and paint covers what is behind it and not what is before it', async () => {
+            const of = (more: object, color: string, samples: ShaderOptions['samples'] = 1) => stillOf(() => [dark(), behind(0), air({ at: [[0, 0, 0]], tail: [[0, 0, 0]], color, size: 1, ...more })], { samples }), plain = await stillOf(() => [dark(), behind(0)])
+            const grey = plain.at(80, 45)[0]!
+            expect((await of({}, '#202020')).at(80, 45)[0]!).toBeGreaterThan(grey + 2)
+            for (const samples of [1, 16, { film: 16, most: 32 }]) { const paint = await of({ cover: 1 }, '#202020', samples); near(paint.at(80, 45), [32, 32, 32], 3); near(paint.at(120, 45), plain.at(120, 45), 1) }
+            // Half of it is half of both, as light.
+            const half = (await of({ cover: 0.5 }, '#000000')).at(80, 45)[0]!
+            expect(Math.abs((half / grey) ** 2.2 - 0.5)).toBeLessThan(0.06)
+        }, 60_000)
+
+        it('have a size in pixels where it is sharp, and are larger when they are nearer', async () => {
+            const wide = async (y: number, lens: number) => { const still = await stillOf(() => [dark(), air({ at: [[0, y, 0]], color: '#ffffff', size: 12, pixels: true, cover: 1 })], { camera: { eye: [0, -10, 0], target: [0, 0, 0], lens } }); return Array.from({ length: 160 }, (_, x) => still.at(x, 45)[0]!).filter((v) => v > 128).length }
+            for (const lens of [50, 400]) expect(Math.abs(await wide(0, lens) - 24), `${lens}`).toBeLessThanOrEqual(2)
+            expect(Math.abs(await wide(-5, 100) - 48)).toBeLessThanOrEqual(3)
+        }, 60_000)
+
+        it('are light over a dark stage, and paint over a bright one', async () => {
+            const over = async (background: string, how: 'dark' | 'light') => { const compiled = await compileFilm(film({ width: 160, height: 90, fps: 30, bloom: 0, background }, (s) => { s.add(overlay(flyingDrops({ kind: 'embers', from: [0, 20], wide: [40, 1], count: 400, size: 3, reach: 40 }), { over: how })); s.wait(6) })), { outputPath } = await renderFilmFrame(compiled, 5, join(folder, `${how}-${background.slice(1)}.png`), { width: 160, dither: false }), { data, channels } = decode(await readFile(outputPath)); return Array.from({ length: 160 * 90 }, (_, i) => [data[i * channels]!, data[i * channels + 2]!] as const) }
+            const lit = await over('#000000', 'dark'), page = await over('#ffffff', 'light')
+            expect(lit.filter(([r, b]) => r > 150 && r > b + 40).length).toBeGreaterThan(80)
+            expect(page.filter(([r, b]) => r > b + 60).length).toBeGreaterThan(80)
+            // Where nothing is, the stage is as it was.
+            expect(lit[0]).toEqual([0, 0])
+            expect(page[0]).toEqual([255, 255])
+        }, 60_000)
+    })
 
     describe('skins', () => {
         /** A wall that fills the picture, so far away that a pixel is this wide, in a light that is the same on all sides but for a mirror. */
