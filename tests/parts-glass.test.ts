@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { glass, sums, type GlassOptions, type SumBox } from '../src/parts'
+import { cellsOf } from '../src/parts/splinters'
+import { glass, splinters, sums, type GlassOptions, type SumBox } from '../src/parts'
 import { compileFilm, film, linearColor, shader, type ImageOp, type ShaderNumbers, type ShaderPart } from '../src/stage'
 import type { ShaderData } from '../src/stage/gpu-shader'
 
@@ -56,9 +57,9 @@ describe('glass', () => {
         expect(row(1, 4)[3]).toBe(2)
         expect([...read<ShaderNumbers>(part.textures!.core_, 3).array.subarray(16 * 4, 16 * 4 + 3)]).toEqual([...linearColor('#00ff00').slice(0, 3)].map(Math.fround))
         // How many there are is beside the pieces, and not a value that a shutter asks for at another time.
-        expect(row(0, 6)[0]).toBe(2)
+        expect(row(0, 7)[0]).toBe(2)
         expect(part.uniforms).not.toHaveProperty('count')
-        const fewer = glass({ at: (t) => Array.from({ length: t < 1 ? 3 : 1 }, (_, i) => [i, 0, 0] as const) }), many = [0.9, 1.1].map((t) => read<ShaderNumbers>(fewer.textures!.piece, t).array[24])
+        const fewer = glass({ at: (t) => Array.from({ length: t < 1 ? 3 : 1 }, (_, i) => [i, 0, 0] as const) }), many = [0.9, 1.1].map((t) => read<ShaderNumbers>(fewer.textures!.piece, t).array[28])
         expect(many).toEqual([3, 1])
         const ring = glass({ shape: 'ring', size: [2, 0.25, 0.5] }), half = [...read<ShaderNumbers>(ring.textures!.piece, 0).array.subarray(8, 12)]
         expect(half).toEqual([1, 0.75, 0.25, 0.25])
@@ -89,6 +90,67 @@ describe('glass', () => {
         expect(of({ at: { at: [0, 0, 0], cells: [1, NaN] } })).toThrow('cell 1 of piece 0 is NaN')
         expect(of({ at: { at: [0, 0, 0], cells: Array(17).fill(1) } })).toThrow('Give up to 16 colors or numbers')
         expect(of({ at: Array.from({ length: 65 }, () => [0, 0, 0] as const) })).toThrow('glass: there are 65 pieces at 0.00 s, and one part has room for 64. Give a second part')
+    })
+})
+
+describe('splinters', () => {
+    const inside = (planes: readonly number[][], p: readonly number[]) => planes.every(([x, y, z, w]) => x! * p[0]! + y! * p[1]! + z! * p[2]! < w! + 1e-9)
+    const random = (n: number) => { const x = Math.sin(n * 12.9898) * 43758.5453; return x - Math.floor(x) }
+
+    it('are the piece: each place of it is in one of them, with many small ones at the blow', () => {
+        for (const [ring, half, blow] of [[false, [0.65, 0.045, 0.4], [-0.2, -0.1, 0.05]], [false, [0.3, 0.25, 0.3], [0.1, -0.3, 0.2]], [true, [0.5, 0.37, 0.16], [0.25, -0.5, 0]]] as const) {
+            const cells = cellsOf(ring, half, blow, 120, 1), counts = [0, 0, 0]
+            for (let n = 0; n < 4000; n++) {
+                const a = 2 * Math.PI * random(3 * n), d = Math.sqrt(half[1] ** 2 + (half[0] ** 2 - half[1] ** 2) * random(3 * n + 1)), p = ring ? [d * Math.cos(a), d * Math.sin(a), half[2] * (2 * random(3 * n + 2) - 1)] : half.map((v, k) => v * (2 * random(3 * n + k) - 1))
+                counts[Math.min(2, cells.filter(({ planes }) => inside(planes, p)).length)]!++
+            }
+            // A few places at the edge of two are in both.
+            expect(counts[0], `${ring} ${half}`).toBe(0)
+            expect(counts[2]! / 4000, `${ring} ${half}`).toBeLessThan(0.025)
+            const bySize = [...cells].sort((x, y) => x.reach - y.reach), far = (list: typeof cells) => list.reduce((sum, { middle }) => sum + Math.hypot(...middle.map((v, k) => v - blow[k]!)), 0) / list.length
+            expect(cells.length).toBeGreaterThan(80)
+            expect(bySize.at(-1)!.reach / bySize[Math.floor(bySize.length / 10)]!.reach).toBeGreaterThan(3.5)
+            expect(far(bySize.slice(0, 30))).toBeLessThan(0.85 * far(bySize.slice(-30)))
+        }
+    })
+
+    it('are whole before and after, with cracks that run, widen and close', () => {
+        const part = splinters({ of: { at: [1, 2, 3], size: [1, 0.1, 0.6] }, at: 2, crack: 0.5, back: 5, backSeconds: 1, many: 60 }), state = (t: number) => [...read<ShaderNumbers>(part.textures!.piece, t).array.subarray(28, 32)], [count] = state(3)
+        expect(count).toBeGreaterThan(40)
+        expect(state(1.4)).toEqual([0, 0, 1, 0])
+        expect(state(1.7)[0]).toBe(0)
+        expect(state(1.7)[1]).toBeGreaterThan(0.2)
+        expect(state(1.7)[1]).toBeLessThan(0.9)
+        // The last three frames: the cracks widen while the whole goes over into its pieces.
+        const last = [1.91, 1.95, 1.99].map(state)
+        last.forEach(([n, crack]) => expect([n, crack]).toEqual([count, 1]))
+        expect(last.map(([, , , gaps]) => gaps!)).toEqual([...last.map(([, , , gaps]) => gaps!)].sort((a, b) => a - b))
+        for (const [, , whole, gaps] of last) expect(whole! + gaps!).toBeCloseTo(1, 5)
+        expect(state(2.1).slice(0, 3)).toEqual([count, 1, 0])
+        expect(state(5.99)[2]).toBeGreaterThan(0.9)
+        expect(state(6.01).slice(0, 3)).toEqual([0, expect.closeTo(1, 1), 1])
+        expect(state(6.6)).toEqual([0, 0, 1, 0])
+    })
+
+    it('fly from the blow, the small ones faster, lie down on their wide side on the floor, and come home', () => {
+        const part = splinters({ of: (t) => ({ at: [t > 4 ? 0.5 : 0, 0, 0.5], size: [1.3, 0.09, 0.8] }), at: 1, back: 5, backSeconds: 1, many: 100, floor: 0, from: [0, -0.2, 0.5], seed: 3 }), at = (t: number) => read<ShaderNumbers>(part.textures!.piece, t).array, row = (t: number, i: number, k: number) => [...at(t).subarray((i * 8 + k) * 4, (i * 8 + k) * 4 + 4)]
+        const n = at(2)[28]!, all = Array.from({ length: n }, (_, i) => i), way = (i: number, t: number) => Math.hypot(...[0, 1, 2].map((k) => row(t, i, 6)[k]! - row(1, i, 6)[k]!)), sizes = all.map((i) => row(2, i, 6)[3]!), order = [...all].sort((a, b) => sizes[a]! - sizes[b]!), mean = (list: number[]) => list.reduce((a, b) => a + b, 0) / list.length
+        expect(mean(order.slice(0, 20).map((i) => way(i, 1.1)))).toBeGreaterThan(2.4 * mean(order.slice(-20).map((i) => way(i, 1.1))))
+        const turnedBy = (i: number, t: number) => 2 * Math.acos(Math.min(1, Math.abs(row(t, i, 1)[3]!)))
+        expect(mean(order.slice(0, 20).map((i) => turnedBy(i, 1.08)))).toBeGreaterThan(1.5 * mean(order.slice(-20).map((i) => turnedBy(i, 1.08))))
+        // The wide side of a plate looks along y, and on the floor it looks up or down.
+        for (const i of all) { const [x, y, z, w] = row(4.4, i, 1) as [number, number, number, number], up = Math.abs(2 * (y * z + w * x)); expect(row(4.4, i, 6)[2], String(i)).toBeGreaterThan(0); expect(row(4.4, i, 6)[2], String(i)).toBeLessThan(0.2); expect(up, String(i)).toBeGreaterThan(0.98) }
+        // At the end each one is where it was, in the piece as it is now.
+        for (const i of all) { expect(row(5.999, i, 0)[0], String(i)).toBeCloseTo(0.5, 2); expect(row(5.999, i, 0)[2], String(i)).toBeCloseTo(0.5, 2); expect(turnedBy(i, 5.999), String(i)).toBeLessThan(0.02) }
+    })
+
+    it('go after their time without a way back, and say what to give', () => {
+        const part = splinters({ at: 1, life: 2 }), show = (t: number) => read<ShaderNumbers>(part.textures!.piece, t).array[3]!
+        expect([show(1.5), show(3.2)]).toEqual([1, 0])
+        expect(() => splinters({} as never)).toThrow(/splinters: at is undefined/)
+        expect(() => splinters({ at: 2, back: 1 })).toThrow(/splinters: back is 1/)
+        expect(() => splinters({ at: 2, many: 500 })).toThrow(/many is 500. Give a number from 4 to 160/)
+        expect(() => splinters({ at: 2, shape: 'ring', of: { at: [0, 0, 0], size: [1, 0.6, 1] } })).toThrow('splinters: size of piece 160 is [1,0.6,1]')
     })
 })
 

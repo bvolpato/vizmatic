@@ -5,7 +5,7 @@
 
 export interface PartRecord {
     /** The export of `vizmatic/parts`. */
-    readonly name: 'studio' | 'stillWater' | 'farWorld' | 'block' | 'cellPanel' | 'thingGrid' | 'glass' | 'sums' | 'castBell' | 'coatFigure' | 'woodSkin' | 'metalSkin' | 'hotMetal' | 'stoneSkin' | 'paperSkin' | 'burnEdge' | 'flyingDrops' | 'stream' | 'swarm' | 'dustPuffs' | 'smokeWisps' | 'lightShafts' | 'lensBurst' | 'overlay'
+    readonly name: 'studio' | 'stillWater' | 'farWorld' | 'block' | 'cellPanel' | 'thingGrid' | 'glass' | 'splinters' | 'sums' | 'castBell' | 'coatFigure' | 'woodSkin' | 'metalSkin' | 'hotMetal' | 'stoneSkin' | 'paperSkin' | 'burnEdge' | 'flyingDrops' | 'stream' | 'swarm' | 'dustPuffs' | 'smokeWisps' | 'lightShafts' | 'lensBurst' | 'overlay'
     readonly kind: 'world' | 'thing' | 'person' | 'skin' | 'air' | 'object'
     readonly group: string
     /** The version that it came with. */
@@ -72,6 +72,13 @@ export const PART_RECORDS: readonly PartRecord[] = [
         tags: 'glass, transparent, translucent, crystal, ice, resin, jelly, ring, plate, slab, pane, stained glass, liquid, tank, fill level, percent, progress, neon, tube, caustics, colored shadow, refraction, cache, layers',
         notes: ['lit is how much light is in it, fill how high it stands, run where a light runs, and cells colors or numbers side by side in it.', 'Its color deepens along the way through it. Near a wall or a floor, its light and its colored shadow show.', 'It shows best in a dim room with a bloom of 0.15. By day it is a filter of its color.', 'A word is white with a soft dark behind it. Give all words of the part in words.', 'Up to 64 pieces in one part. It does not bend what is behind it, and it is not in mirrors.', 'Up to 16 ways of a ray through glass are drawn, the near ones first.', 'With other air, the first one in the list of parts is in front.'],
         related: ['sums', 'studio', 'cellPanel', 'swarm', 'lightShafts', 'shader'], guide: ['parts', 'Glass'],
+    },
+    {
+        ...OF_ALL, name: 'splinters', kind: 'air', title: 'Glass that breaks and comes back', call: "shader({ camera, parts: [studio({ light: 'evening' }), splinters({ of: { at: [0, 0, 0.5], size: [0.8, 0.1, 0.5], color: '#4fd6e0' }, at: 3.2, back: 6, floor: 0 })] })",
+        summary: 'A plate, a block or a ring of glass that cracks, breaks into pieces of itself at a blow, lies on the floor, and can come back whole: take it for what is lost, a wrong value, a cache that is thrown away, a limit that breaks.',
+        tags: 'shatter, break, broken, crack, smash, explode, explosion, shards, fragments, pieces, debris, destroy, lost, fail, undo, rewind, reassemble, repair, heal, kintsugi',
+        notes: ['Before it breaks and after it is back, it is that piece of glass, so give it in place of glass, and not beside it.', 'There are many small pieces at the blow, which is from, and long ones far from it. Small ones fly and turn faster.', 'A piece has its color, its cells and its part of a word. With floor, it lies down on its wide side.', 'A moment before the blow the cracks widen to gaps. The last 0.15 s of the way back is a cross-fade.', 'dustPuffs({ kind: \'break\' }) at the same time is the dust. 130 pieces cost about 0.2 s for a frame.'],
+        related: ['glass', 'dustPuffs', 'swarm', 'burnEdge', 'shader'], guide: ['parts', 'Glass'],
     },
     {
         ...OF_ALL, name: 'sums', kind: 'object', title: 'Arithmetic that one sees', call: "const m = sums({ unit: 0.1 }), a = m.product(1.3, 6.6, { time: 1, is: 8.6 })\nshader({ camera, parts: [studio({ light: 'evening' }), glass({ words: m.words, at: m.pieces })] })",
