@@ -89,24 +89,43 @@ export function thingGrid(options: ThingGridOptions = {}): ShaderPart {
     const tops = new Float32Array(all), highest = new Pools(cols, rows, 1, 1, (from, n, into, k) => { into[k] = Math.max(...from.subarray(0, n)) })
     let last: { time: number; made: ShaderNumbers; tops: ShaderNumbers; top: number } | null = null
     const moves = (['high', 'lit', 'tone', 'there'] as const).some((key) => typeof options[key] === 'function')
+    const topOf = (): number => {
+        let top = 0
+        for (let n = 0; n < all; n++) { const high = state[n * 4 + 3]! > 0 ? state[n * 4]! : 0; tops[n] = high; top = Math.max(top, high) }
+        return top
+    }
     const at = (time: number) => {
         if (last && (!moves || last.time === time)) return last
         // What does not move is read one time.
         ;(['high', 'lit', 'tone', 'there'] as const).forEach((key, c) => { if (!last || typeof options[key] === 'function') fill(key, c, time) })
-        let top = 0
-        for (let n = 0; n < all; n++) { const high = state[n * 4 + 3]! > 0 ? state[n * 4]! : 0; tops[n] = high; top = Math.max(top, high) }
+        const top = topOf()
         last = { time, made: pools.texture(state), tops: highest.texture(tops), top }
         return last
     }
     // A shutter asks for the box at many times of one frame. For very many that grow, the box is as high as they ever get, and the texture says how high they are.
     const X = 0.5 * cols * pitch[0], Y = 0.5 * rows * pitch[1], few = many <= 2000, grows = typeof options.high === 'function' || typeof options.there === 'function', boxOf = (top: number) => [[[-X, -Y, 0], [X, Y, Math.max(top, 1e-4) * 1.001]]] as const
     const most = typeof options.high === 'function' ? 64 * Math.max(X, Y) : isList(options.high) ? Array.from(options.high).reduce((a, b) => Math.max(a, b), 0) : options.high ?? 0.5 * least
+    // The box of a few that grow: a shutter asks for it at many times of one frame, and their heights are those of the frame. So it is as high as they get in a 48th of a second around the time, where a second has 120 ticks.
+    const ticks = new Map<number, number>()
+    const topAt = (tick: number): number => {
+        if (!ticks.has(tick)) {
+            if (ticks.size > 600) ticks.clear()
+            ;(['high', 'there'] as const).forEach((key) => { if (typeof options[key] === 'function') fill(key, key === 'high' ? 0 : 3, tick / 120) })
+            ticks.set(tick, topOf())
+        }
+        return ticks.get(tick)!
+    }
+    const topNear = (time: number): number => {
+        let top = 0
+        for (let tick = Math.max(0, Math.floor(time * 120 - 2.5)); tick <= time * 120 + 3.5; tick++) top = Math.max(top, topAt(tick))
+        return top
+    }
     at(0)
     // Some things have soft shadows, and are dark where they stand. For very many, a shadow is a walk through the cells. What it is does not change with the time.
     const soft = !own && few
     const solid = (p: string, half: string, high: string) => (shape === 'post' ? `max(length(${p}.xy) - min(${half}.x, ${half}.y), abs(${p}.z - 0.5 * ${high}) - 0.5 * ${high})` : shape === 'dome' ? `(length(${p} / vec3(${half}, ${high})) - 1.0) * min(min(${half}.x, ${half}.y), ${high})` : `sdBox(${p} - vec3(0.0, 0.0, 0.5 * ${high}), vec3(${half}, 0.5 * ${high}))`)
     return definePart({
-        name: options.name ?? 'thingGrid', kind: 'thing', at: [isVec(place) ? { at: place } : place as PartPlace], bounds: !grows ? boxOf(at(0).top) : few ? (time: number) => boxOf(at(time).top * 1.05) : boxOf(most),
+        name: options.name ?? 'thingGrid', kind: 'thing', at: [isVec(place) ? { at: place } : place as PartPlace], bounds: !grows ? boxOf(at(0).top) : few ? (time: number) => boxOf(topNear(time) * 1.1) : boxOf(most),
         textures: { states: moves ? (time: number) => at(time).made : at(0).made, highest: grows ? (time: number) => at(time).tops : at(0).tops },
         ...(skin ? { skins: { worn: skin } } : {}), gives: ['cellOf', 'stateOf'],
         glsl: `

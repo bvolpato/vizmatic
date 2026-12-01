@@ -536,7 +536,9 @@ export class CompiledFilm {
                 return asset
             }).catch(error => {
                 this.imageLoads.delete(image.src)
-                throw error
+                // A picture of data has no name, and some messages have the name already.
+                if (!(error instanceof Error) || image.src.startsWith('data:') || error.message.includes(image.src)) throw error
+                throw new ImageAssetError(`${image.src}: ${error.message}`)
             })
             this.imageLoads.set(image.src, pending)
         }

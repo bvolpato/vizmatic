@@ -11,6 +11,7 @@ import { captionsToVtt, posterTime, renderFilmFrame, renderFilmGif, renderFilmSh
 import { checkFilm, type FilmCheckOptions, type FilmCheckReport, type FilmDiagnostic } from './stage/check'
 import { flatOps } from './stage/display'
 import { GpuPictures } from './stage/gpu-pictures'
+import { drawExamplePlates } from './stage/plates'
 import { chooseSolids } from './stage/solids'
 import { LOOKS, type LookName } from './stage/look'
 import { FILM_TEMPLATES } from './stage/templates'
@@ -528,6 +529,12 @@ async function writeMarks(args: FilmArgs, file: string, load: FilmLoader): Promi
     await writeFile(args.marks!, `${JSON.stringify({ duration: compiled.duration, marks })}\n`)
     const said = marks.map(({ name, scene, time, seconds }) => `  ${time.toFixed(2)}s  ${scene}  ${name}${seconds === undefined ? '' : `  for ${seconds.toFixed(2)}s`}`)
     console.log([...said, `${marks.length} mark${marks.length === 1 ? '' : 's'} in ${relative(process.cwd(), args.marks!)}`].join('\n'))
+}
+
+/** Draw the pictures of an example of the catalog, in a folder beside its film. It gives the names of their files. */
+export async function drawFilmPlates(file: string, load: FilmLoader, folder: string): Promise<string[]> {
+    await loadFilmDefinition(file, load)
+    return (await drawExamplePlates(file, await load(file), folder)).map((name) => join(folder, `${name}.png`))
 }
 
 /** Draw one moment of a film as a PNG, for a look at it. Without a time, it is the moment of its poster. */

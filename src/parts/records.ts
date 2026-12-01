@@ -5,7 +5,7 @@
 
 export interface PartRecord {
     /** The export of `vizmatic/parts`. */
-    readonly name: 'studio' | 'stillWater' | 'block' | 'cellPanel' | 'thingGrid' | 'castBell' | 'coatFigure' | 'woodSkin' | 'metalSkin' | 'hotMetal' | 'stoneSkin' | 'paperSkin' | 'burnEdge' | 'flyingDrops' | 'stream' | 'swarm' | 'dustPuffs' | 'smokeWisps' | 'lightShafts' | 'lensBurst' | 'overlay'
+    readonly name: 'studio' | 'stillWater' | 'farWorld' | 'block' | 'cellPanel' | 'thingGrid' | 'castBell' | 'coatFigure' | 'woodSkin' | 'metalSkin' | 'hotMetal' | 'stoneSkin' | 'paperSkin' | 'burnEdge' | 'flyingDrops' | 'stream' | 'swarm' | 'dustPuffs' | 'smokeWisps' | 'lightShafts' | 'lensBurst' | 'overlay'
     readonly kind: 'world' | 'thing' | 'person' | 'skin' | 'air' | 'object'
     readonly group: string
     /** The version that it came with. */
@@ -46,6 +46,13 @@ export const PART_RECORDS: readonly PartRecord[] = [
         related: ['studio', 'coatFigure', 'castBell', 'shader'],
     },
     {
+        ...OF_ALL, name: 'farWorld', kind: 'world', title: 'A far world of pictures', call: "shader({ camera, parts: [farWorld(farWorld.landscape({ hours: day, town: true }).from(new URL('./plates/', import.meta.url)))] })",
+        summary: 'What is far as pictures in layers, which were drawn one time for each hour, move against each other with the camera and go from one hour to the next. A lake between woods and hills, with a town, is a ready set: take it for a wide place that must not cost.',
+        tags: 'landscape, lake, forest, trees, fir, conifer, hills, mountains, town, village, lights, reflection, background, backdrop, parallax, matte painting, plates, layers, skyline, horizon, outdoors, distance, depth, cross-fade, day to night, mist, autumn, skybox',
+        notes: ['farWorld.landscape({ hours, seed, gap, town, season }) is a set: renderPlates of vizmatic/stage/export draws its plates one time in a script, and not in the film, in about 2 s each, and from(folder) is what farWorld needs. What is there stays, until its picture is another one.', 'farWorld.plate makes a picture from GLSL of your own. A picture can also be a drawing of the stage, with bright: 1.', 'eye, lens, horizon and size are those of the camera of the pictures. It looked along y, with no tilt. From there each picture is exact. From 50 degrees to the sides on, the pictures go over into the haze.', 'A layer has one picture for all hours, or one for each name of them. The names of the hours are the names of the files.', 'world: stillWater() has the pictures behind it and in its mirror. ripple is how much the water breaks them, and rim how much light the edges of things get before a dark world.', 'A layer over 1000 m is a sky: the sun is drawn in front of it.', 'farWorld_over(r, t, c) is the pictures over a light of your own.'],
+        related: ['hours', 'stillWater', 'studio', 'shader'], guide: ['parts', 'A far world of pictures'],
+    },
+    {
         ...OF_ALL, name: 'cellPanel', kind: 'thing', title: 'A panel of numbers as cells', call: "shader({ camera, parts: [studio({ light: 'evening', sun: 0.3 }), cellPanel({ values: vector })] })",
         summary: 'A list of numbers as a panel of cells: lights behind dark glass, tiles of enamel, or print. Warm is plus, cool is minus, and brighter is larger: take it for a vector, an activation, a row of weights, from one cell to a wall of panels.',
         tags: 'vector, embedding, activation, weights, tensor, array, list of numbers, cells, pixels, led, lights, display, matrix, heatmap, tiles, mosaic, print, neurons, hidden state, features',
@@ -57,7 +64,7 @@ export const PART_RECORDS: readonly PartRecord[] = [
         summary: 'Tens of thousands of boxes, posts, domes or things of your own in rows and columns, each with its own height, light, tone and presence: take it for the true scale, a vocabulary, all users, all weights, a hall of machines, a wood.',
         tags: 'many, thousands, million, crowd, field, grid, array, instances, bars, columns, skyline, city, vocabulary, tokens, servers, seats, shafts, trees, forest, orchard, true scale, how many, bar chart 3d, terrain, wave',
         notes: ['It has up to 2048 by 2048. With count as one number, the last row is not full.', 'A value is a number, a list, or a function of the time, the column, the row and the number. A function runs for each thing in each frame: give lists for what does not move.', 'shape can be GLSL with float shape(vec3 p). It can read high, lit, tone, seed and number of its thing.', 'A block or a person in up to 1024 places of its own is at: [...] of that part.', 'Far away a thing stands for its neighbors. Over 2,000 things, shadows have hard edges, which is fast.'],
-        related: ['cellPanel', 'stateGrid', 'studio', 'shader'], guide: ['parts', 'Very many things'],
+        related: ['cellPanel', 'stateGrid', 'studio', 'farWorld', 'shader'], guide: ['parts', 'Very many things'],
     },
     {
         ...OF_ALL, name: 'block', kind: 'thing', title: 'Blocks with words', call: "shader({ camera, parts: [studio(), block({ words: ['The', 'quick', 'fox'], edges: ['1', '2', '3'] })] })",
