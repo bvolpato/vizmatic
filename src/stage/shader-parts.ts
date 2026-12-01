@@ -94,6 +94,8 @@ const HOOKS: Record<PartKind, Readonly<Record<string, { returns: string; takes: 
     air: { through: { returns: 'vec4', takes: 'Ray r, float t', must: true }, clear: { returns: 'vec3', takes: 'Ray r, float t' }, glowOn: { returns: 'vec3', takes: 'vec3 p, vec3 n' } },
     tool: {},
 }
+/** The hooks of air that are found by all of their text. */
+const OF_AIR = { clear: /\bvec3\s+clear\s*\(\s*(?:in\s+)?Ray\s+\w+\s*,\s*(?:in\s+)?float\s+\w+\s*\)/, glowOn: /\bvec3\s+glowOn\s*\(\s*(?:in\s+)?vec3\s+\w+\s*,\s*(?:in\s+)?vec3\s+\w+\s*\)/ } as const
 /** Words that have a meaning in GLSL or in each part, so they cannot be private. */
 const RESERVED = new Set(`attribute const uniform varying layout centroid flat smooth break continue do for while switch case default if else in out inout float int uint void bool true false invariant discard return struct precision lowp mediump highp sampler2D sampler3D samplerCube
     mat2 mat3 mat4 mat2x2 mat2x3 mat2x4 mat3x2 mat3x3 mat3x4 mat4x2 mat4x3 mat4x4 vec2 vec3 vec4 ivec2 ivec3 ivec4 uvec2 uvec3 uvec4 bvec2 bvec3 bvec4 main time size Ray Hit Surface Window nth away toEye here`.split(/\s+/))
@@ -138,6 +140,8 @@ function check(part: ShaderPart): ShaderPart {
     if (typeof glsl !== 'string' || glsl.trim() === '' && !(kind === 'tool' && part.lights) && !points_) stop('there is no GLSL. Give the functions of its kind in glsl')
     const found = functionsOf(glsl), own = topNames(glsl), given = [...Object.keys(uniforms), ...Object.keys(textures), ...Object.keys(points), ...Object.keys(each), ...Object.keys(skins)]
     for (const [hook, { returns, takes, must }] of Object.entries(HOOKS[kind])) {
+        // It came later, and older air can have a function of its own with that name.
+        if (Object.hasOwn(OF_AIR, hook) && kind === 'air') continue
         const right = `${returns} ${hook}(${takes})`
         if (!found.has(hook)) { if (must && !points_) stop(`${kind === 'air' ? 'air' : `a ${kind}`} needs ${right}${kind === 'air' ? ', or points' : ''}`); continue }
         const types = (list: readonly string[]) => list.map((one) => one.replace(/\b(?:const|in|highp|mediump|lowp)\s+/g, '').replace(/\s+\w+$/, '').replace(/\s+/g, ' ')).join(', '), got = argumentsOf(glsl, hook)
@@ -414,7 +418,7 @@ function same(a: unknown, b: unknown): boolean {
 }
 
 /** The functions of the composer that a film calls, with what they take. A film can have its own with other arguments. */
-const API: Readonly<Record<string, readonly string[]>> = { open: ['vec3,vec3', 'vec3,vec3,float,float'], contact: ['vec3,vec3', 'vec3,vec3,float'], near: ['vec3'], meetAll: ['Ray,float'], lit: ['Hit,Ray'], see: ['Ray'], through: ['Ray,float'], placeOf: ['Hit'] }
+const API: Readonly<Record<string, readonly string[]>> = { open: ['vec3,vec3', 'vec3,vec3,float,float'], contact: ['vec3,vec3', 'vec3,vec3,float'], near: ['vec3'], meetAll: ['Ray,float'], lit: ['Hit,Ray'], see: ['Ray'], through: ['Ray,float'], beyond: ['Ray,float,vec3'], placeOf: ['Hit'] }
 /** What the composer has beside its functions. */
 const WORLD_LIGHT = ['worldSun', 'worldSunColor', 'worldSunWay', 'worldFill', 'worldEnv'] as const
 const OF_COMPOSER: ReadonlySet<string> = new Set(['nth', 'away', 'toEye', 'here', ...WORLD_LIGHT])
@@ -544,7 +548,7 @@ export function composeParts(who: string, options: ShaderOptions): Composed {
     const glsl = [
         ...(alone ? [ALONE] : [AHEAD, ...(asks ? [ASKING] : [])]), ...(wears ? [WEARS] : []), ...head,
         ...order.flatMap((kind) => [...(kind === 'air' && asked.length > 0 ? [worldLight(world, asked.includes('worldEnv'))] : []), ...all.filter(({ part }) => part.kind === kind).map((one) => `${wearing(one.id, one.skins ?? [], kind)}#line 1 ${one.file}\n${texts.get(one)!}\n#line 1 0`)]),
-        ...(alone ? [] : [composer(all, world, { lamps: !!lamps, seen, asks, wears }), ...(ownLight ? [] : ['vec3 light(Ray ray) { return see(ray); }'])]),
+        ...(alone ? [] : [composer(all, world, { lamps: !!lamps, seen, asks, wears, beyond: wordsIn(film).has('beyond') }), ...(ownLight ? [] : ['vec3 light(Ray ray) { return see(ray); }'])]),
         ...(filmWears.length > 0 ? [wearing('', filmWears.map((one) => ({ ...one, key: inside.get(one.key) ?? one.key })), 'film')] : []),
         '#line 1 1', inside.size > 0 ? renamed(film, inside) : film,
     ].join('\n')
@@ -719,8 +723,8 @@ float ${X}vzNear(vec3 p, float most) { ${loop(`vec4 b = ${ball}; if (distance(p,
 ` : ''}bool ${X}is(Hit h) { return h.found && int(h.id / ${float(ID_PART)}) == ${number}; }`
 }
 
-function composer(all: readonly Placed[], world: Placed, has: { lamps: boolean; seen: boolean; asks: boolean; wears: boolean }): string {
-    const things = all.filter(({ part }) => part.kind === 'thing'), airs = all.filter(({ part, found }) => part.kind === 'air' && found.has('through')), colored = airs.some(({ found }) => found.has('clear')), W = world.id, can = (hook: string) => world.found.has(hook), soft = float(world.part.soft ?? 0.02), reach = float(world.part.reach ?? 0.3), lift = float(0.1 * (world.part.reach ?? 0.3))
+function composer(all: readonly Placed[], world: Placed, has: { lamps: boolean; seen: boolean; asks: boolean; wears: boolean; beyond: boolean }): string {
+    const things = all.filter(({ part }) => part.kind === 'thing'), airs = all.filter(({ part, found }) => part.kind === 'air' && found.has('through')), airHas = ({ part }: Placed, hook: keyof typeof OF_AIR) => OF_AIR[hook].test(uncommented(part.glsl)), colored = airs.some((one) => airHas(one, 'clear')), W = world.id, can = (hook: string) => world.found.has(hook), soft = float(world.part.soft ?? 0.02), reach = float(world.part.reach ?? 0.3), lift = float(0.1 * (world.part.reach ?? 0.3))
     const shape = things.filter(({ found }) => found.has('map') || found.has('shadowMap'))
     const foot = can('meet') && can('skin') && shape.length > 0
     const pick = (say: (one: Placed) => string) => things.map((one) => `if (k == ${one.number}) { ${say(one)} }`).join('\n    else ')
@@ -773,7 +777,7 @@ vec3 vzDirect(Surface s, Hit h, Ray r, out vec3 f, out float room) {
     base *= 1.0 - f;
     room = contact(h.p, n);
     vec3 c = s.glow + base * (${W}fill(h.p, n) * room${can('lamps') ? ` + ${W}lamps(h.p, n)` : ''});
-${[...things.filter(({ found }) => found.has('glowOn')).map(({ id }) => `${id}vzGlow`), ...airs.filter(({ found }) => found.has('glowOn')).map(({ id }) => `${id}glowOn`)].map((call) => `    c += base * ${call}(h.p, n);\n`).join('')}    // The sun${area ? ', the window' : ''}${has.lamps ? ' and the lamps' : ''}, with one call for the shadows of all.
+${[...things.filter(({ found }) => found.has('glowOn')).map(({ id }) => `${id}vzGlow`), ...airs.filter((one) => airHas(one, 'glowOn')).map(({ id }) => `${id}glowOn`)].map((call) => `    c += base * ${call}(h.p, n);\n`).join('')}    // The sun${area ? ', the window' : ''}${has.lamps ? ' and the lamps' : ''}, with one call for the shadows of all.
     for (int i = 0; i < ${lights}; i++) {
         vec3 to = vec3(0.0, 0.0, 1.0), give;
         float far = 1e3, soft = ${soft};
@@ -800,9 +804,11 @@ vec3 vzClear = vec3(1.0);
 ` : ''}vec4 through(Ray r, float t) {
     vec4 sum = vec4(0.0, 0.0, 0.0, 1.0), a;
 ${colored ? `    vzClear = vec3(1.0);
-${airs.map(({ id, found }) => `    a = ${id}through(r, t); sum.rgb += vzClear * a.rgb; vzClear *= ${found.has('clear') ? `${id}clear(r, t)` : 'a.a'};\n`).join('')}    sum.a = dot(vzClear, vec3(0.2126, 0.7152, 0.0722));
+${airs.map((one) => `    a = ${one.id}through(r, t); sum.rgb += vzClear * a.rgb; vzClear *= ${airHas(one, 'clear') ? `${one.id}clear(r, t)` : 'a.a'};\n`).join('')}    sum.a = dot(vzClear, vec3(0.2126, 0.7152, 0.0722));
 ` : airs.map(({ id }) => `    a = ${id}through(r, t); sum = vec4(sum.rgb + sum.a * a.rgb, sum.a * a.a);\n`).join('')}    return sum;
-}
+}${has.beyond ? `
+// A color as it is seen through all air.
+vec3 beyond(Ray r, float t, vec3 c) { vec4 a = through(r, t); return c * ${colored ? 'vzClear' : 'a.a'} + a.rgb; }` : ''}
 // What a ray sees, and what is in the mirror of that. With a hit that is given, only the light of that.
 vec3 vzPath(Ray r, Hit given, bool is_) {
     vec3 sum = vec3(0.0), carry = vec3(1.0), less = vec3(0.0);

@@ -852,6 +852,55 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('parts in a browser',
         expect(changed.every(({ p }) => p[0]! >= p[2]!)).toBe(true)
     }, 180_000)
 
+    it('has glass from near to far, however it is listed, and sees through all of it', async () => {
+        const room = (light: string): ShaderPart => ({ name: 'room', kind: 'world', reach: 0.001, glsl: `vec3 env(vec3 p, vec3 d, float rough) { return vec3(${light}); }\nvec3 toSun(vec3 p) { return vec3(0.0, 0.0, 1.0); }\nvec3 sun(vec3 p) { return vec3(0.0); }\nvec3 fill(vec3 p, vec3 n) { return vec3(0.0); }` })
+        const of = (at: GlassOptions['at'], light = '0.0', more: Partial<ShaderOptions> = {}) => stillOf(() => [room(light), glass({ dust: 0, at })], { samples: { film: 8, least: 8 }, ...more })
+        const red = { at: [0, -2, 0], size: [6, 0.6, 5], color: '#ff3020', lit: 1 } as const, blue = { at: [0, 2, 0], size: [9, 0.6, 8], color: '#3060ff', lit: 1 } as const, a = (await of([red, blue])).at(80, 45), b = (await of([blue, red])).at(80, 45)
+        near(a, b, 2)
+        expect(a[0]!).toBeGreaterThan(a[2]! + 60)
+        // Each plate takes its part of what is behind it.
+        const plates = (n: number) => Array.from({ length: n }, (_, i) => ({ at: [0, 3 - 0.4 * i, 0] as const, size: [8, 0.1, 6] as const, color: '#405048' })), [two, six] = await Promise.all([2, 6].map(async (n) => (await of(plates(n), '1.0')).at(80, 45)[1]!))
+        expect(six!).toBeLessThan(two! - 25)
+        // With more than it has room for, the near ones are drawn: the nearest of 24 is a lamp.
+        const deep = (nearLast: boolean) => { const all = Array.from({ length: 24 }, (_, i) => ({ at: [0, 4 - 0.3 * i, 0] as const, size: [8, 0.1, 6] as const, color: '#e8fbff', lit: 0 })).map((one, i) => (i === 23 ? { ...one, color: '#ff2010', lit: 1 } : one)); return nearLast ? all : all.reverse() }
+        const last = (await of(deep(true), '0.2')).at(80, 45), first = (await of(deep(false), '0.2')).at(80, 45)
+        near(last, first, 2)
+        expect(last[0]!).toBeGreaterThan(last[2]! + 50)
+        // A light of a film: through has one number, and beyond has each color.
+        const own = async (glsl: string, at: GlassOptions['at'] = { at: [0, 0, 0], size: [8, 2, 5], color: '#ff5030' }) => (await of(at, '1.0', { glsl: `vec3 light(Ray r) { ${glsl} }` })).at(80, 45), all = await own('return beyond(r, 1e4, vec3(1.0));'), part = await own('return vec3(through(r, 1e4).a);'), seen = (await of({ at: [0, 0, 0], size: [8, 2, 5], color: '#ff5030' }, '1.0')).at(80, 45)
+        near(all, seen, 3)
+        expect(all[0]! - all[2]!).toBeGreaterThan(60)
+        expect(part[0]!).toBeLessThan(220)
+        near(part, [part[0]!, part[0]!, part[0]!], 1)
+        near(await own('return vec3(through(r, 1e4).a);', { at: [0, 0, 0], scale: 0 }), [255, 255, 255], 1)
+    }, 120_000)
+
+    it('has the way of the sun through glass as its shadow: never under no light, with the hole of a ring, and arcs in it', async () => {
+        const floor: ShaderPart = { name: 'floor', kind: 'world', reach: 0.001, glsl: 'vec3 env(vec3 p, vec3 d, float rough) { return vec3(0.0); }\nvec3 toSun(vec3 p) { return normalize(vec3(-1.0, 0.0, 1.0)); }\nvec3 sun(vec3 p) { return vec3(0.7); }\nvec3 fill(vec3 p, vec3 n) { return vec3(0.0); }\nfloat meet(Ray r) { return r.direction.z < -1e-5 ? (-2.0 - r.origin.z) / r.direction.z : -1.0; }\nSurface skin(vec3 p, float t, inout vec3 n) { return surface(vec3(0.8), 1.0); }' }, veil: ShaderPart = { name: 'veil', kind: 'air', glsl: 'vec4 through(Ray r, float t) { return vec4(vec3(0.15), 1.0); }' }
+        const camera = { eye: [1, -7, 9], target: [1, 0, -2], lens: 130 } as const, of = (options: GlassOptions, ...more: ShaderPart[]) => stillOf(() => [floor, ...more, glass({ dust: 0, glow: 0, ...options })], { camera, samples: { film: 16, least: 16 } })
+        // Ten plates behind each other in the sun: a veil before all of it stays at least as bright as it is.
+        const row = await of({ color: '#ffb060', at: Array.from({ length: 10 }, (_, i) => ({ at: [-2 + 0.25 * i, 0, -1] as const, size: [0.06, 4, 1.6] as const })) }, veil), least = Math.min(...row.pixels.flat())
+        expect(least).toBeGreaterThan(95)
+        // What is in the shadow of a plate is in its color, and of two it is darker.
+        const bare = await of({ at: { at: [0, 0, 0], scale: 0 } }), dark = (still: { pixels: number[][] }) => still.pixels.map((p, i) => (i % 160 > 70 ? bare.pixels[i]![2]! - p[2]! : 0)).filter((d) => d > 12)
+        const one = await of({ caustics: 0, color: '#ff4020', at: { at: [0, 0, 0], size: [0.2, 3, 3] } }), both = await of({ caustics: 0, color: '#ff4020', at: [{ at: [0, 0, 0], size: [0.2, 3, 3] }, { at: [-0.5, 0, 0.5], size: [0.2, 3, 3] }] })
+        expect(dark(one).length).toBeGreaterThan(200)
+        expect(Math.max(...dark(both))).toBeGreaterThan(Math.max(...dark(one)) + 5)
+        // The shadow of a ring that lies has its hole, and is not a strip. Its middle is at 85, 45, and it is 13 pixels to its right wall.
+        const ring = await of({ shape: 'ring', caustics: 0, color: '#2050c0', at: { at: [-1, 0, 0.5], size: [3, 0.3, 0.3] } }), taken = (x: number, y: number) => bare.at(x, y)[0]! - ring.at(x, y)[0]!, most = (from: number, to: number, at: (k: number) => number) => Math.max(...Array.from({ length: to - from + 1 }, (_, k) => at(from + k)))
+        expect(Math.abs(taken(85, 45))).toBeLessThan(6)
+        expect(most(94, 102, (x) => taken(x, 45))).toBeGreaterThan(15)
+        expect(most(30, 38, (y) => taken(85, y))).toBeGreaterThan(15)
+        expect(Math.abs(taken(112, 45))).toBeLessThan(4)
+        // Light that goes through both walls of a high ring loses what the two walls take, and not what is between them.
+        const walls = await of({ shape: 'ring', caustics: 0, color: '#8090ff', at: { at: [-1, 0, 0.5], size: [2, 0.2, 4] } }), plates = await of({ caustics: 0, color: '#8090ff', at: [-1.9, -0.1].map((x) => ({ at: [x, 0, 0.5] as const, size: [0.2, 3, 4] as const })) })
+        near(walls.at(88, 45), plates.at(88, 45), 14)
+        // In a ring that stands, the inner wall gathers the light in arcs, also where nothing is between the sun and the floor.
+        const cup = (caustics: number) => of({ shape: 'ring', caustics, color: '#e8fff8', at: { at: [1, 0, -1.75], size: [4, 0.15, 0.5] } }), [with_, without] = [await cup(1), await cup(0)]
+        const gain = with_.pixels.map((p, i) => (Math.abs(without.pixels[i]![1]! - bare.pixels[i]![1]!) < 2 ? p[1]! - without.pixels[i]![1]! : 0))
+        expect(gain.filter((g) => g > 8).length).toBeGreaterThan(25)
+    }, 120_000)
+
     it('has numbers in glass that are read on each color, lit and not, by day and by night', async () => {
         const seen = (p: number[]) => { const [r, g, b] = p.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)); return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! }
         const of = async (color: string, lit: number, light: string, more: object = {}) => {

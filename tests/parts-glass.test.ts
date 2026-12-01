@@ -6,8 +6,8 @@ import type { ShaderData } from '../src/stage/gpu-shader'
 const read = <T>(value: unknown, time: number): T => (typeof value === 'function' ? value(time) : value) as T
 const WORLD: ShaderPart = { name: 'room', kind: 'world', glsl: 'vec3 env(vec3 p, vec3 d, float rough) { return vec3(0.1); }\nvec3 toSun(vec3 p) { return vec3(0.0, 0.0, 1.0); }\nvec3 sun(vec3 p) { return vec3(1.0); }\nvec3 fill(vec3 p, vec3 n) { return vec3(0.2); }\nfloat meet(Ray r) { return -1.0; }\nSurface skin(vec3 p, float t, inout vec3 n) { return surface(vec3(0.5), 0.9); }' }
 const AIR = 'vec4 through(Ray r, float t) { return vec4(0.0, 0.0, 0.0, 0.5); }'
-const picture = async (parts: () => readonly ShaderPart[], times = [1]) => {
-    const compiled = await compileFilm(film({ width: 320, height: 180, fps: 30 }, (s) => { s.add(shader({ camera: { eye: [0, -8, 1], target: [0, 0, 1] }, parts: parts() })); s.wait(9) }))
+const picture = async (parts: () => readonly ShaderPart[], times = [1], glsl?: string) => {
+    const compiled = await compileFilm(film({ width: 320, height: 180, fps: 30 }, (s) => { s.add(shader({ camera: { eye: [0, -8, 1], target: [0, 0, 1] }, parts: parts(), ...(glsl ? { glsl } : {}) })); s.wait(9) }))
     return times.map((t) => compiled.frame(t).ops.find((one): one is ImageOp => one.kind === 'image' && !!one.image.gpu)!.image.gpu!)
 }
 const glslOf = async (...parts: ShaderPart[]) => ((await picture(() => [WORLD, ...parts]))[0]!.data as ShaderData).glsl
@@ -30,7 +30,14 @@ describe('air that colors what is behind it', () => {
         expect(glsl).toContain('c = c * vzClear + a.rgb;')
         expect(glsl).toContain('c += base * pane_glowOn(h.p, n);')
         expect(glsl).toContain('vec3 worldEnv(vec3 p, vec3 d, float rough) { return room_env(p, d, rough); }')
-        await expect(glslOf({ name: 'pane', kind: 'air', glsl: `${AIR}\nvec4 clear(Ray r, float t) { return vec4(1.0); }` })).rejects.toThrow('part pane: it has vec4 clear(Ray r, float t). Write vec3 clear(Ray r, float t)')
+        // Air from before has functions of its own with these names.
+        const old = await glslOf({ name: 'mist', kind: 'air', glsl: 'float clear(vec3 p) { return 1.0; }\nfloat glowOn(vec3 p) { return 0.5; }\nvec4 through(Ray r, float t) { return vec4(vec3(glowOn(r.origin)), clear(r.origin)); }' })
+        expect(old).not.toMatch(/vzClear|mist_glowOn\(h\.p/)
+        expect(old).toContain('c = c * a.a + a.rgb;')
+        // A light of a film sees through all of it.
+        const own = async (glsl: string) => ((await picture(() => [WORLD, { name: 'pane', kind: 'air', glsl: `${AIR}\nvec3 clear(Ray r, float t) { return vec3(1.0, 0.0, 0.0); }` }], [1], glsl))[0]!.data as ShaderData).glsl
+        expect(await own('vec3 light(Ray r) { return beyond(r, 1e4, vec3(0.5)); }')).toContain('return c * vzClear + a.rgb;')
+        expect(await own('vec3 light(Ray r) { return vec3(0.5); }')).not.toContain('beyond')
     })
 })
 
@@ -44,7 +51,11 @@ describe('glass', () => {
         expect(row(1, 0)[3]).toBe(0.5)
         expect(row(1, 4)[3]).toBe(2)
         expect([...read<ShaderNumbers>(part.textures!.core_, 3).array.subarray(16 * 4, 16 * 4 + 3)]).toEqual([...linearColor('#00ff00').slice(0, 3)].map(Math.fround))
-        expect(read<number>(part.uniforms!.count, 3)).toBe(2)
+        // How many there are is beside the pieces, and not a value that a shutter asks for at another time.
+        expect(row(0, 6)[0]).toBe(2)
+        expect(part.uniforms).not.toHaveProperty('count')
+        const fewer = glass({ at: (t) => Array.from({ length: t < 1 ? 3 : 1 }, (_, i) => [i, 0, 0] as const) }), many = [0.9, 1.1].map((t) => read<ShaderNumbers>(fewer.textures!.piece, t).array[24])
+        expect(many).toEqual([3, 1])
         const ring = glass({ shape: 'ring', size: [2, 0.25, 0.5] }), half = [...read<ShaderNumbers>(ring.textures!.piece, 0).array.subarray(8, 12)]
         expect(half).toEqual([1, 0.75, 0.25, 0.25])
     })
@@ -71,6 +82,7 @@ describe('glass', () => {
         expect(of({ at: { at: [0, 0, 0], size: [1, 0, 1] } })).toThrow('glass: size of piece 0 is [1,0,1]. Give three numbers over 0: how wide, deep and high it is')
         expect(of({ shape: 'ring', size: [1, 0.5, 1] })).toThrow('The wall of a ring is thinner than half of its width')
         expect(of({ at: { at: [0, 0, 0], fill: 1.2 } })).toThrow(/fill of piece 0 is 1\.2. Give a number from 0 to 1/)
+        expect(of({ at: { at: [0, 0, 0], cells: [1, NaN] } })).toThrow('cell 1 of piece 0 is NaN')
         expect(of({ at: { at: [0, 0, 0], cells: Array(17).fill(1) } })).toThrow('Give up to 16 colors or numbers')
         expect(of({ at: Array.from({ length: 65 }, () => [0, 0, 0] as const) })).toThrow('glass: there are 65 pieces at 0.00 s, and one part has room for 64. Give a second part')
     })
@@ -125,7 +137,7 @@ describe('sums', () => {
         expect(m.take(a, b, { time: 1, seconds: 1, is: 6 }).value).toBe(6)
         // What is taken away gets the form of the end, with its own area, and has its number.
         for (let t = 1; t < 1.55; t += 0.05) { const [one] = of(m.boxes(t), 4); expect(one!.w * one!.h).toBeCloseTo(4, 9); expect(one!.word).toBe('4') }
-        expect(of(m.boxes(1.5), 6)[0]!.word).toBe('10')
+        expect(of(m.boxes(1.5), 10)[0]!.word).toBe('10')
         const [left] = of(m.boxes(2), 6)
         expect([left!.w, left!.h, left!.word]).toEqual([3, 2, '6'])
         expect(of(m.boxes(2), 4)).toEqual([])
@@ -137,35 +149,118 @@ describe('sums', () => {
         c.percent(99.1, { time: 0, seconds: 1 })
         c.percent(3, { time: 0, seconds: 1, of: 4 })
         expect(c.boxes(1).map(({ fill, word }) => [fill, word])).toEqual([[0.991, '99.1 %'], [0.75, '3 / 4']])
-        expect(c.boxes(0)[0]!.fill).toBe(0)
+        expect(c.boxes(0)).toEqual([])
+        expect(c.boxes(0.1)[0]!.fill).toBeLessThan(0.1)
+        const late = sums()
+        late.percent(99.14, { time: 5, is: 99.1 })
+        expect(late.boxes(4.9)).toEqual([])
+        expect(late.boxes(6)[0]!.word).toBe('99.1 %')
     })
 
     it('stop at a number that is not true, with the true one', () => {
-        const m = sums(), a = m.product(1.3, 6.6, { time: 0, seconds: 1, is: 8.6 }), b = m.product(1, 0.6, { time: 0, seconds: 1 }), p = { time: 2 }
+        const m = sums(), a = m.product(1.3, 6.6, { time: 0, seconds: 1, is: 8.6 }), b = m.product(1, 0.6, { time: 0, seconds: 1 }), p = { time: 2 }, bar = (v: number, more = {}) => m.bar(v, { time: 0, ...more })
         expect(() => m.product(1.3, 6.6, { time: 0, is: 8.7 })).toThrow('sums: 1.3 × 6.6 is 8.58, and not 8.7. What is drawn is 8.58')
         expect(() => m.product(1.3, 6.6, { time: 0, is: 9 })).not.toThrow()
-        expect(() => m.join([m.bar(6, { time: 0 }), m.bar(7, { time: 0 })], { ...p, is: 14 })).toThrow('sums: 6 + 7 is 13, and not 14')
-        expect(() => m.take(b, a, p)).toThrow('less than nothing cannot be drawn')
-        expect(() => m.share(m.bar(90, { time: 0 }), [61, 24, 20], { ...p, of: 100 })).toThrow('sums: 61 + 24 + 20 is 105, and the whole is 100. Give parts that are the whole')
-        expect(() => m.share(m.bar(90, { time: 0 }), [61, 24, 15], p)).toThrow('is 100, and the whole is 90. Give parts that are the whole, or of: 100 for percents')
-        // Percents that are rounded: 33.3 + 33.3 + 33.3 is 99.9.
-        expect(() => m.share(m.bar(90, { time: 0 }), [33.3, 33.3, 33.3], { ...p, of: 100 })).not.toThrow()
+        expect(() => m.join([bar(6), bar(7)], { ...p, is: 14 })).toThrow('sums: 6 + 7 is 13, and not 14')
+        expect(() => m.take(b, a, p)).toThrow(/0\.6 − 8\.6 is -7\.98, and less than nothing cannot be drawn/)
         expect(() => m.percent(5, { ...p, of: 4 })).toThrow('sums: 5 of 4 is more than all of it')
-        expect(() => m.compare(m.bar(6, { time: 0 }), m.bar(4, { time: 0 }), { ...p, is: 3 })).toThrow('sums: 6 − 4 is 2, and not 3')
-        expect(() => m.join([m.bar(6, { time: 0 }), m.bar(7, { time: 0, high: 0.9 })], p)).toThrow('6 and 7, which are not equally high')
-        expect(() => m.pour(m.bar(6, { time: 0 }) , { ...p, wide: 2 })).toThrow('pour has 6, which is a length. Give an area')
+        expect(() => m.percent(3, { ...p, of: 4, is: 75 })).toThrow('3 of 4 is 3, and not 75')
+        expect(() => m.compare(bar(6), bar(4), { ...p, is: 3 })).toThrow('sums: 6 − 4 is 2, and not 3')
+        expect(() => m.pour(bar(6), { ...p, wide: 2 })).toThrow('pour has 6, which is no area. Give an area')
+    })
+
+    it('have all digits of a large number, and all places of a small one', () => {
+        const m = sums({ unit: 1e-6 })
+        m.product(4096, 4096, { time: 0 })
+        m.join([m.bar(1234567, { time: 0 }), m.bar(1, { time: 0 })], { time: 1 })
+        m.product(1234567, 7654321, { time: 0 })
+        expect(m.words).toEqual(['16777216', '4096', '1234567', '1', '1234568', '9449772114007', '7654321'])
+        expect(() => m.product(4096, 4096, { time: 0, is: 16777217 })).toThrow('sums: 4096 × 4096 is 16777216, and not 16777217. What is drawn is 16777216')
+        expect(() => m.product(4096, 4096, { time: 0, is: 16777200 })).toThrow('is 16777216, and not 16777200')
+        expect(() => m.product(0.5, 0.5, { time: 0, is: 1e-7 })).toThrow('sums: 0.5 × 0.5 is 0.25, and not 0.0000001')
+        expect(() => m.product(0.5, 0.5, { time: 0, is: 0 })).toThrow('is 0.25, and not 0')
+        // Nobody reads twelve digits, so a film says how many are written.
+        expect(() => m.bar(1 / 3, { time: 0 })).toThrow('0.333333333333, which is too long to read. Give is, with the digits that are written')
+        expect(() => m.bar(1 / 3, { time: 0, is: 0.333 })).not.toThrow()
+        // What a machine makes of it is not what is written.
+        const n = sums(), c = n.bar(0.3, { time: 0 })
+        n.take(c, n.bar(0.1, { time: 0 }), { time: 1 })
+        expect(n.take(c, n.bar(0.2, { time: 0 }), { time: 2 }).value).toBe(0)
+        expect(n.words).toEqual(['0.3', '0.1', '0.2', '0'])
+        n.join([n.bar(0.1, { time: 0 }), n.bar(0.2, { time: 0 })], { time: 1 })
+        expect(n.words).toHaveLength(4)
+    })
+
+    it('share the whole, in the numbers and in what is written', () => {
+        const of = (whole: number, parts: number[], more = {}) => () => { const m = sums(); return m.share(m.bar(whole, { time: 0 }), parts, { time: 1, ...more }) }
+        expect(of(10, [5, 4])).toThrow('sums: 5 + 4 is 9, and the whole is 10. Give parts that are the whole, or of: 100 for percents')
+        expect(of(2, [1, 2])).toThrow('1 + 2 is 3, and the whole is 2')
+        expect(of(10, [61, 24, 16], { of: 100 })).toThrow('61 + 24 + 16 is 101, and the whole is 100')
+        expect(of(0.4, [1e-7, 2e-7])).toThrow('0.0000001 + 0.0000002 is 0.0000003, and the whole is 0.4')
+        // Numbers that are rounded: half of the last digit for each, and one in all.
+        expect(of(10, [33.3, 33.3, 33.3], { of: 100 })).toThrow('is 99.9')
+        for (const parts of [[33.3, 33.3, 33.3], [61, 24, 16]]) expect(of(10, parts, { of: 100, rounded: true })).not.toThrow()
+        expect(of(10, [33.3, 33.3, 33.2], { of: 100, rounded: true })).toThrow('33.3 + 33.3 + 33.2 is 99.8 with the numbers that are written, and 100 is more than rounding away from it')
+        expect(of(10, [10, 10, 10, 10, 10, 10, 10, 10, 10, 8], { of: 100, rounded: true })).toThrow('more than rounding')
+        // Each part is drawn up to half of its last digit as large as it says, and all of them are the whole.
+        for (const [whole, parts, more] of [[10, [33.3, 33.3, 33.3], { of: 100 }], [10, [61, 24, 16], { of: 100 }], [100, [33.3, 33, 33.2], {}]] as const) {
+            const m = sums({ unit: 1 }), drawn = m.share(m.bar(whole, { time: 0 }), parts, { time: 1, gap: 0, rounded: true, ...more }).map(({ value }) => value * ('of' in more ? more.of / whole : 1))
+            expect(drawn.reduce((a, b) => a + b, 0)).toBeCloseTo('of' in more ? 100 : whole, 9)
+            drawn.forEach((v, i) => expect(Math.abs(v - parts[i]!), `${parts[i]}`).toBeLessThanOrEqual(0.5 * 10 ** -(String(parts[i]).split('.')[1]?.length ?? 0) + 1e-9))
+            expect(m.boxes(2).reduce((sum, { w }) => sum + w, 0)).toBeCloseTo(whole, 9)
+        }
+        expect(of(0.4, [0.1, 1], { rounded: true })).toThrow('more than rounding')
+        expect(of(10, [5, 5], { is: 10 })).toThrow('share has no is, because each part is its own number')
+        // The whole as it is written counts too.
+        const m = sums(), a = m.product(1.3, 6.6, { time: 0, is: 8.6 })
+        expect(() => m.share(a, [5, 3.58], { time: 1 })).toThrow('5 + 3.58 is 8.58 with the numbers that are written, and 8.6 would stand beside them')
+    })
+
+    it('join, take and compare numbers of one kind, each one time', () => {
+        const flood = () => { const m = sums({ unit: 1 }); return { m, parts: m.share(m.product(2, 6, { time: 0 }), [60, 30, 10], { time: 1, of: 100 }) } }
+        // 60 % and 30 % are 90 %, and not 10.8 of 12.
+        const { m, parts } = flood()
+        m.join(parts.slice(0, 2), { time: 3, seconds: 1, is: 90 })
+        expect(m.boxes(5).filter(({ edge }) => !edge).map(({ word, value }) => [word, value])).toEqual([['10 %', expect.closeTo(1.2, 9)], ['90 %', expect.closeTo(10.8, 9)]])
+        const other = flood()
+        other.m.compare(other.parts[0]!, other.parts[1]!, { time: 3, seconds: 1 })
+        expect(other.m.words).toContain('30 %')
+        expect(() => other.m.join([other.parts[2]!, other.m.product(2, 1, { time: 0 })], { time: 8 })).toThrow('10 + 2 has 10 % and 2, which are numbers of two things')
+        const n = sums(), glasses = [n.percent(60, { time: 0 }), n.percent(60, { time: 0 })], a = n.bar(5, { time: 0 }), b = n.bar(3, { time: 0 })
+        for (const step of ['join', 'take', 'compare'] as const) expect(() => (step === 'join' ? n.join(glasses, { time: 2 }) : n[step](glasses[0]!, glasses[1]!, { time: 2 })), step).toThrow('which is a glass that fills. Give lengths or areas')
+        expect(() => n.join([a, a], { time: 2 })).toThrow('5 + 5 has the same one two times, and there is only one of it')
+        expect(() => n.take(a, n.bar(3, { time: 0, high: 0.9 }), { time: 2 })).toThrow('5 and 3, which are not equally high')
+        expect(() => n.join([a, n.product(3, 1, { time: 0 })], { time: 2 })).toThrow('5, which is a length, and 3 × 1, which is an area')
+        // One that is in a step is not free before its end.
+        n.compare(a, b, { time: 2, seconds: 2 })
+        expect(() => n.join([a, n.bar(1, { time: 0 })], { time: 2.1 })).toThrow('5 is whole at 4.4 s')
+        // A step that stops changes nothing.
+        expect(n.boxes(1.9).map(({ word }) => word)).toContain('5')
+        expect(() => n.bar(5, { time: 0, hight: 3 } as never)).toThrow('there is no option hight')
+        expect(() => n.bar(5, { time: 0, at: ['a'] as never })).toThrow('at of 5 is ["a"]. Give two numbers')
+        expect(() => sums({ at: [0, 0] as never })).toThrow('sums: at is [0,0]. Give three numbers')
+        expect(() => n.percent(3, { time: 0, size: [0, 1] })).toThrow('the width of percent is 0')
+    })
+
+    it('have the value of what is drawn at each time', () => {
+        const m = sums({ unit: 1 }), a = m.bar(10, { time: 0, seconds: 1 })
+        m.take(a, m.bar(4, { time: 0, seconds: 1 }), { time: 5, seconds: 1 })
+        for (const t of [2, 5.5]) { const one = m.boxes(t).find(({ word }) => word === '10')!; expect([one.w, one.value]).toEqual([10, 10]) }
+        const left = m.boxes(7)[0]!
+        expect([left.w, left.value, left.word]).toEqual([6, 6, '6'])
     })
 
     it('stop where the numbers that are written do not add up, and where a step is too early', () => {
-        const written = (is: number, write = true) => () => { const m = sums({ write }), a = m.product(2.6, 6.6, { time: 0, seconds: 1, is: 17.2 }), b = m.product(1, 2, { time: 0, seconds: 1 }); m.take(a, b, { time: 1, is }) }
+        const written = (is: number, more = {}, write = true) => () => { const m = sums({ write }), a = m.product(2.6, 6.6, { time: 0, seconds: 1, is: 17.2 }), b = m.product(1, 2, { time: 0, seconds: 1 }); m.take(a, b, { time: 1, is, ...more }) }
         expect(written(15.2)).not.toThrow()
-        expect(written(15.16)).toThrow('sums: 17.16 − 2 is written as 15.2 with the numbers that are in the pieces, and 15.16 would stand beside them. Give all of them with the same digits')
-        expect(written(15.16, false)).not.toThrow()
+        expect(written(15.16)).toThrow('sums: 17.2 − 2 is 15.2 with the numbers that are written, and 15.16 would stand beside them. Give all of them with the same digits, or rounded: true')
+        expect(written(15.16, {}, false)).not.toThrow()
+        expect(written(15.16, { rounded: true })).not.toThrow()
         const m = sums(), a = m.bar(6, { time: 1 }), b = m.bar(7, { time: 1 })
         expect(() => m.join([a, b], { time: 1.5 })).toThrow('6 + 7 is at 1.5 s, and 6 is whole at 1.8 s. Give a later time')
         m.join([a, b], { time: 2 })
         expect(() => m.compare(a, b, { time: 4 })).toThrow('compare is at 4 s, and 6 is gone at 2.8 s')
-        expect(() => m.compare(a, sums().bar(6, { time: 0 }), { time: 4 })).toThrow(/gone at 2\.8 s|no number of these sums/)
+        expect(() => m.compare(m.bar(1, { time: 0 }), sums().bar(6, { time: 0 }), { time: 4 })).toThrow('compare has something that is no number of these sums')
         expect(() => m.bar(0, { time: 1 })).toThrow('the number of bar is 0. Give a number over 0')
         expect(() => m.bar(1, {} as never)).toThrow(/the time of 1 is undefined/)
     })

@@ -165,7 +165,8 @@ export default film({ bloom: 0.15 }, (s) => {
 - It lights what is near in its color, and the sun throws a colored shadow with light in it. `glow` and `caustics` are how much.
 - A ring stands around z. `size` is how wide it is, how thick its wall is and how high it is. `lean` and `roll` turn it.
 - `words` are all words of the part. A number is white with a soft dark behind it, so it is read on each color. `bare: true` is a word with no glass.
-- It costs 0.05 to 0.12 s for a frame of 1920 by 1080. A part has up to 64 pieces. Glass does not bend what is behind it, and it is not in the mirror of water.
+- A frame of 1920 by 1080 costs 0.05 s with a few blocks, 0.15 s with the 7 rings of the example, and 0.8 s with 60 rings behind each other. A part has up to 64 pieces, and a ray is drawn through the 16 nearest ones. Glass does not bend what is behind it, and it is not in the mirror of water. With other air, the first one in the list of parts is in front.
+- In a [light of your own](#a-light-of-your-own), `beyond(r, t, c)` is the color `c` at the distance `t` as it is seen through all air. `through` has one number for what is left, so glass is gray there.
 
 ## Arithmetic that one sees
 
@@ -187,7 +188,7 @@ export default film({ bloom: 0.15 }, (s) => {
 ```
 
 - `product(high, wide, { time, at, is })`, `bar(value, ...)`, `join([a, b], ...)`, `take(a, b, ...)`, `pour(a, { wide })`, `share(a, [61, 24, 15], { of: 100 })`, `percent(3, { of: 4 })`, `compare(a, b)`. `at` is the left end and the floor of it.
-- `is` says what the number is. It can be rounded, such as 8.6 for 8.58. A false number stops the film with the true one, and so do parts that are not the whole. The numbers that are written have to add up too: 17.2 − 2 = 15.16 stops, and 15.2 does not.
+- `is` says what the number is. It can be rounded, such as 8.6 for 8.58. A false number stops the film with the true one, and so do parts that are not the whole. The numbers that are written have to add up too: 17.2 − 2 = 15.16 stops, and 15.2 does not. `rounded: true` is for rounded numbers, such as 33.3 % three times: half of the last digit for each, and one in all.
 - The numbers come from the values, so a piece cannot have a wrong one. `write: false` is pieces with no numbers.
 - `m.pieces` is for `glass`. `m.boxes(t)` and `m.labels(t)` are for a flat drawing or for GLSL of your own.
 
@@ -541,7 +542,7 @@ export default film({ bloom: 0 }, (s) => {
 })
 ```
 
-- `vec3 see(Ray r)` is the picture of all parts. `Hit meetAll(Ray r, float far)` is the first thing on a ray, with no world. `vec3 lit(Hit h, Ray r)` is its light, with no air. `vec4 through(Ray r, float t)` is the air of the parts.
+- `vec3 see(Ray r)` is the picture of all parts. `Hit meetAll(Ray r, float far)` is the first thing on a ray, with no world. `vec3 lit(Hit h, Ray r)` is its light, with no air. `vec4 through(Ray r, float t)` is the air of the parts, and `vec3 beyond(Ray r, float t, vec3 c)` is the color `c` at the distance `t` as it is seen through all of it.
 - `bool castBell_is(Hit h)` says if a hit is of that part, and `int placeOf(Hit h)` which place it is.
 - Each function of a part is there with the name of the part in front: `castBell_profile(0.5)`. A second part with the same name is `castBell2`, or the next number that is free, so give it a `name`.
 

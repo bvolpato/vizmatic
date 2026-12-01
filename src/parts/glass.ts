@@ -50,7 +50,7 @@ export interface GlassOptions {
 const KEYS: readonly (keyof GlassOptions)[] = ['shape', 'at', 'size', 'color', 'words', 'glow', 'caustics', 'dust', 'density', 'name']
 const PIECE_KEYS: readonly (keyof GlassPiece)[] = ['at', 'turn', 'lean', 'roll', 'scale', 'size', 'color', 'lit', 'fill', 'run', 'cells', 'show', 'word', 'bare']
 /** The pieces of one part, what is in one, and the texels of one. */
-const MOST = 64, CELLS = 16, ROWS = 6
+const MOST = 64, CELLS = 16, ROWS = 7
 type Shape = 'block' | 'ring'
 const said = (value: unknown): string => (typeof value === 'function' ? 'a function' : JSON.stringify(value)?.slice(0, 70) ?? String(value))
 type Quat = readonly [number, number, number, number]
@@ -120,6 +120,8 @@ const form = (shape: Shape): string => (shape === 'block' ? `
 /** The GLSL of glass. Each piece has six texels of the texture `piece`, and up to 16 lights of `core_`. */
 const body = (shape: Shape, words: boolean, moved: boolean): string => `
         vec4 at_(int i, int k) { return texelFetch(piece, ivec2(k, i), 0); }
+        // How many there are, and the box around all of them, beside the pieces that they are of.
+        int many() { return int(at_(0, 6).x + 0.5); }
         vec3 into(vec3 v, vec4 q) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) - q.w * v); }
         vec3 outto(vec3 v, vec4 q) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
         // The ways of a ray through glass, from near to far.
@@ -129,8 +131,10 @@ const body = (shape: Shape, words: boolean, moved: boolean): string => `
         void put(float a, float b, float far, int i) {
             a = max(a, 0.0);
             b = min(b, far);
-            if (b - a < 1e-5 || ways >= N) return;
-            int k = ways++;
+            // With more than it has room for, the far ones are the ones that are not drawn.
+            if (b - a < 1e-5 || ways >= N && a >= from_[N - 1]) return;
+            int k = min(ways, N - 1);
+            ways = min(ways + 1, N);
             for (; k > 0 && from_[k - 1] > a; k--) { from_[k] = from_[k - 1]; to_[k] = to_[k - 1]; of_[k] = of_[k - 1]; }
             from_[k] = a;
             to_[k] = b;
@@ -239,9 +243,11 @@ ${words ? '            dull = 1.0; if (V.w > -0.5) c = word_(i, o, d, ta, tb, px
         vec3 left_ = vec3(1.0);
         // The air around a light.
         vec3 halo(int i, Ray r, float t) {
-            vec4 A = at_(i, 0), V = at_(i, 3), H = at_(i, 2);
+            vec4 V = at_(i, 3);
+            if (V.x < 0.01 || V.y < 0.0) return vec3(0.0);
+            vec4 A = at_(i, 0), H = at_(i, 2);
             float al = dot(A.xyz - r.origin, r.direction), big = length(${shape === 'block' ? 'H.xyz' : 'H.xz'});
-            if (V.x * A.w < 0.01 || V.y < 0.0 || al <= 0.0) return vec3(0.0);
+            if (V.x * A.w < 0.01 || al <= 0.0) return vec3(0.0);
             vec3 p = into(r.origin + r.direction * min(al, t) - A.xyz, at_(i, 1));
             return lightOf(i, p, H.xyz) * V.x * A.w * V.y * 0.15 * min(1.0, 3.0 * H.w / big) * exp(-outOf(p, H.xyz) / (0.55 * big));
         }
@@ -249,18 +255,22 @@ ${words ? '            dull = 1.0; if (V.w > -0.5) c = word_(i, o, d, ta, tb, px
             vec3 sum = vec3(0.0), air_ = vec3(0.0);
             left_ = vec3(1.0);
             ways = 0;
-            for (int i = 0; i < int(count + 0.5); i++) {
+            vec4 low = at_(1, 6), high = at_(2, 6);
+            float s0 = 0.0, s1 = t;
+            if (!inBox(r, low.xyz - 3.0 * low.w, high.xyz + 3.0 * low.w, s0, s1)) return vec4(0.0, 0.0, 0.0, 1.0);
+            for (int i = 0; i < many(); i++) {
                 vec4 A = at_(i, 0);
                 if (A.w < 0.004) continue;
-                vec4 H = at_(i, 2), q = at_(i, 1);
+                vec4 H = at_(i, 2);
                 float big = length(${shape === 'block' ? 'H.xyz' : 'H.xz'});
                 vec3 to = A.xyz - r.origin, miss = to - r.direction * dot(to, r.direction);
                 float al = dot(to, r.direction);
                 air_ += halo(i, r, t);
                 if (dot(miss, miss) > big * big || al < -big || al - big > t) continue;
+                vec4 q = at_(i, 1);
                 cut(into(r.origin - A.xyz, q), into(r.direction, q), H.xyz, t, i);
             }
-            for (int k = 0; k < ways; k++) {
+            for (int k = 0; k < ways && max(left_.r, max(left_.g, left_.b)) > 0.006; k++) {
                 vec3 pass, c = shade_(of_[k], r, from_[k], to_[k], t, pass);
                 sum += left_ * c;
                 left_ *= pass;
@@ -271,28 +281,64 @@ ${words ? '            dull = 1.0; if (V.w > -0.5) c = word_(i, o, d, ta, tb, px
         // The light that it gives to what is near, its shadow, and the color that the sun throws through it.
         vec3 glowOn(vec3 p, vec3 n) {
             vec3 c = vec3(0.0), way = worldSunWay(p), day = worldSun(p) * max(dot(n, way), 0.0), low = worldFill(p, n);
-            float crawl = -1.0, open_ = 1.0;
-            for (int i = 0; i < int(count + 0.5); i++) {
-                vec4 A = at_(i, 0), V = at_(i, 3), H = at_(i, 2), q = at_(i, 1);
-                if (A.w < 0.004 || V.y < 0.0) continue;
+            float crawl = -1.0, open_ = 1.0, none = 1.0, foot = 1.0, sunny = luma(day);
+            vec3 rest = vec3(1.0);
+            vec4 box_ = at_(1, 6), high = at_(2, 6);
+            float s0 = 0.0, s1 = 1e6;
+            vec3 from_box = max(max(box_.xyz - p, p - high.xyz), 0.0);
+            if (dot(from_box, from_box) > 81.0 * box_.w * box_.w && !inBox(Ray(p, way), box_.xyz, high.xyz, s0, s1)) return c;
+            for (int i = 0; i < many(); i++) {
+                vec4 A = at_(i, 0);
+                if (A.w < 0.004) continue;
+                vec4 V = at_(i, 3), H = at_(i, 2), q = at_(i, 1);
+                if (V.y < 0.0) continue;
                 float big = length(${shape === 'block' ? 'H.xyz' : 'H.xz'});
                 vec3 l = p - A.xyz;
-                if (dot(l, l) > 81.0 * big * big) continue;
-                vec3 o = into(l, q), hue = lightOf(i, o, H.xyz), tint = T_(i, o, H.xyz);
-                float far = outOf(o, H.xyz), f = far / big;
-                c += hue * A.w * glow * (V.x * mix(0.25, 1.0, V.y) * 1.3 + (V.z > -0.5 ? 0.35 : 0.0)) * min(1.0, 5.0 * H.w / big) / (1.0 + 4.0 * f * f) * smoothstep(8.0, 3.0, f) * (0.45 + 0.55 * max(dot(n, -l) / max(length(l), 1e-4), 0.0));
+                bool close = dot(l, l) < 81.0 * big * big;
+                if (!close && dot(cross(l, way), cross(l, way)) > 1.3 * big * big) continue;
+                vec3 o = into(l, q);
+                float far = outOf(o, H.xyz), f = far / big, lamp_ = A.w * glow * (V.x * mix(0.25, 1.0, V.y) * 1.3 + (V.z > -0.5 ? 0.35 : 0.0));
+                if (lamp_ > 0.002 && f < 8.0) c += lightOf(i, o, H.xyz) * lamp_ * min(1.0, 5.0 * H.w / big) / (1.0 + 4.0 * f * f) * smoothstep(8.0, 3.0, f) * (0.45 + 0.55 * max(dot(n, -l) / max(length(l), 1e-4), 0.0));
                 // Where it stands, it takes the light of the room.
-                c -= low * 0.30 * A.w * exp(-far * far / (0.25 * H.w * H.w));
+                foot *= 1.0 - 0.5 * A.w * exp(-far * far / (0.25 * H.w * H.w));
                 // Behind it as the sun sees it: a shadow with its color, and light that it gathers.
-                if (dot(-l, way) <= 0.0 || luma(day) < 0.004) continue;
-                vec3 w = into(way, q), s = o + w * dot(-o, w);
-                float out_ = outOf(s, H.xyz), soft = 0.03 * H.w + 0.05 * dot(-l, way);
-                if (out_ > 2.5 * soft) continue;
+                if (sunny < 0.004 || dot(-l, way) < -big) continue;
+                vec3 w = into(way, q), side_ = o - w * dot(o, w);
+                bool behind = dot(side_, side_) < 1.3 * big * big;
+                if (!behind${shape === 'ring' ? ' && dot(o.xy, o.xy) > 2.0 * H.x * H.x' : ''}) continue;
                 if (crawl < 0.0) { float a = tile(p * 1.7 / big + vec3(0.0, 0.0, 0.05 * ${moved ? 'time' : '0.0'})).x, b = tile(p * 2.9 / big - vec3(0.04 * ${moved ? 'time' : '0.0'}, 0.0, 0.0)).x; crawl = 0.35 + 1.5 * pow(clamp(1.0 - abs(a + 0.6 * b) * 2.0, 0.0, 1.0), 1.5); open_ = open(p + n * 0.002, way); }
-                float cover = A.w * open_ * exp(-out_ * out_ / (soft * soft));
-                c += day * cover * (tint * mix(0.75, 0.55 + 0.75 * crawl, min(caustics, 1.0)) * max(caustics, 1.0) - 1.0) * 0.9;
-            }
-            return c;
+                if (behind) {
+                    // The way of the light through it. The sun is not a point.
+                    ways = 0;
+                    cut(o, normalize(w + 0.03 * (vec3(random(61, i), random(62, i), random(63, i)) - 0.5)), H.xyz, 1e6, i);
+                    float L = 0.0;
+                    for (int k = 0; k < ways; k++) L += to_[k] - from_[k];
+                    ways = 0;
+                    float cover = A.w * open_ * (1.0 - exp(-9.0 * L / H.w));
+                    vec3 T = at_(i, 4).w > 0.5 ? T_(i, o, H.xyz) : pow(at_(i, 4).rgb, vec3(1.2 * density * L / H.w));
+                    // More than one behind each other is the color of all of them.
+                    rest *= mix(vec3(1.0), T * (1.0 + 0.7 * min(caustics, 1.0) * exp(-3.0 * L / H.w)), cover);
+                    none *= 1.0 - cover;
+                }
+${shape === 'ring' ? `                // The inner wall throws light back, and where it is gathered there are arcs, as in a cup.
+                float len = length(w.xy);
+                // Where one of them can come from: a place of the wall that is up to one width away.
+                float rise = 2.0 * H.y * w.z / max(len, 1e-3);
+                if (caustics > 0.0 && len > 0.15 && dot(o.xy, o.xy) < 2.0 * H.x * H.x && max(o.z, o.z + rise) > -H.z && min(o.z, o.z + rise) < H.z) {
+                    vec2 go = -w.xy / len;
+                    float sum = 0.0, wide = 0.030 * H.y + 0.002;
+                    for (int k = 0; k < 14; k++) {
+                        float a = ((float(k) + random(71, k)) / 14.0 - 0.5) * 3.14159;
+                        vec2 m = go * cos(a) + vec2(-go.y, go.x) * sin(a), back = go - 2.0 * dot(go, m) * m, pm = o.xy - H.y * m;
+                        float al = dot(pm, back), z = o.z + al * w.z / len;
+                        vec2 off = pm - back * al;
+                        if (al > 0.0) sum += cos(a) * exp(-dot(off, off) / (wide * wide)) * smoothstep(H.z, 0.92 * H.z, abs(z));
+                    }
+                    c += day * A.w * open_ * caustics * sqrt(at_(i, 4).rgb) * sum * 0.7 * 3.14159 / 14.0 * H.y / (1.772 * wide) * 0.5;
+                }
+` : ''}            }
+            if (none < 1.0) c += day * (rest * mix(1.0, mix(0.85, 0.6 + 0.7 * crawl, min(caustics, 1.0)) * max(caustics, 1.0), 1.0 - none) - 1.0) * 0.94;
+            return c - low * 0.6 * (1.0 - foot);
         }`
 
 /** What the parts of glass have in common, checked. */
@@ -301,8 +347,8 @@ function glassOf(who: string, options: Omit<GlassOptions, 'at'>, most: number) {
     const words = options.words ?? [], amount = (key: 'glow' | 'caustics' | 'dust' | 'density', or: number): number => within(who, key, options[key] ?? or, 0, 20)
     if (ring && words.length > 0) throw new Error(`${who}: a ring has no words. Give words to blocks`)
     const { numbers: named, sheet } = sheetOf(who, words, { weight: 700 }), piece = new Float32Array(most * ROWS * 4), cores = new Float32Array(most * CELLS * 4)
-    /** Write one piece, and give half of its sizes. */
-    const write = (one: GlassPiece, i: number, at: Vec3 = one.at as Vec3, turn: Quat = turnOf(one)): Vec3 => {
+    /** Write one piece, and give how far it goes from its middle. */
+    const write = (one: GlassPiece, i: number, at: Vec3 = one.at as Vec3, turn: Quat = turnOf(one)): number => {
         const of = `of piece ${i}`, num = (key: 'lit' | 'fill' | 'show' | 'run', or: number, low: number, high: number): number => within(who, `${key} ${of}`, one[key] ?? or, low, high)
         const [x, y, z] = one.size ? sizeOf(who, `size ${of}`, one.size, ring) : size, k = one.scale ?? 1, half: Vec3 = ring ? [k * x / 2, k * (x / 2 - y), k * z / 2] : [k * x / 2, k * y / 2, k * z / 2], thin = ring ? k * Math.min(y, z) : 2 * Math.min(...half)
         const light = linearColor(one.color === undefined ? color : colorOf(who, `color ${of}`, one.color)), top = Math.max(...light.slice(0, 3), 1e-4), hue = [0, 1, 2].map((c) => light[c]! / top), cells = one.cells ?? [], mean = [0, 0, 0]
@@ -310,16 +356,17 @@ function glassOf(who: string, options: Omit<GlassOptions, 'at'>, most: number) {
         if (one.bare && (ring || !one.word)) throw new Error(`${who}: piece ${i} is bare, and it has no word. Give a block with a word`)
         if (one.word !== undefined && one.word !== '' && !named.has(one.word)) throw new Error(`${who}: word ${of} is ${said(one.word)}, and words has ${[...named.keys()].map((word) => JSON.stringify(word)).join(', ') || 'none'}. Give all words of the part: words: [${said(one.word)}]`)
         cells.forEach((cell: unknown, n) => {
+            if (typeof cell === 'number' && !Number.isFinite(cell)) throw new Error(`${who}: cell ${n} ${of} is ${cell}. Give a number from -1 to 1, or a color`)
             const c = typeof cell === 'number' ? linearColor(cellColor(Math.max(-1, Math.min(1, cell)))).map((v) => v * (0.06 + 0.94 * Math.min(1, Math.abs(cell)))) : linearColor(colorOf(who, `cell ${n} ${of}`, cell))
             cores.set([c[0]!, c[1]!, c[2]!, 1], (i * CELLS + n) * 4)
             mean.forEach((_, m) => { mean[m]! += c[m]! / cells.length })
         })
         piece.set([...at, k > 0 ? num('show', 1, 0, 1) : 0, ...turn, ...half, thin, num('lit', 0, 0, 20), one.bare ? -1 : num('fill', 1, 0, 1), one.run === undefined || one.run === null ? -1 : num('run', 0, -0.4, 1.4), one.word ? named.get(one.word)! : -1, ...hue.map((v) => (0.02 + 0.96 * v ** 0.55) * (0.3 + 0.7 * Math.min(1, 2 * top))), cells.length, ...(cells.length > 0 ? mean : hue), half[2]], i * ROWS * 4)
-        return half
+        return Math.hypot(half[0], ring ? half[2] : half[1], half[2])
     }
     return {
         write,
-        tables: () => ({ piece: numbers(piece.slice(), { size: [ROWS, most], channels: 4, smooth: false }), core_: numbers(cores.slice(), { size: [CELLS, most], channels: 4, smooth: false }) }),
+        tables: (count: number, low: readonly number[], high: readonly number[], big: number) => { piece.set([count], (ROWS - 1) * 4); piece.set([...low, big], (2 * ROWS - 1) * 4); piece.set([...high, 0], (3 * ROWS - 1) * 4); return ({ piece: numbers(piece.slice(), { size: [ROWS, most], channels: 4, smooth: false }), core_: numbers(cores.slice(), { size: [CELLS, most], channels: 4, smooth: false }) }) },
         uniforms: { glow: amount('glow', 1), caustics: amount('caustics', 1), dust: amount('dust', 0.5), density: amount('density', 1) }, textures: (sheet ? { sheet } : {}) as Record<string, ShaderWords>,
         glsl: (moved: boolean): string => body(shape, sheet !== null, moved),
     }
@@ -332,17 +379,19 @@ function glassOf(who: string, options: Omit<GlassOptions, 'at'>, most: number) {
 export function glass(options: GlassOptions = {}): ShaderPart {
     known('glass', options, KEYS)
     const { write, tables, uniforms, textures, glsl } = glassOf('glass', options, MOST), given = options.at ?? ([0, 0, 0.5] as Vec3), moved = typeof given === 'function'
-    let last: { time: number; count: number; made: ReturnType<typeof tables> } | null = null
+    let last: { time: number; made: ReturnType<typeof tables> } | null = null
     const at = (time: number) => {
         if (last && (!moved || last.time === time)) return last
         const list = placesOf<GlassPiece>('glass', moved ? given(time) : given, PIECE_KEYS, time)
         if (list.length > MOST) throw new Error(`glass: there are ${list.length} pieces at ${time.toFixed(2)} s, and one part has room for ${MOST}. Give a second part for the other ones`)
-        list.forEach((one, i) => write(one, i))
-        return last = { time, count: list.length, made: tables() }
+        const low = [1e6, 1e6, 1e6], high = [-1e6, -1e6, -1e6]
+        let big = 0
+        list.forEach((one, i) => { const radius = write(one, i); if (one.scale !== 0) { big = Math.max(big, radius); one.at.forEach((v, k) => { low[k] = Math.min(low[k]!, v - radius); high[k] = Math.max(high[k]!, v + radius) }) } })
+        return last = { time, made: tables(list.length, low, high, big) }
     }
     const table = <T>(make: (time: number) => T): Moving<T> => (moved ? make : make(0))
     return definePart({
-        name: options.name ?? 'glass', kind: 'air', uniforms: { ...uniforms, count: table((time) => at(time).count) },
+        name: options.name ?? 'glass', kind: 'air', uniforms,
         textures: { ...textures, piece: table((time) => at(time).made.piece), core_: table((time) => at(time).made.core_) },
         // What does not move is drawn one time, so its light is at rest too.
         glsl: glsl(moved),
