@@ -44,15 +44,23 @@ export class Pools {
         return this.last.made
     }
 
-    /** `vec4 name(ivec2 c, int l, int k)`: place `c` of size `l` of sheet `k`, for a texture `of`. */
+    /** `vec4 name(ivec2 c, int l, int k)`: place `c` of size `l` of sheet `k`, for a texture `of`. `MOST_` is the last size. */
     glsl(name: string, of: string): string {
-        const { levels, wide, tall, across } = this, list = (key: 'x' | 'y' | 'w' | 'h') => `int[${levels.length}](${levels.map((one) => one[key]).join(', ')})[l]`
-        return `vec4 ${name}(ivec2 c, int l, int k) {
-            l = min(l, ${levels.length - 1});
-            c = clamp(c, ivec2(0), ivec2(${list('w')}, ${list('h')}) - 1);
-            return texelFetch(${of}, ivec2(k % ${across} * ${wide} + ${list('x')}, k / ${across} * ${tall} + ${list('y')}) + c, 0);
-        }
-        const int MOST_ = ${levels.length - 1};
-        const float SIZES_ = ${glsl(levels.length - 1)};`
+        const { wide, tall, across, levels } = this
+        return `const int MOST_ = ${levels.length - 1};
+        const float SIZES_ = ${glsl(levels.length - 1)};
+        vec4 ${name}(ivec2 c, int l, int k) {
+            l = min(l, MOST_);
+            return texelFetch(${of}, ivec2(k % ${across} * ${wide} + ${this.list('x')}, k / ${across} * ${tall} + ${this.list('y')}) + clamp(c, ivec2(0), ivec2(${this.list('w')}, ${this.list('h')}) - 1), 0);
+        }`
+    }
+
+    /** One read of the one sheet of a texture. */
+    read(of: string, c: string, l: string): string {
+        return `texelFetch(${of}, ivec2(${this.list('x', l)}, ${this.list('y', l)}) + clamp(${c}, ivec2(0), ivec2(${this.list('w', l)}, ${this.list('h', l)}) - 1), 0)`
+    }
+
+    private list(key: 'x' | 'y' | 'w' | 'h', l = 'l'): string {
+        return `int[${this.levels.length}](${this.levels.map((one) => one[key]).join(', ')})[${l}]`
     }
 }

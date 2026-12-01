@@ -49,7 +49,7 @@ const isList = (value: unknown): value is ArrayLike<number> => Array.isArray(val
  */
 export function thingGrid(options: ThingGridOptions = {}): ShaderPart {
     known('thingGrid', options, KEYS)
-    const { count = [12, 8], shape = 'box', skin, seed = 1 } = options, pair = Array.isArray(count), whole = (key: string, value: unknown, high: number) => { if (!Number.isInteger(within('thingGrid', key, value, 1, high))) throw new Error(`thingGrid: ${key} is ${String(value)}. Give a whole number`); return value as number }
+    const { count = [12, 8], shape = 'box', skin } = options, seed = within('thingGrid', 'seed', options.seed ?? 1, -1e6, 1e6), pair = Array.isArray(count), whole = (key: string, value: unknown, high: number) => { if (!Number.isInteger(within('thingGrid', key, value, 1, high))) throw new Error(`thingGrid: ${key} is ${String(value)}. Give a whole number`); return value as number }
     if (pair ? count.length !== 2 : typeof count !== 'number') throw new Error(`thingGrid: count is ${said(count)}. Give the columns and the rows, such as [16, 6], or how many there are, such as 50257`)
     const cols = pair ? whole('the columns', count[0], MOST) : Math.ceil(Math.sqrt(whole('count', count, MOST * MOST))), rows = pair ? whole('the rows', count[1], MOST) : Math.ceil((count as number) / cols), all = cols * rows, many = pair ? all : count as number
     const given = options.pitch ?? 0.2, pitch: readonly [number, number] = typeof given === 'number' ? [given, given] : given
@@ -85,33 +85,38 @@ export function thingGrid(options: ThingGridOptions = {}): ShaderPart {
             state[n * 4 + c] = key === 'there' || key === 'tone' ? Math.min(1, Math.max(0, v)) : v
         }
     }
-    let last: { time: number; made: ShaderNumbers; top: number } | null = null
+    // How high the highest one is in each block of cells, so that a ray goes over low ones in one step.
+    const tops = new Float32Array(all), highest = new Pools(cols, rows, 1, 1, (from, n, into, k) => { into[k] = Math.max(...from.subarray(0, n)) })
+    let last: { time: number; made: ShaderNumbers; tops: ShaderNumbers; top: number } | null = null
     const moves = (['high', 'lit', 'tone', 'there'] as const).some((key) => typeof options[key] === 'function')
-    const at = (exact: number) => {
-        // A shutter asks at many times of one frame, and the states are those of one time.
-        const time = Math.round(exact * 120) / 120
+    const at = (time: number) => {
         if (last && (!moves || last.time === time)) return last
         // What does not move is read one time.
         ;(['high', 'lit', 'tone', 'there'] as const).forEach((key, c) => { if (!last || typeof options[key] === 'function') fill(key, c, time) })
         let top = 0
-        for (let n = 0; n < many; n++) if (state[n * 4 + 3]! > 0) top = Math.max(top, state[n * 4]!)
-        last = { time, made: pools.texture(state), top }
+        for (let n = 0; n < all; n++) { const high = state[n * 4 + 3]! > 0 ? state[n * 4]! : 0; tops[n] = high; top = Math.max(top, high) }
+        last = { time, made: pools.texture(state), tops: highest.texture(tops), top }
         return last
     }
-    const X = 0.5 * cols * pitch[0], Y = 0.5 * rows * pitch[1], boxOf = (time: number) => [[[-X, -Y, 0], [X, Y, Math.max(at(time).top, 1e-4) * 1.001]]] as const, tall = at(0).top
-    // Some low things have soft shadows, and are dark where they stand. For very many and for high ones, a shadow is a walk through the cells.
-    const soft = !own && tall <= 3 * least && many <= 2000
+    // A shutter asks for the box at many times of one frame. For very many that grow, the box is as high as they ever get, and the texture says how high they are.
+    const X = 0.5 * cols * pitch[0], Y = 0.5 * rows * pitch[1], few = many <= 2000, grows = typeof options.high === 'function' || typeof options.there === 'function', boxOf = (top: number) => [[[-X, -Y, 0], [X, Y, Math.max(top, 1e-4) * 1.001]]] as const
+    const most = typeof options.high === 'function' ? 64 * Math.max(X, Y) : isList(options.high) ? Array.from(options.high).reduce((a, b) => Math.max(a, b), 0) : options.high ?? 0.5 * least
+    at(0)
+    // Some things have soft shadows, and are dark where they stand. For very many, a shadow is a walk through the cells. What it is does not change with the time.
+    const soft = !own && few
     const solid = (p: string, half: string, high: string) => (shape === 'post' ? `max(length(${p}.xy) - min(${half}.x, ${half}.y), abs(${p}.z - 0.5 * ${high}) - 0.5 * ${high})` : shape === 'dome' ? `(length(${p} / vec3(${half}, ${high})) - 1.0) * min(min(${half}.x, ${half}.y), ${high})` : `sdBox(${p} - vec3(0.0, 0.0, 0.5 * ${high}), vec3(${half}, 0.5 * ${high}))`)
     return definePart({
-        name: options.name ?? 'thingGrid', kind: 'thing', at: [isVec(place) ? { at: place } : place as PartPlace], bounds: moves ? boxOf : boxOf(0),
-        uniforms: { tallest: moves ? (time: number) => Math.max(at(time).top, 1e-4) : Math.max(tall, 1e-4) },
-        textures: { states: moves ? (time: number) => at(time).made : at(0).made },
+        name: options.name ?? 'thingGrid', kind: 'thing', at: [isVec(place) ? { at: place } : place as PartPlace], bounds: !grows ? boxOf(at(0).top) : few ? (time: number) => boxOf(at(time).top * 1.05) : boxOf(most),
+        textures: { states: moves ? (time: number) => at(time).made : at(0).made, highest: grows ? (time: number) => at(time).tops : at(0).tops },
         ...(skin ? { skins: { worn: skin } } : {}), gives: ['cellOf', 'stateOf'],
         glsl: `
         const vec2 PITCH = vec2(${glsl(pitch[0])}, ${glsl(pitch[1])}), COUNT = vec2(${glsl(cols)}, ${glsl(rows)}), CORNER = vec2(${glsl(-X)}, ${glsl(-Y)});
         const float LEAST = ${glsl(least)};
         const vec3 TONES[${light.length}] = vec3[${light.length}](${light.map((v) => `vec3(${v.map(glsl).join(', ')})`).join(', ')});
         ${pools.glsl('poolAt', 'states')}
+        // The highest thing of a block of cells, and of all.
+        float topAt(vec2 c, int l) { return ${highest.read('highest', 'ivec2(c)', 'l')}.r; }
+        float tallest() { return max(topAt(vec2(0.0), MOST_), 1e-4); }
         // The thing of this hit: how high it is, its light, its tone, a random number of it, its number, and half of its width. And the place in it.
         float high = 1.0, lit = 0.0, tone = 0.0, seed = 0.5, number = 0.0;
         // Which size of the grid the hit has. Its shadows are those of that size.
@@ -168,14 +173,26 @@ ${shape === 'post' ? `            if (t <= 0.0 || p.z > top) { t = (top - q.orig
         bool meet(Ray r, inout Hit h) {
             float t, far;
             size_ = 0;
-            if (!inBox(r, vec3(CORNER, 0.0), vec3(-CORNER, tallest), t, far)) return false;
+            if (!inBox(r, vec3(CORNER, 0.0), vec3(-CORNER, tallest() * 1.001), t, far)) return false;
             float s = 1.0, sure = random(33), far_ = min(far, h.t), before = max(away - t, 0.0);
             vec2 o = (r.origin.xy - CORNER) / PITCH, d = r.direction.xy / PITCH, safe = mix(d, vec2(1e-9), lessThan(abs(d), vec2(1e-9)));
             int l = 0;
             float finer = (0.8 + 0.5 * random(34)) / LEAST;
             for (int i = 0; i < 10 && l < MOST_ && s < footprint(t + before) * finer; i++) { l++; s *= 2.0; }
-            for (int i = 0; i < 200 && t < far_; i++) {
-                if (l < MOST_ && s < footprint(t + before) * finer) { l++; s *= 2.0; }
+            // A ray goes over blocks of cells that are all lower than it, in steps as large as the block, and into those that are not.
+            int block = MOST_;
+            for (int i = 0; i < 640 && t < far_; i++) {
+                // Where a ray has very many cells to look at, it looks at coarser ones, so that no part is missing.
+                if (l < MOST_ && (s < footprint(t + before) * finer || i > 320 && (i & 31) == 0)) { l++; s *= 2.0; }
+                if (block > l) {
+                    float b = exp2(float(block));
+                    vec2 c = floor((o + d * (t + 2e-5 * b * LEAST)) / b), next = ((c + step(0.0, d)) * b - o) / safe;
+                    float te = max(min(next.x, next.y), t + 1e-4 * b * LEAST), z = r.origin.z + r.direction.z * t, z2 = r.origin.z + r.direction.z * te;
+                    if (min(z, z2) <= topAt(c, block)) block--;
+                    else { t = te; block = min(block + 1, MOST_); }
+                    continue;
+                }
+                block = min(l + 1, MOST_);
                 vec2 c = floor((o + d * (t + 2e-5 * s * LEAST)) / s), next = ((c + step(0.0, d)) * s - o) / safe;
                 float te = max(min(next.x, next.y), t + 1e-4 * s * LEAST), z = r.origin.z + r.direction.z * t, z2 = r.origin.z + r.direction.z * te, t1;
                 vec2 mid, w;
@@ -206,7 +223,7 @@ ${soft ? `        // A thing, and those that are nearest to its place. No step i
             float s = exp2(float(size_));
             vec2 u = (p.xy - CORNER) / PITCH / s, c = floor(u), side = sign(u - c - 0.5);
             // Over all of them, and beside them, it is far to the next one.
-            float m = 0.6 * LEAST * s, top, out_ = max(max(abs(p.x) + CORNER.x, abs(p.y) + CORNER.y), p.z - tallest);
+            float m = 0.6 * LEAST * s, top, out_ = max(max(abs(p.x) + CORNER.x, abs(p.y) + CORNER.y), p.z - tallest());
             vec2 mid, w;
             vec4 st;
             for (int k = 0; k < 4; k++) {

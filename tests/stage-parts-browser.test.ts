@@ -5,8 +5,9 @@ import { decode } from 'fast-png'
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { block, burnEdge, castBell, cellPanel, coatFigure, dustPuffs, flyingDrops, hotMetal, lensBurst, lightShafts, metalSkin, overlay, paperSkin, smokeWisps, stillWater, stoneSkin, studio, thingGrid, woodSkin } from '../src/parts'
-import { cellColor, compileFilm, film, letters, linearColor, shader, type ShaderOptions, type ShaderPart } from '../src/stage'
+import { cellColor, compileFilm, film, hours, letters, linearColor, shader, type ShaderOptions, type ShaderPart } from '../src/stage'
 import { renderFilmFrame } from '../src/stage/export'
+import { tabletop } from '../src/tabletop'
 
 const SKIN = 'Surface skin(vec3 p, float id, inout vec3 n) { return surface(tint, 1.0); }'
 /** A world with no light but the one of `fill`, so that a thing has its own color. Its floor is at z = -1. */
@@ -636,9 +637,18 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('parts in a browser',
         values.forEach((v, n) => {
             const [x, y] = place(n % 4, Math.floor(n / 4))
             near(print.at(x, y), rgb(v), 20)
-            near(half.at(x, y), rgb(n < 4 ? v : 0), 20)
+            // What is not there yet is the board in a frame, and no zero.
+            near(half.at(x, y), n < 4 ? rgb(v) : [239, 235, 226], 20)
             for (const still of [lights, tiles]) { const [r, , b] = still.at(x, y) as [number, number, number]; if (Math.abs(v) > 0.4) expect(Math.sign(r - b), `${v}: ${r} ${b}`).toBe(Math.sign(v)) }
         })
+        // A zero is a cell, an empty frame waits for its number, and past the last number there is the bare board.
+        const rows = (kind: 'lights' | 'tiles' | 'print') => stillOf(() => [dark(), cellPanel({ values: [1, 0, 0, 0, 1, 1, 1], kind, width: 8, cols: 4, gap: 0.1, at: [{ at: [0, 0, -2.5], filled: 0.45 }] })])
+        for (const kind of ['lights', 'tiles', 'print'] as const) {
+            const still = await rows(kind), of = (n: number) => { const [x, y] = place(n % 4, Math.floor(n / 4)); let edge = 0; for (let k = 3; k <= 8; k++) edge = Math.max(edge, Math.abs(still.at(x + k, y)[1]! - still.at(x, y)[1]!)); return { middle: still.at(x, y)[1]!, edge } }, [zero, empty, none] = [of(1), of(5), of(7)]
+            expect(Math.abs(zero.middle - empty.middle), kind).toBeGreaterThan(8)
+            expect(empty.edge, kind).toBeGreaterThan(8)
+            expect(none.edge, kind).toBeLessThan(4)
+        }
         // The gap of lights is dark.
         const [x, y] = place(3, 0)
         expect(Math.max(...lights.at(x + 8, y))).toBeLessThan(0.5 * Math.max(...lights.at(x, y)))
@@ -658,19 +668,49 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('parts in a browser',
         expect(hit(3, 0.25)[2]!).toBeGreaterThan(150)
         near(hit(0, 0.4), BLACK, 2)
         // A shape of the film, as large as it is there.
-        const own = (there: number) => stillOf(() => [dark(), thingGrid({ count: [1, 1], pitch: 6, high: 4, there, shape: 'float shape(vec3 p) { return length(p - vec3(0.0, 0.0, 0.5 * high)) - 1.9; }', colors: '#00ff00', at: [0, 0, -2] })]), full = await own(1), small = await own(0.5)
+        const own = (there: number) => stillOf(() => [dark(), thingGrid({ count: [1, 1], pitch: 6, high: 4, there, shape: 'float shape(vec3 p) { return length(p - vec3(0.0, 0.0, 0.5 * high)) - 1.9; }', colors: '#00ff00', at: [0, 0, -2] })]), full = await own(1), little = await own(0.5)
         expect(full.at(80, 35)[1]!).toBeGreaterThan(120)
-        near(small.at(80, 35), BLACK, 2)
-        expect(small.at(80, 55)[1]!).toBeGreaterThan(120)
+        near(little.at(80, 35), BLACK, 2)
+        expect(little.at(80, 55)[1]!).toBeGreaterThan(120)
+        const half_ = await stillOf(() => [dark(), thingGrid({ count: [1, 1], pitch: 6, high: 4, there: 0.5, colors: '#00ff00', at: [0, 0, -2] })])
+        expect(half_.at(80, 55)[1]!).toBeGreaterThan(120)
+        near(half_.at(80, 40), BLACK, 2)
+        // Some, closer than a pixel: the shadows are those of what is seen, so that it is as bright as a thing that is near.
+        const small = (n: number, pitch: number) => stillOf(() => [dark(), thingGrid({ count: [n, n], pitch, wide: 1, high: (_, i, j) => pitch * (0.5 + 0.5 * ((i + j) % 2)), colors: '#808080', at: [0, 0, -2] })], { camera: { eye: [0, -0.1, 8], target: [0, 0, -2], lens: 100 }, samples: 8 })
+        expect((await small(44, 0.02)).at(80, 45)[1]!).toBeGreaterThan(100)
         // A hundred thousand, closer than a pixel: one gray, from above.
         const far = await stillOf(() => [dark(), thingGrid({ count: [320, 320], pitch: 0.02, wide: 1, high: (_, i, j) => 0.01 + 0.01 * ((i + j) % 2), colors: '#808080', at: [0, 0, -2] })], { camera: { eye: [0, -0.1, 8], target: [0, 0, -2], lens: 100 }, samples: 8 })
         const tones = Array.from({ length: 40 }, (_, i) => far.at(60 + i, 45)[1]!)
         expect(Math.max(...tones) - Math.min(...tones)).toBeLessThan(26)
         expect(tones.reduce((a, b) => a + b) / 40).toBeGreaterThan(100)
+        // One high bar takes no plate away, however far: a ray goes over the low ones in large steps.
+        const low = Array.from({ length: 50400 }, () => 0.02), plates = (one: number) => stillOf(() => [dark(), thingGrid({ count: [224, 225], pitch: 0.05, wide: 0.8, high: low.map((v, n) => (n === 224 * 20 + 112 ? one : v)), colors: '#c8ccd2' })], { camera: { eye: [1.5, -9.5, 2.2], target: [0, 4.6, 0], lens: 1500 }, samples: 4 }), without = await plates(0.02), bar = await plates(2.5)
+        expect(without.mean).toBeGreaterThan(60)
+        expect(Math.abs(bar.mean - without.mean)).toBeLessThan(0.5)
+        // What grows to a height looks as what has it, and what is not there is not in the picture.
+        const tall = (high: number | ((t: number) => number), there = 1) => stillOf(() => [studio({ size: 2 }), thingGrid({ count: [5, 3], pitch: 0.4, high, there })], { camera: { eye: [1, -4, 2], target: [0, 0, 0.4], lens: 130 }, samples: 16 }), still_ = await tall(1.4), grown = await tall((t) => 1.4 * Math.min(1, t)), room = await stillOf(() => [studio({ size: 2 })], { camera: { eye: [1, -4, 2], target: [0, 0, 0.4], lens: 130 }, samples: 16 }), gone = await tall(1.4, 0)
+        // But for the grain of the shadows, which has another start.
+        expect(Math.max(...grown.pixels.map((p, i) => Math.abs(p[1]! - still_.pixels[i]![1]!)))).toBeLessThan(16)
+        expect(Math.abs(grown.mean - still_.mean)).toBeLessThan(0.05)
+        expect(Math.abs(gone.mean - room.mean)).toBeLessThan(0.05)
+        expect(Math.abs(still_.mean - room.mean)).toBeGreaterThan(2)
         // A light of one is on the things beside it.
         const lit = (glow: number) => stillOf(() => [dark({}, 'vec3 unused(vec3 p) { return p; }'), thingGrid({ count: [5, 1], pitch: 1, wide: 0.6, high: 1, lit: [0, 0, 8, 0, 0], glow, colors: '#ff8000' }), ball('wall', '#202020', { bound: 9, glsl: `float map(vec3 p) { return sdBox(p - vec3(0.0, 2.0, 0.0), vec3(8.0, 0.1, 4.0)); }\n${SKIN}` })])
         expect((await lit(1)).mean).toBeGreaterThan((await lit(0)).mean + 0.02)
     }, 180_000)
+
+    it('has the hours of a film on a table: by day the print is dark on a pale ground, and at night it is light on a dark one', async () => {
+        const compiled = await compileFilm(film({ fps: 30, bloom: 0 }, (s) => {
+            tabletop(s, { view: 'solid', sway: 0, light: hours([[0, 'day'], [1, 'night', { seconds: 0.4 }]]), things: [{ kind: 'heading', id: 'h', text: 'IIIIII', size: 190, x: 0, y: 120 }] })
+            s.wait(2)
+        }))
+        const of = async (time: number) => { const { outputPath } = await renderFilmFrame(compiled, time, join(folder, `table-${time}.png`), { width: 320, dither: false }), { data, channels } = decode(await readFile(outputPath)), row = Array.from({ length: 200 }, (_, i) => data[(126 * 320 + 60 + i) * channels + 1]!); return { low: Math.min(...row), high: Math.max(...row), ground: [...row].sort((a, b) => a - b)[100]! } }
+        const noon = await of(0.4), night = await of(1.8)
+        expect(noon.ground - noon.low).toBeGreaterThan(80)
+        expect(noon.ground).toBeGreaterThan(130)
+        expect(night.ground).toBeLessThan(noon.ground - 60)
+        expect(night.high - night.ground).toBeGreaterThan(60)
+    }, 120_000)
 
     it('draws the parts of the library in both worlds', async () => {
         const things = () => [block({ words: ['ONE', 'TWO'], edges: ['1', '2'], at: (_, row) => row.map((place) => ({ ...place, at: [place.at[0], place.at[1] - 0.5, 0.5] })) }), castBell({ words: ['AUBE'], height: 0.8, at: [-0.7, 0, 0.1] }), coatFigure({ at: [{ at: [0.6, 0, 0] }] })]

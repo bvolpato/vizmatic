@@ -77,7 +77,8 @@ export default film({ bloom: 0 }, (s) => {
 
 - The hours of the library are `'night'`, `'dawn'`, `'day'`, `'overcast'`, `'gold'` and `'dusk'`. Each has `toSun`, `sun`, `sky`, `low` (the horizon), `fog`, `exposure` and `lamps`.
 - A record changes one, and can have values of the film: a number, some numbers, or a color. What it leaves out is that of the hour before. The first hour has all of them.
-- A time is the middle of its turn. A turn is 2.4 seconds long, or as long as there is room. `seconds` and `ease` are for all, or for one hour as its third value. `seconds: 0` is a cut.
+- A time is the middle of its turn. The first hour is there at its time. A turn is 2.4 seconds long, or as long as there is room. `seconds` and `ease` are for all, or for one hour as its third value, where it has to fit. `seconds: 0` is a cut.
+- In `studio`, an hour gives the height and the color of the sun, and the sun comes through the window of its `side` to the middle of the floor.
 - `day.uniforms` has each value as a function of the time, for `uniforms` and `exposure`. `day(t).lamps` is one value at one time.
 - On a table, print is light where the hour is dark. `lamp`, `lampAt`, `pool`, `pane`, `open`, `dark` and `glow` of an hour are those of a [light of a place](tabletop.md#materials-themes-and-places).
 
@@ -104,7 +105,7 @@ export default film({ fps: 30, bloom: 0, shader: { vignette: 0.2 } }, (s) => {
 ```
 
 - `values` is a list as one reads it, a list of lists for many panels, or a function of the time with `max`. `kind` is `'lights'`, `'tiles'` or `'print'`.
-- A place has `list`, `lit` and `filled` besides its turn. With a `lean` of `Math.PI / 2`, a panel lies on its back.
+- A place has `list`, `lit` and `filled` besides its turn. A cell that is not filled yet is an empty frame. A zero is a dark cell, and past the last number there is no cell. With a `lean` of `Math.PI / 2`, a panel lies on its back.
 - From near, a cell is a lens, a tile or ink. From far, it stands for its neighbors, with no flicker.
 - `heatmap(rows, { colors: cellColor.ramp(), domain: [-1, 1] })` is the flat one. `cellColor.glsl()` is `vec3 cellColor(float v)` and `vec3 cellLight(float v)` for a picture of your own.
 
@@ -423,7 +424,7 @@ export default film({ bloom: 0 }, (s) => {
 
 ## What it costs
 
-On an Apple M5 Max, a frame of 1920 by 1080 of a quiet room takes 0.04 seconds. It takes 0.01 seconds more with a panel of 768 lights, 0.02 with one of tiles, 0.08 with 96 things in rows, and 0.06 with 50,257 plates that fill the picture. A function that says a value of 50,257 things takes 0.04 seconds of JavaScript. `hours` costs nothing.
+On an Apple M5 Max, a frame of 1920 by 1080 of a quiet room takes 0.04 seconds. It takes 0.01 seconds more with a panel of 768 lights, 0.05 with one of tiles, 0.09 with 96 things in rows, and 0.1 with 50,257 plates that fill the picture. A function that says a value of 50,257 things takes 0.01 seconds of JavaScript. `hours` costs nothing.
 
 On an Apple M5 Max, a frame of the examples of these parts takes 0.35 to 0.9 seconds at 1920 by 1080: the persons take the most. A tray of 200 blocks with raised words takes 0.9 seconds. Each thing is marched in its own bound only, so a thing does not slow down the others. What costs most is a `map` with much detail in shadows: give the thing a `shadowMap`.
 

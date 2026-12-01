@@ -57,6 +57,51 @@ describe('hours', () => {
         expect(() => hours([[0, 'day']], { second: 2 } as never)).toThrow(/there is no option second. The options are seconds and ease/)
     })
 
+    it('begin at their first hour, however long they go over, and stop at a turn that does not fit', () => {
+        const light = hours([[0, 'night'], [2, 'day']], { seconds: 8 })
+        expect([light(0).lamps, light(4).lamps]).toEqual([1, 0])
+        expect(light(0).sun).toEqual(HOURS.night.sun)
+        // A long turn of one hour leaves less to the one after it.
+        const long = hours([[0, 'night'], [5, 'dawn', { seconds: 8 }], [10, 'day'], [20, 'gold']])
+        expect([long(0.5).lamps, long.mix(8.9).to, long.mix(9.1).to]).toEqual([1, 1, 2])
+        expect(long(9).lamps).toBeCloseTo(HOURS.dawn.lamps, 9)
+        expect(() => hours([[0, 'night'], [2, 'day', { seconds: 8 }]])).toThrow(/hour 1 begins to come at -2\.00 s, and hour 0 is there at 0\.00 s. Give one of them less seconds/)
+        expect(() => hours([[0, 'night'], [10, { hour: 'gold', seconds: 4 } as never]])).toThrow(/hour 1 has seconds in its record. Give it beside the hour: \[10, \{ hour: 'gold' \}, \{ seconds: 4 \}\]/)
+    })
+
+    it('are checked in each value, also in the first hour', () => {
+        const of = (record: object) => () => hours([[0, { hour: 'day', ...record } as never]])
+        for (const sun of [2, '#ffffff', [1, 1], [1, 1, -0.1]]) expect(of({ sun }), String(sun)).toThrow(/hour 0: sun is .*\. Give the light of the sun as three numbers from 0, such as \[2\.1, 2, 1\.8\]/)
+        expect(of({ exposure: -1 })).toThrow(/exposure is -1. Give a factor from 0\.01 to 100, such as 1\.2/)
+        expect(of({ exposure: [1] })).toThrow(/exposure is \[1\]/)
+        expect(of({ fog: 5 })).toThrow(/fog is 5. Give a number from 0 to 3, such as 0\.35/)
+        expect(of({ lamps: 2 })).toThrow(/lamps is 2. Give a number from 0 to 1/)
+        expect(of({ toSun: [0, 0, 0] })).toThrow(/toSun is \[0,0,0\]. Give the way to the sun, such as/)
+    })
+
+    it('are their own: a film cannot write into the hours of the library, and an ease that goes too far gives no light under none', () => {
+        expect(() => { (hours([[0, 'day']])(0).sun as unknown as number[])[0] = 99 }).toThrow()
+        expect(() => { (HOURS.day.sun as unknown as number[])[0] = 99 }).toThrow()
+        expect(hours([[0, 'day']])(0).sun).toEqual([2.15, 2.02, 1.8])
+        const back = hours([[0, { hour: 'night', fog: 0 }], [4, { hour: 'day', fog: 3, lamps: 1 }]], { seconds: 2, ease: (u) => (u < 0.5 ? -0.4 : 1.4) })
+        for (const t of [3.2, 4.6]) { const { fog, sun, lamps, exposure } = back(t); expect(Math.min(fog, ...sun, lamps, exposure), String(t)).toBeGreaterThanOrEqual(0); expect(fog).toBeLessThanOrEqual(3); expect(lamps).toBeLessThanOrEqual(1) }
+    })
+
+    it('light the middle of a studio through the window of its side, at each hour', () => {
+        const at = <T>(value: unknown) => read<T>(value, 0)
+        for (const side of ['left', 'right'] as const) for (const name of Object.keys(HOURS) as (keyof typeof HOURS)[]) {
+            const u = studio({ side, light: hours([[0, name]]) }).uniforms!, way = at<number[]>(u.sunWay), win = at<number[]>(u.win), half = at<number[]>(u.half_)
+            expect(Math.hypot(...way)).toBeCloseTo(1, 9)
+            for (let x = -0.5; x <= 0.5; x += 0.25) for (let y = -0.5; y <= 0.5; y += 0.25) for (const z of [0, 0.15]) {
+                const t = (win[0]! - x) / way[0]!, off = [y + way[1]! * t - win[1]!, z + way[2]! * t - win[2]!]
+                expect(t > 0 && Math.abs(off[0]!) < half[0]! && Math.abs(off[1]!) < half[1]!, `${side} ${name} ${x} ${y} ${z}`).toBe(true)
+            }
+        }
+        // A higher sun is higher in the room too.
+        const high = (hour: 'dawn' | 'gold' | 'day') => at<number[]>(studio({ light: hours([[0, hour]]) }).uniforms!.sunWay)[2]!
+        expect(high('day')).toBeGreaterThan(high('gold'))
+    })
+
     it('are the light of the worlds and of a table, and a name is as before', () => {
         const light = hours([[0, 'night'], [10, 'day']], { seconds: 2 }), sunOf = (part: ShaderPart, t: number) => read<number[]>(part.uniforms!.sunLight, t)
         for (const part of [studio({ light }), stillWater({ light })]) expect(sunOf(part, 20)[0]!, part.name).toBeGreaterThan(8 * sunOf(part, 0)[0]!)
@@ -122,9 +167,22 @@ describe('cellPanel and thingGrid', () => {
         expect(grid({ count: 2.5 })).toThrow(/count is 2\.5. Give a whole number/)
         expect(grid({ high: [1, 2, 3] })).toThrow(/high has 3 numbers, and there are 8 things/)
         expect(grid({ lit: (_, i) => (i === 3 ? NaN : 0) })).toThrow(/lit of thing 3 is NaN at 0\.00 s/)
+        expect(grid({ seed: 'x' as never })).toThrow(/seed is "x". Give a number from/)
         expect(grid({ shape: 'tree' })).toThrow(/shape is "tree". Give 'box', 'post' or 'dome'/)
         expect(grid({ shape: 'float shape(float p) { return p; }' })).toThrow(/shape has no float shape\(vec3 p\)/)
         expect(grid({ skin: studio() })).toThrow(/skin is .*Give a part of the kind skin/)
+    })
+
+    it('have the same shadows when they grow to a height as when they have it, and the states of the time that is asked for', () => {
+        const part = thingGrid({ high: (t) => 1.4 * Math.min(1, t) })
+        expect(part.glsl).toBe(thingGrid({ high: 1.4 }).glsl)
+        expect(thingGrid({ high: 2, there: (t) => Math.min(1, t) }).glsl).toBe(thingGrid({ high: 2 }).glsl)
+        // 50 frames in a second.
+        const asked = new Set<number>(), seen = thingGrid({ high: (t) => { asked.add(t); return 1 + t } })
+        for (let f = 1; f < 7; f++) expect(stateOf(seen, 'states', f / 50).array[0]).toBeCloseTo(1 + f / 50, 6)
+        expect([...asked].filter((t) => t > 0)).toEqual([1, 2, 3, 4, 5, 6].map((f) => f / 50))
+        // For very many, the box does not ask at all.
+        expect(typeof thingGrid({ count: 5000, high: (t) => t }).bounds).not.toBe('function')
     })
 
     it('give each thing its own state, in rows from the near one, and leave out what is over the count', () => {
@@ -133,8 +191,10 @@ describe('cellPanel and thingGrid', () => {
         expect([6, 7, 8].map((n) => at(0.5, n, 3))).toEqual([1, 0, 0])
         expect([at(2, 4, 3), at(2, 6, 3), at(2, 6, 1)]).toEqual([0, 1, 5])
         const [[, high]] = read<readonly (readonly (readonly number[])[])[]>(part.bounds, 0.5) as unknown as [[number[], number[]]]
-        expect(high[2]).toBeCloseTo(6.5, 1)
-        expect(read<readonly (readonly number[][])[]>(part.bounds, 3)[0]![1]![2]).toBeCloseTo(9, 1)
+        // The box is a little higher than the highest one, because a shutter asks for it at more than one time.
+        expect(high[2]! / 6.5).toBeGreaterThan(1)
+        expect(high[2]! / 6.5).toBeLessThan(1.1)
+        expect(read<readonly (readonly number[][])[]>(part.bounds, 3)[0]![1]![2]! / 9).toBeLessThan(1.1)
         // What is not there makes the box no higher.
         expect((thingGrid({ count: 2, high: [1, 9], there: [1, 0] }).bounds as unknown as readonly (readonly number[][])[])[0]![1]![2]).toBeCloseTo(1, 1)
     })

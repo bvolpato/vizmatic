@@ -31,6 +31,11 @@ const LIGHT = {
 } as const
 /** How far the window is to the side, and half of its width and height. */
 const AWAY = 2.6, HALF = [1.15, 1.45] as const
+/** The way to the sun of an hour in a room: as high as the hour says, as far as it comes through the window, and through the side of the window onto the middle of the floor. The sun goes a little around the room with the hour. */
+function throughWindow([x, y, z]: Vec3, side: number): Vec3 {
+    const up = Math.min(Math.tan(43 * Math.PI / 180), Math.max(Math.tan(20 * Math.PI / 180), z / Math.max(1e-6, Math.hypot(x, y)))), back = -0.42 + 0.08 * Math.max(-1, Math.min(1, y)), long = Math.hypot(1, back), n = Math.hypot(1, back, up * long)
+    return [-side / n, back / n, up * long / n]
+}
 
 /**
  * A bright studio: a plaster wall that goes over into a soft floor, and a window at the side. The sun comes through its panes, and
@@ -50,7 +55,7 @@ export function studio(options: StudioOptions = {}): ShaderPart {
     /** What the hours give: the sun, the sky in the window, and the light of the room, which has less color than the sky. */
     const ofHours = (by: Hours) => {
         const of = (make: (h: HourLight) => Vec3) => fromHours(by, make)
-        return { sunWay: by.uniforms.toSun, sunLight: of((h) => h.sun.map((v) => v * sun * 0.85) as unknown as Vec3), skyLight: of((h) => pale(h.sky, 3.2 * (2.3 - 1.3 * sun), 0.6)), above: of((h) => pale(h.low, 0.40 * (1.35 - 0.35 * sun)).map((v, i) => v + pale(h.sky, 0.36, 0.5)[i]!) as unknown as Vec3), below: of((h) => pale(h.low, 0.44 * (1.35 - 0.35 * sun), 0.4)) }
+        return { sunWay: of((h) => throughWindow(h.toSun, side)), sunLight: of((h) => h.sun.map((v) => v * sun * 0.85) as unknown as Vec3), skyLight: of((h) => pale(h.sky, 3.2 * (2.3 - 1.3 * sun), 0.6)), above: of((h) => pale(h.low, 0.40 * (1.35 - 0.35 * sun)).map((v, i) => v + pale(h.sky, 0.36, 0.5)[i]!) as unknown as Vec3), below: of((h) => pale(h.low, 0.44 * (1.35 - 0.35 * sun), 0.4)) }
     }
     return definePart({
         name: 'studio', kind: 'world', soft: light.soft, reach: 0.16 * size,

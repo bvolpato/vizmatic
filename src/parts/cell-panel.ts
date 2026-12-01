@@ -10,7 +10,7 @@ export interface CellPanelPlace extends PartPlace {
     list?: number
     /** How bright it is, as a factor. */
     lit?: number
-    /** How much of it is there, from 0 to 1, cell by cell as one reads. */
+    /** How much of it is there, from 0 to 1, cell by cell as one reads. A cell that is not there yet is an empty frame, which is not a zero: a zero is a dark cell. */
     filled?: number
 }
 /** A point, a place, or a list of them. */
@@ -123,15 +123,22 @@ export function cellPanel(options: CellPanelOptions): ShaderPart {
         const vec3 HALF = vec3(${glsl(0.5 * width)}, ${glsl(0.5 * thick)}, ${glsl(0.5 * high)});
         const float CELL = ${glsl(cell)}, RISE = ${glsl(rise)}, GAP = ${glsl(gap)};
         const vec2 COUNT = vec2(${glsl(cols)}, ${glsl(rows)});
+        const float NUMBERS = ${glsl(count)};
+        // The line of an empty frame.
+        const vec3 FRAME = vec3(${kind === 'print' ? '0.36, 0.35, 0.32' : lights ? '0.052, 0.057, 0.068' : '0.10, 0.105, 0.12'});
         ${cellGlsl}
         ${pools.glsl('poolAt', 'cells')}
         // A place of the front in cells: to the right, and down.
         vec2 inCells(vec3 p) { return vec2(p.x + HALF.x, 2.0 * HALF.z - p.z) / CELL - ${glsl(ROOM)}; }
-        float valueAt(vec2 c, int l) {
+        // A number, and what is there: 1 is a cell, 0 is an empty frame that waits for its number, and -1 is the bare board past the last number.
+        vec2 valueAt(vec2 c, int l) {
             vec2 at = c * exp2(float(l));
-            if (filled < 0.9999 && (floor(at.y) * COUNT.x + at.x + 0.5) / (COUNT.x * COUNT.y) > filled) return 0.0;
-            return poolAt(ivec2(c), l, int(list + 0.5)).r;
+            float n = floor(at.y) * COUNT.x + at.x + 0.5;
+            if (n > NUMBERS) return vec2(0.0, -1.0);
+            if (filled < 0.9999 && n > filled * NUMBERS) return vec2(0.0, 0.0);
+            return vec2(poolAt(ivec2(c), l, int(list + 0.5)).r, 1.0);
         }
+        float sq_(float x) { return x * x; }
         // What is seen at a place: a color, and how much of it is a cell. Where a cell is smaller than a pixel, one stands for its neighbors, and one size goes over into the next one.
         vec4 cellsAt(vec2 u, float wide, bool light_) {
             float level = clamp(log2(max(wide * 2.4, 1e-6)), 0.0, SIZES_);
@@ -142,10 +149,17 @@ export function cellPanel(options: CellPanelOptions): ShaderPart {
                 float s = exp2(float(l)), part = k == 0 ? 1.0 - fract(level) : fract(level);
                 if (part <= 0.0) continue;
                 vec2 c = clamp(floor(u / s), vec2(0.0), ceil(COUNT / s) - 1.0), f = u / s - c - 0.5;
-                float v = valueAt(c, l), d = sdRoundBox(f, vec2(0.5 - 0.5 * GAP), 0.12), soft = max(wide / s, 0.012), in_ = smoothstep(soft, -soft, d);
+                vec2 w = valueAt(c, l);
+                if (w.y < -0.5) continue;
+                float v = w.x, d = sdRoundBox(f, vec2(0.5 - 0.5 * GAP), 0.12), soft = max(wide / s, 0.012), in_ = smoothstep(soft, -soft, d);
+                if (w.y < 0.5) {
+                    float ring = in_ * smoothstep(-0.055 - soft, -0.055 + soft, d);
+                    sum += part * (light_ ? vec4(vec3(0.030, 0.034, 0.042) * ring, in_) : vec4(FRAME * ring, ring));
+                    continue;
+                }
                 // A light is a lens with a lamp behind its middle, and its glow is around it.
                 float x = dot(f, f);
-                if (light_) sum += part * vec4(cellLight(v) * (in_ * (0.42 + 0.95 * exp(-9.0 * x)) + 0.07 * (1.0 - in_) * exp(-10.0 * max(d, 0.0))) + 0.006 * in_ * smoothstep(-0.10, -0.01, d), in_);
+                if (light_) sum += part * vec4(cellLight(v) * (in_ * (0.42 + 0.95 * exp(-9.0 * x)) + 0.10 * (1.0 - in_) * exp(-7.0 * max(d, 0.0)) * sq_(max(1.0 - max(d, 0.0) / max(0.5 * GAP, 0.01), 0.0))) + vec3(0.011, 0.012, 0.015) * in_ * (0.55 + 0.45 * smoothstep(-0.16, -0.01, d)), in_);
                 else sum += part * vec4(cellColor(v) * in_, in_);
             }
             return sum;
@@ -162,7 +176,7 @@ ${kind === 'tiles' ? `            // The tiles: a walk through the cells on the 
                 float t = 0.0, far = min(e, h.t) - a;
                 for (int i = 0; i < 24 && t <= far; i++) {
                     vec2 q = u + d * (t + 1e-5), c = floor(q);
-                    if (all(greaterThanEqual(c, vec2(0.0))) && all(lessThan(c, COUNT))) {
+                    if (all(greaterThanEqual(c, vec2(0.0))) && all(lessThan(c, COUNT)) && valueAt(c, 0).y > 0.5) {
                         vec2 low = (c + 0.5 * GAP + ${glsl(ROOM)}) * CELL, high = (c + 1.0 - 0.5 * GAP + ${glsl(ROOM)}) * CELL;
                         Hit one = hitBox(r, vec3(low.x - HALF.x, -HALF.y - RISE, 2.0 * HALF.z - high.y), vec3(high.x - HALF.x, -HALF.y, 2.0 * HALF.z - low.y));
                         if (one.found && one.t < h.t) { h = one; h.id = 1.0; return true; }
@@ -173,7 +187,16 @@ ${kind === 'tiles' ? `            // The tiles: a walk through the cells on the 
             }
 ` : ''}            return found;
         }
-        float shadowMap(vec3 p) { return sdBox(p - vec3(0.0, ${glsl(-0.5 * rise)}, HALF.z), HALF + vec3(0.0, ${glsl(0.5 * rise)}, 0.0)); }
+        float shadowMap(vec3 p) {
+            float board_ = sdBox(p - vec3(0.0, 0.0, HALF.z), HALF);
+${kind === 'tiles' ? `            // The tiles that are nearest.
+            vec2 u = inCells(p), side = sign(fract(u) - 0.5);
+            for (int k = 0; k < 4; k++) {
+                vec2 c = floor(u) + side * vec2(k & 1, k >> 1), q = (u - c - 0.5) * CELL;
+                if (all(greaterThanEqual(c, vec2(0.0))) && all(lessThan(c, COUNT)) && valueAt(c, 0).y > 0.5) board_ = min(board_, sdBox(vec3(q.x, p.y + HALF.y + 0.5 * RISE, q.y), vec3((0.5 - 0.5 * GAP) * CELL, 0.5 * RISE, (0.5 - 0.5 * GAP) * CELL)));
+            }
+` : ''}            return board_;
+        }
         Surface skin(vec3 p, float id, inout vec3 n) {
             float wide = footprint(away);
             vec3 face = n;
@@ -188,13 +211,20 @@ ${lights ? `            // The lights are behind glass, so they move against its
             vec4 c = cellsAt(inCells(p + d * (0.42 * CELL / max(d.y, 0.3))), w, true);
             return Surface(board * 0.35, 0.14, 0.0, c.rgb * lit);` : kind === 'tiles' ? `            if (id > 0.5) {
                 vec2 u = inCells(p), f = fract(u) - 0.5, b = 0.5 - 0.5 * GAP - abs(f);
-                float v = valueAt(floor(u), 0);
+                float v = valueAt(floor(u), 0).x;
                 if (face.y < -0.5) { vec2 e = smoothstep(vec2(0.07 + w), vec2(0.0), b) * sign(f); n = normalize(n + 0.6 * vec3(e.x, 0.0, -e.y)); }
                 vec4 far_ = cellsAt(u, w, false);
                 vec3 tone = mix(cellColor(v), far_.rgb / max(far_.a, 1e-3), smoothstep(0.3, 0.7, w));
                 return Surface(tone * (0.96 + 0.06 * grain), 0.2, 0.0, tone * lit * (0.03 + 0.16 * v * v));
             }
-            return surface(board * (0.8 + 0.1 * grain), 0.6);` : `            vec4 c = cellsAt(inCells(p), w, false);
+            // An empty socket waits for its tile.
+            vec2 u = inCells(p), c = floor(u);
+            vec3 ground = board * (0.8 + 0.1 * grain);
+            if (all(greaterThanEqual(c, vec2(0.0))) && all(lessThan(c, COUNT)) && abs(valueAt(c, 0).y) < 0.5) {
+                float d = sdRoundBox(u - c - 0.5, vec2(0.5 - 0.5 * GAP), 0.12), soft = max(w, 0.012), in_ = smoothstep(soft, -soft, d);
+                ground = mix(ground, mix(board * 0.35, FRAME, smoothstep(-0.055 - soft, -0.055 + soft, d)), in_);
+            }
+            return surface(ground, 0.6);` : `            vec4 c = cellsAt(inCells(p), w, false);
             return Surface((board * (1.0 - c.a) + c.rgb) * (1.0 + 0.05 * grain), 0.82, 0.0, c.rgb * max(lit - 1.0, 0.0));`}
         }
 ${glow > 0 ? `        // The light of the panel on what is before it, from a place between its middle and the nearest one.
