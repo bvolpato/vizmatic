@@ -38,6 +38,8 @@ Import them from `vizmatic/parts`. `vizmatic objects` lists them, with `--json` 
 | `farWorld({ layers, light, world, eye, lens, horizon, ... })` | A world: [pictures of what is far](#a-far-world-of-pictures), in layers. A lake between woods and hills is a ready set. |
 | `cellPanel({ values, cols, kind, width, at, ... })` | [Numbers as cells](#numbers-as-cells): lights behind glass, tiles, or print. |
 | `thingGrid({ count, pitch, shape, high, lit, tone, there, ... })` | [Very many of one thing](#very-many-things) in rows and columns, each in its own state. |
+| `glass({ shape, at, size, color, words, ... })` | [Glass](#glass): plates, blocks and rings with light in them. |
+| `sums({ unit, at, deep, ... })` | [Arithmetic that one sees](#arithmetic-that-one-sees): areas, lengths and levels with the size of their numbers. |
 | `block({ words, edges, material, skin, relief, at, ... })` | Blocks of porcelain, wood or metal with a raised or carved word on the face, and a second line on the front edge: tokens, cards, keys, labels. `skin` is another material. |
 | `castBell({ words, at, height, green, heat, skin, ... })` | Bells of bronze with a raised word, from new to green. They stand, hang and swing. With no turn, bells and blocks look to -y, to the camera. |
 | `coatFigure({ at, color, head, alive, wind, ... })` | A person in a long coat, from behind or from the side. It breathes, shifts its weight and looks around. With no turn it looks to +y, away from the camera. |
@@ -133,6 +135,62 @@ export default film({ bloom: 0 }, (s) => {
 - `high`, `lit`, `tone` and `there` are a number, a list, or a function of the time, the column, the row and the number. A function runs for each thing in each frame, so give lists for what does not move.
 - `tone` goes from the first of the `colors` to the last one. `there` grows a thing out of its place, and 0 is none.
 - `shape` is `'box'`, `'post'`, `'dome'`, or GLSL with `float shape(vec3 p)` and, if you want, `Surface made(vec3 p, inout vec3 n)`. They can read `high`, `lit`, `tone`, `seed` and `number` of their thing. Keep it in its cell.
+
+## Glass
+
+`glass` is plates, blocks and rings. `lit` is how much light is in a piece, `fill` is how high it stands, and `run` is where a light runs in it. `cells` are colors or numbers side by side.
+
+```film label="A block that fills, plates, and a bar with a light that runs in it"
+import { film, lerp, shader, smoothstep } from 'vizmatic/stage'
+import { glass, studio } from 'vizmatic/parts'
+
+export default film({ bloom: 0.15 }, (s) => {
+    s.add(shader({
+        camera: { eye: [0.35, -2.6, 0.75], target: [0.05, 0, 0.38], lens: 2000 },
+        parts: [studio({ light: 'evening', size: 1.6, wall: '#2c4a50', floor: '#23363a', sun: 0.35 }), glass({
+            words: ['2.43'],
+            at: (t) => [
+                { at: [-0.5, 0, 0.36], size: [0.8, 0.22, 0.6], color: '#ff9a2e', lit: 1, fill: 0.72 * smoothstep(t / 2), word: t > 2 ? '2.43' : '' },
+                { at: [0.28, 0, 0.27], size: [0.5, 0.22, 0.42], color: '#4aa6ff', lit: 0.8 },
+                { at: [0.85, 0.1, 0.36], size: [0.42, 0.1, 0.6], color: '#bfeee8', turn: -0.4 },
+                { at: [0.2, -0.35, 0.06], size: [1.5, 0.1, 0.09], color: '#5fe0d0', run: lerp(-0.2, 1.2, t / 4) },
+            ],
+        })],
+    }))
+    s.wait(4)
+})
+```
+
+- The color deepens along the way through the glass. The edges are the deepest, with a thin bright line where they catch the light.
+- It lights what is near in its color, and the sun throws a colored shadow with light in it. `glow` and `caustics` are how much.
+- A ring stands around z. `size` is how wide it is, how thick its wall is and how high it is. `lean` and `roll` turn it.
+- `words` are all words of the part. A number is white with a soft dark behind it, so it is read on each color. `bare: true` is a word with no glass.
+- A frame of 1920 by 1080 costs 0.05 s with a few blocks, 0.15 s with the 7 rings of the example, and 0.8 s with 60 rings behind each other. A part has up to 64 pieces, and a ray is drawn through the 16 nearest ones. Glass does not bend what is behind it, and it is not in the mirror of water. With other air, the first one in the list of parts is in front.
+- In a [light of your own](#a-light-of-your-own), `beyond(r, t, c)` is the color `c` at the distance `t` as it is seen through all air. `through` has one number for what is left, so glass is gray there.
+
+## Arithmetic that one sees
+
+`sums` is arithmetic as events. A product is an area, a sum is lengths that join, a difference is an end that goes, a share is a part of one flood, a percent is a glass that fills, and a comparison is two things laid on each other. What is drawn has the size of its number at each time.
+
+```film label="Lengths that join, and what is left over"
+import { film, shader } from 'vizmatic/stage'
+import { glass, studio, sums } from 'vizmatic/parts'
+
+const m = sums({ unit: 0.075, at: [-0.8, 0, 0.1] })
+const bars = [6, 7, 8].map((v, i) => m.bar(v, { time: 0.2 + 0.2 * i, at: [0.1 * i, 0.32 * i], high: 0.24, color: ['#ffb347', '#36d6d0', '#7b8cff'][i] }))
+const total = m.join(bars, { time: 1.6, seconds: 1.2, is: 21, at: [0, 0] }), other = m.bar(17, { time: 3, at: [0, 0.45], high: 0.24, color: '#ff8f4a' })
+m.compare(total, other, { time: 4.2, is: 4 })
+
+export default film({ bloom: 0.15 }, (s) => {
+    s.add(shader({ camera: { eye: [0.25, -2.9, 0.7], target: [0, 0, 0.42], lens: 2000 }, parts: [studio({ light: 'evening', size: 1.6, wall: '#2c4a50', floor: '#23363a', sun: 0.35 }), glass({ words: m.words, at: m.pieces })] }))
+    s.wait(6)
+})
+```
+
+- `product(high, wide, { time, at, is })`, `bar(value, ...)`, `join([a, b], ...)`, `take(a, b, ...)`, `pour(a, { wide })`, `share(a, [61, 24, 15], { of: 100 })`, `percent(3, { of: 4 })`, `compare(a, b)`. `at` is the left end and the floor of it.
+- `is` says what the number is. It can be rounded, such as 8.6 for 8.58. A false number stops the film with the true one, and so do parts that are not the whole. The numbers that are written have to add up too: 17.2 − 2 = 15.16 stops, and 15.2 does not. `rounded: true` is for rounded numbers, such as 33.3 % three times: half of the last digit for each, and one in all.
+- The numbers come from the values, so a piece cannot have a wrong one. `write: false` is pieces with no numbers.
+- `m.pieces` is for `glass`. `m.boxes(t)` and `m.labels(t)` are for a flat drawing or for GLSL of your own.
 
 ## A far world of pictures
 
@@ -446,7 +504,7 @@ export default film({ fps: 30, bloom: 0 }, (s) => {
 | `world` | `vec3 env(vec3 p, vec3 d, float rough)`, what a mirror of this roughness at `p` sees of the world in the direction `d`, and what a ray of the camera sees with 0. `vec3 toSun(vec3 p)`, `vec3 sun(vec3 p)`, `vec3 fill(vec3 p, vec3 n)`: the way to its sun, the light of it there, and the light from all around on a side. | `float meet(Ray r)`, where a ray meets its ground, or -1, with one of two: `Surface skin(vec3 p, float t, inout vec3 n)` for a floor or a wall, which is lit as a thing, or `vec3 ground(Ray r, float t, float open, out vec3 mirror, out float shine)` for water. It gives its own light, without its mirror, and says where its mirror looks and how strong it is: the picture adds what is there. `meet` also gets rays that go straight down from things, for the dark foot that a thing on a floor has in its own mirror. `vec4 air(Ray r, float t)`, the light of the air up to `t` in `rgb`, and what is left of the light behind it in `a`. `vec3 area(vec3 p, vec3 n, out vec3 to, out float far, out float soft)`, the light of a window before its shadow, and where that comes from. `vec3 lamps(vec3 p, vec3 n)`, light with no shadow. `vec3 sunColor()`, the light of a sun that comes through a window, with nothing in its way. |
 | `thing` | `float map(vec3 p)`, the distance to it, or `vec2 map(vec3 p)` with a number of its material from 0 to 15 in y, or `bool meet(Ray r, inout Hit h)` with a formula. `Surface skin(vec3 p, float id, inout vec3 n)`. A `bound`. | `float shadowMap(vec3 p)`: a simpler form for shadows and for the dark where it stands. `vec3 glowOn(vec3 p, vec3 n)`: light that it throws. |
 | `skin` | `Surface skin(vec3 p, float id, inout vec3 n)`, for `skin` and `skins` of a thing, and for `skins` of a film. | |
-| `air` | `vec4 through(Ray r, float t)`: the light of the air in `rgb`, and what is left of the light behind it in `a`. Or `points`, and `glsl: ''`. | It can ask for the light of the world: `vec3 worldSun(vec3 p)`, `vec3 worldSunColor(vec3 p)`, which is the sun with nothing in its way, `vec3 worldSunWay(vec3 p)`, the way to it, and `vec3 worldFill(vec3 p, vec3 n)`. |
+| `air` | `vec4 through(Ray r, float t)`: the light of the air in `rgb`, and what is left of the light behind it in `a`. Or `points`, and `glsl: ''`. | `vec3 clear(Ray r, float t)`: what is left of each color of the light behind it, in place of `a`. It comes after `through` with the same ray. `vec3 glowOn(vec3 p, vec3 n)`: light that it throws on things and floors. A number under 0 is a shadow. It can ask for the light of the world: `vec3 worldSun(vec3 p)`, `vec3 worldSunColor(vec3 p)`, which is the sun with nothing in its way, `vec3 worldSunWay(vec3 p)`, the way to it, `vec3 worldFill(vec3 p, vec3 n)`, and `vec3 worldEnv(vec3 p, vec3 d, float rough)`, what a mirror there sees of the world. |
 | `tool` | Functions for parts that have it in `needs`. | |
 
 - A place `p` is in the space of the thing. `int nth` is the number of its place, `float away` how far the eye is, for `footprint(away)` and `fine(away, size)`, and `vec3 toEye` the way to the eye. `vec3 here` is the place in the world.
@@ -484,7 +542,7 @@ export default film({ bloom: 0 }, (s) => {
 })
 ```
 
-- `vec3 see(Ray r)` is the picture of all parts. `Hit meetAll(Ray r, float far)` is the first thing on a ray, with no world. `vec3 lit(Hit h, Ray r)` is its light, with no air. `vec4 through(Ray r, float t)` is the air of the parts.
+- `vec3 see(Ray r)` is the picture of all parts. `Hit meetAll(Ray r, float far)` is the first thing on a ray, with no world. `vec3 lit(Hit h, Ray r)` is its light, with no air. `vec4 through(Ray r, float t)` is the air of the parts, and `vec3 beyond(Ray r, float t, vec3 c)` is the color `c` at the distance `t` as it is seen through all of it.
 - `bool castBell_is(Hit h)` says if a hit is of that part, and `int placeOf(Hit h)` which place it is.
 - Each function of a part is there with the name of the part in front: `castBell_profile(0.5)`. A second part with the same name is `castBell2`, or the next number that is free, so give it a `name`.
 

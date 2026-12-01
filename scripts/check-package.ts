@@ -12,7 +12,7 @@ interface PackResult {
 // tabletop, lazy CLI chunks, and three private GPU bundles. It excludes model tests.
 const limits = {
     size: 9_600_000,
-    unpackedSize: 28_420_000,
+    unpackedSize: 28_540_000,
     entryCount: 335,
 }
 

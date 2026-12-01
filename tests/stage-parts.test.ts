@@ -351,7 +351,8 @@ describe('the parts of the library', () => {
         expect(PART_RECORDS.map(({ name }) => name).sort()).toEqual(Object.keys(parts).sort())
         expect(Object.keys(parts).filter((name) => Object.hasOwn(stage, name))).toEqual([])
         for (const { name, kind, call, tags, related, module, summary } of PART_RECORDS) {
-            if (kind === 'object') expect(await inFilm(() => parts.overlay(parts.stream())), name).toBeInstanceOf(stage.ShaderNode)
+            if (name === 'sums') expect(parts.sums().pieces(0)).toEqual([expect.objectContaining({ scale: 0 })])
+            else if (kind === 'object') expect(await inFilm(() => parts.overlay(parts.stream())), name).toBeInstanceOf(stage.ShaderNode)
             else {
                 const part = await inFilm(() => made[name]!(name === 'block' ? { words: ['A'] } : name === 'cellPanel' ? { values: [1, -1] } : {}))
                 expect(part.kind, name).toBe(kind === 'person' ? 'thing' : kind)
@@ -363,7 +364,7 @@ describe('the parts of the library', () => {
             expect(summary, name).toMatch(/: take (it|them) for .*\.$/)
             expect(readFileSync(`catalog/examples/${name}.ts`, 'utf8'), name).toContain(`${name}(`)
             for (const other of related) expect(other.includes('/') || PART_RECORDS.some((one) => one.name === other) || Object.hasOwn(stage, other), `${name} ${other}`).toBe(true)
-            expect(() => (kind === 'object' ? parts.overlay(parts.stream(), { wrong: 1 } as never) : made[name]!({ wrong: 1 }))).toThrow(/there is no option wrong\. The options are /)
+            expect(() => (name === 'overlay' ? parts.overlay(parts.stream(), { wrong: 1 } as never) : made[name]!({ wrong: 1 }))).toThrow(/there is no option wrong\. The options are /)
         }
     })
 

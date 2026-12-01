@@ -5,7 +5,7 @@
 
 export interface PartRecord {
     /** The export of `vizmatic/parts`. */
-    readonly name: 'studio' | 'stillWater' | 'farWorld' | 'block' | 'cellPanel' | 'thingGrid' | 'castBell' | 'coatFigure' | 'woodSkin' | 'metalSkin' | 'hotMetal' | 'stoneSkin' | 'paperSkin' | 'burnEdge' | 'flyingDrops' | 'stream' | 'swarm' | 'dustPuffs' | 'smokeWisps' | 'lightShafts' | 'lensBurst' | 'overlay'
+    readonly name: 'studio' | 'stillWater' | 'farWorld' | 'block' | 'cellPanel' | 'thingGrid' | 'glass' | 'sums' | 'castBell' | 'coatFigure' | 'woodSkin' | 'metalSkin' | 'hotMetal' | 'stoneSkin' | 'paperSkin' | 'burnEdge' | 'flyingDrops' | 'stream' | 'swarm' | 'dustPuffs' | 'smokeWisps' | 'lightShafts' | 'lensBurst' | 'overlay'
     readonly kind: 'world' | 'thing' | 'person' | 'skin' | 'air' | 'object'
     readonly group: string
     /** The version that it came with. */
@@ -65,6 +65,20 @@ export const PART_RECORDS: readonly PartRecord[] = [
         tags: 'many, thousands, million, crowd, field, grid, array, instances, bars, columns, skyline, city, vocabulary, tokens, servers, seats, shafts, trees, forest, orchard, true scale, how many, bar chart 3d, terrain, wave',
         notes: ['It has up to 2048 by 2048. With count as one number, the last row is not full.', 'A value is a number, a list, or a function of the time, the column, the row and the number. A function runs for each thing in each frame: give lists for what does not move.', 'shape can be GLSL with float shape(vec3 p). It can read high, lit, tone, seed and number of its thing.', 'A block or a person in up to 1024 places of its own is at: [...] of that part.', 'Far away a thing stands for its neighbors. Over 2,000 things, shadows have hard edges, which is fast.'],
         related: ['cellPanel', 'stateGrid', 'studio', 'farWorld', 'shader'], guide: ['parts', 'Very many things'],
+    },
+    {
+        ...OF_ALL, name: 'glass', kind: 'air', title: 'Glass with light in it', call: "shader({ camera, parts: [studio({ light: 'evening' }), glass({ words: ['2.43'], at: { at: [0, 0, 0.4], size: [0.8, 0.2, 0.6], color: '#ff9a2e', lit: 1, fill: 0.7, word: '2.43' } })] })",
+        summary: 'Plates, blocks and rings of colored glass, with a light that fills them, one that runs in them, and numbers as colored cells: take it for what is stored, a value that fills, a share, a layer, a thing that one looks into.',
+        tags: 'glass, transparent, translucent, crystal, ice, resin, jelly, ring, plate, slab, pane, stained glass, liquid, tank, fill level, percent, progress, neon, tube, caustics, colored shadow, refraction, cache, layers',
+        notes: ['lit is how much light is in it, fill how high it stands, run where a light runs, and cells colors or numbers side by side in it.', 'Its color deepens along the way through it. Near a wall or a floor, its light and its colored shadow show.', 'It shows best in a dim room with a bloom of 0.15. By day it is a filter of its color.', 'A word is white with a soft dark behind it. Give all words of the part in words.', 'Up to 64 pieces in one part. It does not bend what is behind it, and it is not in mirrors.', 'Up to 16 ways of a ray through glass are drawn, the near ones first.', 'With other air, the first one in the list of parts is in front.'],
+        related: ['sums', 'studio', 'cellPanel', 'swarm', 'lightShafts', 'shader'], guide: ['parts', 'Glass'],
+    },
+    {
+        ...OF_ALL, name: 'sums', kind: 'object', title: 'Arithmetic that one sees', call: "const m = sums({ unit: 0.1 }), a = m.product(1.3, 6.6, { time: 1, is: 8.6 })\nshader({ camera, parts: [studio({ light: 'evening' }), glass({ words: m.words, at: m.pieces })] })",
+        summary: 'A product as an area, a sum as lengths that join, a difference, a share of one flood, a percent that fills a glass, and a comparison, where what is drawn always has the size of its number: take it for each step of a calculation that a viewer should see.',
+        tags: 'arithmetic, math, multiply, times, plus, minus, add, subtract, difference, divide, share, percent, fraction, ratio, compare, area model, bar model, dot product, weighted sum, softmax, calculation, proof without words',
+        notes: ['is says what the number is, also rounded, and a false one stops the film. The written numbers have to add up too, or the step says rounded: true.', 'pieces(t) is for glass, boxes(t) and labels(t) are for a drawing of your own.', 'A thing takes part in the next step when it is whole. An earlier time stops with that time.', 'pour keeps the area while the width changes.'],
+        related: ['glass', 'barChart', 'cellPanel', 'shader'], guide: ['parts', 'Arithmetic that one sees'],
     },
     {
         ...OF_ALL, name: 'block', kind: 'thing', title: 'Blocks with words', call: "shader({ camera, parts: [studio(), block({ words: ['The', 'quick', 'fox'], edges: ['1', '2', '3'] })] })",

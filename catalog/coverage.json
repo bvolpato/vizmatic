@@ -1,7 +1,7 @@
 {
   "air": {
-    "examples": 7,
-    "previews": 7
+    "examples": 8,
+    "previews": 8
   },
   "chart": {
     "examples": 14,
@@ -36,8 +36,8 @@
     "previews": 62
   },
   "object": {
-    "examples": 129,
-    "previews": 129
+    "examples": 130,
+    "previews": 130
   },
   "person": {
     "examples": 5,
