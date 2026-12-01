@@ -4,9 +4,10 @@ import { join } from 'node:path'
 import { decode } from 'fast-png'
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { block, burnEdge, castBell, cellPanel, coatFigure, dustPuffs, flyingDrops, hotMetal, lensBurst, lightShafts, metalSkin, overlay, paperSkin, smokeWisps, stillWater, stoneSkin, studio, thingGrid, woodSkin } from '../src/parts'
-import { cellColor, compileFilm, film, hours, letters, linearColor, shader, type ShaderOptions, type ShaderPart } from '../src/stage'
+import { block, burnEdge, castBell, cellPanel, coatFigure, dustPuffs, farWorld, flyingDrops, hotMetal, lensBurst, lightShafts, metalSkin, overlay, paperSkin, smokeWisps, stillWater, stoneSkin, studio, thingGrid, woodSkin } from '../src/parts'
+import { cellColor, compileFilm, film, group, hours, letters, linearColor, rect, shader, type ShaderOptions, type ShaderPart } from '../src/stage'
 import { renderFilmFrame } from '../src/stage/export'
+import { renderPlates } from '../src/stage/plates'
 import { tabletop } from '../src/tabletop'
 
 const SKIN = 'Surface skin(vec3 p, float id, inout vec3 n) { return surface(tint, 1.0); }'
@@ -698,6 +699,93 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('parts in a browser',
         const lit = (glow: number) => stillOf(() => [dark({}, 'vec3 unused(vec3 p) { return p; }'), thingGrid({ count: [5, 1], pitch: 1, wide: 0.6, high: 1, lit: [0, 0, 8, 0, 0], glow, colors: '#ff8000' }), ball('wall', '#202020', { bound: 9, glsl: `float map(vec3 p) { return sdBox(p - vec3(0.0, 2.0, 0.0), vec3(8.0, 0.1, 4.0)); }\n${SKIN}` })])
         expect((await lit(1)).mean).toBeGreaterThan((await lit(0)).mean + 0.02)
     }, 180_000)
+
+    it('has a far world that is pictures: at its distance, behind what is near, in a mirror, and from one hour to the next', async () => {
+        const half = (left: string, right: string) => group(rect(80, 90, { fill: left, stroke: null }).at(-40, 0), rect(80, 45, { fill: right, stroke: null }).at(40, 22.5)), light = hours([[0, 'night'], [1, 'day']], { seconds: 1 })
+        const far = (at: number, more: Partial<ShaderPart> = {}, glsl = '') => farWorld({ world: dark(more, glsl), light, eye: [0, -10, 0], lens: 100, size: [160, 90], bright: 1, texels: 320, layers: [{ at, pictures: { night: half('#ff0000', '#00ff00'), day: half('#0000ff', '#00ff00') } }] })
+        for (const at of [0, 30]) {
+            const night = await stillOf(() => [far(at), ball('near', '#ffffff', { at: [-4, -2, 0], uniforms: { tint: '#ffffff' } })], {}, 0)
+            near(night.at(20, 45), [255, 0, 0], 2)
+            near(night.at(120, 70), [0, 255, 0], 2)
+            near(night.at(120, 20), BLACK, 2)
+            near(night.at(30, 45), [255, 255, 255], 12)
+        }
+        const turn = await stillOf(() => [far(0)], {}, 1), day = await stillOf(() => [far(0)], {}, 1.9)
+        near(turn.at(20, 45), [188, 0, 188], 4)
+        near(day.at(20, 45), [0, 0, 255], 2)
+        // The camera goes to the right: what is twice as far away moves half as much.
+        const edge = async (at: number) => { const still = await stillOf(() => [far(at)], { camera: { eye: [2, -10, 0], target: [2, 0, 0], lens: 100 } }, 1.9); return Array.from({ length: 160 }, (_, x) => still.at(x, 70)[1]!).findIndex((g) => g > 128) }
+        expect(Math.abs(await edge(0) - 60)).toBeLessThanOrEqual(1)
+        expect(Math.abs(await edge(10) - 70)).toBeLessThanOrEqual(1)
+        // Any number of hours, and a horizon that is not in the middle of the picture.
+        const colors = ['#ff0000', '#00ff00', '#0000ff', '#ffff00', '#ff00ff', '#00ffff', '#ffffff'], many = hours(colors.map((_, k) => [k, { hour: 'day', name: `h${k}` }]) as never, { seconds: 0.2 })
+        const of = (time: number, horizon = 0) => stillOf(() => [farWorld({ world: dark(), light: many, eye: [0, -10, 0], lens: 100, size: [160, 90], bright: 1, texels: 320, horizon, layers: [{ at: 0, pictures: Object.fromEntries(colors.map((color, k) => [`h${k}`, rect(160, 45, { fill: color, stroke: null }).at(0, 22.5)])) }] })], {}, time)
+        near((await of(0.5)).at(80, 70), [255, 0, 0], 2)
+        near((await of(1.5)).at(80, 70), [0, 255, 0], 2)
+        near((await of(1.5, 30)).at(80, 20), [0, 255, 0], 2)
+        near((await of(1.5)).at(80, 20), BLACK, 2)
+        // Ground that is a mirror has the picture in it, and the ground before the picture hides its foot.
+        const FLOOR = 'float meet(Ray r) { return r.direction.z < -1e-5 ? (-1.0 - r.origin.z) / r.direction.z : -1.0; }\nSurface skin(vec3 p, float t, inout vec3 n) { return Surface(vec3(1.0), 0.04, 1.0, vec3(0.0)); }'
+        const mirror = await stillOf(() => [far(4, { name: 'floor' }, FLOOR)], {}, 1.9)
+        expect(mirror.at(20, 75)[2]!).toBeGreaterThan(150)
+        near(mirror.at(120, 80), BLACK, 40)
+        near(mirror.at(20, 48), [0, 0, 255], 12)
+    }, 180_000)
+
+    it('has a sun over a picture of the sky, water that breaks the picture, and a rim on what stands before a dark world', async () => {
+        const light = hours([[0, { hour: 'night', toSun: [0, 1, 0.12], sun: [1, 0.5, 0.2] }]]), sky = rect(160, 180, { fill: '#000000', stroke: null })
+        const at = (far: number, more = {}, world = dark(), parts: ShaderPart[] = []) => stillOf(() => [farWorld({ world, light, eye: [0, -10, 0], lens: 100, size: [160, 180], bright: 1, layers: [{ at: far, pictures: sky }], ...more }), ...parts])
+        // The sun is 12 pixels over the middle. A picture that is near hides it.
+        const open = await at(4000), shut = await at(400)
+        expect(open.at(80, 33)[0]!).toBeGreaterThan(150)
+        near(shut.at(80, 33), BLACK, 2)
+        const water = (ripple: number) => stillOf(() => [farWorld({ world: dark({ name: 'floor' }, 'float meet(Ray r) { return r.direction.z < -1e-5 ? (-1.0 - r.origin.z) / r.direction.z : -1.0; }\nvec3 ground(Ray r, float t, float open, out vec3 mirror, out float shine) { mirror = reflect(r.direction, vec3(0.0, 0.0, 1.0)); shine = 1.0; return vec3(0.0); }'), light: 'day', ripple, eye: [0, -10, 0], lens: 100, size: [160, 90], bright: 1, layers: [{ at: 4, pictures: group(...Array.from({ length: 9 }, (_, i) => rect(160, 5, { fill: i % 2 ? '#ffffff' : '#000000', stroke: null }).at(0, i * 5 - 42))) }] })]), still = await water(0), broken = await water(1)
+        // A wind draws the bands out: no pixel of the water is as bright, and no other place changes.
+        const most = (s: { pixels: number[][] }) => Math.max(...s.pixels.slice(60 * 160).map((p) => p[1]!))
+        expect(most(still)).toBeGreaterThan(240)
+        expect(most(broken)).toBeLessThan(most(still) - 8)
+        near(broken.at(80, 20), still.at(80, 20), 2)
+        const edge = async (rim: number) => (await at(400, { rim }, dark({}, '').glsl ? { ...dark(), glsl: dark().glsl.replace('vec3 fill(vec3 p, vec3 n) { return vec3(1.0); }', 'vec3 fill(vec3 p, vec3 n) { return vec3(0.0); }') } : dark(), [ball('coat', '#404040', { at: [0, 0, 0], glsl: 'float map(vec3 p) { return length(p) - 1.5; }\nSurface skin(vec3 p, float id, inout vec3 n) { return surface(tint, 1.0); }', bound: 1.6 })]))
+        const none = await edge(0), thin = await edge(1)
+        expect(Math.max(...none.pixels.map((p) => p[2]!))).toBeLessThan(6)
+        expect(Math.max(...[-1, 0].map((k) => thin.at(94 + k, 45)[2]!))).toBeGreaterThan(thin.at(80, 45)[2]! + 10)
+    }, 120_000)
+
+    it('has a landscape as a ready set: woods with a gap, hills, and a town that is lit at night', async () => {
+        const at = join(folder, 'lake'), sets = { a: farWorld.landscape({ hours: hours([[0, 'day'], [5, 'night']]), town: true }), b: farWorld.landscape({ hours: hours([[0, 'day'], [5, 'night']]), seed: 4 }), c: farWorld.landscape({ hours: hours([[0, 'day'], [5, 'night']]), season: 'autumn', gap: null }) }
+        const read_ = async (set: keyof typeof sets, name: string) => {
+            await renderPlates(join(at, set), { [name]: sets[set].plates[name]! }, { width: 320 })
+            const { data, width, channels, height } = decode(await readFile(join(at, set, `${name}.png`)))
+            return (x: number, y: number) => [...data.subarray((Math.round(y * height) * width + Math.round((x + 0.5) * width)) * channels, (Math.round(y * height) * width + Math.round((x + 0.5) * width)) * channels + 4)]
+        }
+        // The horizon is 390 under the middle of 1080: at 0.86 of the height. The wood is over it, the sky is open, and the gap at 120 m from 9 to 43 m is too.
+        const wood = await read_('a', 'wood-day'), closed = await read_('c', 'wood-day'), far = (m: number) => m / 120 * 1680 / 2560
+        for (const m of [-60, -30, 70]) expect(wood(far(m), 0.845)[3], `${m} m`).toBeGreaterThan(200)
+        for (const m of [-60, 0, 26, 60]) expect(wood(far(m), 0.3)[3], `${m} m`).toBe(0)
+        expect(wood(far(26), 0.845)[3]).toBeLessThan(20)
+        expect(closed(far(26), 0.845)[3]).toBeGreaterThan(200)
+        const hills = await read_('a', 'hills-day'), other = await read_('b', 'hills-day'), night = await read_('a', 'hills-night'), plain = await read_('b', 'hills-night'), xs = Array.from({ length: 60 }, (_, i) => -0.45 + i * 0.015)
+        // Hills over their whole width, and other ones for another seed.
+        expect(xs.every((x) => hills(x, 0.83)[3]! > 200)).toBe(true)
+        expect(xs.filter((x) => Math.abs(hills(x, 0.6)[3]! - other(x, 0.6)[3]!) > 40).length + xs.filter((x) => Math.abs(hills(x, 0.7)[1]! - other(x, 0.7)[1]!) > 12).length).toBeGreaterThan(4)
+        // A town has warm lights at night, and without one the shore is dark.
+        const warm = (read: typeof hills) => Math.max(...Array.from({ length: 80 }, (_, i) => [0.845, 0.848, 0.851, 0.854].map((y) => { const [r, , b] = read(-0.05 + i * 0.004, y) as [number, number, number]; return r - b })).flat())
+        expect(warm(night)).toBeGreaterThan(50)
+        expect(warm(plain)).toBeLessThan(12)
+        const red = (read: typeof hills, y: number) => xs.reduce((sum, x) => { const [r, g] = read(x, y) as [number, number]; return sum + r - g }, 0)
+        expect(red(await read_('c', 'hills-day'), 0.82)).toBeGreaterThan(red(hills, 0.82) + 120)
+    }, 240_000)
+
+    it('keeps the pictures of a far world beside the film, with what is seen through them', async () => {
+        const at = join(folder, 'plates'), plate = farWorld.plate({ glsl: 'vec4 light(Ray ray) { return ray.direction.x > 0.0 ? vec4(1.2, 2.4, 9.0, 1.0) : vec4(0.0); }', camera: { eye: [0, -8, 1], target: [0, 0, 1] } }, { size: [64, 36] })
+        expect(await renderPlates(at, { one: plate, two: plate }, { width: 64 })).toEqual(['one', 'two'])
+        const { data, channels, width } = decode(await readFile(join(at, 'one.png'))), of = (x: number) => [...data.subarray((18 * 64 + x) * channels, (18 * 64 + x) * channels + 4)]
+        expect([width, channels, of(8)[3]]).toEqual([64, 4, 0])
+        near(of(56), [188, 255, 255, 255], 2)
+        // What is there stays.
+        expect(await renderPlates(at, { one: plate, two: plate }, { width: 64 })).toEqual([])
+        expect(await renderPlates(at, { one: plate, two: plate }, { width: 64, again: ['two'] })).toEqual(['two'])
+    }, 120_000)
 
     it('has the hours of a film on a table: by day the print is dark on a pale ground, and at night it is light on a dark one', async () => {
         const compiled = await compileFilm(film({ fps: 30, bloom: 0 }, (s) => {

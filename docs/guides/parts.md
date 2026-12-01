@@ -35,6 +35,7 @@ Import them from `vizmatic/parts`. `vizmatic objects` lists them, with `--json` 
 |---|---|
 | `studio({ light, wall, floor, side, sun, panes, back, gloss, size })` | A world: a bright, quiet product studio with a plaster wall, a soft floor, and a window at the side. `light` is `'day'` or `'evening'`. `sun: 0` is an overcast day. `size: 3` is for a person. |
 | `stillWater({ light, fog, swell, sun, water })` | A world: still water in fog to the horizon, which mirrors all. `light` is `'white'`, `'gold'`, `'grey'` or `'night'`. Put something dark near the camera. |
+| `farWorld({ layers, light, world, eye, lens, horizon, ... })` | A world: [pictures of what is far](#a-far-world-of-pictures), in layers. A lake between woods and hills is a ready set. |
 | `cellPanel({ values, cols, kind, width, at, ... })` | [Numbers as cells](#numbers-as-cells): lights behind glass, tiles, or print. |
 | `thingGrid({ count, pitch, shape, high, lit, tone, there, ... })` | [Very many of one thing](#very-many-things) in rows and columns, each in its own state. |
 | `block({ words, edges, material, skin, relief, at, ... })` | Blocks of porcelain, wood or metal with a raised or carved word on the face, and a second line on the front edge: tokens, cards, keys, labels. `skin` is another material. |
@@ -62,7 +63,7 @@ export default film({ fps: 30, bloom: 0, shader: { grain: 0.05, vignette: 0.2 } 
 
 ## The hours of a film
 
-`hours` is the light of a film over its time, in one place. It is a function of the time. `studio`, `stillWater` and `tabletop` take it as `light`. All other parts have the light of the world that they are in.
+`hours` is the light of a film over its time, in one place. It is a function of the time. `studio`, `stillWater`, `farWorld` and `tabletop` take it as `light`. All other parts have the light of the world that they are in.
 
 ```ts
 import { film, hours, shader } from 'vizmatic/stage'
@@ -132,6 +133,62 @@ export default film({ bloom: 0 }, (s) => {
 - `high`, `lit`, `tone` and `there` are a number, a list, or a function of the time, the column, the row and the number. A function runs for each thing in each frame, so give lists for what does not move.
 - `tone` goes from the first of the `colors` to the last one. `there` grows a thing out of its place, and 0 is none.
 - `shape` is `'box'`, `'post'`, `'dome'`, or GLSL with `float shape(vec3 p)` and, if you want, `Surface made(vec3 p, inout vec3 n)`. They can read `high`, `lit`, `tone`, `seed` and `number` of their thing. Keep it in its cell.
+
+## A far world of pictures
+
+What is far does not change much from one frame to the next, so draw it one time for each hour. `farWorld` puts the pictures in layers at their distances, and goes from one to the next as the hours do. `farWorld.landscape` is a ready set: a lake between woods and hills.
+
+```js
+// set.mjs, which the film and plates.mjs both import
+import { hours } from 'vizmatic/stage'
+import { farWorld } from 'vizmatic/parts'
+
+export const day = hours([[0, 'dawn'], [12, { hour: 'gold', toSun: [-0.16, 0.95, 0.19] }], [24, 'night']], { seconds: 4 })
+export const lake = farWorld.landscape({ hours: day, town: true })
+```
+
+```js
+// plates.mjs, which you run one time with: node plates.mjs
+import { renderPlates } from 'vizmatic/stage/export'
+import { lake } from './set.mjs'
+
+await renderPlates(new URL('./plates', import.meta.url), lake.plates, { width: 3600 })
+```
+
+```js
+// In the film
+shader({ camera, exposure: day.uniforms.exposure, parts: [farWorld(lake.from(new URL('./plates/', import.meta.url))), coatFigure()] })
+```
+
+- `seed` is other hills and trees. `gap: [9, 43]` is where the near wood is open, in meters from the middle, and `gap: null` is a wood with no gap. `town: true` is on the far shore behind the gap, and a number is another place. `season: 'autumn'` has red and gold leaves.
+- An hour can have `mist` and `clouds`, from 0 to 1. Look toward the sun with `toSun: [-0.16, 0.95, 0.19]`, where y is away from the camera.
+- `renderPlates` draws each picture in about 2 seconds. A file that is there stays: `again: true` draws all of them, and `again: ['wood-dawn']` one.
+- `from(folder, { ... })` is the options of `farWorld`, with yours in place of them. Its camera was at `[0, -8, 1.6]` and looked along y. Stay near that place, and move to the side for depth.
+
+Pictures of your own are `farWorld.plate({ camera, glsl, uniforms })` with `vec4 light(Ray ray)`, which gives a color and how much of it is there. A drawing of the stage is a picture too, as large as the frame, with its middle at 0, 0. Give `bright: 1` for drawings.
+
+```film label="Ridges in the haze, as drawings, over still water"
+import { film, group, hours, linearGradient, Node, polyPath, rect, shader, type Vec } from 'vizmatic/stage'
+import { coatFigure, farWorld, stillWater } from 'vizmatic/parts'
+
+const ridge = (y: number, high: number, color: string, haze: string, seed: number) => {
+    const line: Vec[] = Array.from({ length: 193 }, (_, i) => { const x = i * 10 - 960; return [x, y - high * (Math.sin(x / 290 + seed) + 0.5 * Math.sin(x / 117 + seed * 3) + 0.12 * Math.sin(x / 23 + seed) + 0.06 * Math.sin(x / 7))] })
+    return group(rect(1, 1, { fill: null, stroke: null }), new Node(polyPath([...line, [960, 540], [-960, 540]], true)).fill(linearGradient([0, y - high], [0, 40], [[0, color], [0.5, color], [1, haze]])))
+}
+
+export default film({ fps: 30, bloom: 0 }, (s) => {
+    const day = hours([[0, 'dawn'], [4, 'gold']], { seconds: 3 }), both = (dawn: string, gold: string, y: number, high: number, seed: number) => ({ dawn: ridge(y, high, dawn, '#b3a1a6', seed), gold: ridge(y, high, gold, '#c9ae84', seed) })
+    s.add(shader({
+        camera: (t) => ({ eye: [t * 0.4 - 1, -8, 1.6], target: [0, 4, 2] }), exposure: day.uniforms.exposure,
+        parts: [farWorld({ light: day, world: stillWater({ light: day, swell: 0.1, fog: 0.25 }), bright: 1, layers: [{ at: 300, pictures: both('#86757f', '#a08a66', -90, 42, 2) }, { at: 90, pictures: both('#4f4650', '#5f5038', -24, 16, 5) }] }), coatFigure({ at: [{ at: [0.8, 0, 0], turn: 0.4 }] })],
+    }))
+    s.wait(6)
+})
+```
+
+- `farWorld` has the `eye`, `lens`, `horizon` and `size` of the camera of the pictures. `horizon` is how far under the middle of its frame the horizon is, because a picture needs little under it.
+- A picture of 8 bits keeps light up to `bright`, which is 2.4 in `farWorld.plate` and in `farWorld`. The sun is drawn over a layer that is farther than 1000 m, because no picture holds its light.
+- With `world: stillWater({ light: day })` the pictures are behind that world, and in its mirror, which `ripple` breaks. Without one, there is a ground in haze under the sky of the hour. `rim` is the light of the sky on the edges of things.
 
 ## Places
 
@@ -424,7 +481,7 @@ export default film({ bloom: 0 }, (s) => {
 
 ## What it costs
 
-On an Apple M5 Max, a frame of 1920 by 1080 of a quiet room takes 0.04 seconds. It takes 0.01 seconds more with a panel of 768 lights, 0.05 with one of tiles, 0.09 with 96 things in rows, and 0.1 with 50,257 plates that fill the picture. A function that says a value of 50,257 things takes 0.01 seconds of JavaScript. `hours` costs nothing.
+On an Apple M5 Max, a frame of 1920 by 1080 of a quiet room takes 0.04 seconds. It takes 0.01 seconds more with a panel of 768 lights, 0.05 with one of tiles, 0.09 with 96 things in rows, and 0.12 with 50,257 plates that fill the picture, or 0.17 where one of them is a high bar. A far world of three layers over still water takes 0.02 seconds more than the water. A function that says a value of 50,257 things takes 0.01 seconds of JavaScript. `hours` costs nothing.
 
 On an Apple M5 Max, a frame of the examples of these parts takes 0.35 to 0.9 seconds at 1920 by 1080: the persons take the most. A tray of 200 blocks with raised words takes 0.9 seconds. Each thing is marched in its own bound only, so a thing does not slow down the others. What costs most is a `map` with much detail in shadows: give the thing a `shadowMap`.
 

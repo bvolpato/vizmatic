@@ -60,6 +60,8 @@ export interface Hours<T = HourLight & Readonly<Record<string, HourValue>>> {
     readonly uniforms: { readonly [K in keyof T]: (time: number) => T[K] }
     /** The names of the hours, in their order. */
     readonly names: readonly string[]
+    /** The hours, each with all of its values. */
+    readonly states: readonly T[]
     /** Which hours a time is between. */
     mix(time: number): HourMix
 }
@@ -113,7 +115,7 @@ function between(key: string, a: HourValue, b: HourValue, u: number): HourValue 
 
 /**
  * The light of a film, hour by hour: `hours([[0, 'night'], [8, 'dawn'], [c.cue('the sun'), { hour: 'day', roof: '#c8b49a' }]])`. It is
- * a function of the time. Give it to `studio({ light })`, `stillWater({ light })` and `tabletop({ light })`, and its
+ * a function of the time. Give it to `studio({ light })`, `stillWater({ light })`, `farWorld({ light })` and `tabletop({ light })`, and its
  * values to `uniforms` and `exposure` of a picture.
  */
 export function hours(plan: readonly (readonly [at: Moment, hour: Hour, options?: HoursOptions])[], options: HoursOptions = {}): Hours {
@@ -156,5 +158,5 @@ export function hours(plan: readonly (readonly [at: Moment, hour: Hour, options?
         last = { time, state: from === to ? a : Object.fromEntries(Object.keys(a).map((key) => [key, between(key, a[key]!, b[key]!, u)])) }
         return last.state
     }
-    return Object.assign((time: number) => at(time), { uniforms: Object.fromEntries(Object.keys(states[0]!).map((key) => [key, (time: number) => at(time)[key]!])), names, mix }) as unknown as Hours
+    return Object.assign((time: number) => at(time), { uniforms: Object.fromEntries(Object.keys(states[0]!).map((key) => [key, (time: number) => at(time)[key]!])), names, states, mix }) as unknown as Hours
 }

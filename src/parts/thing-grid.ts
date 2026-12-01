@@ -101,12 +101,19 @@ export function thingGrid(options: ThingGridOptions = {}): ShaderPart {
     // A shutter asks for the box at many times of one frame. For very many that grow, the box is as high as they ever get, and the texture says how high they are.
     const X = 0.5 * cols * pitch[0], Y = 0.5 * rows * pitch[1], few = many <= 2000, grows = typeof options.high === 'function' || typeof options.there === 'function', boxOf = (top: number) => [[[-X, -Y, 0], [X, Y, Math.max(top, 1e-4) * 1.001]]] as const
     const most = typeof options.high === 'function' ? 64 * Math.max(X, Y) : isList(options.high) ? Array.from(options.high).reduce((a, b) => Math.max(a, b), 0) : options.high ?? 0.5 * least
+    // The box of a few that grow: a shutter asks for it at many times of one frame, and it is measured at the nearest sixtieth of a second.
+    let box: { at: number; top: number } | null = null
+    const topNear = (time: number): number => {
+        const t = Math.round(time * 60) / 60
+        if (box?.at !== t) box = { at: t, top: at(t).top }
+        return box!.top
+    }
     at(0)
     // Some things have soft shadows, and are dark where they stand. For very many, a shadow is a walk through the cells. What it is does not change with the time.
     const soft = !own && few
     const solid = (p: string, half: string, high: string) => (shape === 'post' ? `max(length(${p}.xy) - min(${half}.x, ${half}.y), abs(${p}.z - 0.5 * ${high}) - 0.5 * ${high})` : shape === 'dome' ? `(length(${p} / vec3(${half}, ${high})) - 1.0) * min(min(${half}.x, ${half}.y), ${high})` : `sdBox(${p} - vec3(0.0, 0.0, 0.5 * ${high}), vec3(${half}, 0.5 * ${high}))`)
     return definePart({
-        name: options.name ?? 'thingGrid', kind: 'thing', at: [isVec(place) ? { at: place } : place as PartPlace], bounds: !grows ? boxOf(at(0).top) : few ? (time: number) => boxOf(at(time).top * 1.05) : boxOf(most),
+        name: options.name ?? 'thingGrid', kind: 'thing', at: [isVec(place) ? { at: place } : place as PartPlace], bounds: !grows ? boxOf(at(0).top) : few ? (time: number) => boxOf(topNear(time) * 1.05) : boxOf(most),
         textures: { states: moves ? (time: number) => at(time).made : at(0).made, highest: grows ? (time: number) => at(time).tops : at(0).tops },
         ...(skin ? { skins: { worn: skin } } : {}), gives: ['cellOf', 'stateOf'],
         glsl: `

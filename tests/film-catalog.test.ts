@@ -92,7 +92,7 @@ describe('the search of the catalog', () => {
 
     it('knows other words for a word', () => {
         // Only the list of other words leads from these to an entry.
-        for (const [words, id] of [['sunrise over a lake', 'glsl/waves'], ['percentage ratio', 'pie'], ['handshake', 'lanes']] as const) expect(top(words), words).toContain(id)
+        for (const [words, id] of [['heaven', 'sky'], ['percentage ratio', 'pie'], ['handshake', 'lanes']] as const) expect(top(words), words).toContain(id)
     })
 
     it('leaves out what fits much less, and never hides the first four', () => {
