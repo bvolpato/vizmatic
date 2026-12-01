@@ -307,7 +307,7 @@
     "surroundingBox": {"source":"d3b50a2ca7dc656a","time":1.9,"picture":"22f45efac3f08c77","cost":null},
     "svgPath": {"source":"a2cfb53b12a66166","time":1.9,"picture":"1b8f2f21e33ceb5b","cost":null},
     "swap": {"source":"e1f300fc57c06ada","time":0.6,"picture":"8bc4697b2b33953c","cost":null},
-    "swarm": {"source":"23adac581265d718","time":2.12,"picture":"aebfbe3c4af03cda","cost":null},
+    "swarm": {"source":"23adac581265d718","time":2.12,"picture":"baf88d2c27406710","cost":null},
     "swing": {"source":"099c1ca746695ba2","time":0.9,"picture":"fedf069576b34513","cost":null},
     "table": {"source":"26cd95862c3ab1e3","time":2.2,"picture":"c00df4f848b47ea0","cost":null},
     "tabletop": {"source":"13a485a9624f64ac","time":6.6,"picture":"b0861e45ba120b30","cost":{"seconds":0.44,"by":"gpu","on":"Apple M5 Max, with other load"}},

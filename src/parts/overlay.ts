@@ -21,12 +21,12 @@ function painted(part: ShaderPart): ShaderPart {
         const of = <T>(value: unknown, time: number): T => (typeof value === 'function' ? (value as (time: number) => T)(time) : value) as T, light = (list: Float32Array, i: number) => Math.max(list[i * 3]!, list[i * 3 + 1]!, list[i * 3 + 2]!)
         // Points of a part that a film wrote can have one color.
         if (!(of(p.color, 0) instanceof Float32Array && of(p.size, 0) instanceof Float32Array)) return [name, { ...p, cover: 1 }] as const
-        // The same list gives the same list, so a still picture is drawn one time.
-        const colors = new WeakMap<Float32Array, Float32Array>(), sizesOf = new WeakMap<Float32Array, Float32Array>(), once = (kept: WeakMap<Float32Array, Float32Array>, list: Float32Array, make: () => Float32Array) => kept.get(list) ?? (kept.set(list, make()), kept.get(list)!)
+        // The same lists give the same list, so a still picture is drawn one time. A size comes from the list of the sizes and that of the light.
+        const colors = new WeakMap<Float32Array, Float32Array>(), sizesOf = new WeakMap<Float32Array, WeakMap<Float32Array, Float32Array>>(), once = <T>(kept: WeakMap<Float32Array, T>, list: Float32Array, make: () => T): T => kept.get(list) ?? (kept.set(list, make()), kept.get(list)!)
         return [name, {
             ...p, strength: 1, cover: (p.cover ?? 0) > 0 ? 1 : Math.min(1, of<number>(p.strength ?? 1, 0)),
             color: (time: number) => { const list = of<Float32Array>(p.color, time); return once(colors, list, () => list.map((v, k) => v / Math.max(light(list, Math.floor(k / 3)), 1e-6))) },
-            size: (time: number) => { const list = of<Float32Array>(p.color, time), sizes = of<Float32Array>(p.size, time); return once(sizesOf, sizes, () => sizes.map((v, i) => v * Math.sqrt(Math.min(1, light(list, i))))) },
+            size: (time: number) => { const list = of<Float32Array>(p.color, time), sizes = of<Float32Array>(p.size, time); return once(once(sizesOf, list, () => new WeakMap()), sizes, () => sizes.map((v, i) => v * Math.sqrt(Math.min(1, light(list, i))))) },
         }] as const
     })
     return { ...part, points: Object.fromEntries(points) }

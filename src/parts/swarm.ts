@@ -103,8 +103,8 @@ function make(options: SwarmOptions, stage: Size | null): ShaderPart {
             step = wide
         }
         const box = [0, 1, 2].map((k) => [local.reduce((v, p) => Math.min(v, p[k]!), Infinity), local.reduce((v, p) => Math.max(v, p[k]!), -Infinity)]), room = Math.max(...box.map(([a, b]) => b! - a!), 1e-6)
-        // Points have no size of their own: they are as large as the room for each.
-        if (step === 0) { const [a, b] = box.map(([low, high]) => high! - low!).sort((p, q) => q - p); step = Math.max(Math.sqrt(a! * b! / count), 0.004 * room, 0.03 * tall) }
+        // Points have no size of their own: they are as large as the room for each. A line has no room, and one point has no line.
+        if (step === 0) { const [a, b] = box.map(([low, high]) => high! - low!).sort((p, q) => q - p); step = room < 0.01 * tall ? 0.03 * tall : b! > 0.002 * a! ? Math.sqrt(a! * b! / count) : 0.004 * room }
         const colors = lightsOf('swarm', `colors of ${who}`, stop.colors ?? ['#ffd08a', '#ff8a24']), tint = (x: number): Vec3 => { const v = clamp((x - box[0]![0]!) / Math.max(1e-9, box[0]![1]! - box[0]![0]!)) * (colors.length - 1), k = Math.min(Math.max(0, colors.length - 2), Math.floor(v)); return [0, 1, 2].map((q) => mix(colors[k]![q]!, colors[Math.min(colors.length - 1, k + 1)]![q]!, v - k)) as unknown as Vec3 }
         // Those that are side by side in one shape are side by side in the next one, with some that mix.
         const order = local.map((p, i) => [p[0] + 0.35 * p[2] + 0.3 * p[1] + 0.16 * room * (rnd(seed, i, 30 + n) - 0.5), i] as const).sort((a, b) => a[0] - b[0]).map(([, i]) => i)

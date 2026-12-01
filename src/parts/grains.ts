@@ -71,9 +71,9 @@ export type Size = readonly [width: number, height: number]
 /** How a part makes itself in pixels of the stage, for overlay. */
 const STAGE = Symbol('on the stage')
 /** Air that is points alone, and how it is made over the stage. */
-export const airOf = (name: string, points: Record<string, ShaderPointsOptions>, onStage: (size: Size) => ShaderPart): ShaderPart => ({ name, kind: 'air', glsl: '', points, [STAGE]: onStage }) as ShaderPart
-/** The same part over the stage. A part of a film stays as it is. */
+export const airOf = (name: string, points: Record<string, ShaderPointsOptions>, onStage: (size: Size) => ShaderPart): ShaderPart => ({ name, kind: 'air', glsl: '', points, [STAGE]: { points, onStage } }) as ShaderPart
+/** The same part over the stage. A part of a film, and one with points that a film gave it, stays as it is. */
 export function onStage(part: ShaderPart, size: Size): ShaderPart {
-    const make = (part as { [STAGE]?: (size: Size) => ShaderPart })[STAGE]
-    return make ? { ...make(size), name: part.name } : part
+    const made = (part as { [STAGE]?: { points: ShaderPart['points']; onStage: (size: Size) => ShaderPart } })[STAGE]
+    return made && made.points === part.points ? { ...part, points: made.onStage(size).points! } : part
 }

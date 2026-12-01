@@ -236,6 +236,23 @@ describe('what an author sees', () => {
         expect([Math.min(...low), low.filter((v) => v < -190).length > 20]).toEqual([-200, true])
     })
 
+    it('overlay: the points of a film stay its own', async () => {
+        const of = async (part: ShaderPart) => { const compiled = await compileFilm(film({ width: 320, height: 180, fps: 30 }, (s) => { s.add(overlay(part, { over: 'light' })); s.wait(4) })); return (t: number) => (compiled.frame(t).ops.find((op) => op.kind === 'image')!.image.gpu as GpuPicture<ShaderData>).data.points }
+        // Its light fades and its list of sizes is one list: it gets small, in any order of the frames.
+        const size = new Float32Array(4).fill(8), fades = await of({ name: 'mine', kind: 'air', glsl: '', points: { p: { at: new Float32Array(12), size, pixels: true, cover: 0.5, color: (t) => new Float32Array(12).fill(1 - t / 4) } } })
+        for (const [t, right] of [[3, 4], [0, 8], [3, 4]] as const) expect(fades(t)[0]!.size[0]).toBeCloseTo(right, 5)
+        const { points } = stream({ from: [-100, 0], to: [100, 0] }), one = await of({ ...stream(), points: { threads: points!.threads! } })
+        expect(one(2).map(({ name }) => name)).toEqual(['stream_threads'])
+        expect(most([...one(2)[0]!.at].map(Math.abs))).toBeLessThan(110)
+    })
+
+    it('swarm: each has the room that it has, in a dense shape, a line and one point', () => {
+        const step = (count: number, shape: (i: number, n: number) => Vec3) => there(swarm({ count, stops: [{ shape }] }), 'grains', 0)[0]!.size / 0.6
+        for (const count of [7000, 60_000]) expect(step(count, (i) => [(i * 0.618034) % 1, 0, 0.5 * ((i * 0.7548777) % 1)]) / Math.sqrt(0.5 / count), `${count}`).toBeCloseTo(1, 1)
+        expect(step(500, (i, n) => [i / n, 0, 0])).toBeCloseTo(0.004, 3)
+        expect(step(500, () => [1, 2, 3])).toBeCloseTo(0.009, 3)
+    })
+
     it('a picture where all is over is one picture', async () => {
         const camera = { eye: [0, -3, 1], target: [0, 0, 0] } as const, ways = { sparks: () => shader({ camera, parts: [studio(), flyingDrops({ kind: 'sparks' })] }), stream: () => shader({ camera, parts: [studio(), stream({ until: 2 })] }), dark: () => overlay(flyingDrops({ kind: 'sparks' })), light: () => overlay(stream({ until: 2 }), { over: 'light' }) }
         for (const [name, make] of Object.entries(ways)) {
