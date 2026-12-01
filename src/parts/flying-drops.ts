@@ -127,5 +127,5 @@ function make(options: FlyingDropsOptions, stage: Size | null): ShaderPart {
             put(g, i, at, tail, color, bright * light, size * big * (kind === 'embers' ? mix(1, 0.6, gone) : 1))
         }
     }, { pixels: true, cover: K.cover, taper: kind === 'sparks' ? 0.8 : 0 })
-    return definePart(airOf('flyingDrops', { drops: points }, (all) => make(options, all)))
+    return definePart(airOf({ name: 'flyingDrops', kind: 'air', glsl: '', points: { drops: points } }, (all) => make(options, all)))
 }

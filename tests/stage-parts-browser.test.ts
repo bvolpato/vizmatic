@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { decode } from 'fast-png'
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { block, burnEdge, castBell, coatFigure, flyingDrops, hotMetal, metalSkin, overlay, paperSkin, stillWater, stoneSkin, studio, woodSkin } from '../src/parts'
+import { block, burnEdge, castBell, coatFigure, dustPuffs, flyingDrops, hotMetal, lensBurst, lightShafts, metalSkin, overlay, paperSkin, smokeWisps, stillWater, stoneSkin, studio, woodSkin } from '../src/parts'
 import { compileFilm, film, letters, shader, type ShaderOptions, type ShaderPart } from '../src/stage'
 import { renderFilmFrame } from '../src/stage/export'
 
@@ -327,6 +327,74 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('parts in a browser',
             expect(lit[0]).toEqual([0, 0])
             expect(page[0]).toEqual([255, 255])
         }, 60_000)
+    })
+
+    describe('air that a ray goes through', () => {
+        /** A world whose sun comes from the left, with a floor far below. */
+        const sunny = (sun = 'vec3(1.0)'): ShaderPart => ({ name: 'sunny', kind: 'world', glsl: `vec3 env(vec3 p, vec3 d, float rough) { return vec3(0.0, 0.0, 0.2); }\nvec3 toSun(vec3 p) { return vec3(-1.0, 0.0, 0.0); }\nvec3 sun(vec3 p) { return ${sun}; }\nvec3 fill(vec3 p, vec3 n) { return vec3(0.1); }` })
+        const slab = (name: string, x: number, y: number, half: string): ShaderPart => ball(name, '#000000', { bound: [[x - 9, y - 9, -9], [x + 9, y + 9, 9]], glsl: `float map(vec3 p) { return sdBox(p - vec3(${x.toFixed(1)}, ${y.toFixed(1)}, 0.0), ${half}); }\n${SKIN}` }), red = (still: { at(x: number, y: number): readonly number[] }, x: number, y: number) => still.at(x, y)[0]!, mean = (still: { at(x: number, y: number): readonly number[] }, x0: number, x1: number, y0: number, y1: number) => { let sum = 0; for (let x = x0; x < x1; x++) for (let y = y0; y < y1; y++) sum += still.at(x, y)[0]!; return sum / (x1 - x0) / (y1 - y0) }
+
+        it('can ask for the light of the world', async () => {
+            const still = await stillOf(() => [sunny('vec3(0.5, 0.0, 0.0) * step(0.0, p.x)'), { name: 'glow', kind: 'air', glsl: 'vec4 through(Ray r, float t) { vec3 p = r.origin + r.direction * 10.0; return vec4(worldSun(p) + 0.5 * max(-worldSunWay(p).x, 0.0) * vec3(0.0, 1.0, 0.0) + worldFill(p, UP), 0.0); }' }])
+            near(still.at(120, 45), [203, 203, 89], 3)
+            near(still.at(40, 45), [89, 203, 89], 3)
+        }, 60_000)
+
+        it('dust is lit from the side of the sun, hides what is behind it, and is in the shadow of a thing', async () => {
+            const dust = () => dustPuffs({ kind: 'break', from: [0, 0, -1], at: 0, reach: 4, wide: 0.5, strength: 3, colors: '#ffffff', splinters: 0 }), plain = await stillOf(() => [sunny()], {}, 0.5), still = await stillOf(() => [sunny(), dust()], { samples: 4 }, 0.5), dark = await stillOf(() => [sunny(), dust(), slab('wall', -8, 0, 'vec3(0.4, 8.0, 8.0)')], { samples: 4 }, 0.5), behind = await stillOf(() => [sunny(), dust(), slab('front', 0, -5, 'vec3(9.0, 0.4, 9.0)')], { samples: 4 }, 0.5)
+            expect(mean(still, 60, 80, 30, 50)).toBeGreaterThan(mean(still, 80, 100, 30, 50) + 8)
+            expect(still.at(80, 45)[2]!).not.toBe(plain.at(80, 45)[2]!)
+            expect(mean(dark, 60, 100, 30, 50)).toBeLessThan(0.75 * mean(still, 60, 100, 30, 50))
+            expect(mean(behind, 60, 100, 30, 50)).toBeLessThan(2)
+            // Before and after, the picture is as with no dust.
+            for (const t of [0, 1]) expect((await stillOf(() => [sunny(), dustPuffs({ at: t === 0 ? 1.5 : -5 })], {}, t)).pixels).toEqual((await stillOf(() => [sunny()], {}, t)).pixels)
+        }, 120_000)
+
+        it('smoke is over its place and not beside it, up to its height, and only before what is behind it', async () => {
+            const smoke = (more: object = {}) => smokeWisps({ from: [0, 0, -3], height: 6, strength: 3, colors: '#ffffff', ...more }), plain = await stillOf(() => [sunny()]), still = await stillOf(() => [sunny(), smoke()], { samples: 8 }), less = (a: typeof still, x0: number, x1: number, y0: number, y1: number) => Math.abs(mean(a, x0, x1, y0, y1) - mean(plain, x0, x1, y0, y1))
+            expect(less(still, 70, 90, 40, 70)).toBeGreaterThan(4)
+            for (const [x0, x1, y0, y1] of [[0, 30, 0, 90], [130, 160, 0, 90], [60, 100, 78, 90], [60, 100, 0, 8]] as const) expect(less(still, x0, x1, y0, y1), `${x0} ${y0}`).toBeLessThan(0.5)
+            const half = await stillOf(() => [sunny(), smoke({ at: 0, life: 4 })], { samples: 8 })
+            expect(less(half, 70, 90, 62, 74)).toBeGreaterThan(3)
+            expect(less(half, 60, 100, 15, 40)).toBeLessThan(0.5)
+            const right = await stillOf(() => [sunny(), smoke({ wind: [4, 0, 0] })], { samples: 8 })
+            expect(less(right, 88, 120, 20, 40)).toBeGreaterThan(less(right, 40, 72, 20, 40) + 1)
+            const wall = await stillOf(() => [sunny(), smoke(), slab('front', 0, -5, 'vec3(9.0, 0.4, 9.0)')], { samples: 8 })
+            expect(mean(wall, 70, 90, 40, 70)).toBeLessThan(1)
+        }, 120_000)
+
+        it('a shaft has the shadow of a thing in it, panes, and nothing where a door is shut', async () => {
+            const shaft = (more: object = {}) => lightShafts({ kind: 'window', from: [-8, 0, 0], to: [8, 0, 0], wide: [2, 3], panes: [1, 2], haze: 3, strength: 2, colors: '#ff0000', ...more }), still = await stillOf(() => [sunny(), shaft()], { samples: 16 }), row = (a: typeof still, x: number, y: number) => mean(a, x - 4, x + 4, y - 1, y + 1)
+            expect(row(still, 80, 30)).toBeGreaterThan(20)
+            for (const y of [3, 87]) expect(row(still, 80, y), `${y}`).toBeLessThan(2)
+            // The bar between two panes.
+            expect(row(still, 20, 45)).toBeLessThan(0.75 * row(still, 20, 32))
+            const post = await stillOf(() => [sunny(), shaft(), ball('post', '#000000', { at: [-3, 0, 1.5], bound: 0.9, glsl: `float map(vec3 p) { return length(p) - 0.8; }\n${SKIN}` })], { samples: 16 })
+            expect(row(post, 100, 30)).toBeLessThan(0.85 * row(still, 100, 30))
+            expect(Math.abs(row(post, 100, 60) - row(still, 100, 60))).toBeLessThan(4)
+            const none = await stillOf(() => [sunny(), shaft({ shadows: false }), ball('post', '#000000', { at: [-3, 0, 1.5], bound: 0.9, glsl: `float map(vec3 p) { return length(p) - 0.8; }\n${SKIN}` })], { samples: 16 })
+            expect(Math.abs(row(none, 100, 30) - row(still, 100, 30))).toBeLessThan(4)
+            const door = async (opened: number) => (await stillOf(() => [sunny(), lightShafts({ kind: 'door', from: [-8, 0, 0], to: [8, 0, 0], wide: [2, 3], opened, haze: 3, strength: 2, colors: '#ff0000' })], { samples: 16 }))
+            expect((await door(0)).pixels.map((c) => c[0])).toEqual((await stillOf(() => [sunny()])).pixels.map((c) => c[0]))
+            expect(row(await door(1), 80, 45)).toBeGreaterThan(1.3 * row(await door(0.4), 80, 45))
+            // The sun of the room, as the world has it.
+            const room = await stillOf(() => [sunny('vec3(2.0) * step(0.0, p.x)'), lightShafts({ haze: 4 })], { samples: 16 })
+            expect(row(room, 120, 45)).toBeGreaterThan(row(room, 40, 45) + 10)
+        }, 120_000)
+
+        it('a flash glows in pixels of the stage, has flares, and is hidden by a thing', async () => {
+            const burst = (more: object = {}) => lensBurst({ from: [0, 0, 0], at: 0.98, colors: '#ff0000', strength: 0.05, ...more }), still = await stillOf(() => [sunny(), burst()]), glow = (a: typeof still) => Array.from({ length: 160 * 90 }, (_, i) => a.pixels[i]![0]!).filter((v) => v > 60).length
+            expect(red(still, 80, 45)).toBeGreaterThan(200)
+            // The long flare lies.
+            expect(Math.max(...Array.from({ length: 9 }, (_, i) => red(still, 120, 41 + i)))).toBeGreaterThan(red(still, 80, 5) + 20)
+            expect(glow(await stillOf(() => [sunny(), burst({ size: 0.4, flare: 0 })]))).toBeLessThan(0.5 * glow(await stillOf(() => [sunny(), burst({ flare: 0 })])))
+            expect(red(await stillOf(() => [sunny(), burst({ flare: 0 })]), 150, 45)).toBeLessThan(red(still, 150, 45))
+            // As wide at another distance.
+            const far = await stillOf(() => [sunny(), burst({ from: [0, 30, 0], flare: 0 })])
+            expect(Math.abs(glow(far) / glow(await stillOf(() => [sunny(), burst({ flare: 0 })])) - 1)).toBeLessThan(0.05)
+            expect(red(await stillOf(() => [sunny(), burst(), slab('front', 0, -5, 'vec3(9.0, 0.4, 9.0)')]), 80, 45)).toBeLessThan(5)
+            expect((await stillOf(() => [sunny(), burst({ at: -1 })])).pixels).toEqual((await stillOf(() => [sunny()])).pixels)
+        }, 120_000)
     })
 
     describe('skins', () => {

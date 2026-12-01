@@ -195,5 +195,5 @@ function make(options: StreamOptions, stage: Size | null): ShaderPart {
     }, { strength: 0.11 })
     // Around many ways, the soft light of some of them would be a stain.
     const lamps: Record<string, ShaderPointsOptions> = flat || lit === 0 ? {} : { lamps: { at: glow.at, color: glow.color!, size: glow.size!, strength: 0.5 * lit, reach: 0.4 * long, shown: false } }
-    return definePart(airOf('stream', { ...lamps, ...(heads > few ? {} : { glow }), threads, drops: points }, (size) => make(options, size)))
+    return definePart(airOf({ name: 'stream', kind: 'air', glsl: '', points: { ...lamps, ...(heads > few ? {} : { glow }), threads, drops: points } }, (size) => make(options, size)))
 }

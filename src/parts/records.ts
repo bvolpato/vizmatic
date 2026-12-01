@@ -5,7 +5,7 @@
 
 export interface PartRecord {
     /** The export of `vizmatic/parts`. */
-    readonly name: 'studio' | 'stillWater' | 'block' | 'castBell' | 'coatFigure' | 'woodSkin' | 'metalSkin' | 'hotMetal' | 'stoneSkin' | 'paperSkin' | 'burnEdge' | 'flyingDrops' | 'stream' | 'swarm' | 'overlay'
+    readonly name: 'studio' | 'stillWater' | 'block' | 'castBell' | 'coatFigure' | 'woodSkin' | 'metalSkin' | 'hotMetal' | 'stoneSkin' | 'paperSkin' | 'burnEdge' | 'flyingDrops' | 'stream' | 'swarm' | 'dustPuffs' | 'smokeWisps' | 'lightShafts' | 'lensBurst' | 'overlay'
     readonly kind: 'world' | 'thing' | 'person' | 'skin' | 'air' | 'object'
     readonly group: string
     /** The version that it came with. */
@@ -130,8 +130,36 @@ export const PART_RECORDS: readonly PartRecord[] = [
         related: ['stream', 'flyingDrops', 'overlay', 'studio', 'shader'],
     },
     {
+        ...OF_AIR, name: 'dustPuffs', title: 'Dust of a landing, a break or a step', call: 'shader({ camera, parts: [studio(), block({ words: [\'STONE\'] }), dustPuffs({ at: 2, wide: [0.17, 0.12, 0] })] })',
+        summary: 'Dust that a blow throws up: a ring that runs out from under what lands, a cloud with splinters of what breaks, or the puff of a foot: take it for weight, when a thing lands, breaks or walks.',
+        tags: 'dust, puff, cloud, landing, impact, hit, fall, drop, break, shatter, splinters, debris, step, footstep, smoke, weight, powder, sand, explosion',
+        notes: ['from is a point on the floor, and wide is half of the sides of the thing: the dust comes from its edge.', 'at: [1, 2.5] are two blows at one point. As many points as times are one blow each.', 'It is thick for a moment, and half of it is gone after a third of its life, so that what landed is seen.', 'The sun of the world and the shadows of the things are on it. In a white room, give it a darker color.', 'kind: \'break\' has 50 splinters, which fly, turn and lie. splinters: 20 gives some to the other kinds.', 'Up to 48 balls of dust are in one part at a time. Give a second part for more blows at once.', 'A frame at 1920 takes about 0.003 to 0.01 s more on an Apple M5 Max.'],
+        related: ['flyingDrops', 'lensBurst', 'smokeWisps', 'overlay', 'block', 'shader'],
+    },
+    {
+        ...OF_AIR, name: 'smokeWisps', title: 'Thin smoke that rises', call: 'shader({ camera, parts: [studio(), smokeWisps({ from: [0, 0, 0.3], height: 0.4 })] })',
+        summary: 'Thin smoke that folds while it rises, from up to 8 places: take it for a candle that is out, a burnt edge, a hot thing, a cup.',
+        tags: 'smoke, steam, vapor, incense, candle, wisp, fog, hot, burnt, cup, coffee, rise, haze, breath',
+        notes: ['at and until are when it starts, and when no more rises. With no at, it has always been there.', 'wind is where its top goes to the side.', 'It shows best before something dark. In a bright room, give it a darker color, such as colors: \'#6a6f78\'.', 'It is three sheets that look to the eye, so do not fly around it fast, or through it.', 'A frame at 1920 takes about 0.004 s more for each place on an Apple M5 Max.'],
+        related: ['dustPuffs', 'lightShafts', 'hotMetal', 'burnEdge', 'overlay', 'shader'],
+    },
+    {
+        ...OF_AIR, name: 'lightShafts', title: 'Light that is seen in the air', call: "shader({ camera, parts: [studio({ light: 'evening' }), lightShafts({ kind: 'window', from: [-1.5, 0.3, 1.5] })] })",
+        summary: 'Beams of light in the air through the window of the room, a window of its own, leaves, or a door that opens, with the shadows of the things in them: take them for depth and for a moment that opens.',
+        tags: 'god rays, volumetric, light beam, sun beam, sunbeam, window light, slats, haze, fog, dust in light, forest, leaves, canopy, door, opens, spotlight, projector, atmosphere',
+        notes: ['With no options it is the sun as the world has it, such as through the panes of studio.', 'kind: \'door\' has opened, from 0 to 1. Give a function of the time.', 'from is the middle of the opening, and to is where its middle goes. Without from, the light comes from the sun of the world.', 'wide is half of the width and half of the height. panes is how many a window has.', 'It also lights what is around to, a little.', 'It shows best in a dim room, and seen toward the light. haze is how much there is in the air. Put motes of flyingDrops in it.', 'A frame at 1920 takes about 0.01 to 0.02 s more on an Apple M5 Max, and up to 0.07 s with a person in the beam: shadows: false is 0.02 s at the most.'],
+        related: ['flyingDrops', 'smokeWisps', 'studio', 'stillWater', 'overlay', 'shader'],
+    },
+    {
+        ...OF_AIR, name: 'lensBurst', title: 'A flash in the lens', call: 'shader({ camera, parts: [studio(), lensBurst({ from: [0.2, 0, 0.2], at: 2 })] })',
+        summary: 'What a lens does with a flash: a hot core, a glow that is as wide for a small light as for a large one, a veil and thin flares: take it for a hit, a spark, a switch, a light that answers.',
+        tags: 'flash, lens flare, flare, star, glint, sparkle, glow, bloom, hit, impact, spark, explosion, light, anamorphic, veil',
+        notes: ['from and at are pairs, or many times at one point, up to 12 flashes.', 'It is up at once and goes out over life. A thing before it hides it.', 'Its sizes are pixels of the stage, so it is as wide far away as near. size is a factor, and flare: 0 has no flares.', 'Together with sparks of flyingDrops at the same time, it is a hit.', 'A frame at 1920 takes about 0.005 s more on an Apple M5 Max.'],
+        related: ['flyingDrops', 'dustPuffs', 'stream', 'overlay', 'shader'],
+    },
+    {
         ...OF_AIR, kind: 'object', name: 'overlay', title: 'Air over the stage', call: 's.add(overlay(stream({ from: [-400, 0], to: [400, 80] })))',
-        summary: 'Streams, sparks, snow and swarms over what is on the stage, with no scene: take it for a flat picture, a diagram or a tabletop.',
+        summary: 'Streams, sparks, snow, swarms, dust, smoke, beams and flashes over what is on the stage, with no scene: take it for a flat picture, a diagram or a tabletop.',
         tags: 'screen space, on top, 2d, flat, stage, over a diagram, over a picture, light over the page, particles over text',
         notes: ['A point [x, y] of a part is a place of the stage in pixels, and y goes down, also for floor. With no places, snow and motes fill the stage. A point [x, y, z] has its depth in y, and z goes up.', "over: 'light' is for a bright page, where light would not be seen: it is paint with the color of the light.", 'A list of parts is one picture, which is cheaper than one picture for each.', 'A frame at 1920 takes about 0.01 s.'],
         related: ['stream', 'flyingDrops', 'swarm', 'shader'],

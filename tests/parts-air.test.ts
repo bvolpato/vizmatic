@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest'
-import { flyingDrops, overlay, stream, studio, swarm, type FlyingDropsOptions, type StreamOptions } from '../src/parts'
+import { dustPuffs, flyingDrops, lensBurst, lightShafts, overlay, smokeWisps, stream, studio, swarm, type DustPuffsOptions, type FlyingDropsOptions, type StreamOptions } from '../src/parts'
 import { film, compileFilm, rect, shader, type ShaderPart, type ShaderPointsOptions } from '../src/stage'
 import type { GpuPicture } from '../src/stage/gpu-picture'
 import type { ShaderData } from '../src/stage/gpu-shader'
@@ -230,7 +230,6 @@ describe('what an author sees', () => {
         expect((await pictures(() => stream()))(3).develop).toMatchObject({ grain: 0, vignette: 0 })
         expect(() => overlay(stream({ from: [-0.5, 0, 0], to: [0.5, 0, 0] }))).toThrow(/over the stage, it is 1\.1 pixels long/)
         expect(() => overlay(studio())).toThrow(/part 0 is studio, a world. Give air/)
-        expect(() => overlay({ name: 'fog', kind: 'air', glsl: 'vec4 through(Ray r, float t) { return vec4(0.0); }' })).toThrow(/part 0 is fog, which has through/)
         // On the stage, y goes down, also for a floor.
         const low = there(flyingDrops({ kind: 'crumbs', from: [0, 0], floor: 200 }), 'drops', 2).map(({ at }) => at[2])
         expect([Math.min(...low), low.filter((v) => v < -190).length > 20]).toEqual([-200, true])
@@ -291,5 +290,107 @@ describe('swarm', () => {
     it('stops at what cannot be', () => {
         for (const [options, said] of [[{ stops: [] }, /stops is \[\]/], [{ stops: [{ shape: 'a' }, { shape: 'b' }] }, /arrive of stop 1 is undefined. Give a time/], [{ stops: [{ shape: 'a' }, { shape: 'b', arrive: 2 }, { shape: 'c', arrive: 1 }] }, /Give times that rise/], [{ stops: [{ shape: 'a', when: 2 }] }, /stop 0 has no when/], [{ stops: [{ shape: 'a', arrive: 1 }] }, /stop 0 has arrive/], [{ stops: [{ shape: 'a' }, { shape: 'b', arrive: 2, leave: 3 }] }, /stop 1 is the last one, and has leave/], [{ stops: [{ shape: 'a', leave: 3 }, { shape: 'b', arrive: 2 }] }, /stop 0 leaves at 3 s/], [{ stops: [{ shape: 'a' }, { shape: 'b', arrive: 3, leave: 2 }, { shape: 'c', arrive: 5 }] }, /leave of stop 1 is 2, which is before 3/],
             ...[undefined, [], [1, 2, 3], ['a', 'b'], 7, {}].map((shape) => [{ stops: [{ shape }] }, /the shape of stop 0 is .*Give a word/]), [{ count: 0 }, /count is 0/]] as [never, RegExp][]) expect(() => swarm(options)).toThrow(said)
+    })
+})
+
+describe('dust, smoke, shafts and flashes', () => {
+    const uniform = <T = number[][]>(part: ShaderPart, name: string, time = 0): T => read<T>(part.uniforms![name], time)
+    /** The balls of dust that are there: a place and a radius, and how thick it is. */
+    const balls = (options: DustPuffsOptions, t: number) => { const part = dustPuffs(options), more = uniform(part, 'more', t); return uniform(part, 'ball', t).map((b, i) => ({ at: b.slice(0, 3) as Vec3, r: b[3]!, thick: more[i]![0]! })).filter(({ thick }) => thick > 0) }
+    const total = (options: DustPuffsOptions, t: number) => balls(options, t).reduce((sum, { thick }) => sum + thick, 0), wide = (options: DustPuffsOptions, t: number, k = 0) => most(balls(options, t).map(({ at }) => Math.abs(at[k]!)))
+
+    it('dust runs out when it says, as far as it says, and is thin soon', () => {
+        for (const kind of ['landing', 'break', 'step'] as const) {
+            expect(balls({ kind, at: 2 }, 1.99), kind).toEqual([])
+            expect(balls({ kind, at: 2 }, 5), kind).toEqual([])
+            expect(wide({ kind, at: 2 }, 2.9), kind).toBeGreaterThan(1.5 * wide({ kind, at: 2 }, 2.06))
+        }
+        // It is thick at once, and half of it is gone after a third of its life, so that what landed is seen.
+        expect(total({}, 0.6) / total({}, 0.06)).toBeLessThan(0.55)
+        expect(wide({ reach: 2, wide: 0 }, 0.8) / wide({ reach: 1, wide: 0 }, 0.8)).toBeCloseTo(2, 1)
+        expect(wide({ wide: [1, 0.1, 0] }, 0.05)).toBeGreaterThan(0.9)
+        expect(total({ strength: 3 }, 0.3) / total({}, 0.3)).toBeCloseTo(3, 5)
+        expect(balls({ life: 8 }, 5).length).toBeGreaterThan(5)
+        const x = (options: DustPuffsOptions) => { const list = balls(options, 1); return list.reduce((sum, { at }) => sum + at[0], 0) / list.length }
+        expect(x({ wind: [2, 0, 0] }) - x({})).toBeCloseTo(2, 1)
+        expect(uniform<Vec3>(dustPuffs({ colors: '#ff0000' }), 'tint')).toEqual([1, 0, 0])
+        expect(balls({ seed: 2 }, 0.5)[0]!.at).not.toEqual(balls({}, 0.5)[0]!.at)
+    })
+
+    it('dust has a time for each place, or many blows at one, and never more balls than there is room', () => {
+        const two = { from: [[0, 0, 0], [5, 0, 0]], at: [1, 3] } as const
+        expect(balls(two, 1.2).every(({ at }) => at[0] < 2)).toBe(true)
+        expect(balls(two, 3.2).filter(({ at }) => at[0] > 3).length).toBeGreaterThan(5)
+        expect(balls({ at: [1, 3] }, 3.1).length).toBeGreaterThan(5)
+        for (const t of [0, 1, 2]) expect(uniform(dustPuffs({ from: Array.from({ length: 9 }, (_, i): Vec3 => [i, 0, 0]), at: 0 }), 'ball', t).length).toBe(48)
+    })
+
+    it('splinters fly off, lie on the floor, and are gone', () => {
+        const part = dustPuffs({ kind: 'break', from: [0, 0, 0.3], at: 1 }), list = (t: number) => there(part, 'splinters', t)
+        expect(list(0.9)).toEqual([])
+        expect(list(1.2).length).toBe(50)
+        expect(most(list(1.2).map(({ at }) => at[2]))).toBeGreaterThan(0.4)
+        for (let t = 1; t < 5; t += 0.2) for (const { at } of list(t)) expect(at[2]).toBeGreaterThan(0.15)
+        expect(list(2.5)[3]!.at).toEqual(list(3)[3]!.at)
+        expect(list(6.3)).toEqual([])
+        expect(dustPuffs().points).toEqual({})
+        expect(there(dustPuffs({ splinters: 7 }), 'splinters', 0.2).length).toBe(7)
+    })
+
+    it('smoke rises from its start, and the last of it goes up', () => {
+        const flow = (options: object, t: number) => uniform<Vec3>(smokeWisps(options), 'flow', t)
+        expect(flow({ at: 2 }, 1.9)).toEqual([0, 9, 0])
+        expect(flow({ at: 2, life: 4 }, 4)[0]).toBeCloseTo(0.5, 6)
+        expect(flow({ at: 2, until: 5, life: 4 }, 7)[1]).toBeCloseTo(0.5, 6)
+        expect(flow({}, 3)[0]).toBe(9)
+        expect(uniform<number>(smokeWisps({ height: 2, wide: 0.5 }), 'wide')).toBeCloseTo(0.25, 6)
+        expect(uniform<Vec3>(smokeWisps({ height: 2, wind: [1, 0, 0] }), 'wind')).toEqual([0.5, 0, 0])
+        expect(uniform<number>(smokeWisps({ strength: 2 }), 'much')).toBe(2)
+    })
+
+    it('a shaft goes from its window to its place, and a door opens', () => {
+        const part = lightShafts({ kind: 'door', from: [-3, 0, 4], to: [0, 0, 0], opened: (t) => t - 1, strength: (t) => t, wide: [0.5, 1] })
+        expect(uniform<Vec3>(part, 'wayOf')).toEqual([-0.6, 0, 0.8])
+        expect([0.5, 1.25, 9].map((t) => uniform<number>(part, 'opened', t))).toEqual([0, 0.25, 1])
+        expect(uniform<number>(part, 'much', 3)).toBe(3)
+        expect(uniform<number[]>(part, 'half_')).toEqual([0.5, 1])
+        // It lights the floor as far as it is open.
+        const lamp = part.points!.lamps!
+        expect(read<number>(lamp.strength, 0.5)).toBe(0)
+        expect(read<number>(lamp.strength, 4) / read<number>(lamp.strength, 2)).toBeCloseTo(2, 5)
+        expect(lightShafts().points).toEqual({})
+    })
+
+    it('a flash is there at once, and is out at its end', () => {
+        const light = (options: object, t: number) => uniform(lensBurst(options), 'flash', t).map((f) => f[3]!)
+        expect(light({ at: 2 }, 1.99)).toEqual([0])
+        expect(light({ at: 2 }, 2.03)[0]!).toBeGreaterThan(0.8)
+        expect(light({ at: 2 }, 2.8)).toEqual([0])
+        expect(light({ at: 2, life: 4 }, 4)[0]!).toBeGreaterThan(0.05)
+        expect(light({ at: [1, 2], strength: 2 }, 2.03)[1]! / light({ at: 2 }, 2.03)[0]!).toBeCloseTo(2, 5)
+        expect(uniform(lensBurst({ from: [[0, 0, 0], [1, 0, 0]], colors: ['#ff0000', '#0000ff'] }), 'hue').map((h) => h.slice(0, 3))).toEqual([[1, 0, 0], [0, 0, 1]])
+    })
+
+    it('draw with no options, in a picture and over the stage, and a picture where all is over is one picture', async () => {
+        const camera = { eye: [0, -3, 1], target: [0, 0, 0.2] } as const, makers = { dustPuffs, smokeWisps: () => smokeWisps({ until: 1, at: 0 }), lightShafts, lensBurst }
+        for (const [name, make] of Object.entries(makers)) for (const how of ['scene', 'dark', 'light'] as const) {
+            const compiled = await compileFilm(film({ width: 640, height: 360, fps: 10 }, (s) => { s.add(how === 'scene' ? shader({ camera, parts: [studio(), make()] }) : overlay(make(), { over: how })); s.wait(20) })), key = (t: number) => (compiled.frame(t).ops.find((op) => op.kind === 'image')!.image.gpu as GpuPicture).key
+            expect(key(15), `${name} ${how}`).toBe(key(15.1))
+            if (name !== 'lightShafts') expect(key(0.3), `${name} ${how}`).not.toBe(key(0.4))
+        }
+        // On the stage, sizes are pixels.
+        const compiled = await compileFilm(film({ width: 1920, height: 1080, fps: 10 }, (s) => { s.add(overlay(dustPuffs({ from: [-500, 250] }))); s.wait(2) })), data = (compiled.frame(0.5).ops.find((op) => op.kind === 'image')!.image.gpu as GpuPicture<ShaderData>).data.uniforms.find((u) => u.name === 'dustPuffs_ball')!, first = [...data.values.subarray(0, 4)]
+        expect(first[2]).toBeLessThan(-150)
+        expect(first[3]).toBeGreaterThan(15)
+    })
+
+    it('stop at what cannot be', () => {
+        for (const [make, options, said] of [
+            [dustPuffs, { kind: 'crash' }, /kind is "crash"/], [dustPuffs, { at: [0.1, 0, 0.2] }, /Give times of the film that rise.* A place is from: \[0\.1,0,0\.2\]/], [dustPuffs, { from: [[0, 0, 0], [1, 0, 0]], at: [1, 2, 3] }, /from has 2 points, and at has 3 times/], [dustPuffs, { splinters: 1.5 }, /splinters is 1\.5/], [dustPuffs, { from: 'x' }, /from is "x"/], [dustPuffs, { color: '#fff' }, /there is no option color/], [dustPuffs, { at: [] }, /at is an empty list/],
+            [smokeWisps, { from: Array.from({ length: 9 }, () => [0, 0, 0]) }, /from has 9 points, and 8 are the most/], [smokeWisps, { at: 3, until: 2 }, /until is 2, which is before 3/], [smokeWisps, { colors: 'grey-ish' }, /no color/], [smokeWisps, { height: 0 }, /height is 0/],
+            [lightShafts, { panes: [2, 2] }, /panes is for kind: 'window', and this is 'room'/], [lightShafts, { kind: 'window', opened: 1 }, /opened is for kind: 'door'/], [lightShafts, { from: [0, 0, 1] }, /from is for kind: 'window', 'leaves' or 'door'/], [lightShafts, { kind: 'door', wide: [1, 2, 3] }, /wide is \[1,2,3\]/], [lightShafts, { kind: 'window', panes: [0, 1] }, /panes is \[0,1\]/], [lightShafts, { kind: 'door', from: [0, 0, 0.1], to: [0, 0, 0.1] }, /from and to are one point/],
+            [lensBurst, { from: Array.from({ length: 13 }, (_, i) => [i, 0, 0]) }, /there are 13 flashes, and 12 are the most/], [lensBurst, { at: 'x' }, /at is "x"\. Give a time/], [lensBurst, { size: 0 }, /size is 0/],
+        ] as unknown as [(options: never) => ShaderPart, never, RegExp][]) expect(() => make(options)).toThrow(said)
+        expect(() => overlay(lightShafts({ kind: 'room' }))).toThrow(/kind is 'room', and over the stage there is none/)
     })
 })

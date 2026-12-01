@@ -43,12 +43,12 @@ export function overlay(parts: ShaderPart | readonly ShaderPart[], options: Over
     const list = Array.isArray(parts) ? parts as readonly ShaderPart[] : [parts as ShaderPart]
     known('overlay', options, ['over', 'glare', 'exposure', 'width', 'height'])
     const { over = 'dark', ...rest } = options, dark = oneOf('overlay', 'over', over, ['dark', 'light']) === 'dark'
-    list.forEach((part, i) => { if (part?.kind !== 'air' && part?.kind !== 'tool') throw new Error(`overlay: part ${i} is ${part?.kind ? `${part.name}, a ${part.kind}` : String(part)}. Give air, such as stream() or flyingDrops(). A world and things are for shader({ parts })`); if (/\bthrough\s*\(/.test(part.glsl)) throw new Error(`overlay: part ${i} is ${part.name}, which has through. Over the stage there is no ray. Give air of points, such as stream(), or draw it in shader({ parts })`) })
+    list.forEach((part, i) => { if (part?.kind !== 'air' && part?.kind !== 'tool') throw new Error(`overlay: part ${i} is ${part?.kind ? `${part.name}, a ${part.kind}` : String(part)}. Give air, such as stream() or flyingDrops(). A world and things are for shader({ parts })`) })
     // A part with no places has those of this stage.
     const { size } = shader({ name: 'overlay', glsl: 'vec4 paint(vec2 at) { return vec4(0.0); }', ...(options.width !== undefined ? { width: options.width } : {}), ...(options.height !== undefined ? { height: options.height } : {}) }), there = list.map((part) => onStage(part, size))
     const node = shader({
-        name: 'overlay', camera: { eye: [0, -FAR, 0], target: [0, 0, 0], lens: FAR }, samples: { film: 4, draft: 2 }, parts: dark ? there : there.map(painted), glare: dark ? 0.08 : 0, vignette: 0, grain: 0, tone: dark ? 'film' : 'plain',
-        glsl: dark ? 'vec3 light(Ray ray) { return vec3(0.0); }' : 'vec4 light(Ray ray) { return vec4(0.0); }', ...rest,
+        name: 'overlay', camera: { eye: [0, -FAR, 0], target: [0, 0, 0], lens: FAR }, samples: { film: list.some(({ glsl }) => glsl !== '') ? 12 : 4, draft: 2 }, parts: dark ? there : there.map(painted), glare: dark ? 0.08 : 0, vignette: 0, grain: 0, tone: dark ? 'film' : 'plain',
+        glsl: dark ? 'vec3 light(Ray ray) { return through(ray, 1e5).rgb; }' : 'vec4 light(Ray ray) { vec4 a = through(ray, 1e5); return vec4(a.rgb / max(1.0 - a.a, 1e-4), 1.0 - a.a); }', ...rest,
     })
     return dark ? node.set('blend', 'screen') : node
 }
