@@ -334,7 +334,7 @@ ${shape === 'ring' ? `                // The inner wall throws light back, and w
                         vec2 off = pm - back * al;
                         if (al > 0.0) sum += cos(a) * exp(-dot(off, off) / (wide * wide)) * smoothstep(H.z, 0.92 * H.z, abs(z));
                     }
-                    c += day * A.w * open_ * caustics * sqrt(at_(i, 4).rgb) * sum * 0.7 * 3.14159 / 14.0 * H.y / (1.772 * wide) * 0.5;
+                    c += day * A.w * open_ * caustics * smoothstep(1.41 * H.x, 1.05 * H.x, length(o.xy)) * sqrt(at_(i, 4).rgb) * sum * 0.7 * 3.14159 / 14.0 * H.y / (1.772 * wide) * 0.5;
                 }
 ` : ''}            }
             if (none < 1.0) c += day * (rest * mix(1.0, mix(0.85, 0.6 + 0.7 * crawl, min(caustics, 1.0)) * max(caustics, 1.0), 1.0 - none) - 1.0) * 0.94;

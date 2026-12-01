@@ -95,7 +95,8 @@ const HOOKS: Record<PartKind, Readonly<Record<string, { returns: string; takes: 
     tool: {},
 }
 /** The hooks of air that are found by all of their text. */
-const OF_AIR = { clear: /\bvec3\s+clear\s*\(\s*(?:in\s+)?Ray\s+\w+\s*,\s*(?:in\s+)?float\s+\w+\s*\)/, glowOn: /\bvec3\s+glowOn\s*\(\s*(?:in\s+)?vec3\s+\w+\s*,\s*(?:in\s+)?vec3\s+\w+\s*\)/ } as const
+const taking = (name: string, ...types: string[]): RegExp => new RegExp(`\\bvec3\\s+${name}\\s*\\(\\s*${types.map((type) => `(?:(?:const|in|highp|mediump|lowp)\\s+)*${type}\\s+\\w+`).join('\\s*,\\s*')}\\s*\\)`)
+const OF_AIR = { clear: taking('clear', 'Ray', 'float'), glowOn: taking('glowOn', 'vec3', 'vec3') } as const
 /** Words that have a meaning in GLSL or in each part, so they cannot be private. */
 const RESERVED = new Set(`attribute const uniform varying layout centroid flat smooth break continue do for while switch case default if else in out inout float int uint void bool true false invariant discard return struct precision lowp mediump highp sampler2D sampler3D samplerCube
     mat2 mat3 mat4 mat2x2 mat2x3 mat2x4 mat3x2 mat3x3 mat3x4 mat4x2 mat4x3 mat4x4 vec2 vec3 vec4 ivec2 ivec3 ivec4 uvec2 uvec3 uvec4 bvec2 bvec3 bvec4 main time size Ray Hit Surface Window nth away toEye here`.split(/\s+/))
@@ -418,7 +419,7 @@ function same(a: unknown, b: unknown): boolean {
 }
 
 /** The functions of the composer that a film calls, with what they take. A film can have its own with other arguments. */
-const API: Readonly<Record<string, readonly string[]>> = { open: ['vec3,vec3', 'vec3,vec3,float,float'], contact: ['vec3,vec3', 'vec3,vec3,float'], near: ['vec3'], meetAll: ['Ray,float'], lit: ['Hit,Ray'], see: ['Ray'], through: ['Ray,float'], beyond: ['Ray,float,vec3'], placeOf: ['Hit'] }
+const API: Readonly<Record<string, readonly string[]>> = { open: ['vec3,vec3', 'vec3,vec3,float,float'], contact: ['vec3,vec3', 'vec3,vec3,float'], near: ['vec3'], meetAll: ['Ray,float'], lit: ['Hit,Ray'], see: ['Ray'], through: ['Ray,float'], placeOf: ['Hit'] }
 /** What the composer has beside its functions. */
 const WORLD_LIGHT = ['worldSun', 'worldSunColor', 'worldSunWay', 'worldFill', 'worldEnv'] as const
 const OF_COMPOSER: ReadonlySet<string> = new Set(['nth', 'away', 'toEye', 'here', ...WORLD_LIGHT])
@@ -548,7 +549,7 @@ export function composeParts(who: string, options: ShaderOptions): Composed {
     const glsl = [
         ...(alone ? [ALONE] : [AHEAD, ...(asks ? [ASKING] : [])]), ...(wears ? [WEARS] : []), ...head,
         ...order.flatMap((kind) => [...(kind === 'air' && asked.length > 0 ? [worldLight(world, asked.includes('worldEnv'))] : []), ...all.filter(({ part }) => part.kind === kind).map((one) => `${wearing(one.id, one.skins ?? [], kind)}#line 1 ${one.file}\n${texts.get(one)!}\n#line 1 0`)]),
-        ...(alone ? [] : [composer(all, world, { lamps: !!lamps, seen, asks, wears, beyond: wordsIn(film).has('beyond') }), ...(ownLight ? [] : ['vec3 light(Ray ray) { return see(ray); }'])]),
+        ...(alone ? [] : [composer(all, world, { lamps: !!lamps, seen, asks, wears, beyond: /\bbeyond\s*\(/.test(uncommented(film)) && !filmNames.has('beyond') && ![options.uniforms, options.textures, options.points, worn].some((all) => all && Object.hasOwn(all, 'beyond')) }), ...(ownLight ? [] : ['vec3 light(Ray ray) { return see(ray); }'])]),
         ...(filmWears.length > 0 ? [wearing('', filmWears.map((one) => ({ ...one, key: inside.get(one.key) ?? one.key })), 'film')] : []),
         '#line 1 1', inside.size > 0 ? renamed(film, inside) : film,
     ].join('\n')

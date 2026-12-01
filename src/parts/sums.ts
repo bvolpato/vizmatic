@@ -92,10 +92,10 @@ export function sums(options: SumsOptions = {}) {
     const high = (one: Item): number => at(one, 1e9).h
     const asHigh = (what: string, all: readonly Item[]): void => { for (const one of all) if (!near(high(one), high(all[0]!))) stop(`${what} has ${all[0]!.name} and ${one.name}, which are not equally high. Give lengths, or areas with one side in common`) }
     /** How a number is written. Stop where a film says another one than it draws, and where nobody could read it. */
-    const text = (what: string, value: number, is?: number): string => {
+    const text = (what: string, value: number, is?: number, how = 'Give is, with the digits that are written'): string => {
         if (is === undefined) {
             const said = digits(value)
-            if (writes && !Number.isInteger(value) && said.replace(/\D/g, '').replace(/^0+/, '').length > 7) stop(`${what} is ${said}, which is too long to read. Give is, with the digits that are written`)
+            if (writes && !Number.isInteger(value) && said.replace(/\D/g, '').replace(/^0+/, '').length > 7) stop(`${what} is ${said}, which is too long to read. ${how}`)
             return said
         }
         const said = digits(number(`is of ${what}`, is, 0))
@@ -137,7 +137,7 @@ export function sums(options: SumsOptions = {}) {
         /** A number times a number: the first one is the height, the second one the width, and the light that fills them is the product. `time` is when the two sides come. */
         product(tall: number, wide: number, move: SumMove & SumPlace): Sum {
             const value = Number((number('the first number of product', tall) * number('the second number of product', wide)).toPrecision(15)), name = `${digits(tall)} × ${digits(wide)}`, [from, to] = when(name, move, ['at', 'color']), [x, z] = spot(`at of ${name}`, move.at, [0, 0]), w = wide * unit, h = tall * unit, line = 0.06 * Math.min(w, h, 4 * deep)
-            const sides = [[text(`a side of ${name}`, tall), from, -1, 0], [text(`a side of ${name}`, wide), 0, 0, -1]] as const, one = make('area', value, name, { ...rest(x, z, 0, h), show: 0 }, to, move.color, text(name, value, move.is)), mid = from + 0.45 * (to - from)
+            const round = (v: number): string => `Give it as it is written, such as ${digits(Number(v.toPrecision(3)))}`, sides = [[text(`a side of ${name}`, tall, undefined, round(tall)), from, -1, 0], [text(`a side of ${name}`, wide, undefined, round(wide)), 0, 0, -1]] as const, one = make('area', value, name, { ...rest(x, z, 0, h), show: 0 }, to, move.color, text(name, value, move.is)), mid = from + 0.45 * (to - from)
             step(one, mid - 1e-3, mid, { show: 1 })
             step(one, mid, to, { w })
             for (const [sw, sh, s] of [[line, h, 0], [w, line, 0.2]] as const) { const side = make('length', sw > sh ? wide : tall, `a side of ${name}`, { ...rest(x - (sw > sh ? 0 : line), z - (sw > sh ? line : 0), sw > sh ? 0 : line, sw > sh ? line : 0), lit: 1.4 }, mid, '#fff4dc', null); step(side, from + s * (mid - from), mid, sw > sh ? { w } : { h }); step(side, to, to + 0.5, { show: 0 }) }
@@ -192,6 +192,7 @@ export function sums(options: SumsOptions = {}) {
         pour(one: Sum, move: SumMove & { wide: number; to?: readonly [x: number, z: number] }): Sum {
             const a = one as Item, [from, to] = when('pour', move, ['wide', 'to'], [a]), s = at(a, from), [x, z] = spot('to of pour', move.to, [s.x, s.z])
             if (a.kind !== 'area') stop(`pour has ${a.name}, which is no area. Give an area`)
+            if (a.value === 0) stop(`pour has ${a.name}, and there is nothing to pour`)
             const w = number('wide', move.wide), said = move.is === undefined ? a.text : text('what is poured', a.value * a.scale, move.is)
             use(from, a)
             step(a, from, to, { x, z, w }, true)
@@ -204,7 +205,7 @@ export function sums(options: SumsOptions = {}) {
             if ((move as SumMove)?.is !== undefined) stop('share has no is, because each part is its own number. Leave it out')
             const [from, to] = when(name, move, ['rounded', 'of', 'gap', 'colors'], [a])
             alike(name, [a])
-            const s = at(a, from), percents = move.of !== undefined, whole = number('of', move.of ?? a.value * a.scale), total = parts.reduce((x, v) => x + v, 0), gap = within('sums', 'gap', move.gap ?? 0.5 * deep, 0, 1e6), texts = parts.map((v) => text('a part of share', v))
+            const s = at(a, from), percents = move.of !== undefined, whole = number('of', move.of ?? a.value * a.scale), total = parts.reduce((x, v) => x + v, 0), gap = within('sums', 'gap', move.gap ?? 0.5 * deep, 0, 1e6), texts = parts.map((v) => text('a part of share', v, undefined, `Give all parts as they are written, such as ${digits(Number(v.toPrecision(3)))}, with rounded: true`))
             if (!near(total, whole) && !move.rounded) stop(`${name} is ${digits(total)}, and the whole is ${digits(whole)}. Give parts that are the whole${percents ? '' : ', or of: 100 for percents'}, or rounded: true`)
             adds(name, texts, percents ? digits(whole) : a.text, move.rounded)
             // What is rounded away goes to all of them, so that each part is right up to half of its last digit.
@@ -224,7 +225,7 @@ export function sums(options: SumsOptions = {}) {
         percent(part: number, move: SumMove & SumPlace & { of?: number; size?: readonly [wide: number, high: number] }): Sum {
             const v = number('the part of percent', part, 0), of = number('of', move?.of ?? 100), name = `${digits(v)} of ${digits(of)}`, [from, to] = when(name, move, ['at', 'color', 'of', 'size']), [w, h] = spot('size of percent', move.size, [0.5, 0.8]), [x, z] = spot(`at of ${name}`, move.at, [0, 0])
             if (v > of) stop(`${name} is more than all of it. Give a part that is not over ${digits(of)}`)
-            const said = text(name, v, move.is), one = make('glass', v, name, { ...rest(x, z, number('the width of percent', w), number('the height of percent', h)), fill: 0, show: 0 }, to, move.color, said, of === 100 ? ' %' : ` / ${digits(of)}`)
+            const all = text('the whole of percent', of, undefined, 'Give it as it is written'), said = text(name, v, move.is), one = make('glass', v, name, { ...rest(x, z, number('the width of percent', w), number('the height of percent', h)), fill: 0, show: 0 }, to, move.color, said, of === 100 ? ' %' : ` / ${all}`)
             step(one, from, from + Math.min(0.3, to - from), { show: 1 })
             step(one, from, to, { fill: v / of })
             return one

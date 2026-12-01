@@ -899,6 +899,10 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('parts in a browser',
         const cup = (caustics: number) => of({ shape: 'ring', caustics, color: '#e8fff8', at: { at: [1, 0, -1.75], size: [4, 0.15, 0.5] } }), [with_, without] = [await cup(1), await cup(0)]
         const gain = with_.pixels.map((p, i) => (Math.abs(without.pixels[i]![1]! - bare.pixels[i]![1]!) < 2 ? p[1]! - without.pixels[i]![1]! : 0))
         expect(gain.filter((g) => g > 8).length).toBeGreaterThan(25)
+        // Out of a ring that hangs high, they fade, and there is no circle at which they stop. Its edge would be at 66.
+        const hung = await of({ shape: 'ring', caustics: 6, color: '#e8fff8', at: { at: [1, 0, 0.2], size: [2, 0.1, 1.6] } }), jump = Math.max(...[64, 65, 66].map((x) => Math.abs(hung.at(x, 45)[1]! - hung.at(x - 1, 45)[1]!)))
+        expect(Math.max(...[68, 70, 72].map((x) => hung.at(x, 45)[1]!))).toBeGreaterThan(hung.at(58, 45)[1]! + 15)
+        expect(jump).toBeLessThan(16)
     }, 120_000)
 
     it('has numbers in glass that are read on each color, lit and not, by day and by night', async () => {

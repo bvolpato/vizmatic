@@ -38,6 +38,10 @@ describe('air that colors what is behind it', () => {
         const own = async (glsl: string) => ((await picture(() => [WORLD, { name: 'pane', kind: 'air', glsl: `${AIR}\nvec3 clear(Ray r, float t) { return vec3(1.0, 0.0, 0.0); }` }], [1], glsl))[0]!.data as ShaderData).glsl
         expect(await own('vec3 light(Ray r) { return beyond(r, 1e4, vec3(0.5)); }')).toContain('return c * vzClear + a.rgb;')
         expect(await own('vec3 light(Ray r) { return vec3(0.5); }')).not.toContain('beyond')
+        // A film from before has things of its own with this name.
+        for (const glsl of ['const float beyond = 0.5;\nvec3 light(Ray r) { return vec3(beyond); }', 'vec3 beyond(Ray r, float t, vec3 c) { return c; }\nvec3 light(Ray r) { return beyond(r, 1.0, vec3(0.5)); }', '#define beyond(x) (x)\nvec3 light(Ray r) { return vec3(beyond(0.5)); }', 'vec3 light(Ray r) { float beyond = 0.5; return vec3(beyond); }']) { const made = await own(glsl); expect(made).not.toContain('as it is seen through all air'); expect(made).toContain(glsl.split('\n')[0]) }
+        // Words that say more about the same arguments.
+        for (const [a, b] of [['const Ray r', 'const float t'], ['Ray r', 'highp float t'], ['in Ray r', 'const in highp float t']]) { const made = await glslOf({ name: 'pane', kind: 'air', glsl: `${AIR}\nvec3 clear(${a}, ${b}) { return vec3(1.0, 0.0, 0.0); }\nvec3 glowOn(const vec3 p, highp vec3 n) { return p; }` }); for (const part of ['vzClear *= pane_clear(r, t)', 'base * pane_glowOn(h.p, n)']) expect(made.includes(part), `${a}, ${b}: ${part}`).toBe(true) }
     })
 })
 
@@ -167,6 +171,11 @@ describe('sums', () => {
         expect(() => m.percent(3, { ...p, of: 4, is: 75 })).toThrow('3 of 4 is 3, and not 75')
         expect(() => m.compare(bar(6), bar(4), { ...p, is: 3 })).toThrow('sums: 6 − 4 is 2, and not 3')
         expect(() => m.pour(bar(6), { ...p, wide: 2 })).toThrow('pour has 6, which is no area. Give an area')
+        // Nothing is left to pour.
+        const all = m.product(2, 3, { time: 0 }), off = m.product(2, 3, { time: 0 })
+        m.take(all, off, { time: 2, seconds: 1 })
+        expect(() => m.pour(all, { time: 4, wide: 2 })).toThrow('pour has 6 − 6 = 0, and there is nothing to pour')
+        for (let t = 0; t < 8; t += 0.25) for (const { at, size } of m.pieces(t)) expect([...at, ...size ?? []].every(Number.isFinite)).toBe(true)
     })
 
     it('have all digits of a large number, and all places of a small one', () => {
@@ -182,6 +191,13 @@ describe('sums', () => {
         // Nobody reads twelve digits, so a film says how many are written.
         expect(() => m.bar(1 / 3, { time: 0 })).toThrow('0.333333333333, which is too long to read. Give is, with the digits that are written')
         expect(() => m.bar(1 / 3, { time: 0, is: 0.333 })).not.toThrow()
+        // Where there is no is, the message says what to do, and that works.
+        expect(() => m.product(Math.SQRT2, 2, { time: 0, is: 2.83 })).toThrow('a side of 1.41421356237 × 2 is 1.41421356237, which is too long to read. Give it as it is written, such as 1.41')
+        expect(() => m.product(1.41, 2, { time: 0, is: 2.82 })).not.toThrow()
+        const soft = (parts: number[], more = {}) => () => { const s = sums(); s.share(s.bar(1, { time: 0 }), parts, { time: 1, ...more }) }
+        expect(soft([2 / 3, 1 / 3])).toThrow('a part of share is 0.666666666667, which is too long to read. Give all parts as they are written, such as 0.667, with rounded: true')
+        expect(soft([0.667, 0.333], { rounded: true })).not.toThrow()
+        expect(() => m.percent(1, { time: 0, of: Math.PI })).toThrow('the whole of percent is 3.14159265359, which is too long to read. Give it as it is written')
         // What a machine makes of it is not what is written.
         const n = sums(), c = n.bar(0.3, { time: 0 })
         n.take(c, n.bar(0.1, { time: 0 }), { time: 1 })
