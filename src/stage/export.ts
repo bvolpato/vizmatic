@@ -720,6 +720,18 @@ export async function renderFilmGif(film: FilmDefinition | CompiledFilm, outputP
     }
 }
 
+/** The bytes of a frame for a PNG. A frame has its alpha multiplied in, and a PNG has not. */
+function straight(pixels: Uint8Array): Uint8Array {
+    let out: Uint8Array | null = null
+    for (let i = 3; i < pixels.length; i += 4) {
+        const a = pixels[i]!
+        if (a === 0 || a === 255) continue
+        out ??= Uint8Array.from(pixels)
+        for (let k = i - 3; k < i; k++) out[k] = Math.min(255, Math.round(pixels[k]! * 255 / a))
+    }
+    return out ?? pixels
+}
+
 /** Render one moment to a PNG. */
 export async function renderFilmFrame(
     film: FilmDefinition | CompiledFilm,
@@ -737,7 +749,7 @@ export async function renderFilmFrame(
         const pixels = await pool.run(framesToJob([frame], width, backgroundBytes, height, options.dither !== false))
         const path = resolve(outputPath)
         await mkdir(dirname(path), { recursive: true })
-        await writeFile(path, encodePng({ width, height, data: pixels, depth: 8, channels: 4 }))
+        await writeFile(path, encodePng({ width, height, data: straight(pixels), depth: 8, channels: 4 }))
         return { width, height, outputPath: path }
     } finally {
         if (ownsPool) await pool.close()
@@ -759,7 +771,7 @@ export async function renderFilmFrames(film: FilmDefinition | CompiledFilm, time
         return await Promise.all(frames.map(async (frame, index) => {
             const pixels = await pool.run(framesToJob([frame], width, backgroundBytes, height, options.dither !== false))
             const path = resolve(`${outputPrefix}${String(index).padStart(3, '0')}.png`)
-            await writeFile(path, encodePng({ width, height, data: pixels, depth: 8, channels: 4 }))
+            await writeFile(path, encodePng({ width, height, data: straight(pixels), depth: 8, channels: 4 }))
             return path
         }))
     } finally {

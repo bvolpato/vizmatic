@@ -13,7 +13,7 @@ import {
     segmentedBar, stateGrid, steps, surface,
     surroundingBox, svgPath, tag, tagTrack, terminal, tex, text, to, tokens, tree, typewriter, unitChart, vectorField, write, zone,
 } from '../src/stage/index'
-import { filmEncoderSettings, planRender, posterTime, renderFilmFrame, renderFilmGif, renderFilmSvg, renderFilmVideo, captionsToVtt } from '../src/stage/export'
+import { filmEncoderSettings, planRender, posterTime, renderFilmFrame, renderFilmFrames, renderFilmGif, renderFilmSvg, renderFilmVideo, captionsToVtt } from '../src/stage/export'
 import { checkFilm, readingSeconds } from '../src/stage/check'
 import { compileFilm } from '../src/stage/stage'
 import { RasterPool, framesToJob, sameRasterJob } from '../src/stage/raster'
@@ -78,6 +78,17 @@ describe('film export', () => {
         const png = decode(await readFile(output.outputPath))
         expect([png.width, png.height]).toEqual([320, 180])
         expect(Array.from(png.data.subarray(0, 3))).toEqual([11, 12, 16])
+    })
+
+    it('writes a PNG with no background whose half clear colors are those of the film', async () => {
+        const directory = await tempDirectory(), clear = film({ width: 160, height: 90, background: null, bloom: 0 }, (s) => { for (const [x, a] of [[-40, 1], [0, 0.5], [40, 0.1]] as const) s.add(rect(30, 60, { fill: `rgba(188, 148, 218, ${a})`, stroke: null }).at(x, 0)); s.wait(1) })
+        const read = async (path: string) => { const { data, width } = decode(await readFile(path)); return [40, 80, 120, 10].map((x) => [...data.subarray((45 * width + x) * 4, (45 * width + x) * 4 + 4)]) }, close = (found: number[][]) => {
+            expect(found[0]).toEqual([188, 148, 218, 255])
+            for (const [k, by] of [[1, 2], [2, 8]] as const) [188, 148, 218].forEach((v, c) => expect(Math.abs(found[k]![c]! - v), `${k} ${c}`).toBeLessThanOrEqual(by))
+            expect(found.slice(1).map((c) => c[3])).toEqual([128, 26, 0])
+        }
+        close(await read((await renderFilmFrame(clear, 0.5, join(directory, 'one.png'), { dither: false })).outputPath))
+        close(await read((await renderFilmFrames(clear, [0.5], join(directory, 'many-'), { dither: false }))[0]!))
     })
 
     it('honors a look at compile time', async () => {
