@@ -39,7 +39,7 @@ Import them from `vizmatic/parts`. `vizmatic objects` lists them, with `--json` 
 | `castBell({ words, at, height, green, heat, skin, ... })` | Bells of bronze with a raised word, from new to green. They stand, hang and swing. With no turn, bells and blocks look to -y, to the camera. |
 | `coatFigure({ at, color, head, alive, wind, ... })` | A person in a long coat, from behind or from the side. It breathes, shifts its weight and looks around. With no turn it looks to +y, away from the camera. |
 | `woodSkin`, `metalSkin`, `hotMetal`, `stoneSkin`, `paperSkin`, `burnEdge` | [Skins](#skins): what things are made of. |
-| `stream`, `swarm`, `flyingDrops` | [Air](#air): what flies through the picture, or over the stage with `overlay`. |
+| `stream`, `swarm`, `flyingDrops`, `dustPuffs`, `smokeWisps`, `lightShafts`, `lensBurst` | [Air](#air): what flies through the picture, or over the stage with `overlay`. |
 
 ```film label="The same bells and the same person over still water"
 import { film, shader, swing } from 'vizmatic/stage'
@@ -224,6 +224,28 @@ export default film({ fps: 30, bloom: 0 }, (s) => {
 | `stream({ from, to, path, amount, width, colors, values, at, arrive, until, bow, weave })` | Light that runs from one place to another one. `amount` is how wide it is, and a list is the share of each way. `values` are bands of threads: the color says the sign of a number, and the light how large it is. Its head is there at `arrive`, and from `until` on its tail leaves. Many points can come together in one, and one can go to many. |
 | `swarm({ stops: [{ shape, arrive, leave, to, size, colors }] })` | Thousands of small things that go from one shape to the next one. A shape is a word, a drawing, points, or a function `(i, n)` that says the place of one of them, so that numbers become bars. |
 | `flyingDrops({ kind, from, wide, at, until, reach, floor, wind })` | `'sparks'` and `'spray'` of a blow, `'crumbs'` that fall, `'embers'` that rise, `'snow'`, and `'motes'`, which are dust in the light. `from` can be a function of the time, for a hand that moves. `clock: (t) => Math.min(t, 4)` lets the snow stand still. |
+| `dustPuffs({ kind, from, at, wide, reach, splinters })` | Dust of a blow: `'landing'` runs out from under a thing, `'break'` is a cloud with splinters, and `'step'` is the puff of a foot. `at` is one time, a time for each point, or many times at one point. |
+| `smokeWisps({ from, at, until, height, wind })` | Thin smoke that folds while it rises, from up to 8 points. |
+| `lightShafts({ kind, from, to, wide, panes, opened, strength, haze, shadows })` | Light that is seen in the air: `'room'` is the sun as the world has it, such as through the window of `studio`. `'window'`, `'leaves'` and `'door'` have a place of their own, and a door opens: `opened: (t) => t - 2`. `shadows: true` has the shadows of the things in it. |
+| `lensBurst({ from, at, life, size, flare })` | What a lens does with a flash: a core, a glow in pixels of the stage, and thin flares. A thing before it hides it, so put it in front of the thing, and not in it. |
+
+```film label="A stone lands in the light of a window"
+import { film, shader } from 'vizmatic/stage'
+import { block, dustPuffs, lightShafts, stoneSkin, studio } from 'vizmatic/parts'
+
+export default film({ fps: 30, bloom: 0 }, (s) => {
+    s.add(shader({
+        camera: (t) => ({ eye: [0.75 - 0.05 * t, -2, 0.45], target: [0, 0, 0.2], lens: 2300 }),
+        parts: [
+            studio({ light: 'evening', wall: '#8a7d72', floor: '#796d63', sun: 0.8 }),
+            lightShafts({ kind: 'window', from: [-1.4, 0.4, 1.4], to: [0, 0, 0] }),
+            block({ words: ['STONE'], relief: 'carved', skin: stoneSkin({ block: 'one' }), at: (t) => [{ at: [0, 0, Math.max(0, 4.9 * (1 - t * t))], turn: 0.15 }] }),
+            dustPuffs({ at: 1, wide: [0.17, 0.12, 0] }),
+        ],
+    }))
+    s.wait(3)
+})
+```
 
 `overlay` draws air over what is on the stage, with no scene. A point `[x, y]` is a place of the stage then, with y down, also for `floor`. With no places, snow and motes fill the whole stage, and the other ones are in its middle.
 
@@ -241,8 +263,9 @@ export default film({ background: '#12161f' }, (s) => {
 - Sizes are pixels of the stage at the distance that is sharp, and a nearer point is larger. So sparks look the same in a scene of meters and in one of millimeters. `reach` of `flyingDrops` and `width` of `stream` are in units of the scene.
 - Light shows best in a dim room. In a bright one it has its color and less glow: give it deep colors, such as `colors: ['#ff8a1f']`, and a swarm has `cover: 1` for paint. Over a bright page, take `overlay(parts, { over: 'light' })`.
 - A `stream` lights what it goes by. `light: 0` switches that off.
+- Dust and smoke have the light of the world. In a white room they are nearly as bright as the wall: give them a darker color, such as `colors: '#8a7c66'`.
 - A picture with a light of its own has air in its `parts` too. Call `seen(hit, surface)` for what hides the points. A picture with no parts takes the points of a part: `points: stream().points`.
-- On an Apple M5 Max, a frame of 1920 by 1080 takes 0.016 seconds more with a stream, 0.03 with one of 128 ways, 0.01 with a swarm of 7000, and 0.007 with sparks or snow.
+- On an Apple M5 Max, a frame of 1920 by 1080 takes 0.016 seconds more with a stream, 0.03 with one of 128 ways, 0.01 with a swarm of 7000, 0.007 with sparks or snow, 0.01 with dust or three places of smoke, 0.02 with shafts, 0.05 with leaves that fill the picture, and 0.01 with a flash. `shadows: true` of shafts with a person in them takes up to 0.2 seconds.
 
 ## A part of your own
 
@@ -279,10 +302,10 @@ export default film({ fps: 30, bloom: 0 }, (s) => {
 
 | Kind | Must have | May have |
 |---|---|---|
-| `world` | `vec3 env(vec3 p, vec3 d, float rough)`, what a mirror of this roughness at `p` sees of the world in the direction `d`, and what a ray of the camera sees with 0. `vec3 toSun(vec3 p)`, `vec3 sun(vec3 p)`, `vec3 fill(vec3 p, vec3 n)`: the way to its sun, the light of it there, and the light from all around on a side. | `float meet(Ray r)`, where a ray meets its ground, or -1, with one of two: `Surface skin(vec3 p, float t, inout vec3 n)` for a floor or a wall, which is lit as a thing, or `vec3 ground(Ray r, float t, float open, out vec3 mirror, out float shine)` for water. It gives its own light, without its mirror, and says where its mirror looks and how strong it is: the picture adds what is there. `meet` also gets rays that go straight down from things, for the dark foot that a thing on a floor has in its own mirror. `vec4 air(Ray r, float t)`, the light of the air up to `t` in `rgb`, and what is left of the light behind it in `a`. `vec3 area(vec3 p, vec3 n, out vec3 to, out float far, out float soft)`, the light of a window before its shadow, and where that comes from. `vec3 lamps(vec3 p, vec3 n)`, light with no shadow. |
+| `world` | `vec3 env(vec3 p, vec3 d, float rough)`, what a mirror of this roughness at `p` sees of the world in the direction `d`, and what a ray of the camera sees with 0. `vec3 toSun(vec3 p)`, `vec3 sun(vec3 p)`, `vec3 fill(vec3 p, vec3 n)`: the way to its sun, the light of it there, and the light from all around on a side. | `float meet(Ray r)`, where a ray meets its ground, or -1, with one of two: `Surface skin(vec3 p, float t, inout vec3 n)` for a floor or a wall, which is lit as a thing, or `vec3 ground(Ray r, float t, float open, out vec3 mirror, out float shine)` for water. It gives its own light, without its mirror, and says where its mirror looks and how strong it is: the picture adds what is there. `meet` also gets rays that go straight down from things, for the dark foot that a thing on a floor has in its own mirror. `vec4 air(Ray r, float t)`, the light of the air up to `t` in `rgb`, and what is left of the light behind it in `a`. `vec3 area(vec3 p, vec3 n, out vec3 to, out float far, out float soft)`, the light of a window before its shadow, and where that comes from. `vec3 lamps(vec3 p, vec3 n)`, light with no shadow. `vec3 sunColor()`, the light of a sun that comes through a window, with nothing in its way. |
 | `thing` | `float map(vec3 p)`, the distance to it, or `vec2 map(vec3 p)` with a number of its material from 0 to 15 in y, or `bool meet(Ray r, inout Hit h)` with a formula. `Surface skin(vec3 p, float id, inout vec3 n)`. A `bound`. | `float shadowMap(vec3 p)`: a simpler form for shadows and for the dark where it stands. `vec3 glowOn(vec3 p, vec3 n)`: light that it throws. |
 | `skin` | `Surface skin(vec3 p, float id, inout vec3 n)`, for `skin` and `skins` of a thing, and for `skins` of a film. | |
-| `air` | `vec4 through(Ray r, float t)`: the light of the air in `rgb`, and what is left of the light behind it in `a`. Or `points`, and `glsl: ''`. | |
+| `air` | `vec4 through(Ray r, float t)`: the light of the air in `rgb`, and what is left of the light behind it in `a`. Or `points`, and `glsl: ''`. | It can ask for the light of the world: `vec3 worldSun(vec3 p)`, `vec3 worldSunColor(vec3 p)`, which is the sun with nothing in its way, `vec3 worldSunWay(vec3 p)`, the way to it, and `vec3 worldFill(vec3 p, vec3 n)`. |
 | `tool` | Functions for parts that have it in `needs`. | |
 
 - A place `p` is in the space of the thing. `int nth` is the number of its place, `float away` how far the eye is, for `footprint(away)` and `fine(away, size)`, and `vec3 toEye` the way to the eye. `vec3 here` is the place in the world.

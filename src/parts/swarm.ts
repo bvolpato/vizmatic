@@ -133,5 +133,5 @@ function make(options: SwarmOptions, stage: Size | null): ShaderPart {
             put(g, i, p, far, color, mix(a.strength, b.strength, u) * glint * (0.95 + 0.9 * h), size * step * mix(0.6, 0.36, smooth(0, 0.5, h)))
         }
     }, { cover, taper: 0.4 })
-    return definePart(airOf('swarm', { grains: points }, (all) => make(options, all)))
+    return definePart(airOf({ name: 'swarm', kind: 'air', glsl: '', points: { grains: points } }, (all) => make(options, all)))
 }

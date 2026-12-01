@@ -205,6 +205,17 @@ describe('the skins of a part and of a film', () => {
         expect(of([world(), thing()], { skins: { near: paint('#ff0000') }, glsl: 'vec3 light(Ray ray) { Hit h = meetAll(ray, 9.0); return near(h, ray).color; }' }).options.glsl).toContain('return film_near(h, ray).color')
     })
 
+    it('have names of the composer for the air, and a film has its own', () => {
+        const haze: ShaderPart = { name: 'haze', kind: 'air', glsl: 'vec4 through(Ray r, float t) { return vec4(worldSun(r.origin), 1.0); }' }
+        expect(of([world(), thing(), haze], { glsl: 'vec3 worldSun(vec3 p) { return vec3(0.1); } vec3 light(Ray ray) { return see(ray) + worldSun(ray.origin); }' }).options.glsl).toContain('return see(ray) + film_worldSun(ray.origin)')
+        // The sun with nothing in its way is a function with no argument. Another one with that name is the world's own.
+        const sun = (more: string) => of([{ ...world(), glsl: `${world().glsl}\n${more}` }, thing(), { ...haze, glsl: haze.glsl.replace('worldSun(', 'worldSunColor(') }]).options.glsl
+        expect(sun('vec3 sunColor() { return vec3(1.0); }')).toMatch(/vec3 worldSunColor\(vec3 p\) \{ return \w+_sunColor\(\); \}/)
+        for (const own of ['vec3 sunColor(vec3 d) { return d; }', 'float sunColor() { return 1.0; }']) expect(sun(own)).toMatch(/vec3 worldSunColor\(vec3 p\) \{ return \w+_sun\(p\); \}/)
+        // Without air that asks, nothing of it is in the picture.
+        expect(of([world(), thing()]).options.glsl).not.toContain('worldSun')
+    })
+
     it('stop at a skin that cannot be', () => {
         const wrong = (part: ShaderPart, say: RegExp) => expect(() => definePart(part)).toThrow(say)
         for (const [skins, said] of [[null, 'null'], [[paint('#ff0000')], 'a list'], [paint('#ff0000'), 'a skin']] as const) {

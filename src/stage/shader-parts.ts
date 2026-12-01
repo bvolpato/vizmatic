@@ -81,6 +81,7 @@ const OF_THINGS: readonly (keyof ShaderPart)[] = ['at', 'each', 'bound', 'bounds
 /** The functions of each kind: what they return, and the types of what they take. */
 const HOOKS: Record<PartKind, Readonly<Record<string, { returns: string; takes: string; must?: true }>>> = {
     world: {
+        // Besides these, vec3 sunColor() with no argument. It came later, and a world can have another function with that name.
         env: { returns: 'vec3', takes: 'vec3 p, vec3 d, float rough', must: true }, toSun: { returns: 'vec3', takes: 'vec3 p', must: true }, sun: { returns: 'vec3', takes: 'vec3 p', must: true }, fill: { returns: 'vec3', takes: 'vec3 p, vec3 n', must: true },
         meet: { returns: 'float', takes: 'Ray r' }, skin: { returns: 'Surface', takes: 'vec3 p, float t, inout vec3 n' }, ground: { returns: 'vec3', takes: 'Ray r, float t, float open, out vec3 mirror, out float shine' },
         air: { returns: 'vec4', takes: 'Ray r, float t' }, lamps: { returns: 'vec3', takes: 'vec3 p, vec3 n' }, area: { returns: 'vec3', takes: 'vec3 p, vec3 n, out vec3 to, out float far, out float soft' },
@@ -415,7 +416,7 @@ function same(a: unknown, b: unknown): boolean {
 /** The functions of the composer that a film calls, with what they take. A film can have its own with other arguments. */
 const API: Readonly<Record<string, readonly string[]>> = { open: ['vec3,vec3', 'vec3,vec3,float,float'], contact: ['vec3,vec3', 'vec3,vec3,float'], near: ['vec3'], meetAll: ['Ray,float'], lit: ['Hit,Ray'], see: ['Ray'], through: ['Ray,float'], placeOf: ['Hit'] }
 /** What the composer has beside its functions. */
-const OF_COMPOSER: ReadonlySet<string> = new Set(['nth', 'away', 'toEye', 'here'])
+const OF_COMPOSER: ReadonlySet<string> = new Set(['nth', 'away', 'toEye', 'here', 'worldSun', 'worldSunColor', 'worldSunWay', 'worldFill'])
 /** Functions of a film that the library or the picture calls by their names, and structs of the library. */
 const CALLED: ReadonlySet<string> = new Set(['light', 'map', 'land', 'air', 'airLight', 'shadowMap', 'Ray', 'Hit', 'Surface', 'Window'])
 const LIBRARY: ReadonlySet<string> = new Set(GLSL_LIBRARY.filter(({ hidden }) => !hidden).map(({ name }) => name))
@@ -537,11 +538,11 @@ export function composeParts(who: string, options: ShaderOptions): Composed {
     // A skin that asks nothing needs no way back, and the program is shorter.
     const asks = all.some(({ part }) => ['thing', 'skin', 'tool'].includes(part.kind) && ['open', 'contact', 'near'].some((name) => wordsIn(part.glsl).has(name) && !topNames(part.glsl).has(name)))
     if (alone && asks) throw new Error(`${who}: the skin ${all.find(({ part }) => part.kind === 'skin' && ['open', 'contact', 'near'].some((name) => wordsIn(part.glsl).has(name)))?.part.name ?? ''} asks about all things with open, contact or near, and there are no parts. Give parts: [...]`)
-    const wears = all.some(({ part }) => part.kind === 'skin')
+    const wears = all.some(({ part }) => part.kind === 'skin'), asksWorld = all.some(({ part }) => part.kind === 'air' && ['worldSun', 'worldSunColor', 'worldSunWay', 'worldFill'].some((name) => wordsIn(part.glsl).has(name) && !topNames(part.glsl).has(name)))
     const order: PartKind[] = ['tool', 'skin', 'world', 'thing', 'air'], seen = Object.keys(points).length > 0
     const glsl = [
         ...(alone ? [ALONE] : [AHEAD, ...(asks ? [ASKING] : [])]), ...(wears ? [WEARS] : []), ...head,
-        ...order.flatMap((kind) => all.filter(({ part }) => part.kind === kind).map((one) => `${wearing(one.id, one.skins ?? [], kind)}#line 1 ${one.file}\n${texts.get(one)!}\n#line 1 0`)),
+        ...order.flatMap((kind) => [...(kind === 'air' && asksWorld ? [worldLight(world)] : []), ...all.filter(({ part }) => part.kind === kind).map((one) => `${wearing(one.id, one.skins ?? [], kind)}#line 1 ${one.file}\n${texts.get(one)!}\n#line 1 0`)]),
         ...(alone ? [] : [composer(all, world, { lamps: !!lamps, seen, asks, wears }), ...(ownLight ? [] : ['vec3 light(Ray ray) { return see(ray); }'])]),
         ...(filmWears.length > 0 ? [wearing('', filmWears.map((one) => ({ ...one, key: inside.get(one.key) ?? one.key })), 'film')] : []),
         '#line 1 1', inside.size > 0 ? renamed(film, inside) : film,
@@ -594,6 +595,9 @@ vec3 toEye = vec3(0.0, 0.0, 1.0), here = vec3(0.0);`
 
 /** What a skin needs besides: how far the eye is in units of the world, and up to which roughness a mirror looks for things. A skin has rough and smooth places side by side, and with one hard end one of two places that are next to each other would have a wall in its mirror, and the other one the sky behind it. */
 const WEARS = 'float vzAway = 1.0, vzMirror = 0.5;'
+
+/** The light of the world, for the air. */
+const worldLight = ({ id, part, found }: Placed): string => `vec3 worldSun(vec3 p) { return ${id}sun(p); }\nvec3 worldSunColor(vec3 p) { return ${found.get('sunColor') === 'vec3' && formsIn(part.glsl, 'sunColor').some((form) => form.length === 0) ? `${id}sunColor()` : `${id}sun(p)`}; }\nvec3 worldSunWay(vec3 p) { return ${id}toSun(p); }\nvec3 worldFill(vec3 p, vec3 n) { return ${id}fill(p, n); }`
 
 /** The skins that a part or a film calls, by the names that they have there. What is no thing has no number of a place, and a film says which hit it is. */
 const wearing = (id: string, skins: readonly Worn[], kind: PartKind | 'film'): string => skins.map(({ key, skin }) => {

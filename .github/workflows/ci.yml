@@ -153,7 +153,7 @@ jobs:
               tests/tabletop-small-browser.test.ts
             # All tests of the parts take a processor about 15 minutes. These ones are the hooks of parts and of skins, and one skin.
             timeout --kill-after=10s 240s pnpm exec vitest run --maxWorkers 1 --reporter verbose tests/stage-parts-browser.test.ts \
-              -t 'same names|many places|light of its own|does not compile|by their names|goes along the grain|dark foot|streaks'
+              -t 'same names|many places|light of its own|does not compile|by their names|goes along the grain|dark foot|streaks|light of the world'
           ) &
           pid_parity=$!
           status=0

@@ -70,10 +70,40 @@ export function put(g: Grains, i: number, at: Vec3, tail: Vec3, light: Vec3, str
 export type Size = readonly [width: number, height: number]
 /** How a part makes itself in pixels of the stage, for overlay. */
 const STAGE = Symbol('on the stage')
-/** Air that is points alone, and how it is made over the stage. */
-export const airOf = (name: string, points: Record<string, ShaderPointsOptions>, onStage: (size: Size) => ShaderPart): ShaderPart => ({ name, kind: 'air', glsl: '', points, [STAGE]: { points, onStage } }) as ShaderPart
+/** Air, and how it is made over the stage. */
+export const airOf = (part: ShaderPart, onStage: (size: Size) => ShaderPart): ShaderPart => ({ ...part, [STAGE]: { part, onStage } }) as ShaderPart
+/** Half of the sides of a place: a number, all three, or two: x and y in a scene, and the two of the stage. */
+export function halvesOf(part: string, value: unknown, flat: boolean): Vec3 {
+    if (typeof value === 'number' && value >= 0 && Number.isFinite(value)) return [value, value, value]
+    if (!isPlace(value)) throw new Error(`${part}: wide is ${said(value)}. Give half of a side, or half of each side, such as [0.2, 0.1, 0]`)
+    return (value.length === 2 && !flat ? [value[0], value[1], 0] : inSpace(value)).map(Math.abs) as unknown as Vec3
+}
+/** One color. */
+export function lightIn(part: string, key: string, value: unknown): Vec3 {
+    const list = lightsOf(part, key, value)
+    if (list.length > 1) throw new Error(`${part}: ${key} has ${list.length} colors, and it has one. Give one, such as '#ffdca8'`)
+    return list[0]!
+}
+/** The times of a blow: one, or a list. */
+export function atTimes(part: string, value: unknown): number[] {
+    const list: readonly unknown[] = Array.isArray(value) ? value : [value]
+    if (list.length === 0) throw new Error(`${part}: at is an empty list. Give at least one time`)
+    const times = list.map((one) => seconds(part, 'at', one))
+    if (Array.isArray(value) && times.some((time) => time < 0)) throw new Error(`${part}: at is ${said(value)}. Give times of the film that are not under 0, such as at: [1, 2.5]${times.length === 3 ? `. A place is from: ${said(value)}` : ''}`)
+    return times
+}
+/** Each place with its time: as many of both, one time for all places, or many times at one place. */
+export function pairsOf(part: string, places: readonly Vec3[], times: readonly number[]): { at: Vec3; time: number }[] {
+    if (places.length !== times.length && places.length !== 1 && times.length !== 1) throw new Error(`${part}: from has ${places.length} points, and at has ${times.length} times. Give one time for each point, or one time, or one point${times.length === 3 ? `. A place is from: ${said(times)}` : ''}`)
+    if (places.length === 1) for (let i = 1; i < times.length; i++) if (!(times[i]! > times[i - 1]!)) throw new Error(`${part}: at is ${said(times)}. Give times of the film that rise, such as at: [1, 2.5]${times.length === 3 ? `. A place is from: ${said(times)}` : ''}`)
+    return Array.from({ length: Math.max(places.length, times.length) }, (_, i) => ({ at: places[i % places.length]!, time: times[i % times.length]! }))
+}
+/** A number, or a function of the time that gives one, now. */
+export const now_ = (value: number | ((time: number) => number), time: number): number => (typeof value === 'function' ? value(time) : value)
 /** The same part over the stage. A part of a film, and one with points that a film gave it, stays as it is. */
 export function onStage(part: ShaderPart, size: Size): ShaderPart {
-    const made = (part as { [STAGE]?: { points: ShaderPart['points']; onStage: (size: Size) => ShaderPart } })[STAGE]
-    return made && made.points === part.points ? { ...part, points: made.onStage(size).points! } : part
+    const made = (part as { [STAGE]?: { part: ShaderPart; onStage: (size: Size) => ShaderPart } })[STAGE]
+    if (!made || (['points', 'uniforms', 'glsl'] as const).some((key) => part[key] !== made.part[key])) return part
+    const { glsl, points, uniforms } = made.onStage(size)
+    return { ...part, glsl, ...(points ? { points } : {}), ...(uniforms ? { uniforms } : {}) }
 }

@@ -1,6 +1,6 @@
 /** Small things that fly: sparks, embers, spray, crumbs, snow, and dust that hangs in the light. */
 import { definePart, type ShaderPart } from '../stage'
-import { airOf, clamp, grainsOf, isFlat, lightsOf, mix, placeOf, placesIn, put, rnd, said, seconds, smooth, type Place, type Size } from './grains'
+import { airOf, clamp, grainsOf, halvesOf, isFlat, lightsOf, mix, placeOf, placesIn, put, rnd, said, seconds, smooth, type Place, type Size } from './grains'
 import { known, oneOf, within, type Vec3 } from './options'
 
 export interface FlyingDropsOptions {
@@ -8,7 +8,7 @@ export interface FlyingDropsOptions {
     kind?: 'embers' | 'sparks' | 'spray' | 'crumbs' | 'snow' | 'motes'
     /** Where they come from: a point, points, or a function of one of them and the time that it leaves. For snow and motes, the middle of the place that they fill. Defaults to 0, 0, 0, and to the middle of the stage. */
     from?: Place | readonly Place[] | ((index: number, time: number) => Place)
-    /** How wide the place is around each point, as a half of its sides. Snow and motes over the stage fill all of it. */
+    /** How wide the place is around each point, as a half of its sides: a number, [x, y, z], or [x, y]. Snow and motes over the stage fill all of it. */
     wide?: number | Place
     /** When they start, in seconds of the film. For sparks and spray, a list is many blows. Defaults to 0. */
     at?: number | readonly number[]
@@ -64,7 +64,7 @@ function make(options: FlyingDropsOptions, stage: Size | null): ShaderPart {
     const number = (key: 'count' | 'size' | 'strength' | 'reach' | 'life', value: number, low: number, high: number) => within('flyingDrops', key, options[key] ?? value, low, high)
     const size = number('size', 1, 0.05, 50) * K.size, light = number('strength', 1, 0, 100) * K.light, reach = number('reach', 0.5 * unit, 1e-6, 1e6), life = number('life', K.life, 0.05, 1000)
     const each = number('count', K.count, 1, 200_000), colors = lightsOf('flyingDrops', 'colors', options.colors ?? K.colors), wind = placeOf('flyingDrops', 'wind', options.wind ?? [0, 0, 0]), up = placeOf('flyingDrops', 'way', options.way ?? [0, 0, 1])
-    const wide: Vec3 = options.wide === undefined ? (fills ? (flat ? [0.54 * (stage?.[0] ?? 1920), 300, 0.56 * (stage?.[1] ?? 1080)] : [2.4, 2.4, 1.6]) : [0, 0, 0]) : typeof options.wide === 'number' ? [options.wide, options.wide, options.wide] : placeOf('flyingDrops', 'wide', options.wide).map(Math.abs) as unknown as Vec3
+    const wide: Vec3 = options.wide === undefined ? (fills ? (flat ? [0.54 * (stage?.[0] ?? 1920), 300, 0.56 * (stage?.[1] ?? 1080)] : [2.4, 2.4, 1.6]) : [0, 0, 0]) : halvesOf('flyingDrops', options.wide, flat)
     if (!Number.isInteger(each)) throw new Error(`flyingDrops: count is ${each}. Give a whole number, such as ${K.count}`)
     const listed = Array.isArray(options.at), times = (listed ? options.at : [options.at ?? 0]) as readonly number[], lasts = options.until !== undefined
     if (times.length === 0) throw new Error('flyingDrops: at is an empty list. Give at least one time')
@@ -127,5 +127,5 @@ function make(options: FlyingDropsOptions, stage: Size | null): ShaderPart {
             put(g, i, at, tail, color, bright * light, size * big * (kind === 'embers' ? mix(1, 0.6, gone) : 1))
         }
     }, { pixels: true, cover: K.cover, taper: kind === 'sparks' ? 0.8 : 0 })
-    return definePart(airOf('flyingDrops', { drops: points }, (all) => make(options, all)))
+    return definePart(airOf({ name: 'flyingDrops', kind: 'air', glsl: '', points: { drops: points } }, (all) => make(options, all)))
 }
