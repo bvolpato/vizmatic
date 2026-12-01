@@ -156,14 +156,23 @@ await renderPlates(new URL('./plates', import.meta.url), lake.plates, { width: 3
 ```
 
 ```js
-// In the film
-shader({ camera, exposure: day.uniforms.exposure, parts: [farWorld(lake.from(new URL('./plates/', import.meta.url))), coatFigure()] })
+// film.mjs
+import { film, shader } from 'vizmatic/stage'
+import { coatFigure, farWorld } from 'vizmatic/parts'
+import { day, lake } from './set.mjs'
+
+export default film({ fps: 30, bloom: 0 }, (s) => {
+    s.add(shader({ camera: { eye: [0.5, -8, 1.75], target: [0.4, 0, 2.2] }, exposure: day.uniforms.exposure, parts: [farWorld(lake.from(new URL('./plates/', import.meta.url))), coatFigure()] }))
+    s.wait(36)
+})
 ```
 
-- `seed` is other hills and trees. `gap: [9, 43]` is where the near wood is open, in meters from the middle, and `gap: null` is a wood with no gap. `town: true` is on the far shore behind the gap, and a number is another place. `season: 'autumn'` has red and gold leaves.
+- The pictures depend on the hours and not on their times. So in a film with a voice, `plates.mjs` can have `hours([[0, 'dawn'], [1, 'gold']])`, and the film the same hours at its cues.
+- A film can draw them itself, with `await renderPlates(...)` before its `export default`.
+- `seed` is other hills and trees. `gap: [9, 43]` is where the near wood is open, in meters from the middle, and `gap: null` is a wood with no gap. `town: true` is on the far shore behind the gap, and a number is another place there. `season: 'autumn'` has red and gold leaves.
 - An hour can have `mist` and `clouds`, from 0 to 1. Look toward the sun with `toSun: [-0.16, 0.95, 0.19]`, where y is away from the camera.
-- `renderPlates` draws each picture in about 2 seconds. A file that is there stays: `again: true` draws all of them, and `again: ['wood-dawn']` one.
-- `from(folder, { ... })` is the options of `farWorld`, with yours in place of them. Its camera was at `[0, -8, 1.6]` and looked along y. Stay near that place, and move to the side for depth.
+- `renderPlates` draws each picture in about 2 seconds. It stays until it is another one: each picture has in it from which values, GLSL, size and version of the library it was drawn. `again: ['wood-dawn']` draws one in any case, `version: false` keeps what another version drew, and `draw: false` only says what it would draw. Give each film a folder of its own. A picture of yours with the same name stays.
+- `from(folder, { ... })` is the options of `farWorld`, with yours in place of them. Its camera was at `[0, -8, 1.6]` and looked along y. Stay near that place, and move to the side for depth. Look up to 50 degrees to the sides: from there on, the pictures go over into the haze.
 
 Pictures of your own are `farWorld.plate({ camera, glsl, uniforms })` with `vec4 light(Ray ray)`, which gives a color and how much of it is there. A drawing of the stage is a picture too, as large as the frame, with its middle at 0, 0. Give `bright: 1` for drawings.
 

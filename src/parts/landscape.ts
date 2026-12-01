@@ -29,6 +29,8 @@ const KEYS: readonly (keyof LandscapeOptions)[] = ['hours', 'seed', 'gap', 'town
 const CAMERA = { eye: [0, -8, 1.6], lens: 1680, horizon: 390, size: [2560, 1080] } as const
 /** The distances: the sky, the far shore and the near shore. */
 const LAYERS = [['sky', 4000, SKY], ['hills', 452, HILLS], ['wood', 112, WOOD]] as const
+/** How far the two shores are from the camera, and how far to the side a picture shows the near one. */
+const NEAR = 120, FAR = 460, SIDE = 91
 /** How much mist lies on the water at the hours of the library. */
 const MIST: Readonly<Record<string, number>> = { night: 0.35, dawn: 0.9, day: 0.1, overcast: 0.4, gold: 0.22, dusk: 0.35 }
 type Light = Readonly<Record<string, unknown>>
@@ -39,8 +41,10 @@ export function landscape(options: LandscapeOptions, plate: (options: ShaderOpti
     const hours = hoursOf(who, options.hours), { gap = [9, 43], town = false } = options
     if (!hours) throw new Error(`${who}: hours is ${typeof options.hours === 'string' ? `'${String(options.hours)}'` : String(options.hours)}. Give the hours of the film, such as hours([[0, 'dawn'], [8, 'gold']])`)
     const seed = within(who, 'seed', options.seed ?? 1, -1000, 1000), season = oneOf(who, 'season', options.season ?? 'late', ['late', 'autumn'])
-    if (gap !== null && (!Array.isArray(gap) || gap.length !== 2 || !gap.every((v) => typeof v === 'number' && Number.isFinite(v)) || gap[1] - gap[0] < 4)) throw new Error(`${who}: gap is ${JSON.stringify(gap)}. Give where the wood is open, from and to in meters, such as [9, 43], or null for none`)
+    if (gap !== null && (!Array.isArray(gap) || gap.length !== 2 || !gap.every((v) => typeof v === 'number' && Number.isFinite(v)) || gap[1] - gap[0] < 4 || gap[0] < -SIDE || gap[1] > SIDE)) throw new Error(`${who}: gap is ${JSON.stringify(gap)}. Give where the wood is open, from and to in meters from -${SIDE} to ${SIDE}, such as [9, 43], or null for none`)
     if (typeof town !== 'boolean') within(who, 'town', town, -400, 400)
+    const seen = gap ? gap.map((v) => Math.round(v * FAR / NEAR)) as [number, number] : null
+    if (typeof town === 'number' && (!seen || town < seen[0] || town > seen[1])) throw new Error(`${who}: town is ${town}, and ${seen ? `through the gap one sees ${seen[0]} to ${seen[1]} m of the far shore` : 'with no gap the wood hides it'}. Give ${seen ? 'a place there, or true' : 'a gap, such as [9, 43]'}`)
     if (town === true && gap === null) throw new Error(`${who}: there is a town and no gap, so the wood hides it. Give a gap, such as [9, 43]`)
     // The hours by their names, each with its own light.
     const lights = new Map<string, Light>()
@@ -52,7 +56,7 @@ export function landscape(options: LandscapeOptions, plate: (options: ShaderOpti
         lights.set(name, light)
     })
     const mistOf = (light: Light, name: string): number => (light.mist as number | undefined) ?? MIST[name] ?? 0.3 * (light.fog as number)
-    const plates: Record<string, FilmDefinition> = {}, at = town === true ? (gap![0] + gap![1]) / 2 * 460 / 120 : town === false ? 0 : town
+    const plates: Record<string, FilmDefinition> = {}, at = town === true ? (gap![0] + gap![1]) / 2 * FAR / NEAR : town === false ? 0 : town
     for (const [name, light] of lights) for (const [layer, , glsl] of LAYERS) {
         const mist = mistOf(light, name)
         plates[`${layer}-${name}`] = plate({

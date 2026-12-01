@@ -18,7 +18,7 @@ export interface FarWorldOptions {
     light?: HourName | Hours
     /** A world that the pictures are behind, such as stillWater(): they are also in its mirror. Defaults to a ground in haze under the sky of the hour. */
     world?: ShaderPart
-    /** Where the camera of the pictures was. It looked along y, with no tilt. Defaults to [0, -8, 1.6]. */
+    /** Where the camera of the pictures was. It looked along y, with no tilt. A film can look up to 50 degrees to the sides: from there on, the pictures go over into the haze. Defaults to [0, -8, 1.6]. */
     eye?: Vec3
     /** How long its lens was. Defaults to 1680. */
     lens?: number
@@ -46,6 +46,14 @@ const KEYS: readonly (keyof FarWorldOptions)[] = ['layers', 'light', 'world', 'e
 const MOST = 5
 const said = (value: unknown): string => (typeof value === 'function' ? 'a function' : JSON.stringify(value)?.slice(0, 70) ?? String(value))
 const isPicture = (value: unknown): value is FarPicture => typeof value === 'string' || value instanceof URL || value instanceof Node
+
+/** The path of a file from its URL, also of a drive or of a server. A picture of the web or of data is its URL. */
+export function pathOf(url: URL): string {
+    if (['http:', 'https:', 'data:'].includes(url.protocol)) return url.href
+    if (url.protocol !== 'file:') throw new Error(`farWorld: a picture is ${url.href.slice(0, 60)}. Give a path, or a URL that begins with file:, https:, http: or data:`)
+    const path = decodeURIComponent(url.pathname)
+    return url.host ? `//${url.host}${path}` : path.replace(/^\/([A-Za-z]:)/, '$1')
+}
 
 /** Ground in haze, under the sky of the hour. */
 function ground(name: string, color: string, by: Hours): ShaderPart {
@@ -108,7 +116,7 @@ export function farWorld(options: FarWorldOptions = {}): ShaderPart {
     const framed = (src: FarPicture) => {
         const before = whole.get(src)
         if (before) return before
-        const path = src instanceof URL ? decodeURIComponent(src.pathname) : src, frame = new Node()
+        const path = src instanceof URL ? pathOf(src) : src, frame = new Node()
         frame.add(typeof path === 'string' ? image(path, { width: size[0], height: size[1] }) : path)
         frame.layoutBox = [-size[0] / 2, -size[1] / 2, size[0] / 2, size[1] / 2]
         const made = picture(frame, { texels })
@@ -119,7 +127,7 @@ export function farWorld(options: FarWorldOptions = {}): ShaderPart {
         const where = `farWorld: layer ${k}`
         if (!layer || typeof layer !== 'object') throw new Error(`${where} is ${said(layer)}. Give { at: 40, pictures: 'plates/hills.png' }`)
         for (const key of Object.keys(layer)) if (key !== 'at' && key !== 'pictures') throw new Error(`${where} has no ${key}. A layer has at and pictures`)
-        if (!(layer.at > eye[1])) throw new Error(`${where}: at is ${said(layer.at)}. Give how far back it stands, more than ${eye[1]}, which is the y of the eye`)
+        if (!Number.isFinite(layer.at) || !(layer.at > eye[1])) throw new Error(`${where}: at is ${typeof layer.at === 'number' ? String(layer.at) : said(layer.at)}. Give how far back it stands, more than ${eye[1]}, which is the y of the eye`)
         const { pictures } = layer, one = isPicture(pictures), named = one ? { all: pictures as FarPicture } : pictures as Readonly<Record<string, FarPicture>>
         if (!named || typeof named !== 'object') throw new Error(`${where}: pictures is ${said(pictures)}. Give the path of a picture, or one for each hour: { night: 'plates/night.png' }`)
         if (!one) {
@@ -137,13 +145,14 @@ export function farWorld(options: FarWorldOptions = {}): ShaderPart {
     }).sort((a, b) => b.at - a.at)
     // A picture of the sky is behind the sun, which is drawn in each frame: a picture cannot hold its light.
     const skies = list.filter(({ at }) => at > 1000).length
+    const wets = ripple > 0 && /\bvec3\s+ground\s*\(/.test(world?.glsl ?? '')
     if (layers.length > MOST) throw new Error(`farWorld: there are ${layers.length} layers, and it has room for ${MOST}. Two or three show how deep a world is`)
     if (names.length > 1) textures.turn = turn
     const base = world ?? ground(options.name ?? 'farWorld', options.ground ?? '#5c574d', by), airy = /\bvec4\s+air\s*\(/.test(base.glsl)
     if (/OfWorld\b|\bfarLight\b/.test(base.glsl)) throw new Error(`farWorld: ${base.name} already has pictures behind it. Give all layers to one farWorld`)
     const text = ['env', 'fill', 'sun', ...(airy ? ['air'] : [])].reduce((glsl_, name) => glsl_.replace(new RegExp(`\\b${name}\\b(?=\\s*\\()`, 'g'), `${name}OfWorld`), base.glsl)
     return definePart({
-        ...base, uniforms: { ...base.uniforms, ripple, rimLight: fromHours(by, (h) => [...h.low.map((v, i) => (0.55 * v + 0.45 * h.sky[i]!) * rim * (0.3 + 12 * h.lamps)), 1 + (h.toSun[1] > 0 ? 0.22 * rim * h.lamps / (0.32 * (0.2126 * h.sun[0] + 0.7152 * h.sun[1] + 0.0722 * h.sun[2]) + 0.002) : 0)] as unknown as Vec3), ...(skies > 0 ? { farSun: by.uniforms.toSun, farSunLight: by.uniforms.sun } : {}) }, textures: { ...base.textures, ...textures as ShaderPart['textures'] }, gives: [...base.gives ?? [], 'over'],
+        ...base, uniforms: { ...base.uniforms, rimLight: fromHours(by, (h) => [...h.low.map((v, i) => (0.55 * v + 0.45 * h.sky[i]!) * rim * (0.3 + 12 * h.lamps)), 1 + (h.toSun[1] > 0 ? 0.22 * rim * h.lamps / (0.32 * (0.2126 * h.sun[0] + 0.7152 * h.sun[1] + 0.0722 * h.sun[2]) + 0.002) : 0)] as unknown as Vec3), ...(skies > 0 ? { farSun: by.uniforms.toSun, farSunLight: by.uniforms.sun } : {}) }, textures: { ...base.textures, ...textures as ShaderPart['textures'] }, gives: [...base.gives ?? [], 'over'],
         glsl: `
 ${skies > 0 ? `        // The sun over a picture of the sky: a disc with a glow. A mirror sees it wide, as water that is not flat does.
         float mirror_ = 0.0;
@@ -165,9 +174,10 @@ ${sides === 'mirror' ? `                u.x = abs(mod(u.x + ${glsl(size[0] * 1.5
                 ${sides === 'mirror' ? '' : 'if (u.x > 0.0 && u.x < 1.0) '}{
                     // The size of a pixel comes from the distance, because a pixel next to this one can see something else.
                     vec2 gx = vec2(footprint(t) * k / FRAME.x, 0.0), gy = vec2(0.0, footprint(t) * k / FRAME.y);
-                    a = ${read};
+                    // To the sides, a picture that stands across the view is stretched, so it goes over into the haze of the world.
+                    a = ${read} * smoothstep(0.17, 0.50, r.direction.y / max(length(r.direction.xy), 1e-6));
                     sum = sum * (1.0 - a.a) + vec4(a.rgb * ${glsl(bright)}, a.a);
-                }${i === skies - 1 ? '\n                sum.rgb += sunIn(r.direction);' : ''}
+                }${i === skies - 1 ? '\n                sum.rgb += sunIn(r.direction) * smoothstep(0.17, 0.50, r.direction.y / max(length(r.direction.xy), 1e-6));' : ''}
             }
 `).join('')}            return sum;
         }
@@ -177,18 +187,18 @@ ${sides === 'mirror' ? `                u.x = abs(mod(u.x + ${glsl(size[0] * 1.5
         vec3 env(vec3 p, vec3 d, float rough) {
             vec3 c = envOfWorld(p, d, rough);
             if (rough > 0.45) return c;
-            // Water that moves breaks the picture in its mirror: lights are drawn out to the eye, and bands of wind go over it. It is a little darker.
+${wets ? `            // Water that moves breaks the picture in its mirror: lights are drawn out to the eye, and bands of wind go over it. It is a little darker.
             vec3 l = vec3(0.0);
-            bool wet = rough > 0.0 && rough < 0.03 && ripple > 0.0;
+            bool wet = rough > 0.0 && rough < 0.03;
             int many = wet ? 4 : 1;
             vec4 w = wet ? tile(vec3(p.x * 0.22, p.y * 1.1, 0.12 * time), 0.10) : vec4(0.0);
-${skies > 0 ? '            mirror_ = rough > 0.0 ? 1.0 : 0.0;\n' : ''}            for (int k = 0; k < many; k++) {
+` : ''}${skies > 0 ? '            mirror_ = rough > 0.0 ? 1.0 : 0.0;\n' : ''}${wets ? `            for (int k = 0; k < many; k++) {
                 vec3 to = d;
-                if (wet) to = normalize(vec3(d.x + ripple * 0.010 * w.w, d.y, max(abs(d.z + ripple * (0.030 * ((float(k) + random(51)) / 4.0 - 0.5) + 0.016 * w.y)), 1e-4)));
+                if (wet) to = normalize(vec3(d.x + ${glsl(ripple * 0.01)} * w.w, d.y, max(abs(d.z + ${glsl(ripple)} * (0.030 * ((float(k) + random(51)) / 4.0 - 0.5) + 0.016 * w.y)), 1e-4)));
                 l += over(Ray(p, to), 1e6, c);
             }
-            l *= (wet ? 1.0 - 0.16 * ripple : 1.0) / float(many);
-${skies > 0 ? '            mirror_ = 0.0;\n' : ''}            return mix(l, c, smoothstep(0.15, 0.45, rough));
+            l *= (wet ? ${glsl(1 - 0.16 * ripple)} : 1.0) / float(many);
+` : '            vec3 l = over(Ray(p, d), 1e6, c);\n'}${skies > 0 ? '            mirror_ = 0.0;\n' : ''}            return mix(l, c, smoothstep(0.15, 0.45, rough));
         }
         // The sky behind a thing lights its edges, and a moon is stronger on them, so that it is seen before a dark world.
         vec3 fill(vec3 p, vec3 n) { return fillOfWorld(p, n) + rimLight.rgb * smoothstep(-0.65, 0.35, n.y) * smoothstep(0.9, 0.2, n.z); }

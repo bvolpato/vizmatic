@@ -1,10 +1,12 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { cellPanel, farWorld, stillWater, thingGrid, type FarWorldOptions, type Landscape } from '../src/parts'
-import { HOURS, hours, rect, type ShaderNumbers, type ShaderPart } from '../src/stage'
-import { renderPlates } from '../src/stage/plates'
+import { encode } from 'fast-png'
+import { cellPanel, farWorld, stillWater, studio, thingGrid, type FarWorldOptions, type Landscape } from '../src/parts'
+import { pathOf } from '../src/parts/far-world'
+import { compileFilm, definePart, film, HOURS, hours, rect, shader, snap, type ShaderNumbers, type ShaderPart } from '../src/stage'
+import { numberOf, renderPlates, signed, textOf } from '../src/stage/plates'
 
 const read = <T>(value: unknown, time: number): T => (typeof value === 'function' ? value(time) : value) as T
 const inside = (part: ShaderPart, key: string, time: number) => (read<{ node: { children: unknown[] } }>(part.textures![key], time)).node.children[0]
@@ -30,11 +32,31 @@ describe('farWorld', () => {
         const light = hours([[0, 'night'], [10, 'day']]), pictures = { night: rect(9, 9), day: rect(9, 9) }, of = (layers: unknown, more: Partial<FarWorldOptions> = {}) => () => farWorld({ light, layers: layers as never, ...more })
         expect(of([{ at: 9, pictures: { night: rect(9, 9) } }])).toThrow(/layer 0 has no picture for "day". The hours of the film are night, day: give a picture for each/)
         expect(of([{ at: 9, pictures: { ...pictures, dusk: rect(9, 9) } }])).toThrow(/layer 0 has a picture for "dusk", which is no hour of the film/)
+        expect(of([{ at: Infinity, pictures }])).toThrow(/at is Infinity/)
         expect(of([{ at: -9, pictures }])).toThrow(/at is -9. Give how far back it stands, more than -8/)
         expect(of([{ at: 9, pictures }], { world: cellPanel({ values: [1] }) })).toThrow(/world is cellPanel, a thing. Give a world/)
         expect(of([{ at: 9, pictures }], { world: farWorld({ layers: [{ at: 9, pictures: rect(9, 9) }] }) })).toThrow(/already has pictures behind it/)
         expect(of(Array.from({ length: 6 }, (_, k) => ({ at: 9 + k, pictures })))).toThrow(/there are 6 layers, and it has room for 5/)
         expect(of([{ at: 9, pictures }], { horizont: 3 } as never)).toThrow(/there is no option horizont/)
+    })
+
+    it('rests where nothing moves: a still over a room is drawn one time, and one over water that moves is not', async () => {
+        const keys = async (part: ShaderPart) => { const compiled = await compileFilm(film({ width: 320, height: 180, fps: 30 }, (s) => { s.add(shader({ camera: { eye: [0, -8, 1], target: [0, 0, 1] }, parts: [part] })); s.wait(3) })); return [1, 2].map((t) => compiled.frame(t).ops.flatMap((op) => (op.kind === 'image' && op.image.gpu ? [op.image.gpu.key] : []))[0]) }
+        const pictures = rect(9, 9), hour = hours([[0, 'day']]), still = (world?: ShaderPart) => farWorld({ light: hour, layers: [{ at: 9, pictures }], ...(world ? { world } : {}) })
+        for (const part of [still(), still(studio()), still(studio({ light: hour }))]) { const [a, b] = await keys(part); expect(a, part.name).toBe(b) }
+        const [a, b] = await keys(still(stillWater()))
+        expect(a).not.toBe(b)
+        // Only water that breaks the pictures asks for the time, so a ripple of 0 rests where its water does.
+        const calm = definePart({ ...stillWater(), glsl: stillWater().glsl.replace(/\btime\b/g, '0.0') }), over = (ripple: number) => farWorld({ light: hour, layers: [{ at: 9, pictures }], world: calm, ripple })
+        const [c, d] = await keys(over(0)), [e, f] = await keys(over(1))
+        expect(c).toBe(d)
+        expect(e).not.toBe(f)
+    })
+
+    it('finds a file from its URL on each system', () => {
+        const of = (text: string) => pathOf(new URL(text))
+        expect(['file:///film/a%20b.png', 'file:///C:/film/a.png', 'file://server/share/a.png', 'https://example.org/a.png'].map(of)).toEqual(['/film/a b.png', 'C:/film/a.png', '//server/share/a.png', 'https://example.org/a.png'])
+        expect(() => of('ftp://example.org/a.png')).toThrow(/Give a path, or a URL that begins with file:, https:, http: or data:/)
     })
 
     it('keeps the name and the functions of the world that the pictures are behind', () => {
@@ -63,7 +85,9 @@ describe('farWorld.landscape', () => {
         const thick = (mist: number) => read<number>(farWorld.landscape({ hours: hours([[0, { hour: 'day', name: 'noon', mist }]]) }).from('plates').world!.uniforms!.thick, 1)
         expect([thick(0), thick(0.5), thick(1)].map((v) => Math.round(v * 1000) / 1000)).toEqual([0, 0.075, 0.3])
         expect(of({ hours: 'day' })).toThrow(/hours is 'day'. Give the hours of the film/)
-        expect(of({ gap: [20, 22] })).toThrow(/gap is \[20,22\]. Give where the wood is open, from and to in meters, such as \[9, 43\], or null/)
+        for (const gap of [[20, 22], [900, 950], [-120, 0]]) expect(of({ gap })).toThrow(/gap is .*Give where the wood is open, from and to in meters from -91 to 91, such as \[9, 43\], or null/)
+        expect(of({ town: 300 })).toThrow(/town is 300, and through the gap one sees 35 to 165 m of the far shore. Give a place there, or true/)
+        expect(of({ gap: null, town: 60 })).toThrow(/with no gap the wood hides it/)
         expect(of({ gap: null, town: true })).toThrow(/there is a town and no gap, so the wood hides it/)
         expect(of({ town: 900 })).toThrow(/town is 900. Give a number from -400 to 400/)
         expect(of({ season: 'winter' })).toThrow(/season is "winter". Give 'late' or 'autumn'/)
@@ -83,18 +107,67 @@ describe('renderPlates', () => {
             await expect(renderPlates(folder, { a: { glsl: '' } as never })).rejects.toThrow(/a is \{"glsl":""\}. Give farWorld\.plate/)
             await expect(renderPlates(folder, { a: plate }, { again: ['b'] })).rejects.toThrow(/again has "b", which is no picture/)
             expect(() => farWorld.plate({ glsl: '', exposure: 2 })).toThrow(/there is exposure. Leave it out/)
+            await expect(renderPlates(folder, { a: plate }, { width: 2.5 })).rejects.toThrow(/width is 2\.5/)
             await expect(readFile(join(folder, 'a.png'))).rejects.toThrow()
         } finally { await rm(folder, { recursive: true, force: true }) }
     })
 })
 
+describe('what a picture was drawn from', () => {
+    it('is in the picture: another seed, season, gap, town, hour or width is another picture, and a half of a file is none', async () => {
+        const folder = await mkdtemp(join(tmpdir(), 'vizmatic-plates-'))
+        try {
+            const day = hours([[0, 'day']]), set = (more: object = {}, light = day) => farWorld.landscape({ hours: light, ...more }).plates['wood-day']!, base = await numberOf(set(), 320)
+            expect(await numberOf(set(), 320)).toBe(base)
+            const others = await Promise.all([numberOf(set({ seed: 2 }), 320), numberOf(set({ season: 'autumn' }), 320), numberOf(set({ gap: [0, 20] }), 320), numberOf(set({ gap: null }), 320), numberOf(set({ town: true }), 320), numberOf(set({}, hours([[0, { hour: 'day', toSun: [0, 1, 0.3] }]])), 320), numberOf(set({}, hours([[0, { hour: 'day', fog: 1 }]])), 320), numberOf(set(), 321), numberOf(farWorld.landscape({ hours: day }).plates['sky-day']!, 320)])
+            expect(new Set([base, ...others]).size).toBe(others.length + 1)
+            const png = Buffer.from(encode({ width: 2, height: 2, channels: 4, depth: 8, data: new Uint8Array(16).fill(9) })), put = (bytes: Uint8Array) => writeFile(join(folder, 'w.png'), bytes), would = (more: object = {}) => renderPlates(folder, { w: set() }, { width: 320, draw: false, ...more }), version = JSON.parse(await readFile('package.json', 'utf8')).version as string
+            expect(await would()).toEqual(['w'])
+            await put(signed(png, `${base} ${version}`))
+            expect(await textOf(join(folder, 'w.png'))).toBe(`${base} ${version}`)
+            expect([await would(), await would({ width: 640 }), await would({ again: ['w'] })]).toEqual([[], ['w'], ['w']])
+            // Another version of the library can draw another picture.
+            await put(signed(png, `${base} 0.0.1`))
+            expect([await would(), await would({ version: false })]).toEqual([['w'], []])
+            await put(signed(png, `${others[0]!} ${version}`))
+            expect(await would({ version: false })).toEqual(['w'])
+            // A picture of an author stays. A half of one, and an empty file, do not.
+            await put(png)
+            expect(await would()).toEqual([])
+            for (const bytes of [png.subarray(0, 40), signed(png, `${base} ${version}`).subarray(0, -12), Buffer.alloc(0)]) { await put(bytes); expect(await would()).toEqual(['w']) }
+            expect(await readdir(folder)).toEqual(['w.png'])
+        } finally { await rm(folder, { recursive: true, force: true }) }
+    })
+
+    it('is as the library draws it for the example of the catalog: after a change, run pnpm catalog:update farWorld', async () => {
+        const at = (name: string) => readFile(`catalog/examples/plates/${name}-dawn.png`), before = await Promise.all(['sky', 'hills', 'wood'].map(at))
+        await import('../catalog/examples/farWorld')
+        for (const [k, name] of ['sky', 'hills', 'wood'].entries()) expect(before[k]!.equals(await at(name)), name).toBe(true)
+    }, 60_000)
+})
+
 describe('thingGrid', () => {
-    it('asks for the height of a few that grow at most three times for a frame, and not at each time of its shutter', () => {
+    it('has a box that no thing is higher than, at each rate of frames, also where they jump up and fall', () => {
+        for (const fps of [24, 25, 30, 50, 60]) {
+            const part = thingGrid({ count: [3, 1], high: (t, i) => 0.2 + snap(t, 0.31 + 0.137 * i, { life: 0.1 + 0.2 * i }) - snap(t, 1.43, { life: 0.1 }) })
+            for (let f = 0; f < 2 * fps; f++) {
+                const time = f / fps, top = Math.max(...Array.from(read<ShaderNumbers>(part.textures!.states, time).array).filter((_, k) => k % 4 === 0).slice(0, 3))
+                // A shutter asks for the box before and after the time of the frame.
+                for (const k of [-8, -4, -1, 0, 3, 8]) expect(read<number[][][]>(part.bounds, Math.max(0, time + k / 400))[0]![1]![2]!, `${fps} fps, frame ${f}, ${k} of 8`).toBeGreaterThanOrEqual(top)
+            }
+        }
+    })
+
+    it('asks for the height of a few that grow some times for a frame, and not at each time of its shutter', () => {
         let calls = 0
         const part = thingGrid({ count: 1000, high: (t) => { calls++; return 0.1 + 0.1 * t } })
         calls = 0
         for (let k = -8; k <= 8; k++) expect(read<number[][][]>(part.bounds, 2 + k / 1600)[0]![1]![2]).toBeGreaterThan(0.1 + 0.1 * (2 + k / 1600))
         expect(read<ShaderNumbers>(part.textures!.states, 2).array[0]).toBeCloseTo(0.3, 6)
-        expect(calls).toBeLessThanOrEqual(3000)
+        expect(calls).toBeLessThanOrEqual(10_000)
+        // In a film, a frame finds what the one before it asked for.
+        calls = 0
+        for (let f = 1; f <= 30; f++) for (let k = -8; k <= 8; k++) read(part.bounds, 2 + f / 30 + k / 1600)
+        expect(calls).toBeLessThanOrEqual(30 * 4000)
     })
 })

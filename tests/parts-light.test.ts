@@ -193,9 +193,12 @@ describe('cellPanel and thingGrid', () => {
         const [[, high]] = read<readonly (readonly (readonly number[])[])[]>(part.bounds, 0.5) as unknown as [[number[], number[]]]
         // The box is a little higher than the highest one, because a shutter asks for it at more than one time.
         expect(high[2]! / 6.5).toBeGreaterThan(1)
-        expect(high[2]! / 6.5).toBeLessThan(1.1)
-        expect(read<readonly (readonly number[][])[]>(part.bounds, 3)[0]![1]![2]! / 9).toBeLessThan(1.1)
+        expect(high[2]! / 6.5).toBeLessThan(1.2)
+        expect(read<readonly (readonly number[][])[]>(part.bounds, 3)[0]![1]![2]! / 9).toBeLessThan(1.2)
         // What is not there makes the box no higher.
+        const leaves = thingGrid({ count: 2, high: [1, 9], there: (t, i) => (i === 1 && t > 1 ? 0 : 1) }), topAt = (t: number) => read<readonly (readonly number[][])[]>(leaves.bounds, t)[0]![1]![2]!
+        expect(topAt(0.5)).toBeGreaterThan(9)
+        expect(topAt(3)).toBeLessThan(1.2)
         expect((thingGrid({ count: 2, high: [1, 9], there: [1, 0] }).bounds as unknown as readonly (readonly number[][])[])[0]![1]![2]).toBeCloseTo(1, 1)
     })
 })

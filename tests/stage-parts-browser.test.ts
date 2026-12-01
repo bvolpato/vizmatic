@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { decode } from 'fast-png'
@@ -717,6 +717,11 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('parts in a browser',
         const edge = async (at: number) => { const still = await stillOf(() => [far(at)], { camera: { eye: [2, -10, 0], target: [2, 0, 0], lens: 100 } }, 1.9); return Array.from({ length: 160 }, (_, x) => still.at(x, 70)[1]!).findIndex((g) => g > 128) }
         expect(Math.abs(await edge(0) - 60)).toBeLessThanOrEqual(1)
         expect(Math.abs(await edge(10) - 70)).toBeLessThanOrEqual(1)
+        // To the side, the pictures go over into the haze of the world, with no seam.
+        const white = farWorld({ world: dark(), light: 'day', eye: [0, -10, 0], lens: 100, size: [160, 90], bright: 1, layers: [{ at: 4000, pictures: rect(160, 90, { fill: '#ffffff', stroke: null }) }] }), side = async (yaw: number) => { const a = yaw * Math.PI / 180, still = await stillOf(() => [white], { camera: { eye: [0, -10, 0], target: [Math.sin(a), -10 + Math.cos(a), 0], lens: 400 } }, 1); return Array.from({ length: 160 }, (_, x) => still.at(x, 45)[1]!) }
+        expect(Math.min(...await side(30))).toBeGreaterThan(220)
+        expect(Math.max(...await side(95))).toBeLessThan(40)
+        for (const yaw of [65, 80, 95]) { const row = await side(yaw); for (let x = 1; x < 160; x++) expect(Math.abs(row[x]! - row[x - 1]!), `${yaw} degrees, ${x}`).toBeLessThan(14) }
         // Any number of hours, and a horizon that is not in the middle of the picture.
         const colors = ['#ff0000', '#00ff00', '#0000ff', '#ffff00', '#ff00ff', '#00ffff', '#ffffff'], many = hours(colors.map((_, k) => [k, { hour: 'day', name: `h${k}` }]) as never, { seconds: 0.2 })
         const of = (time: number, horizon = 0) => stillOf(() => [farWorld({ world: dark(), light: many, eye: [0, -10, 0], lens: 100, size: [160, 90], bright: 1, texels: 320, horizon, layers: [{ at: 0, pictures: Object.fromEntries(colors.map((color, k) => [`h${k}`, rect(160, 45, { fill: color, stroke: null }).at(0, 22.5)])) }] })], {}, time)
@@ -782,8 +787,13 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('parts in a browser',
         const { data, channels, width } = decode(await readFile(join(at, 'one.png'))), of = (x: number) => [...data.subarray((18 * 64 + x) * channels, (18 * 64 + x) * channels + 4)]
         expect([width, channels, of(8)[3]]).toEqual([64, 4, 0])
         near(of(56), [188, 255, 255, 255], 2)
-        // What is there stays.
+        // What is there stays, until its picture is another one. One that cannot be drawn leaves the old one.
         expect(await renderPlates(at, { one: plate, two: plate }, { width: 64 })).toEqual([])
+        const broken = farWorld.plate({ glsl: 'vec4 light(Ray ray) { return vec4(0.2, nothing, 0.6, 1.0); }', camera: { eye: [0, -8, 1], target: [0, 0, 1] } }, { size: [64, 36] }), before = await readFile(join(at, 'two.png'))
+        await expect(renderPlates(at, { two: broken }, { width: 64 })).rejects.toThrow(/renderPlates: .*two\.png: /)
+        expect((await readFile(join(at, 'two.png'))).equals(before)).toBe(true)
+        expect((await readdir(at)).sort()).toEqual(['one.png', 'two.png'])
+        expect(await renderPlates(at, { one: plate, two: farWorld.plate({ glsl: 'vec4 light(Ray ray) { return vec4(0.2, 0.4, 0.6, 1.0); }', camera: { eye: [0, -8, 1], target: [0, 0, 1] } }, { size: [64, 36] }) }, { width: 64 })).toEqual(['two'])
         expect(await renderPlates(at, { one: plate, two: plate }, { width: 64, again: ['two'] })).toEqual(['two'])
     }, 120_000)
 
