@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import type { CompiledFilm, CompileOverrides } from './stage'
-import { withParts } from './parts-entry'
+import { viewOfTables, withParts } from './parts-entry'
 
 export interface GpuFilmSource {
     file: string
@@ -36,14 +36,14 @@ export function loadEsbuild(): typeof import('esbuild') {
 export async function bundleGpuFilm(source: GpuFilmSource): Promise<Uint8Array> {
     const result = await loadEsbuild().build({
         entryPoints: [source.file], bundle: true, format: 'esm', target: 'es2022', platform: 'browser',
-        write: false, outfile: 'film.js', minify: true, logLevel: 'silent', jsx: 'automatic',
+        write: false, outfile: 'film.js', minify: true, logLevel: 'silent', jsx: 'automatic', define: viewOfTables(),
         plugins: [{
             name: 'vizmatic-gpu-film',
             setup(build) {
                 build.onResolve({ filter: /^vizmatic\/stage$/ }, () => ({ path: './engine/stage.js', external: true }))
                 withParts(build, './engine/stage.js')
                 build.onResolve({ filter: /^vizmatic(?:\/stage\/export)?$/ }, ({ path }) => ({
-                    errors: [{ text: `GPU films import vizmatic/stage and vizmatic/parts; ${path} requires the CPU backend.` }],
+                    errors: [{ text: `GPU films import vizmatic/stage, vizmatic/parts and vizmatic/tabletop; ${path} requires the CPU backend.` }],
                 }))
             },
         }],

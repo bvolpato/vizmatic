@@ -41,6 +41,8 @@ export const clock = {
     making: null as string | null,
     /** The seconds that the picture of a shader or of solids may be late, for one who looks at what is drawn over it. */
     late: 0,
+    /** The shaders whose tables a check asks for. */
+    tables: null as ReadonlySet<object> | null,
     /** What the JavaScript of a frame takes, for `vizmatic film --cost`, or null when nobody asks. */
     spent: null as null | Spent[],
 }

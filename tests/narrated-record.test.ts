@@ -7,6 +7,7 @@ import { filmHashes, lastWrite, movieState, readBuildRecord, recordPoster, write
 const tempDirs: string[] = []
 afterEach(async () => {
     delete process.env.NIGHT_SIZE
+    delete process.env.VIZMATIC_TABLETOP
     await Promise.all(tempDirs.splice(0).map((directory) => rm(directory, { recursive: true, force: true })))
 })
 
@@ -143,6 +144,10 @@ describe('a movie is current', () => {
         expect(await why(folder, more)).toBe('the variable NIGHT_SIZE changed')
         // The value is in the record as a hash: it can be a secret.
         expect((await readBuildRecord(folder, 'T'))!.film['the variable NIGHT_SIZE']).toMatch(/^[0-9a-f]{64}$/)
+        // The view of the tables is one for a whole build.
+        await build(folder, more)
+        process.env.VIZMATIC_TABLETOP = 'flat'
+        expect(await why(folder, more)).toBe('the variable VIZMATIC_TABLETOP is new')
     })
 
     it('only when it was one film all the time that it was built', async () => {

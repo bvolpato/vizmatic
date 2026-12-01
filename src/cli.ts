@@ -142,6 +142,13 @@ interface CheckArgs {
     emptySeconds?: number
     /** For film files: the characters a viewer reads in one second, for the motion scan. */
     readingSpeed?: number
+    /** For film files: with the motion scan, look for things that show for a few frames, and the seconds that one lasts at the most. */
+    flashes: boolean
+    flashSeconds?: number
+    /** For film files: draw the film small, and look at its pictures. */
+    pictureReport: boolean
+    /** For film files: the seconds that a picture may stay the same while the voice speaks, for the picture report. */
+    stillSeconds?: number
     /** For film files: the film plays one chapter at a time, so text that is up at a stop has time. */
     stepped: boolean
     /** For film files: who draws the solids. */
@@ -237,7 +244,7 @@ function usageText() {
   vizmatic narrated batch <folder of films> [--films <n>|auto] [--jobs <n>|auto] [--only <id ...>] [--changed] [--draft] [--check-only] [--json]
   vizmatic narrated gallery <folder of films> --out <folder> [--draft] [--copy] [--title <text>]
   vizmatic preview <file> [--port <n>] [--open]
-  vizmatic check <file> [--look midnight,paper] [--motion] [--content-top <px>] [--text-margin <px>] [--text-gap <part>] [--text-size <px>] [--empty-space <part>] [--empty-seconds <s>] [--reading-speed <n>] [--stepped] [--solids cpu|gpu] [--json]
+  vizmatic check <file> [--look midnight,paper] [--motion] [--content-top <px>] [--text-margin <px>] [--text-gap <part>] [--text-size <px>] [--empty-space <part>] [--empty-seconds <s>] [--reading-speed <n>] [--flashes] [--flash-seconds <s>] [--picture-report] [--still-seconds <s>] [--stepped] [--solids cpu|gpu] [--json]
   vizmatic film <file...> [--out <dir>] [--look midnight,paper] [--format mp4,webm,gif,png,svg] [--quality draft|standard|high|master]
                 [--backend auto|cpu|gpu] [--solids cpu|gpu] [--encoder auto|libx264|nvenc|videotoolbox|vaapi|qsv|amf]
                 [--dither|--no-dither] [--fps <n>] [--width <n>] [--motion-blur <n>] [--shutter <0-1>] [--range a:b] [--frame t[,t]] [--every <seconds>|shot]
@@ -273,6 +280,10 @@ Frames:
   --empty-space <part> turns on the rule for empty space: the largest part of the frame that may stay empty in one piece for 4 seconds. Try 0.5.
   --empty-seconds <s> sets how long that rectangle must stay empty. Defaults to 4. Use with --empty-space.
   With --motion, text that leaves before a viewer can read it is a warning. --reading-speed sets the characters per second. The default is 20, and 0 turns the rule off.
+  --flashes turns on --motion and the rule for flashes: a thing that comes back for a few frames after its scene, stays over a cut, or is there for a few frames only.
+  --flash-seconds <s> sets how long a flash lasts at the most. Defaults to 0.13. Use with --flashes.
+  --picture-report draws the film small, two pictures for each second, and reports a picture that stays the same while the voice speaks, a film with no dark side, and shots with nearly the same picture.
+  --still-seconds <s> sets how long a picture may stay the same there. Defaults to 4, and 0 turns the rule off. Use with --picture-report.
   --stepped is for a deck, which waits at each chapter: text that is up there has time.
   The catalog lists what a film or a figure can use, with parameters and an example that runs. Search it by meaning before you build an object.
 
@@ -383,6 +394,7 @@ const STAGE_ENTRIES = {
     stage: { bundle: 'stage', source: 'stage/index.ts' },
     'stage/export': { bundle: 'stage-export', source: 'stage-export.ts' },
     parts: { bundle: 'parts', source: 'parts.ts' },
+    tabletop: { bundle: 'tabletop', source: 'tabletop.ts' },
 } as const
 type StageEntry = keyof typeof STAGE_ENTRIES
 
@@ -417,6 +429,7 @@ function resolveFrameDependency(request: string): string | undefined {
         if (request === 'vizmatic/stage') return resolveStageEntry('stage')
         if (request === 'vizmatic/stage/export') return resolveStageEntry('stage/export')
         if (request === 'vizmatic/parts') return resolveStageEntry('parts')
+        if (request === 'vizmatic/tabletop') return resolveStageEntry('tabletop')
         if (request === 'react' || request.startsWith('react/')) return cliRequire.resolve(request)
     } catch {
         return undefined
@@ -1141,6 +1154,10 @@ async function parseCheckArgs(argv: string[]): Promise<CheckArgs> {
     let emptySpace: number | undefined
     let emptySeconds: number | undefined
     let readingSpeed: number | undefined
+    let flashes = false
+    let flashSeconds: number | undefined
+    let pictureReport = false
+    let stillSeconds: number | undefined
     let stepped = false
     let solids: 'cpu' | 'gpu' | undefined
 
@@ -1192,6 +1209,17 @@ async function parseCheckArgs(argv: string[]): Promise<CheckArgs> {
             if (!Number.isFinite(emptySeconds) || emptySeconds <= 0) throw new Error('--empty-seconds needs a positive number of seconds, such as 4 or 2. Use it with --empty-space')
         } else if (arg === '--stepped') {
             stepped = true
+        } else if (arg === '--flashes') {
+            // The rule looks at each frame.
+            flashes = motion = true
+        } else if (arg === '--flash-seconds') {
+            flashSeconds = Number(argv[++index])
+            if (!Number.isFinite(flashSeconds) || flashSeconds <= 0) throw new Error('--flash-seconds needs the seconds that a flash lasts at the most, such as 0.13. Use it with --flashes')
+        } else if (arg === '--picture-report') {
+            pictureReport = true
+        } else if (arg === '--still-seconds') {
+            stillSeconds = Number(argv[++index])
+            if (!Number.isFinite(stillSeconds) || stillSeconds < 0) throw new Error('--still-seconds needs the seconds that a picture may stay the same while the voice speaks, such as 4. Use it with --picture-report. 0 turns the rule off')
         } else if (arg === '--reading-speed') {
             readingSpeed = Number(argv[++index])
             if (!Number.isFinite(readingSpeed) || readingSpeed < 0) throw new Error('--reading-speed needs a number of characters per second, such as 20. 0 turns the rule off')
@@ -1203,7 +1231,10 @@ async function parseCheckArgs(argv: string[]): Promise<CheckArgs> {
     }
 
     if (inputs.length === 0) usage()
-    return { inputs, themes, background, json, looks, explicitTheme, motion, contentTop, textMargin, textGap, textSize, emptySpace, emptySeconds, readingSpeed, stepped, solids }
+    // An option that does nothing without its switch hides a mistake.
+    if (flashSeconds !== undefined && !flashes) throw new Error('--flash-seconds needs --flashes, which looks for things that show for a few frames')
+    if (stillSeconds !== undefined && !pictureReport) throw new Error('--still-seconds needs --picture-report, which looks at the pictures of the film')
+    return { inputs, themes, background, json, looks, explicitTheme, motion, contentTop, textMargin, textGap, textSize, emptySpace, emptySeconds, readingSpeed, flashes, flashSeconds, pictureReport, stillSeconds, stepped, solids }
 }
 
 async function findFrameFiles(inputs: string[]): Promise<string[]> {
@@ -1997,7 +2028,7 @@ async function checkCommandWithArgs(args: CheckArgs) {
             const looks = args.looks.length > 0 ? args.looks : looksForThemes(args.themes, args.explicitTheme)
             const module = imported.value
             try {
-                const filmReports = await checkFilmFile(file, async () => module, looks, { motion: args.motion, contentTop: args.contentTop, textMargin: args.textMargin, textGap: args.textGap, textSize: args.textSize, emptySpace: args.emptySpace, emptySeconds: args.emptySeconds, readingSpeed: args.readingSpeed, stepped: args.stepped, solids: args.solids })
+                const filmReports = await checkFilmFile(file, async () => module, looks, { motion: args.motion, contentTop: args.contentTop, textMargin: args.textMargin, textGap: args.textGap, textSize: args.textSize, emptySpace: args.emptySpace, emptySeconds: args.emptySeconds, readingSpeed: args.readingSpeed, flashes: args.flashes, flashSeconds: args.flashSeconds, pictureReport: args.pictureReport, stillSeconds: args.stillSeconds, stepped: args.stepped, solids: args.solids })
                 filmReports.forEach((filmReport, index) => {
                     const mergedDiagnostics = [...diagnostics, ...filmReport.diagnostics]
                     const ok = filmReport.ok && !diagnostics.some((diagnostic) => diagnostic.severity === 'error')

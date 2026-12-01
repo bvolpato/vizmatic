@@ -10,6 +10,7 @@ import { drawnDim } from './light'
 import { beginPainting, lightPixels } from './light-picture'
 import { pixelDataUri, textureLayers, type PixelImage, type TextureLayer } from './pixels'
 import { encloses } from './enclose'
+import type { ShaderTable } from './shader'
 
 const clockNow = () => clock.now
 
@@ -53,6 +54,8 @@ export interface ImageOp {
      */
     readonly dim?: number
     readonly backdrop?: Rgba
+    /** The tables that the GLSL of a shader reads, for a check that asks for them. */
+    readonly tables?: readonly ShaderTable[]
 }
 
 /** Marks that are one picture. The picture is made first, then blurred, then cut by its matte, then drawn with its alpha and its blend. */

@@ -36,7 +36,7 @@ npm install vizmatic
    npx vizmatic check intro.ts --json
    npx vizmatic check intro.ts --motion --text-gap 0.3 --text-size 26 --empty-space 0.5 --json
    ```
-   `--motion` scans every frame for crossfade collisions (`film.text_overlap`), blank gaps (`film.blank`), and flashes too short to read (`film.text_brief`). Pass `--content-top 200` when a pinned heading stays visible, `--stepped` for chapter decks, and `--look midnight,paper` to verify multiple looks.
+   `--motion` scans every frame for crossfade collisions (`film.text_overlap`), blank gaps (`film.blank`), and text that leaves too fast to read (`film.text_brief`). `--flashes` turns it on too, and finds things that flash for some frames at a border (`film.flash`). `--picture-report` draws a film of pictures small, and reports stretches where nothing changes while the voice speaks, a film with no dark side, and shots with the same picture. Pass `--content-top 200` when a pinned heading stays visible, `--stepped` for chapter decks, and `--look midnight,paper` to verify multiple looks.
 4. Inspect rendered stills and contact sheets visually before full video encoding:
    ```bash
    npx vizmatic film intro.ts --frame 2,5.5,9,12 --width 1280 --out stills
@@ -139,6 +139,7 @@ If any answer fails, revise the layout and inspect fresh renders. Return generat
 
 - "Explain this math, proof, or optimization" -> film (`vizmatic/stage`) with `axes`, `plane`, `projectionMark`, `tex`, `morphMatching`, or `scene3d`, driven by `s.value` and `dynamic`.
 - "Teach this topic with voiceover" -> narrated film (`npx vizmatic new <name> --template narrated`). Follow `references/lessons.md`.
+- "Explain how this works so that anybody understands it" -> film with `tabletop` from `vizmatic/tabletop`: text, numbers, tables, bars and a machine as things on a table. Follow `references/tabletop.md`.
 - "Animate a systems trace, queue, or protocol" -> film with `lanes`, `pipeline`, `requestQueue`, `ringBuffer`, `boundary`, `stateGrid`, `bitField`, `eventLog`, `terminal`, or `connector.send`.
 - "Animate a model, tokenizer, or eval table" -> film with `layerStack`, `tokens`, `attentionMatrix`, `heatmap`, `matrixProduct`, `barChart`, `scatter`, `tree`, or `table`.
 - "Examine claims, quotes, or history" -> film with `passage`, `quote`, `quotePair`, `dateLine`, `tagTrack`, and `sceneKit`.
@@ -154,5 +155,6 @@ If any answer fails, revise the layout and inspect fresh renders. Return generat
 - `references/films.md`: stage engine rules, relational layout, worked `examples/films/` index, domain object patterns, and check codes.
 - `references/shaders.md`: `shader`, pictures from GLSL that a GPU draws, with the library of GLSL.
 - `references/parts.md`: worlds, things, people and skins for `shader({ parts })`, from `vizmatic/parts`, with no GLSL of your own. Look here before you write a room, water, blocks with words, bells or a person in GLSL, and before you write wood, metal, stone, brick, tiles, paper or fire on paper.
+- `references/tabletop.md`: explainers from plain things in stage pixels, from `vizmatic/tabletop`, with a flat view to test what the film teaches and a solid view for the film.
 - `references/lessons.md`: planning, checked teaching helpers, phrase-synced narration, motion scanning, and delivery verification.
 - `references/patterns.md`: TSX figure component selection, bare vs module frames, Mermaid/D2 import, and timeline animations.

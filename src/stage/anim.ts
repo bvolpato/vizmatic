@@ -1346,6 +1346,8 @@ export function flowStream(
 /** A number on the timeline. Read `.value` inside `dynamic` and `update` to drive anything. */
 export class Value {
     readonly track: Track<number>
+    /** The shot whose function made it. It changes nothing of the film there. */
+    private readonly making = clock.making
     constructor(initial: number) {
         this.track = new Track(initial)
     }
@@ -1356,7 +1358,7 @@ export class Value {
 
     /** Set at the current point on the timeline. */
     set(value: number): this {
-        notInShot(() => 'a value of the timeline')
+        if (this.making === null || this.making !== clock.making) notInShot(() => 'a value of the timeline')
         this.track.step(clock.now, value)
         return this
     }

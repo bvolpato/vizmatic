@@ -131,6 +131,54 @@ npx vizmatic check lesson.ts --text-size 26 --empty-space 0.5
 npx vizmatic check lesson.ts --empty-space 0.5 --empty-seconds 2
 ```
 
+`--flashes` turns on the rule `film.flash`, and `--motion` with it. The rule reports a thing that is on the screen for 0.13 seconds or less, which is 3 frames of 24 to 30 in a second. A viewer cannot read it, and sees that something was there. `--flash-seconds <s>` sets how long a flash lasts at the most. The rule is off by default, because a lamp that flickers on purpose can look the same. It reports these cases:
+
+- A thing comes back after it left: `The text "the note" comes back for 2 frames (0.07 s), 0.5 s after it left.` The usual cause is a thing that lives longer than the border of its scene. The thing was there for 0.27 seconds or more, it left 1.5 seconds before at the most, and it does not come again in one second. Another thing came that stays: in the second before it left, as in a crossfade, or between the two.
+- A thing shows before it comes, with the same limits. Between the two, another thing left.
+- A thing stays for some frames after a cut. A cut is the frame in which one picture of the size of the frame takes the place of another. Two pictures that fade into each other are no cut, and shots of an inset are not either.
+- A shot is that short. Short shots in a row are a montage, and they are not reported.
+- A picture of a twentieth of the frame or more, such as a `shader`, is there for that time and at no other time. Short pictures in a row, as in a flip book, are not reported.
+- The stage is bare for that time between two pictures of the size of the frame that do not fade. A longer gap is `film.blank`.
+
+A thing is a node, a mark of a `dynamic` drawing, or a row of a table that the GLSL of a `shader` reads. The rule has these limits:
+
+- A mark of a `dynamic` drawing goes by its words or its shape, and its place. So a mark that moves has no long life, and the old picture is not found while it moves. 6 marks or more must come back at one time, because one mark can come to its place again on its way. After a cut, one mark is enough. A drawing of more than 1,500 marks in one frame is a cloud, and the rule does not follow it.
+- A table is a texture of `numbers` with rows of three or four, or a list of vectors in the uniforms, with 16,384 numbers at the most. The check looks at a table four times in one second, when it makes the picture. It reads it in each frame only for 2.5 seconds after 8 rows or more left. 8 rows or more must come back at one time, and the table must have 8 rows more then. For tables, the rule does not find a thing that shows before it comes.
+- What is behind a picture of the size of the frame is not on the screen.
+- A thing that came three times is a blink, such as a cursor. A thing that a verb such as `fadeIn` or `flash` shows or hides in these frames is meant. So is a thing of a line of texts, of a row of like marks or of a group whose others stay over the cut, and a text that another one takes the place of.
+- A white picture of two frames on a cut is reported also when it is meant: the rule cannot know that. So is a lamp that goes off and blinks one time more, when another thing came while it was off.
+
+On five films that were measured, the rule added a tenth or less to the processor time of the check: 13.9 to 14.8 seconds, 13.2 to 14.6, 34.8 to 37.5, 40 to 39.5, and 148 to 150.
+
+The rule does not find these flashes, because a thing that is meant looks the same:
+
+- A label that comes back over a ground that stays, where nothing else came.
+- A thing that comes back over a next picture that only moves, such as a `dynamic` drawing in which each mark moves.
+- A label that stays after a cut between pictures with no ground of the size of the frame.
+- A label that stays after a cut while another text of its line stays, such as a page number.
+- A label that comes some frames before a cut and stays.
+
+```bash
+npx vizmatic check film.ts --flashes
+```
+
+A narrated film asks for the rule in the `check` list of its `film.json`: `"check": ["--flashes"]`.
+
+`--picture-report` draws the film small, two pictures for each second of it and one in the middle of each shot, and looks at them. A picture is 96 pixels wide. Three rules come with it, and each one gives a warning:
+
+- `film.still_picture`: the picture stays the same for 4 seconds or more while the voice speaks. The voice is where the film has captions, and a silence of one second does not end it. A picture stays the same when less than 0.2% of it, which is a square of 64 pixels at 1920 by 1080, changes its brightness by more than 6%. Each picture is compared with the first one of the stretch, so a slow move adds up. `--still-seconds <s>` sets the time, and 0 turns the rule off. A film with no captions has no such finding. A lesson whose diagram waits for the voice has many of them.
+- `film.flat_light`: more than a third of the film has no dark side. A picture has a dark side when a twentieth of it is darker than 35% of white. The message gives the part of the film and its longest stretch. A film on a white page has this finding, and a film of less than 2 seconds has none.
+- `film.same_shots`: more than three shots have nearly the same picture. The message names the shots and their times. A shot is one that the film names, a scene of its chapters, or a part in which the same GPU pictures are there. The rule compares the middles of the shots, on a grid of 16 by 9 cells.
+
+The report costs little for a film of marks: 2 to 4 seconds for a film of ten minutes. The GPU pictures of a film need a browser with a GPU. A machine with no GPU draws them with its processor, which takes about one second for each picture, and some seconds more for each program. The noise of these pictures is the same at each time, so a picture at rest does not change. The report is for the command line only: `checkFilm` draws no pixels, and no function of the package gives the report.
+
+An option that does nothing without its switch, such as `--still-seconds` without `--picture-report`, stops the check with a message.
+
+```bash
+npx vizmatic check film.ts --picture-report
+npx vizmatic check film.ts --flashes --picture-report --still-seconds 6
+```
+
 ### vizmatic film
 
 Export a film. See [Exporting](exporting.md) for the options.
@@ -196,7 +244,7 @@ npx vizmatic narrated stills my-film --scene answer
 | `loudness` | How loud the mix is, as a broadcast meter hears it: the film, its true peak, and the music under the voice in each scene, with what to change. `--movie` measures the rendered movie after its codec, and `--draft` the draft. It takes `--json`, and it fails when something is outside [the target](narrated-films.md#how-loud-the-film-is). |
 | `score` | Compose the score of `score.json`, locked to the words of the voice. It puts the moments of the plan on the beat, says how far each one moved, and writes the WAV of the music. |
 | `draft` | A timing with estimated times and no sound. It never replaces a measured timing. |
-| `check` | The layout check, with `--motion`, `--json`, `--content-top`, `--text-margin`, `--reading-speed` and `--stepped`. |
+| `check` | The layout check, with `--motion`, `--json`, `--content-top`, `--text-margin`, `--reading-speed`, `--flashes`, `--flash-seconds`, `--picture-report`, `--still-seconds` and `--stepped`. |
 | `cost` | How long one frame takes, what takes the time, and how long the render takes, with `--scene`, `--frame`, `--range`, `--every`, `--quality`, `--width`, `--most-cost` and `--json`. |
 | `poster` | `poster.png`, from `scenes/poster.ts` or from the moment that the film names. `--frame` and `--width` choose another moment and size. |
 | `stills`, `sheet` | One full-size still for each beat, and contact sheets. `--scene <id,...>` builds only those scenes. |
@@ -251,7 +299,7 @@ npx vizmatic catalog still requestQueue --out stills --width 1280
 
 ### vizmatic looks and vizmatic objects
 
-List the looks and the object library. `objects` also lists the [parts](parts.html) of `vizmatic/parts`. Use `--json` in scripts and agents: it has what each part is, its shortest call, and notes to read before you use it.
+List the looks and the object library. `objects` also lists the [parts](parts.html) of `vizmatic/parts` and the [tabletop](tabletop.html) of `vizmatic/tabletop`. Use `--json` in scripts and agents: it has what each part is, its shortest call, and notes to read before you use it.
 
 ```bash
 npx vizmatic looks --json
