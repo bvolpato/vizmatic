@@ -1,23 +1,23 @@
 /** Many small things that go from one shape to another one: letters, drawings, lists of points. */
 import { definePart, letters, Node, type LettersOptions, type Path, type ShaderPart, type ShaderShape } from '../stage'
-import { airOf, clamp, grainsOf, inSpace, isFlat, lightsOf, mix, placeOf, put, rnd, smooth, type Place } from './grains'
-import { isVec, known, within, type Vec3 } from './options'
+import { airOf, clamp, grainsOf, inSpace, isFlat, isPlace, lightsOf, mix, placeOf, put, rnd, said, seconds, smooth, type Place, type Size } from './grains'
+import { known, within, type Vec3 } from './options'
 
 export interface SwarmStop {
     /** A word, letters(...), a drawing or a path, which are filled, or points, or a function of one of the many. */
     shape: string | ShaderShape | Node | Path | Float32Array | readonly Place[] | ((index: number, count: number) => Place)
-    /** When it is there, in seconds of the film. The first one is there from its start. */
-    at?: number
-    /** When it starts to leave for the next one. Defaults to 1.4 s before that is there. */
+    /** When it is there, in seconds of the film. The first one is there from its start, and has none. */
+    arrive?: number
+    /** When it starts to leave for the next one, not before it is there. Defaults to 1.4 s before the next one is there. */
     leave?: number
-    /** Where the middle of it is. Letters look to -y, or are on the stage. */
+    /** Where the middle of it is: [x, y, z], where letters look to -y, or [x, y] of the stage for overlay. Defaults to 0, 0, 0.2, and to the middle of the stage. */
     to?: Place
     /** How high letters and drawings are, in units of the scene: a capital of a word. Defaults to 0.3, and to 150 on the stage. */
     size?: number
     /** Turned around z, in radians. */
     turn?: number
     /** The color, or the colors from the left to the right. */
-    color?: string | readonly string[]
+    colors?: string | readonly string[]
     /** How bright it is, as a factor. Defaults to 1. */
     strength?: number
 }
@@ -30,7 +30,7 @@ export interface SwarmOptions {
     size?: number
     /** How far they swing out on their way, as a factor. 0 is a straight way. Defaults to 1. */
     swirl?: number
-    /** How much they hide of what is behind them, from 0, which is light, to 1, which is paint. Defaults to 0.6. */
+    /** How much they hide of what is behind them, from 0, which is light, to 1, which is paint. Defaults to 0.9, so that they are seen in a bright room too. */
     cover?: number
     /** The font of the words, its weight, and the rest of the options of letters. */
     letters?: Omit<LettersOptions, 'size' | 'fat' | 'detail'>
@@ -39,7 +39,7 @@ export interface SwarmOptions {
 }
 
 const NAMES: readonly (keyof SwarmOptions)[] = ['stops', 'count', 'size', 'swirl', 'cover', 'letters', 'seed']
-const OF_STOP: readonly (keyof SwarmStop)[] = ['shape', 'at', 'leave', 'to', 'size', 'turn', 'color', 'strength']
+const OF_STOP: readonly (keyof SwarmStop)[] = ['shape', 'arrive', 'leave', 'to', 'size', 'turn', 'colors', 'strength']
 
 /** Places all over the inside of a shape, in rows, and how wide each is. */
 function fillOf(shape: ShaderShape, count: number, seed: number): { at: [number, number][]; step: number } {
@@ -67,43 +67,55 @@ function fillOf(shape: ShaderShape, count: number, seed: number): { at: [number,
 }
 
 /**
- * Thousands of small things that go from one shape to the next one in one unbroken motion: `swarm({ stops: [{ shape: 'key' }, { shape: 'value', at: 3 }] })`.
+ * Thousands of small things that go from one shape to the next one in one unbroken motion: `swarm({ stops: [{ shape: 'key' }, { shape: 'value', arrive: 3 }] })`.
  * Each has a place of its own in each shape, and those that are side by side fly together.
  */
 export function swarm(options: SwarmOptions = {}): ShaderPart {
+    return make(options, null)
+}
+
+function make(options: SwarmOptions, stage: Size | null): ShaderPart {
     known('swarm', options, NAMES)
-    const { stops = [{ shape: 'from' }, { shape: 'to', at: 2 }], seed = 1 } = options, count = within('swarm', 'count', options.count ?? 7000, 1, 200_000), size = within('swarm', 'size', options.size ?? 1, 0.02, 50), swirl = within('swarm', 'swirl', options.swirl ?? 1, 0, 20), cover = within('swarm', 'cover', options.cover ?? 0.6, 0, 1)
+    const { stops = [{ shape: 'from' }, { shape: 'to', arrive: 2 }], seed = 1 } = options, count = within('swarm', 'count', options.count ?? 7000, 1, 200_000), size = within('swarm', 'size', options.size ?? 1, 0.02, 50), swirl = within('swarm', 'swirl', options.swirl ?? 1, 0, 20), cover = within('swarm', 'cover', options.cover ?? 0.9, 0, 1)
     if (!Number.isInteger(count)) throw new Error(`swarm: count is ${count}. Give a whole number, such as 7000`)
-    if (!Array.isArray(stops) || stops.length === 0) throw new Error(`swarm: stops is ${JSON.stringify(stops) ?? String(stops)}. Give at least one, such as [{ shape: 'key' }, { shape: 'value', at: 3 }]`)
+    if (!Array.isArray(stops) || stops.length === 0) throw new Error(`swarm: stops is ${said(stops)}. Give at least one, such as [{ shape: 'key' }, { shape: 'value', arrive: 3 }]`)
+    // One stop on the stage is a swarm on the stage.
+    const flat = stage !== null || stops.some((stop) => isFlat(stop?.to))
     const made = stops.map((stop, n) => {
         const who = `stop ${n}`
-        if (!stop || typeof stop !== 'object') throw new Error(`swarm: ${who} is ${JSON.stringify(stop) ?? String(stop)}. Give { shape: 'word', at: 3 }`)
+        if (!stop || typeof stop !== 'object') throw new Error(`swarm: ${who} is ${said(stop)}. Give { shape: 'word', arrive: 3 }`)
         for (const key of Object.keys(stop)) if (!OF_STOP.includes(key as keyof SwarmStop)) throw new Error(`swarm: ${who} has no ${key}. A stop has ${OF_STOP.join(', ')}`)
-        const { shape } = stop, flat = isFlat(stop.to), middle = placeOf('swarm', `to of ${who}`, stop.to ?? [0, 0, 0.2]), tall = within('swarm', `size of ${who}`, stop.size ?? (flat ? 150 : 0.3), 1e-9, 1e6), turn = within('swarm', `turn of ${who}`, stop.turn ?? 0, -100, 100), c = Math.cos(turn), s = Math.sin(turn)
-        const at = n === 0 ? -Infinity : within('swarm', `at of ${who}`, stop.at, -1e6, 1e6)
+        const { shape } = stop, middle = placeOf('swarm', `to of ${who}`, stop.to ?? (flat ? [0, 0] : [0, 0, 0.2])), tall = within('swarm', `size of ${who}`, stop.size ?? (flat ? 150 : 0.3), 1e-9, 1e6), turn = within('swarm', `turn of ${who}`, stop.turn ?? 0, -100, 100), c = Math.cos(turn), s = Math.sin(turn)
+        const points = shape instanceof Float32Array || Array.isArray(shape) && shape.length > 0 && shape.every(isPlace), drawn = typeof shape === 'string' || shape instanceof Node || !!shape && typeof shape === 'object' && ('kind' in shape ? shape.kind === 'shape' : Array.isArray(shape) && shape.length > 0 && shape.every((ring) => !!ring && typeof ring === 'object' && 'p' in ring))
+        if (typeof shape !== 'function' && !points && !drawn) throw new Error(`swarm: the shape of ${who} is ${said(shape)}. Give a word, letters('key'), a drawing, a list of points, or a function (i, n) => [x, y, z]`)
+        if (n === 0 && stop.arrive !== undefined) throw new Error(`swarm: stop 0 has arrive, and the first one is there from its start. Leave it out, or give leave`)
+        if (n === stops.length - 1 && stop.leave !== undefined) throw new Error(`swarm: ${who} is the last one, and has leave. Give the next stop, or leave it out`)
+        const arrive = n === 0 ? -Infinity : seconds('swarm', `arrive of ${who}`, stop.arrive)
         let local: Vec3[], step: number
-        if (typeof shape === 'function') { local = Array.from({ length: count }, (_, i) => placeOf('swarm', `shape of ${who}`, shape(i, count))); step = 0 } else if (shape instanceof Float32Array || Array.isArray(shape) && (isVec(shape[0]) || isFlat(shape[0]))) {
-            const list = shape instanceof Float32Array ? Array.from({ length: Math.floor(shape.length / 3) }, (_, i): Vec3 => [shape[i * 3]!, shape[i * 3 + 1]!, shape[i * 3 + 2]!]) : (shape as readonly Place[]).map(inSpace)
+        if (typeof shape === 'function') { local = Array.from({ length: count }, (_, i) => placeOf('swarm', `shape of ${who}`, shape(i, count))); step = 0 } else if (points) {
+            const list: Vec3[] = shape instanceof Float32Array ? Array.from({ length: Math.floor(shape.length / 3) }, (_, i): Vec3 => [shape[i * 3]!, shape[i * 3 + 1]!, shape[i * 3 + 2]!]) : (shape as readonly Place[]).map(inSpace)
             if (list.length === 0) throw new Error(`swarm: the shape of ${who} has no points. Give at least one`)
             local = Array.from({ length: count }, (_, i) => list[Math.floor(i * list.length / count)]!)
             step = 0
         } else {
-            const { at: places, step: wide } = fillOf(typeof shape === 'object' && 'kind' in shape && shape.kind === 'shape' ? shape : letters(shape as string, { ...options.letters, size: tall }), count, seed + n)
+            const { at: places, step: wide } = fillOf(typeof shape === 'object' && 'kind' in shape && shape.kind === 'shape' ? shape as ShaderShape : letters(shape as string, { ...options.letters, size: tall }), count, seed + n)
             local = places.map(([x, z]): Vec3 => [x, 0, z])
             step = wide
         }
         const box = [0, 1, 2].map((k) => [local.reduce((v, p) => Math.min(v, p[k]!), Infinity), local.reduce((v, p) => Math.max(v, p[k]!), -Infinity)]), room = Math.max(...box.map(([a, b]) => b! - a!), 1e-6)
         // Points have no size of their own: they are as large as the room for each.
-        if (step === 0) { const [a, b] = box.map(([low, high]) => high! - low!).sort((p, q) => q - p); step = Math.max(Math.sqrt(a! * b! / count), 0.004 * room) }
-        const colors = lightsOf('swarm', `color of ${who}`, stop.color ?? ['#ffe2a8', '#ffb35a']), tint = (x: number): Vec3 => { const v = clamp((x - box[0]![0]!) / Math.max(1e-9, box[0]![1]! - box[0]![0]!)) * (colors.length - 1), k = Math.min(Math.max(0, colors.length - 2), Math.floor(v)); return [0, 1, 2].map((q) => mix(colors[k]![q]!, colors[Math.min(colors.length - 1, k + 1)]![q]!, v - k)) as unknown as Vec3 }
+        if (step === 0) { const [a, b] = box.map(([low, high]) => high! - low!).sort((p, q) => q - p); step = Math.max(Math.sqrt(a! * b! / count), 0.004 * room, 0.03 * tall) }
+        const colors = lightsOf('swarm', `colors of ${who}`, stop.colors ?? ['#ffd08a', '#ff8a24']), tint = (x: number): Vec3 => { const v = clamp((x - box[0]![0]!) / Math.max(1e-9, box[0]![1]! - box[0]![0]!)) * (colors.length - 1), k = Math.min(Math.max(0, colors.length - 2), Math.floor(v)); return [0, 1, 2].map((q) => mix(colors[k]![q]!, colors[Math.min(colors.length - 1, k + 1)]![q]!, v - k)) as unknown as Vec3 }
         // Those that are side by side in one shape are side by side in the next one, with some that mix.
         const order = local.map((p, i) => [p[0] + 0.35 * p[2] + 0.3 * p[1] + 0.16 * room * (rnd(seed, i, 30 + n) - 0.5), i] as const).sort((a, b) => a[0] - b[0]).map(([, i]) => i)
-        return { at, leave: stop.leave, step, room, colors: order.map((i) => tint(local[i]![0])), strength: within('swarm', `strength of ${who}`, stop.strength ?? 1, 0, 100), places: order.map((i): Vec3 => { const [x, y, z] = local[i]!; return [middle[0] + x * c - y * s, middle[1] + x * s + y * c, middle[2] + z] }) }
+        return { arrive, leave: stop.leave, step, room, colors: order.map((i) => tint(local[i]![0])), strength: within('swarm', `strength of ${who}`, stop.strength ?? 1, 0, 100), places: order.map((i): Vec3 => { const [x, y, z] = local[i]!; return [middle[0] + x * c - y * s, middle[1] + x * s + y * c, middle[2] + z] }) }
     })
-    for (let n = 1; n < made.length; n++) if (!(made[n]!.at > made[n - 1]!.at)) throw new Error(`swarm: stop ${n} is there at ${made[n]!.at} s, and the one before it at ${made[n - 1]!.at} s. Give times that rise`)
+    for (let n = 1; n < made.length; n++) if (!(made[n]!.arrive > made[n - 1]!.arrive)) throw new Error(`swarm: stop ${n} is there at ${made[n]!.arrive} s, and the one before it at ${made[n - 1]!.arrive} s. Give times that rise`)
     const legs = made.slice(1).map((to, n) => {
-        const from = made[n]!, soonest = from.at === -Infinity ? -Infinity : from.at, leave = from.leave === undefined ? Math.max(soonest, to.at - 1.4) : within('swarm', `leave of stop ${n}`, from.leave, -1e6, to.at - 1e-3), wide = Math.max(1.2 * to.places.reduce((v, p, i) => v + Math.hypot(...[0, 1, 2].map((k) => p[k]! - from.places[i]![k]!)), 0) / count, 0.45 * Math.max(to.room, from.room))
-        return { from, to, leave, takes: to.at - leave, wide }
+        const from = made[n]!, leave = from.leave === undefined ? Math.max(from.arrive, to.arrive - 1.4) : seconds('swarm', `leave of stop ${n}`, from.leave, from.arrive)
+        if (!(leave < to.arrive)) throw new Error(`swarm: stop ${n} leaves at ${leave} s, and the next one is there at ${to.arrive} s. Give a leave before that`)
+        const wide = Math.max(1.2 * to.places.reduce((v, p, i) => v + Math.hypot(...[0, 1, 2].map((k) => p[k]! - from.places[i]![k]!)), 0) / count, 0.45 * Math.max(to.room, from.room))
+        return { from, to, leave, takes: to.arrive - leave, wide }
     })
     const backward = [...legs].reverse()
     const where = (i: number, time: number): { p: Vec3; u: number; leg: typeof legs[number] | null; stop: typeof made[number] } => {
@@ -121,5 +133,5 @@ export function swarm(options: SwarmOptions = {}): ShaderPart {
             put(g, i, p, far, color, mix(a.strength, b.strength, u) * glint * (0.95 + 0.9 * h), size * step * mix(0.6, 0.36, smooth(0, 0.5, h)))
         }
     }, { cover, taper: 0.4 })
-    return definePart(airOf('swarm', { grains: points }))
+    return definePart(airOf('swarm', { grains: points }, (all) => make(options, all)))
 }

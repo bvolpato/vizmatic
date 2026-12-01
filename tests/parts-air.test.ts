@@ -1,6 +1,8 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { flyingDrops, overlay, stream, studio, swarm, type FlyingDropsOptions, type StreamOptions } from '../src/parts'
 import { film, compileFilm, rect, shader, type ShaderPart, type ShaderPointsOptions } from '../src/stage'
+import type { GpuPicture } from '../src/stage/gpu-picture'
+import type { ShaderData } from '../src/stage/gpu-shader'
 
 type Vec3 = [number, number, number]
 const read = <T>(value: unknown, time: number): T => (typeof value === 'function' ? value(time) : value) as T
@@ -97,8 +99,8 @@ describe('stream', () => {
 
     it('stops at what cannot be', () => {
         for (const [options, said] of [
-            [{ path: [[0, 0, 0], [1, 0, 0]], from: [0, 0, 0] }, /there is a path, and from or to/], [{ path: [[0, 0, 0]] }, /path is .* Give at least two points/], [{ from: [[0, 0, 0], [1, 0, 0]], to: [[0, 0, 1], [0, 0, 2], [0, 0, 3]] }, /2 points in from and 3 in to/],
-            [{ from: [1, 0, 0], to: [1, 0, 0] }, /starts and ends at one point/], [{ at: 2, arrive: 1 }, /arrive is 1/], [{ amount: [1, 2] }, /amount has 2 numbers, and there is 1 way/], [{ values: [] }, /values is \[\]/], [{ values: [1], colors: ['#ff0000'] }, /colors has 1. Give two/], [{ colors: ['nope'] }, /colors has "nope", which is no color/], [{ to: 'x' }, /to is "x"/], [{ widht: 1 }, /there is no option widht/],
+            [{ path: [[0, 0, 0], [1, 0, 0]], from: [0, 0, 0] }, /there is a path, and from or to/], [{ path: [[0, 0, 0]] }, /path is .* Give at least two points/], [{ path: [-400, 0] }, /path is \[-400,0\]\. Give at least two points/], [{ path: [0, 0, 1] }, /Give at least two points/], [{ at: [0, 0, 1] }, /at is \[0,0,1\]\. Give a time/], [{ amount: 96 }, /amount is 96\. Give a number from 0 to 20/], [{ from: Array.from({ length: 900 }, (_, i) => [0, 0, i]), to: [9, 0, 0], values: [1, 2, 3, 4, 5, 6, 7, 8] }, /900 ways with 8 values are 7200 threads, and 6000 are the most/], [{ from: [[0, 0, 0], [1, 0, 0]], to: [[0, 0, 1], [0, 0, 2], [0, 0, 3]] }, /2 points in from and 3 in to/],
+            [{ from: [1, 0, 0], to: [1, 0, 0] }, /starts and ends at one point/], [{ at: 2, arrive: 1 }, /arrive is 1, which is before 2/], [{ amount: [1, 2] }, /amount has 2 numbers, and there is 1 way/], [{ values: [] }, /values is \[\]/], [{ values: [1], colors: ['#ff0000'] }, /colors has 1. Give two/], [{ colors: ['nope'] }, /colors has "nope", which is no color/], [{ to: 'x' }, /to is "x"/], [{ widht: 1 }, /there is no option widht/],
         ] as [never, RegExp][]) expect(() => stream(options)).toThrow(said)
     })
 })
@@ -146,15 +148,107 @@ describe('flyingDrops', () => {
     })
 
     it('stops at what cannot be', () => {
-        for (const [options, said] of [[{ kind: 'rain' }, /kind is "rain"/], [{ count: 1.5 }, /count is 1.5. Give a whole number/], [{ from: [1] }, /from is/], [{ way: [0, 0, 0] }, /way is 0, 0, 0/], [{ at: [] }, /at is an empty list/], [{ colour: '#fff' }, /there is no option colour/], [{ reach: -1 }, /reach is -1/]] as [never, RegExp][]) expect(() => flyingDrops(options)).toThrow(said)
+        for (const [options, said] of [[{ kind: 'rain' }, /kind is "rain"/], [{ count: 1.5 }, /count is 1.5. Give a whole number/], [{ from: [1] }, /from is/], [{ way: [0, 0, 0] }, /way is 0, 0, 0/], [{ at: [] }, /at is an empty list/], [{ kind: 'sparks', at: [0.2, 0, 0.1] }, /at is \[0\.2,0,0\.1\]\. Give times of the film that rise.* A place is from: \[0\.2,0,0\.1\]/], [{ kind: 'sparks', at: [-1, 0, 1] }, /A place is from/], [{ kind: 'crumbs', at: [1, 5] }, /crumbs have one start/], [{ kind: 'sparks', at: [0, 4], until: 5 }, /sparks with until have one start/], [{ kind: 'sparks', until: -1 }, /until is -1, which is before 0/], [{ kind: 'sparks', until: Infinity }, /sparks are a number of things/], [{ colour: '#fff' }, /there is no option colour/], [{ reach: -1 }, /reach is -1/]] as [never, RegExp][]) expect(() => flyingDrops(options)).toThrow(said)
         expect(() => there(flyingDrops({ clock: () => NaN }), 'drops', 1)).toThrow(/clock gives NaN at 1.00 s/)
+        expect(() => there(flyingDrops({ from: ((i: number) => (i === 0 ? [0, 0, 0] : undefined)) as never }), 'drops', 1)).toThrow(/what from gives at .* s is undefined\. Give a point/)
+        for (const kind of ['embers', 'snow'] as const) expect(() => flyingDrops({ kind, until: Infinity })).not.toThrow()
+    })
+})
+
+describe('what an author sees', () => {
+    const mean = (list: readonly number[]) => list.reduce((a, b) => a + b, 0) / list.length, sum3 = (v: Vec3) => v[0] + v[1] + v[2]
+
+    it('stream: the bow, the width, the colors, the strength and the seed', () => {
+        const of = (options: StreamOptions) => there(stream({ from: [0, 0, 0], to: [10, 0, 0], width: 0.5, at: 0, arrive: 1, weave: 0, ...options }), 'threads', 3), middle = (options: StreamOptions) => mean(of(options).filter(({ at }) => Math.abs(at[0] - 5) < 0.5).map(({ at }) => at[2]))
+        for (const bow of [-0.3, 0, 0.4]) expect(middle({ bow })).toBeCloseTo(10 * bow, 0)
+        expect(mean(of({ bow: [0, 3, 0] }).filter(({ at }) => Math.abs(at[0] - 5) < 0.5).map(({ at }) => at[1]))).toBeCloseTo(3, 0)
+        const wide = (options: StreamOptions) => most(of({ bow: 0, ...options }).map(({ at }) => Math.abs(at[2])))
+        expect(wide({ width: 2 }) / wide({ width: 0.5 })).toBeCloseTo(4, 1)
+        // From one side to the other one, each color.
+        const sides = of({ bow: 0, width: 4, colors: ['#ff0000', '#00ff00', '#0000ff'] }).filter(({ at }) => Math.abs(at[0] - 5) < 1).sort((a, b) => a.at[2] - b.at[2]), third = Math.floor(sides.length / 5), first = [0, 1, 2].map((c) => mean(sides.slice(0, third).map(({ light }) => light[c]!))), last = [0, 1, 2].map((c) => mean(sides.slice(-third).map(({ light }) => light[c]!)))
+        expect([first.indexOf(most(first)), last.indexOf(most(last))].sort()).toEqual([0, 2])
+        expect(mean(of({ strength: 2 }).map(({ light }) => sum3(light))) / mean(of({}).map(({ light }) => sum3(light)))).toBeCloseTo(2, 5)
+        expect(of({ seed: 2 })[40]!.at).not.toEqual(of({})[40]!.at)
+        // It lights what it goes by.
+        expect(stream().points!.lamps).toMatchObject({ shown: false })
+        expect(stream().points!.lamps!.reach).toBeGreaterThan(0.2)
+        expect(stream({ light: 0 }).points!.lamps).toBeUndefined()
+    })
+
+    it('stream: each value has a thread, also of many, of little and of many ways', () => {
+        const blue = (options: StreamOptions, n: number) => there(stream({ colors: ['#0000ff', '#ff0000'], weave: 0, at: 0, arrive: 1, ...options, values: Array.from({ length: n }, (_, i) => (i === n - 2 ? -1 : 0.1)) }), 'threads', 3).filter(({ light }) => light[2] > 0 && light[0] === 0)
+        for (const n of [3, 8, 26, 40, 64]) { expect(blue({}, n).length, `${n}`).toBeGreaterThan(0); expect(blue({ amount: 0.04 }, n).length, `${n}`).toBeGreaterThan(0) }
+        const ways = blue({ from: Array.from({ length: 128 }, (_, i): Vec3 => [0, 0, 5 * i]), to: [100, 0, 0], bow: 0, width: 0.2 }, 4)
+        expect(new Set(ways.filter(({ tail }) => tail[0] < 0.1).map(({ tail }) => Math.round(tail[2] / 5))).size).toBe(128)
+    })
+
+    it('drops: the wind, the place, the life, the colors, the size and the strength', () => {
+        const of = (options: FlyingDropsOptions, t: number) => there(flyingDrops(options), 'drops', t), x = (options: FlyingDropsOptions, t = 0.4) => mean(of({ kind: 'sparks', ...options }, t).map(({ at }) => at[0]))
+        expect(x({ wind: [3, 0, 0] }) - x({})).toBeCloseTo(3 * 0.385, 1)
+        const spread = (wide: number) => most(of({ kind: 'embers', wide, reach: 0.001 }, 3).map(({ at }) => Math.abs(at[0])))
+        expect(spread(2)).toBeGreaterThan(1.7)
+        expect(spread(2)).toBeLessThan(2.1)
+        expect(of({ kind: 'sparks', life: 4 }, 2).length).toBeGreaterThan(20)
+        expect(of({ kind: 'sparks' }, 2)).toEqual([])
+        const red = of({ kind: 'sparks', colors: ['#ff0000', '#00ff00'] }, 0.2).map(({ light }) => [light[0] > 0, light[1] > 0, light[2] > 0].join())
+        expect(new Set(red)).toEqual(new Set(['true,false,false', 'false,true,false']))
+        const one = of({ kind: 'sparks' }, 0.2), two = of({ kind: 'sparks', size: 3, strength: 2 }, 0.2)
+        expect(two[5]!.size / one[5]!.size).toBeCloseTo(3, 4)
+        expect(sum3(two[5]!.light) / sum3(one[5]!.light)).toBeCloseTo(2, 4)
+        // Snow ends, and its place can move.
+        expect(of({ kind: 'snow', until: 5 }, 4.9).length).toBeGreaterThan(500)
+        expect(of({ kind: 'snow', until: 5 }, 7)).toEqual([])
+        for (const t of [0, 5]) { const list = of({ kind: 'snow', from: (_, time) => [10 * time, 0, 0], wide: [1, 1, 1] }, t).map(({ at }) => at[0]); expect(Math.abs(mean(list) - 10 * t)).toBeLessThan(0.15); expect(most(list.map((v) => Math.abs(v - 10 * t)))).toBeLessThan(1.1) }
+    })
+
+    it('swarm: turned, swung out, its colors, its light and how it hides', () => {
+        const bar = (options: object = {}, swirl = 1) => swarm({ count: 300, swirl, stops: [{ shape: (i, n) => [i / n - 0.5, 0, 0], to: [0, 0, 0], leave: 0, ...options }, { shape: (i, n) => [i / n - 0.5, 0, 0], to: [4, 0, 0], arrive: 2 }] }), at = (part: ShaderPart, t: number) => there(part, 'grains', t)
+        expect(most(at(bar({ turn: Math.PI / 2 }), -1).map(({ at: p }) => Math.abs(p[1])))).toBeCloseTo(0.5, 1)
+        const out = (swirl: number) => most(at(bar({}, swirl), 1).map(({ at: p }) => Math.hypot(p[1], p[2])))
+        expect(out(0)).toBeLessThan(1e-6)
+        expect(out(2) / out(1)).toBeCloseTo(2, 5)
+        const list = at(bar({ colors: ['#ff0000', '#0000ff'] }), -1).sort((a, b) => a.at[0] - b.at[0])
+        expect([list[0]!.light[2] / list[0]!.light[0] < 0.1, list.at(-1)!.light[0] / list.at(-1)!.light[2] < 0.1]).toEqual([true, true])
+        expect(sum3(at(bar({ strength: 3 }), -1)[7]!.light) / sum3(at(bar(), -1)[7]!.light)).toBeCloseTo(3, 5)
+        expect([swarm().points!.grains!.cover, swarm({ cover: 0.2 }).points!.grains!.cover]).toEqual([0.9, 0.2])
+        // Also one point is seen, and one stop on the stage is a swarm on the stage.
+        expect(at(swarm({ count: 9, stops: [{ shape: [[0, 0, 0]] }] }), 0)[0]!.size).toBeGreaterThan(0.002)
+        const flat = at(swarm({ count: 300, stops: [{ shape: 'key', to: [-300, 0] }, { shape: 'value', arrive: 2 }] }), 3).map(({ at: p }) => p[2])
+        expect(most(flat) - Math.min(...flat)).toBeGreaterThan(120)
+    })
+
+    it('overlay: good places with none given, and none of the grain of the film', async () => {
+        const pictures = async (make: () => ShaderPart, options: object = {}, aspect: '16:9' | '9:16' = '16:9') => { const compiled = await compileFilm(film({ aspect, fps: 10, shader: { grain: 0.1, vignette: 0.6 } }, (s) => { s.add(overlay(make(), options)); s.wait(20) })); return (t: number) => compiled.frame(t).ops.find((op) => op.kind === 'image')!.image.gpu as GpuPicture<ShaderData> }
+        const box = (picture: GpuPicture<ShaderData>) => { const list = picture.data.points.flatMap(({ at, size }) => Array.from({ length: at.length / 3 }, (_, i) => [at[i * 3]!, at[i * 3 + 2]!, size.length === 1 ? size[0]! : size[i]!] as const)).filter(([, , size]) => size > 0); return [0, 1].map((c) => [Math.min(...list.map((p) => p[c]!)), Math.max(...list.map((p) => p[c]!))]) as [[number, number], [number, number]] }
+        for (const aspect of ['16:9', '9:16'] as const) {
+            const [x, z] = box((await pictures(() => flyingDrops({ kind: 'snow' }), {}, aspect))(3)), w = aspect === '16:9' ? 960 : 540, h = 1500 - w
+            expect([x[0] < -w * 0.95, x[1] > w * 0.95, z[0] < -h * 0.95, z[1] > h * 0.95, x[1] < 1.4 * w], aspect).toEqual([true, true, true, true, true])
+        }
+        const line = box((await pictures(() => stream()))(3)), word = box((await pictures(() => swarm({ count: 400 })))(0.1))
+        expect(line[0][1] - line[0][0]).toBeGreaterThan(800)
+        expect(word[1][1] - word[1][0]).toBeGreaterThan(120)
+        expect((await pictures(() => stream()))(3).develop).toMatchObject({ grain: 0, vignette: 0 })
+        expect(() => overlay(stream({ from: [-0.5, 0, 0], to: [0.5, 0, 0] }))).toThrow(/over the stage, it is 1\.1 pixels long/)
         expect(() => overlay(studio())).toThrow(/part 0 is studio, a world. Give air/)
+        expect(() => overlay({ name: 'fog', kind: 'air', glsl: 'vec4 through(Ray r, float t) { return vec4(0.0); }' })).toThrow(/part 0 is fog, which has through/)
+        // On the stage, y goes down, also for a floor.
+        const low = there(flyingDrops({ kind: 'crumbs', from: [0, 0], floor: 200 }), 'drops', 2).map(({ at }) => at[2])
+        expect([Math.min(...low), low.filter((v) => v < -190).length > 20]).toEqual([-200, true])
+    })
+
+    it('a picture where all is over is one picture', async () => {
+        const camera = { eye: [0, -3, 1], target: [0, 0, 0] } as const, ways = { sparks: () => shader({ camera, parts: [studio(), flyingDrops({ kind: 'sparks' })] }), stream: () => shader({ camera, parts: [studio(), stream({ until: 2 })] }), dark: () => overlay(flyingDrops({ kind: 'sparks' })), light: () => overlay(stream({ until: 2 }), { over: 'light' }) }
+        for (const [name, make] of Object.entries(ways)) {
+            const compiled = await compileFilm(film({ width: 320, height: 180, fps: 30 }, (s) => { s.add(make()); s.wait(20) })), key = (t: number) => (compiled.frame(t).ops.find((op) => op.kind === 'image')!.image.gpu as GpuPicture).key
+            expect(key(10), name).toBe(key(10.1))
+            expect(key(0.3), name).not.toBe(key(0.4))
+        }
     })
 })
 
 describe('swarm', () => {
     it('fills a shape evenly, and goes to the next one with no jump', () => {
-        const part = swarm({ count: 1000, stops: [{ shape: rect(2, 1, { stroke: null, fill: '#ffffff' }), size: 1, to: [0, 0, 5] }, { shape: rect(1, 3, { stroke: null, fill: '#ffffff' }), size: 3, to: [10, 0, 5], at: 4, leave: 2 }], swirl: 0.5 }), at = (t: number) => there(part, 'grains', t).map((one) => one.at)
+        const part = swarm({ count: 1000, stops: [{ shape: rect(2, 1, { stroke: null, fill: '#ffffff' }), size: 1, to: [0, 0, 5], leave: 2 }, { shape: rect(1, 3, { stroke: null, fill: '#ffffff' }), size: 3, to: [10, 0, 5], arrive: 4 }], swirl: 0.5 }), at = (t: number) => there(part, 'grains', t).map((one) => one.at)
         for (const [t, x, w, h] of [[0, 0, 2, 1], [2, 0, 2, 1], [4, 10, 1, 3], [9, 10, 1, 3]] as const) {
             const list = at(t)
             expect(list.length).toBe(1000)
@@ -171,13 +265,14 @@ describe('swarm', () => {
     })
 
     it('takes words, points and functions, and has the colors of each', () => {
-        const part = swarm({ count: 300, stops: [{ shape: 'I', color: '#ff0000' }, { shape: [[1, 2, 3], [4, 5, 6]], at: 1, to: [0, 0, 0], color: '#0000ff' }, { shape: (i, n) => [i / n, 0, 0], at: 3, to: [0, 0, 1] }] }), list = (t: number) => there(part, 'grains', t)
+        const part = swarm({ count: 300, stops: [{ shape: 'I', colors: '#ff0000' }, { shape: [[1, 2, 3], [4, 5, 6]], arrive: 1, to: [0, 0, 0], colors: '#0000ff' }, { shape: (i, n) => [i / n, 0, 0], arrive: 3, to: [0, 0, 1] }] }), list = (t: number) => there(part, 'grains', t)
         expect(list(-1).every(({ light }) => light[0] > 0 && light[2] === 0)).toBe(true)
         for (const { at, light } of list(1.2)) { expect(Math.min(far(at, [1, 2, 3]), far(at, [4, 5, 6]))).toBeLessThan(1e-5); expect(light[2] > 0 && light[0] < 1e-6).toBe(true) }
         expect(list(5).every(({ at }) => Math.abs(at[2] - 1) < 1e-5)).toBe(true)
     })
 
     it('stops at what cannot be', () => {
-        for (const [options, said] of [[{ stops: [] }, /stops is \[\]/], [{ stops: [{ shape: 'a' }, { shape: 'b' }] }, /at of stop 1 is undefined/], [{ stops: [{ shape: 'a' }, { shape: 'b', at: 2 }, { shape: 'c', at: 1 }] }, /Give times that rise/], [{ stops: [{ shape: [] }] }, /./], [{ stops: [{ shape: 'a', when: 2 }] }, /stop 0 has no when/], [{ count: 0 }, /count is 0/]] as [never, RegExp][]) expect(() => swarm(options)).toThrow(said)
+        for (const [options, said] of [[{ stops: [] }, /stops is \[\]/], [{ stops: [{ shape: 'a' }, { shape: 'b' }] }, /arrive of stop 1 is undefined. Give a time/], [{ stops: [{ shape: 'a' }, { shape: 'b', arrive: 2 }, { shape: 'c', arrive: 1 }] }, /Give times that rise/], [{ stops: [{ shape: 'a', when: 2 }] }, /stop 0 has no when/], [{ stops: [{ shape: 'a', arrive: 1 }] }, /stop 0 has arrive/], [{ stops: [{ shape: 'a' }, { shape: 'b', arrive: 2, leave: 3 }] }, /stop 1 is the last one, and has leave/], [{ stops: [{ shape: 'a', leave: 3 }, { shape: 'b', arrive: 2 }] }, /stop 0 leaves at 3 s/], [{ stops: [{ shape: 'a' }, { shape: 'b', arrive: 3, leave: 2 }, { shape: 'c', arrive: 5 }] }, /leave of stop 1 is 2, which is before 3/],
+            ...[undefined, [], [1, 2, 3], ['a', 'b'], 7, {}].map((shape) => [{ stops: [{ shape }] }, /the shape of stop 0 is .*Give a word/]), [{ count: 0 }, /count is 0/]] as [never, RegExp][]) expect(() => swarm(options)).toThrow(said)
     })
 })

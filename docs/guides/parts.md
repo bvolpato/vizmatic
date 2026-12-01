@@ -222,10 +222,10 @@ export default film({ fps: 30, bloom: 0 }, (s) => {
 | Air | What it is |
 |---|---|
 | `stream({ from, to, path, amount, width, colors, values, at, arrive, until, bow, weave })` | Light that runs from one place to another one. `amount` is how wide it is, and a list is the share of each way. `values` are bands of threads: the color says the sign of a number, and the light how large it is. Its head is there at `arrive`, and from `until` on its tail leaves. Many points can come together in one, and one can go to many. |
-| `swarm({ stops: [{ shape, at, leave, to, size, color }] })` | Thousands of small things that go from one shape to the next one. A shape is a word, a drawing, points, or a function `(i, n)` that says the place of one of them, so that numbers become bars. |
+| `swarm({ stops: [{ shape, arrive, leave, to, size, colors }] })` | Thousands of small things that go from one shape to the next one. A shape is a word, a drawing, points, or a function `(i, n)` that says the place of one of them, so that numbers become bars. |
 | `flyingDrops({ kind, from, wide, at, until, reach, floor, wind })` | `'sparks'` and `'spray'` of a blow, `'crumbs'` that fall, `'embers'` that rise, `'snow'`, and `'motes'`, which are dust in the light. `from` can be a function of the time, for a hand that moves. `clock: (t) => Math.min(t, 4)` lets the snow stand still. |
 
-`overlay` draws air over what is on the stage, with no scene. A point `[x, y]` is a place of the stage then.
+`overlay` draws air over what is on the stage, with no scene. A point `[x, y]` is a place of the stage then, with y down, also for `floor`. With no places, snow and motes fill the whole stage, and the other ones are in its middle.
 
 ```ts
 import { film, text } from 'vizmatic/stage'
@@ -239,10 +239,10 @@ export default film({ background: '#12161f' }, (s) => {
 ```
 
 - Sizes are pixels of the stage at the distance that is sharp, and a nearer point is larger. So sparks look the same in a scene of meters and in one of millimeters. `reach` of `flyingDrops` and `width` of `stream` are in units of the scene.
-- Light shows best in a dim room. In a bright one it has its color and less glow. Over a bright page, take `overlay(parts, { over: 'light' })`.
+- Light shows best in a dim room. In a bright one it has its color and less glow: give it deep colors, such as `colors: ['#ff8a1f']`, and a swarm has `cover: 1` for paint. Over a bright page, take `overlay(parts, { over: 'light' })`.
 - A `stream` lights what it goes by. `light: 0` switches that off.
 - A picture with a light of its own has air in its `parts` too. Call `seen(hit, surface)` for what hides the points. A picture with no parts takes the points of a part: `points: stream().points`.
-- On an Apple M5 Max, a frame of 1920 by 1080 takes 0.016 seconds more with a stream, also of 128 ways, 0.01 with a swarm of 7000, and 0.007 with sparks or snow.
+- On an Apple M5 Max, a frame of 1920 by 1080 takes 0.016 seconds more with a stream, 0.03 with one of 128 ways, 0.01 with a swarm of 7000, and 0.007 with sparks or snow.
 
 ## A part of your own
 

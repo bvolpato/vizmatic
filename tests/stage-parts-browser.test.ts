@@ -302,6 +302,22 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('parts in a browser',
             expect(Math.abs(await wide(-5, 100) - 48)).toBeLessThanOrEqual(3)
         }, 60_000)
 
+        it('get thin and dark at their tail, are cut at the lens, and are out of focus and in the air as the things are', async () => {
+            const line = { at: [[6, 0, 0]], tail: [[-6, 0, 0]], color: '#808080', size: 0.4 } as const, of = (more: object, options: Partial<ShaderOptions> = {}) => stillOf(() => [dark(), air({ ...line, ...more })], options), tall = (still: Awaited<ReturnType<typeof stillOf>>, x: number) => Array.from({ length: 60 }, (_, i) => still.at(x, 15 + i)[0]!).filter((v) => v > 20).length
+            const plain = await of({}), taper = await of({ taper: 1 })
+            expect(sum(taper, 30) / sum(plain, 30)).toBeLessThan(0.35)
+            expect(sum(taper, 138) / sum(plain, 138)).toBeGreaterThan(0.8)
+            // A line from far away to behind the eye goes to the lower edge of the picture, and not over it.
+            const cut = await of({ at: [[0, 40, -1]], tail: [[0, -60, -1]], size: 0.1 })
+            expect(cut.at(80, 60)[0]!).toBeGreaterThan(20)
+            for (let y = 0; y < 40; y++) expect(cut.at(80, y)[0], `${y}`).toBe(0)
+            const soft = await of({}, { samples: 4, camera: { eye: [0, -10, 0], target: [0, 0, 0], lens: 100, aperture: 1, focus: 5 } })
+            expect(tall(soft, 80)).toBeGreaterThan(1.6 * tall(plain, 80))
+            const misty = sum(await of({ fade: 0.1 }), 80) / sum(plain, 80)
+            expect(misty).toBeGreaterThan(0.3)
+            expect(misty).toBeLessThan(0.75)
+        }, 60_000)
+
         it('are light over a dark stage, and paint over a bright one', async () => {
             const over = async (background: string, how: 'dark' | 'light') => { const compiled = await compileFilm(film({ width: 160, height: 90, fps: 30, bloom: 0, background }, (s) => { s.add(overlay(flyingDrops({ kind: 'embers', from: [0, 20], wide: [40, 1], count: 400, size: 3, reach: 40 }), { over: how })); s.wait(6) })), { outputPath } = await renderFilmFrame(compiled, 5, join(folder, `${how}-${background.slice(1)}.png`), { width: 160, dither: false }), { data, channels } = decode(await readFile(outputPath)); return Array.from({ length: 160 * 90 }, (_, i) => [data[i * channels]!, data[i * channels + 2]!] as const) }
             const lit = await over('#000000', 'dark'), page = await over('#ffffff', 'light')

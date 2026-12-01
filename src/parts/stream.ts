@@ -1,6 +1,6 @@
 /** Light that runs along a way: threads and drops, as wide as a number, in the colors of values, with a head and a tail. */
 import { definePart, type ShaderPart, type ShaderPointsOptions, type Value } from '../stage'
-import { airOf, clamp, grainsOf, isFlat, lightsOf, mix, placeOf, placesIn, put, rnd, smooth, type Place } from './grains'
+import { airOf, clamp, grainsOf, isFlat, isPlace, lightsOf, mix, placeOf, placesIn, put, rnd, said, seconds, smooth, type Place, type Size } from './grains'
 import { known, moves, moving, now, within, type Moving, type Vec3 } from './options'
 
 export interface StreamOptions {
@@ -10,13 +10,13 @@ export interface StreamOptions {
     to?: Place | readonly Place[]
     /** In place of `from` and `to`, the points that it goes through, as a smooth curve. */
     path?: readonly Place[]
-    /** How much flows: 0.96 is 0.96 of the width. A list is one for each of the ways, such as the shares of a whole. Defaults to 1. */
+    /** How much flows: 0.96 is 0.96 of the width, up to 20. A list is one for each of the ways, such as the shares of a whole. Defaults to 1. */
     amount?: Moving<number> | Value | readonly number[]
     /** How wide it is for an amount of 1, in units of the scene. Defaults to a part of the way. */
     width?: number
     /** The colors of the threads, from one side to the other. With `values`, the color under 0 and the color over 0. */
     colors?: string | readonly string[]
-    /** Numbers: each is a band of threads. Its color says if it is over 0, and its light how large it is. */
+    /** Numbers: each is a band of threads, at least one for each of the ways. Its color says if it is over 0, and its light how large it is. */
     values?: readonly number[]
     /** When it starts, in seconds of the film. Defaults to 0. */
     at?: number
@@ -39,8 +39,8 @@ export interface StreamOptions {
 const NAMES: readonly (keyof StreamOptions)[] = ['from', 'to', 'path', 'amount', 'width', 'colors', 'values', 'at', 'arrive', 'until', 'bow', 'weave', 'strength', 'light', 'seed']
 /** The points of a way, and the pieces of a thread. */
 const POINTS = 48
-/** Threads of one way, and the least of one way of many. */
-const THREADS = 26
+/** Threads of one way, and the most of all ways. */
+const THREADS = 26, MOST = 6000
 
 const add = (a: Vec3, b: Vec3, k: number): Vec3 => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k]
 const minus = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -88,26 +88,32 @@ class Way {
  * drops that run along them, a head that arrives at a time, and a tail that leaves. Many points can come together in one, or one can go to many.
  */
 export function stream(options: StreamOptions = {}): ShaderPart {
+    return make(options, null)
+}
+
+function make(options: StreamOptions, stage: Size | null): ShaderPart {
     known('stream', options, NAMES)
     const { seed = 1, path } = options
     if (path !== undefined && (options.from !== undefined || options.to !== undefined)) throw new Error('stream: there is a path, and from or to. Give one of the two')
-    if (path !== undefined && (!Array.isArray(path) || path.length < 2)) throw new Error(`stream: path is ${JSON.stringify(path) ?? String(path)}. Give at least two points, such as [[-1, 0, 0.2], [0, 0, 0.8], [1, 0, 0.2]]`)
-    const froms = path ? [] : placesIn('stream', 'from', options.from ?? [-0.6, 0, 0.14]), tos = path ? [] : placesIn('stream', 'to', options.to ?? [0.6, 0, 0.14]), ways = path ? 1 : Math.max(froms.length, tos.length)
+    if (path !== undefined && (!Array.isArray(path) || path.length < 2 || !path.every(isPlace))) throw new Error(`stream: path is ${said(path)}. Give at least two points, such as [[-1, 0, 0.2], [0, 0, 0.8], [1, 0, 0.2]]`)
+    const sample = (value: unknown): unknown => (isPlace(value) || !Array.isArray(value) ? value : value[0]), flat = stage !== null || [path, options.from, options.to].some((one) => isFlat(sample(one))), half = 0.25 * (stage?.[0] ?? 1920)
+    const froms = path ? [] : placesIn('stream', 'from', options.from ?? (flat ? [-half, 0] : [-0.6, 0, 0.14])), tos = path ? [] : placesIn('stream', 'to', options.to ?? (flat ? [half, 0] : [0.6, 0, 0.14])), ways = path ? 1 : Math.max(froms.length, tos.length)
     if (!path && froms.length !== tos.length && froms.length !== 1 && tos.length !== 1) throw new Error(`stream: there are ${froms.length} points in from and ${tos.length} in to. Give one of them one point, or both as many`)
     const bowed = options.bow ?? 0.2, bend = typeof bowed === 'number' ? within('stream', 'bow', bowed, -10, 10) : placeOf('stream', 'bow', bowed)
     const all = Array.from({ length: ways }, (_, w) => {
-        if (path) return new Way(placesIn('stream', 'path', path.map((one) => one)))
+        if (path) return new Way(placesIn('stream', 'path', path))
         const a = froms[w % froms.length]!, b = tos[w % tos.length]!, far = Math.hypot(...minus(b, a))
         if (!(far > 0)) throw new Error(`stream: way ${w} starts and ends at one point. Give two points`)
         const middle = add(a, minus(b, a), 0.5), over: Vec3 = typeof bend === 'number' ? add(middle, [0, 0, 1], bend * far) : add(middle, bend, 1)
         return new Way([a, ...[0.25, 0.5, 0.75].map((u): Vec3 => { const line = add(a, minus(b, a), u); return add(line, minus(over, middle), 4 * u * (1 - u)) }), b])
     })
-    const long = all.reduce((sum, one) => sum + one.length, 0) / ways, flat = isFlat(path ? path[0] : Array.isArray(options.from?.[0]) ? options.from![0] : options.from), scale = flat ? 1 : 0.0025 * long
+    const long = all.reduce((sum, one) => sum + one.length, 0) / ways, scale = flat ? 1 : 0.0025 * long
     const width = within('stream', 'width', options.width ?? 0.09 * long, 0, 1e6), weave = within('stream', 'weave', options.weave ?? 0.6, 0, 50), strength = within('stream', 'strength', options.strength ?? 1, 0, 100), lit = within('stream', 'light', options.light ?? 1, 0, 100)
-    const at = within('stream', 'at', options.at ?? 0, -1e6, 1e6), arrive = options.arrive === undefined ? at + 1.2 : within('stream', 'arrive', options.arrive, at + 1e-3, 1e6), until = options.until === undefined ? Infinity : within('stream', 'until', options.until, at, 1e6), takes = arrive - at
-    const { amount = 1, values } = options, shares = Array.isArray(amount) ? (amount as readonly number[]).map((v, i) => within('stream', `amount ${i}`, v, 0, 1000)) : null
+    const at = seconds('stream', 'at', options.at ?? 0), arrive = options.arrive === undefined ? at + 1.2 : seconds('stream', 'arrive', options.arrive, at + 1e-3), until = options.until === undefined || options.until === Infinity ? Infinity : seconds('stream', 'until', options.until, at), takes = arrive - at
+    if (stage && long < 8) throw new Error(`stream: over the stage, it is ${Number(long.toPrecision(2))} pixels long. Give places of the stage, such as from: [-400, 0], to: [400, 0]`)
+    const { amount = 1, values } = options, shares = Array.isArray(amount) ? (amount as readonly number[]).map((v, i) => within('stream', `amount ${i}`, v, 0, 20)) : null
     if (shares && shares.length !== ways) throw new Error(`stream: amount has ${shares.length} numbers, and there ${ways === 1 ? 'is 1 way' : `are ${ways} ways`}. Give one for each`)
-    const much = shares ? null : moving('stream', 'amount', amount as Moving<number> | Value, 0, 1000), least = shares ? Math.max(...shares) : moves(much) ? 1 : much as number
+    const much = shares ? null : moving('stream', 'amount', amount as Moving<number> | Value, 0, 20), least = shares ? Math.max(...shares) : moves(much) ? 1 : much as number
     if (values !== undefined && (!Array.isArray(values) || values.length === 0 || !values.every((v) => typeof v === 'number' && Number.isFinite(v)))) throw new Error(`stream: values is ${JSON.stringify(values) ?? String(values)}. Give a list of numbers, such as [-0.12, 0.22, 0.08]`)
     const colors = lightsOf('stream', 'colors', options.colors ?? (values ? ['#2f7dff', '#ff8a24'] : ['#ffc24a', '#ff8a1f', '#ffdc9a']))
     if (values && colors.length !== 2) throw new Error(`stream: with values, colors has ${colors.length}. Give two: the color under 0, and the color over 0`)
@@ -119,7 +125,8 @@ export function stream(options: StreamOptions = {}): ShaderPart {
         return colors[v < 0 ? 0 : 1]!.map((one) => one * (0.18 + 0.95 * Math.abs(v) / top)) as unknown as Vec3
     }
     // Threads: one way has many, and many ways have a few each.
-    const lanes = all.flatMap((way, w) => { const share = shares ? shares[w]! : least, n = share === 0 ? 0 : Math.max(1, Math.round(THREADS * Math.min(1.6, Math.sqrt(share)) / Math.sqrt(ways))); return Array.from({ length: n }, (_, k) => ({ way, w, c: (k + 0.5) / n, fine: mix(0.5, 1, Math.min(1, Math.sqrt(share))) })) })
+    const lanes = all.flatMap((way, w) => { const share = shares ? shares[w]! : least, some = Math.max(1, Math.round(THREADS * Math.min(1.6, Math.sqrt(share)) / Math.sqrt(ways))), bands = values?.length ?? 1, n = share === 0 ? 0 : values ? Math.ceil(some / bands) * bands : some; return Array.from({ length: n }, (_, k) => ({ way, w, c: (k + 0.5) / n, fine: mix(0.5, 1, Math.min(1, Math.sqrt(share))) })) })
+    if (lanes.length > MOST) throw new Error(`stream: ${ways} ways${values ? ` with ${values.length} values` : ''} are ${lanes.length} threads, and ${MOST} are the most. Give fewer ways${values ? ' or fewer values' : ''}`)
     const pieces = ways > 24 ? 18 : ways > 4 ? 24 : 36, drops = Math.round(Math.max(lanes.length * 4, 170 * Math.min(1.5, least))), heads = all.length, splash = heads > 24 ? 2 : Math.max(14, Math.round(90 / heads)), thin = Math.min(1, Math.sqrt(40 / lanes.length))
     /** Many ways do not start at once. The last one is there at the time. */
     const spread = ways > 8 ? 0.45 * takes : 0, waits = (w: number) => spread * rnd(seed, w, 15), own_ = takes - spread
@@ -146,7 +153,7 @@ export function stream(options: StreamOptions = {}): ShaderPart {
                 put(g, i, onThread(lane, id, b, time), onThread(lane, id, a, time), color, strength * back * (0.42 + 0.5 * thick + 1.6 * pulse + 2.8 * front) * mix(0.45, 1, thin) * lane.fine, (0.6 + 0.9 * thick) * mix(0.75, 1, thin) * lane.fine)
             }
         })
-    }, { pixels: true, cover: 0.75 })
+    }, { pixels: true, cover: 0.85 })
     const points = grainsOf(drops + heads * (1 + splash), (time, g) => {
         let i = 0
         const none = over(time)
@@ -188,5 +195,5 @@ export function stream(options: StreamOptions = {}): ShaderPart {
     }, { strength: 0.11 })
     // Around many ways, the soft light of some of them would be a stain.
     const lamps: Record<string, ShaderPointsOptions> = flat || lit === 0 ? {} : { lamps: { at: glow.at, color: glow.color!, size: glow.size!, strength: 0.5 * lit, reach: 0.4 * long, shown: false } }
-    return definePart(airOf('stream', { ...lamps, ...(heads > few ? {} : { glow }), threads, drops: points }))
+    return definePart(airOf('stream', { ...lamps, ...(heads > few ? {} : { glow }), threads, drops: points }, (size) => make(options, size)))
 }
