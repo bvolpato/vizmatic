@@ -421,7 +421,7 @@ function same(a: unknown, b: unknown): boolean {
 /** The functions of the composer that a film calls, with what they take. A film can have its own with other arguments. */
 const API: Readonly<Record<string, readonly string[]>> = { open: ['vec3,vec3', 'vec3,vec3,float,float'], contact: ['vec3,vec3', 'vec3,vec3,float'], near: ['vec3'], meetAll: ['Ray,float'], lit: ['Hit,Ray'], see: ['Ray'], through: ['Ray,float'], placeOf: ['Hit'] }
 /** What the composer has beside its functions. */
-const WORLD_LIGHT = ['worldSun', 'worldSunColor', 'worldSunWay', 'worldFill', 'worldEnv'] as const
+const WORLD_LIGHT = ['worldSun', 'worldSunColor', 'worldSunWay', 'worldFill', 'worldEnv', 'worldAir'] as const
 const OF_COMPOSER: ReadonlySet<string> = new Set(['nth', 'away', 'toEye', 'here', ...WORLD_LIGHT])
 /** Functions of a film that the library or the picture calls by their names, and structs of the library. */
 const CALLED: ReadonlySet<string> = new Set(['light', 'map', 'land', 'air', 'airLight', 'shadowMap', 'Ray', 'Hit', 'Surface', 'Window'])
@@ -548,7 +548,7 @@ export function composeParts(who: string, options: ShaderOptions): Composed {
     const order: PartKind[] = ['tool', 'skin', 'world', 'thing', 'air'], seen = Object.keys(points).length > 0
     const glsl = [
         ...(alone ? [ALONE] : [AHEAD, ...(asks ? [ASKING] : [])]), ...(wears ? [WEARS] : []), ...head,
-        ...order.flatMap((kind) => [...(kind === 'air' && asked.length > 0 ? [worldLight(world, asked.includes('worldEnv'))] : []), ...all.filter(({ part }) => part.kind === kind).map((one) => `${wearing(one.id, one.skins ?? [], kind)}#line 1 ${one.file}\n${texts.get(one)!}\n#line 1 0`)]),
+        ...order.flatMap((kind) => [...(kind === 'air' && asked.length > 0 ? [worldLight(world, asked)] : []), ...all.filter(({ part }) => part.kind === kind).map((one) => `${wearing(one.id, one.skins ?? [], kind)}#line 1 ${one.file}\n${texts.get(one)!}\n#line 1 0`)]),
         ...(alone ? [] : [composer(all, world, { lamps: !!lamps, seen, asks, wears, beyond: /\bbeyond\s*\(/.test(uncommented(film)) && !filmNames.has('beyond') && ![options.uniforms, options.textures, options.points, worn].some((all) => all && Object.hasOwn(all, 'beyond')) }), ...(ownLight ? [] : ['vec3 light(Ray ray) { return see(ray); }'])]),
         ...(filmWears.length > 0 ? [wearing('', filmWears.map((one) => ({ ...one, key: inside.get(one.key) ?? one.key })), 'film')] : []),
         '#line 1 1', inside.size > 0 ? renamed(film, inside) : film,
@@ -603,7 +603,7 @@ vec3 toEye = vec3(0.0, 0.0, 1.0), here = vec3(0.0);`
 const WEARS = 'float vzAway = 1.0, vzMirror = 0.5;'
 
 /** The light of the world, for the air. */
-const worldLight = ({ id, part, found }: Placed, mirror: boolean): string => `vec3 worldSun(vec3 p) { return ${id}sun(p); }\nvec3 worldSunColor(vec3 p) { return ${found.get('sunColor') === 'vec3' && formsIn(part.glsl, 'sunColor').some((form) => form.length === 0) ? `${id}sunColor()` : `${id}sun(p)`}; }\nvec3 worldSunWay(vec3 p) { return ${id}toSun(p); }\nvec3 worldFill(vec3 p, vec3 n) { return ${id}fill(p, n); }${mirror ? `\nvec3 worldEnv(vec3 p, vec3 d, float rough) { return ${id}env(p, d, rough); }` : ''}`
+const worldLight = ({ id, part, found }: Placed, asked: readonly string[]): string => `vec3 worldSun(vec3 p) { return ${id}sun(p); }\nvec3 worldSunColor(vec3 p) { return ${found.get('sunColor') === 'vec3' && formsIn(part.glsl, 'sunColor').some((form) => form.length === 0) ? `${id}sunColor()` : `${id}sun(p)`}; }\nvec3 worldSunWay(vec3 p) { return ${id}toSun(p); }\nvec3 worldFill(vec3 p, vec3 n) { return ${id}fill(p, n); }${asked.includes('worldEnv') ? `\nvec3 worldEnv(vec3 p, vec3 d, float rough) { return ${id}env(p, d, rough); }` : ''}${asked.includes('worldAir') ? `\nvec4 worldAir(Ray r, float t) { return ${found.has('air') ? `${id}air(r, t)` : 'vec4(0.0, 0.0, 0.0, 1.0)'}; }` : ''}`
 
 /** The skins that a part or a film calls, by the names that they have there. What is no thing has no number of a place, and a film says which hit it is. */
 const wearing = (id: string, skins: readonly Worn[], kind: PartKind | 'film'): string => skins.map(({ key, skin }) => {

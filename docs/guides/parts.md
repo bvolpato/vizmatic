@@ -36,6 +36,7 @@ Import them from `vizmatic/parts`. `vizmatic objects` lists them, with `--json` 
 | `studio({ light, wall, floor, side, sun, panes, back, gloss, size })` | A world: a bright, quiet product studio with a plaster wall, a soft floor, and a window at the side. `light` is `'day'` or `'evening'`. `sun: 0` is an overcast day. `size: 3` is for a person. |
 | `stillWater({ light, fog, swell, sun, water })` | A world: still water in fog to the horizon, which mirrors all. `light` is `'white'`, `'gold'`, `'grey'` or `'night'`. Put something dark near the camera. |
 | `farWorld({ layers, light, world, eye, lens, horizon, ... })` | A world: [pictures of what is far](#a-far-world-of-pictures), in layers. A lake between woods and hills is a ready set. |
+| `cards({ sheets, at, season, lamps, high, vary, ... })` | [Trees, and very many of them](#trees-and-very-many-of-them): an orchard, a wood, an alley, in each season. |
 | `cellPanel({ values, cols, kind, width, at, ... })` | [Numbers as cells](#numbers-as-cells): lights behind glass, tiles, or print. |
 | `thingGrid({ count, pitch, shape, high, lit, tone, there, ... })` | [Very many of one thing](#very-many-things) in rows and columns, each in its own state. |
 | `glass({ shape, at, size, color, words, ... })` | [Glass](#glass): plates, blocks and rings with light in them. |
@@ -185,7 +186,7 @@ export default film({ bloom: 0.12 }, (s) => {
 ```
 
 - `of` is the piece, as in `glass`, and `shape`, `words` and the other options are those of `glass`. It breaks where it is at the time of the blow. Its pieces go on as it moved and turned, and with `back` they come to the place that it has then.
-- The blow comes from `from`, and hits the nearest place of the piece. There are many small pieces at that place, and long ones far from it. `power`, `gravity` and `spin` are how they fly. `floor` is where they lie down.
+- The blow comes from `from`, and hits the nearest place of the piece. There are many small pieces at that place, and long ones far from it. `power`, `gravity` and `spin` are how they fly. Pieces of what falls fast fall as it did. `floor` is where they lie down.
 - Without `back` they are gone after `life` seconds. 130 pieces cost 0.25 to 0.30 s for a frame of 1920 by 1080.
 - A picture has up to 5 parts of `splinters`, or 4 with words: each takes 3 or 4 of the 16 textures of a picture.
 
@@ -277,6 +278,47 @@ export default film({ fps: 30, bloom: 0 }, (s) => {
 - `farWorld` has the `eye`, `lens`, `horizon` and `size` of the camera of the pictures. `horizon` is how far under the middle of its frame the horizon is, because a picture needs little under it.
 - A picture of 8 bits keeps light up to `bright`, which is 2.4 in `farWorld.plate` and in `farWorld`. The sun is drawn over a layer that is farther than 1000 m, because no picture holds its light.
 - With `world: stillWater({ light: day })` the pictures are behind that world, and in its mirror, which `ripple` breaks. Without one, there is a ground in haze under the sky of the hour. `rim` is the light of the sky on the edges of things.
+
+## Trees, and very many of them
+
+`cards` is up to 1,024 pictures that stand in the world and turn to the eye. `cards.trees` is a ready set: apple, oak, birch, poplar and fir. A sheet has no light in it. The film lights it, so one sheet is for each hour and each season.
+
+```js
+// trees.mjs, which the film and plates.mjs both import
+import { cards } from 'vizmatic/parts'
+
+export const trees = cards.trees({ kinds: ['apple', 'fir'] })
+```
+
+```js
+// plates.mjs, which you run one time with: node plates.mjs
+import { renderPlates } from 'vizmatic/stage/export'
+import { trees } from './trees.mjs'
+
+await renderPlates(new URL('./plates', import.meta.url), trees.plates)
+```
+
+```js
+// film.mjs
+import { film, hours, shader } from 'vizmatic/stage'
+import { cards, farWorld } from 'vizmatic/parts'
+import { trees } from './trees.mjs'
+
+const day = hours([[0, 'dawn'], [10, { hour: 'gold', fog: 0.15 }]]), year = cards.ring({ n: 366, radius: 24, jitter: 0.3 })
+export default film({ fps: 30, bloom: 0.1 }, (s) => {
+    s.add(shader({ camera: { eye: [0, -40, 26], target: [0, 0, 0] }, exposure: day.uniforms.exposure, parts: [farWorld({ light: day }), cards({ ...trees.from(new URL('./plates/', import.meta.url)), at: year.map((at, i) => ({ at, season: i / 366 })) })] }))
+    s.wait(20)
+})
+```
+
+- `at` is a list of points, or of cards: `{ at, high, kind, season, show, lit }`. A function gets the time. `cards.ring({ n, radius, middle, open, jitter })`, `cards.row({ n: [12, 4], gap: [3, 5], at })` and `cards.grove({ n, radius, clear })` make places. Up to 60 can be near one place.
+- `season` is from 0 to 1, and goes on after 1: 0 is winter with snow, 0.25 blossom, 0.5 summer, 0.7 fruit, 0.85 red leaves. It is for all of them, or for one card. `season: { snow: 0.5, leaf: 0.2, hue: 1 }` of a card says it by hand, with `bloom` and `fruit` too. A fir is green all year.
+- `high` is how high a tree is, a little more or less. Each one leans, and has its own trunk and width: `vary: 0` is as on the sheet. `wind: 1` moves them.
+- `lamps: [{ at, color, reach }]` are the `lights` of a part, up to 8. They light the trees, the ground and the things. `lit` of a card is warm light on it alone.
+- Before the sun, light comes through the leaves at the edge of a crown. Their shadows are their pictures along the sun. `shade: 0` is none, which saves up to 0.04 s. Trees have no shadows on each other, and they are not in mirrors.
+- They stand in the haze of the world. The hours have much of it: give `fog: 0.15` for trees that are clear at 30 meters. For snow on the ground, `ground` of `farWorld` can be a function of the time.
+- A sheet is 2880 wide. For trees near the lens, draw it with `{ width: 5376 }`, and give `texels: 5376`. A frame of 1920 by 1080 in the middle of 366 trees is about 0.2 s, and 1,024 cost the same.
+- A sheet of your own has the same layout: seven layers beside each other, which are wood, snow, leaves behind, in the middle and in front, blossom and fruit, and three trees above each other. A cell is 0.8 as wide as it is high, and the foot is at 0.97 of it. Red is the side that a place looks to, green how much sky it sees, blue a random number of the leaf, and the cover says where it is.
 
 ## Places
 
@@ -525,7 +567,7 @@ export default film({ fps: 30, bloom: 0 }, (s) => {
 | `world` | `vec3 env(vec3 p, vec3 d, float rough)`, what a mirror of this roughness at `p` sees of the world in the direction `d`, and what a ray of the camera sees with 0. `vec3 toSun(vec3 p)`, `vec3 sun(vec3 p)`, `vec3 fill(vec3 p, vec3 n)`: the way to its sun, the light of it there, and the light from all around on a side. | `float meet(Ray r)`, where a ray meets its ground, or -1, with one of two: `Surface skin(vec3 p, float t, inout vec3 n)` for a floor or a wall, which is lit as a thing, or `vec3 ground(Ray r, float t, float open, out vec3 mirror, out float shine)` for water. It gives its own light, without its mirror, and says where its mirror looks and how strong it is: the picture adds what is there. `meet` also gets rays that go straight down from things, for the dark foot that a thing on a floor has in its own mirror. `vec4 air(Ray r, float t)`, the light of the air up to `t` in `rgb`, and what is left of the light behind it in `a`. `vec3 area(vec3 p, vec3 n, out vec3 to, out float far, out float soft)`, the light of a window before its shadow, and where that comes from. `vec3 lamps(vec3 p, vec3 n)`, light with no shadow. `vec3 sunColor()`, the light of a sun that comes through a window, with nothing in its way. |
 | `thing` | `float map(vec3 p)`, the distance to it, or `vec2 map(vec3 p)` with a number of its material from 0 to 15 in y, or `bool meet(Ray r, inout Hit h)` with a formula. `Surface skin(vec3 p, float id, inout vec3 n)`. A `bound`. | `float shadowMap(vec3 p)`: a simpler form for shadows and for the dark where it stands. `vec3 glowOn(vec3 p, vec3 n)`: light that it throws. |
 | `skin` | `Surface skin(vec3 p, float id, inout vec3 n)`, for `skin` and `skins` of a thing, and for `skins` of a film. | |
-| `air` | `vec4 through(Ray r, float t)`: the light of the air in `rgb`, and what is left of the light behind it in `a`. Or `points`, and `glsl: ''`. | `vec3 clear(Ray r, float t)`: what is left of each color of the light behind it, in place of `a`. It comes after `through` with the same ray. `vec3 glowOn(vec3 p, vec3 n)`: light that it throws on things and floors. A number under 0 is a shadow. It can ask for the light of the world: `vec3 worldSun(vec3 p)`, `vec3 worldSunColor(vec3 p)`, which is the sun with nothing in its way, `vec3 worldSunWay(vec3 p)`, the way to it, `vec3 worldFill(vec3 p, vec3 n)`, and `vec3 worldEnv(vec3 p, vec3 d, float rough)`, what a mirror there sees of the world. |
+| `air` | `vec4 through(Ray r, float t)`: the light of the air in `rgb`, and what is left of the light behind it in `a`. Or `points`, and `glsl: ''`. | `vec3 clear(Ray r, float t)`: what is left of each color of the light behind it, in place of `a`. It comes after `through` with the same ray. `vec3 glowOn(vec3 p, vec3 n)`: light that it throws on things and floors. A number under 0 is a shadow. It can ask for the light of the world: `vec3 worldSun(vec3 p)`, `vec3 worldSunColor(vec3 p)`, which is the sun with nothing in its way, `vec3 worldSunWay(vec3 p)`, the way to it, `vec3 worldFill(vec3 p, vec3 n)`, `vec3 worldEnv(vec3 p, vec3 d, float rough)`, what a mirror there sees of the world, and `vec4 worldAir(Ray r, float t)`, the haze of the world up to `t`. |
 | `tool` | Functions for parts that have it in `needs`. | |
 
 - A place `p` is in the space of the thing. `int nth` is the number of its place, `float away` how far the eye is, for `footprint(away)` and `fine(away, size)`, and `vec3 toEye` the way to the eye. `vec3 here` is the place in the world.

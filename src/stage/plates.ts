@@ -102,8 +102,9 @@ export async function renderPlates(folder: string | URL, plates: Readonly<Record
 
 /** How the examples of the catalog have theirs: small, and the same in the next version of the library. */
 export const EXAMPLE_PLATES: PlatesOptions = { width: 1280, version: false }
-/** The pictures of an example of the catalog, in a folder beside its file. An example with a far world exports its `plates`. */
-export async function drawExamplePlates(file: string, module: unknown, folder = 'plates'): Promise<string[]> {
-    const { plates } = module as { plates?: Readonly<Record<string, FilmDefinition>> }
-    return plates ? renderPlates(join(dirname(file), folder), plates, EXAMPLE_PLATES) : []
+/** The pictures of an example of the catalog, in a folder beside its file. An example with a far world or with cards exports its `plates`. A sheet of many pictures is wider than a frame. */
+export async function drawExamplePlates(file: string, module: unknown, folder = 'plates', more: PlatesOptions = {}): Promise<string[]> {
+    const { plates = {} } = module as { plates?: Readonly<Record<string, FilmDefinition>> }, drawn: string[] = []
+    for (const [name, plate] of Object.entries(plates)) drawn.push(...await renderPlates(join(dirname(file), folder), { [name]: plate }, { ...EXAMPLE_PLATES, ...((await plate.compile()).width > 3000 ? { width: 2240 } : {}), ...more }))
+    return drawn
 }

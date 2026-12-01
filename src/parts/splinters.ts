@@ -21,7 +21,7 @@ export interface SplintersOptions extends Omit<GlassOptions, 'at'> {
     from?: Vec3
     /** How fast the pieces fly, in units of the scene in a second. Defaults to twice the size of the piece. */
     power?: number
-    /** How fast they fall. Defaults to 1.2 units in a second, each second. */
+    /** How fast they fall. Defaults to 1.2 units in a second, each second, or to more where the piece falls faster. */
     gravity?: number
     /** How fast they turn, in turns in a second. Defaults to 0.6. */
     spin?: number
@@ -106,7 +106,7 @@ export function cellsOf(ring: boolean, half: Vec3, blow: Vec3, many: number, see
 export function splinters(options: SplintersOptions): ShaderPart {
     known('splinters', options, KEYS)
     const num = (key: 'at' | 'crack' | 'back' | 'backSeconds' | 'many' | 'power' | 'gravity' | 'spin' | 'floor' | 'life' | 'seed', or: number | undefined, low: number, high: number): number => within('splinters', key, options[key] ?? or, low, high)
-    const at = num('at', undefined, 0, 1e5), crack = num('crack', 0.3, 0, 60), back = options.back === undefined ? Infinity : num('back', undefined, at + 0.05, 1e5), coming = num('backSeconds', 1.4, 0.05, 60), many = Math.round(num('many', 70, 4, SHARDS)), gravity = num('gravity', 1.2, 0, 1e4), spin = num('spin', 0.6, 0, 60), life = num('life', 3, 0.1, 1e4), seed = num('seed', 1, -1e6, 1e6), floor = options.floor === undefined ? -Infinity : num('floor', undefined, -1e5, 1e5)
+    const at = num('at', undefined, 0, 1e5), crack = num('crack', 0.3, 0, 60), back = options.back === undefined ? Infinity : num('back', undefined, at + 0.05, 1e5), coming = num('backSeconds', 1.4, 0.05, 60), many = Math.round(num('many', 70, 4, SHARDS)), spin = num('spin', 0.6, 0, 60), life = num('life', 3, 0.1, 1e4), seed = num('seed', 1, -1e6, 1e6), floor = options.floor === undefined ? -Infinity : num('floor', undefined, -1e5, 1e5)
     const { write, radiusOf, tables, uniforms, textures, glsl, ring } = glassOf('splinters', options, SHARDS + 1), given = options.of ?? ([0, 0, 0.5] as Vec3), { from } = options
     if (from !== undefined && !isVec(from)) throw new Error(`splinters: from is ${said(from)}. Give a point [x, y, z]`)
     const pieceAt = (time: number): GlassPiece => {
@@ -115,7 +115,9 @@ export function splinters(options: SplintersOptions): ShaderPart {
         return placesOf<GlassPiece>('splinters', value, PIECE_KEYS, time, 'the piece')[0]!
     }
     // It breaks as it is at the time of the blow.
-    const first = pieceAt(at), half = write(first, SHARDS), q0 = turnOf(first), c0 = first.at as Vec3, source = from ?? c0, local = onPiece(ring, half, turned(back_(q0), minus(source, c0))), blow = plus(c0, turned(q0, local)), all = cellsOf(ring, half, local, many, seed), large = radiusOf(half), power = num('power', 2 * large, 0, 1e5), thick = ring ? half[0] - half[1] : 2 * Math.min(...half), usual = all.map(({ reach }) => reach).sort((a, b) => a - b)[all.length >> 1]!
+    const first = pieceAt(at)
+    if (first.scale === 0) throw new Error(`splinters: scale of the piece is 0 at the blow, at ${at.toFixed(2)} s, so there is nothing that breaks. Give a scale over 0 at that time`)
+    const half = write(first, SHARDS), q0 = turnOf(first), c0 = first.at as Vec3, source = from ?? c0, local = onPiece(ring, half, turned(back_(q0), minus(source, c0))), blow = plus(c0, turned(q0, local)), all = cellsOf(ring, half, local, many, seed), large = radiusOf(half), power = num('power', 2 * large, 0, 1e5), thick = ring ? half[0] - half[1] : 2 * Math.min(...half), usual = all.map(({ reach }) => reach).sort((a, b) => a - b)[all.length >> 1]!
     const wide = PLANES + 2, data = new Float32Array(wide * (SHARDS + 1) * 4), put = (row: number, k: number, ...v: number[]): void => data.set(v, (row * wide + k) * 4)
     all.forEach(({ point, planes, middle, reach }, i) => { planes.forEach((plane, k) => put(i, k, ...plane)); put(i, PLANES, ...middle, reach); put(i, PLANES + 1, ...point) })
     put(SHARDS, PLANES, 0, 0, 0, 2 * large)
@@ -126,7 +128,9 @@ export function splinters(options: SplintersOptions): ShaderPart {
     /** The short side of a piece, as it stands before it breaks. */
     const flat: Vec3[] = all.map(({ middle }) => { if (ring) { const l = Math.hypot(middle[0], middle[1]); return turned(q0, [middle[0] / l, middle[1] / l, 0]) } const n = [0, 0, 0]; n[half.indexOf(Math.min(...half))] = 1; return turned(q0, n as unknown as Vec3) })
     // How fast the piece moves and turns a moment before the blow. At the blow, it can be at another place. A floor that it falls on throws it back a little.
-    const step = 1 / 240, [p1, p2] = at > 2 * step && typeof given === 'function' ? [pieceAt(at - 2 * step), pieceAt(at - step)] : [first, first], lands = c0[2] - [0, 1, 2].reduce((sum, k) => sum + Math.abs(turned(q0, [0, 1, 2].map((n) => (n === k ? (ring && k === 1 ? half[0] : half[k]!) : 0)) as unknown as Vec3)[2]), 0) < floor + 0.1 * large, speed = minus(p2.at as Vec3, p1.at as Vec3).map((v, k) => (k === 2 && v < 0 && lands ? -0.3 : 1) * v / step) as unknown as Vec3, swing = times(turnOf(p2), back_(turnOf(p1))), sine = Math.hypot(swing[0], swing[1], swing[2]), rate = sine < 1e-9 ? 0 : 2 * Math.atan2(sine, Math.abs(swing[3])) / step, round: Vec3 = sine < 1e-9 ? [0, 0, 1] : [0, 1, 2].map((k) => swing[k]! * Math.sign(swing[3] || 1) / sine) as unknown as Vec3
+    const step = 1 / 240, [p0, p1, p2] = at > 3 * step && typeof given === 'function' ? [pieceAt(at - 3 * step), pieceAt(at - 2 * step), pieceAt(at - step)] : [first, first, first], lands = c0[2] - [0, 1, 2].reduce((sum, k) => sum + Math.abs(turned(q0, [0, 1, 2].map((n) => (n === k ? (ring && k === 1 ? half[0] : half[k]!) : 0)) as unknown as Vec3)[2]), 0) < floor + 0.1 * large, speed = minus(p2.at as Vec3, p1.at as Vec3).map((v, k) => (k === 2 && v < 0 && lands ? -0.3 : 1) * v / step) as unknown as Vec3, swing = times(turnOf(p2), back_(turnOf(p1))), sine = Math.hypot(swing[0], swing[1], swing[2]), rate = sine < 1e-9 ? 0 : 2 * Math.atan2(sine, Math.abs(swing[3])) / step, round: Vec3 = sine < 1e-9 ? [0, 0, 1] : [0, 1, 2].map((k) => swing[k]! * Math.sign(swing[3] || 1) / sine) as unknown as Vec3
+    // Pieces of what falls fast fall as it did, and they do not stay in the air.
+    const [z0, z1, z2] = [p0, p1, p2].map((one) => one.at[2]) as [number, number, number], gravity = num('gravity', Math.min(1e4, Math.max(1.2, (2 * z1 - z0 - z2) / step ** 2, lands ? (z1 - z2) / step : 0)), 0, 1e4)
     /** Where a piece is at a time from the start of the gaps to the end, and how it has turned. `one` is the whole, then. */
     const flight = (i: number, one: GlassPiece, whole: Quat, time: number): { middle: Vec3; turn: Quat } => {
         const { middle, reach } = all[i]!, out = turned(q0, middle), home = plus(c0, out)

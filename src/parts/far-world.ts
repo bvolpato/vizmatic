@@ -1,7 +1,7 @@
 /** A far world that is pictures: each was drawn one time, for each light of the film, and stands in layers behind what is near. */
 import { definePart, film, HOURS, hours, image, Node, numbers, picture, shader, type FilmDefinition, type HourName, type Hours, type ShaderOptions, type ShaderPart } from '../stage'
 import { landscape, type Landscape, type LandscapeOptions } from './landscape'
-import { colorOf, fromHours, glsl, hoursOf, isVec, known, oneOf, within, type Vec3 } from './options'
+import { colorOf, fromHours, glsl, hoursOf, isVec, known, oneOf, within, type Moving, type Vec3 } from './options'
 
 /** A picture: the path of a file, or a drawing of the stage, such as an image(). */
 export type FarPicture = string | URL | Node
@@ -36,8 +36,8 @@ export interface FarWorldOptions {
     ripple?: number
     /** How wide the texture of a picture is. Defaults to 2880. */
     texels?: number
-    /** The color of the ground, with no other world. */
-    ground?: string
+    /** The color of the ground, with no other world. A function gets the time, for snow that comes. */
+    ground?: Moving<string>
     /** What messages and films call it, with no other world. Defaults to 'farWorld'. */
     name?: string
 }
@@ -56,7 +56,7 @@ export function pathOf(url: URL): string {
 }
 
 /** Ground in haze, under the sky of the hour. */
-function ground(name: string, color: string, by: Hours): ShaderPart {
+function ground(name: string, color: Moving<string>, by: Hours): ShaderPart {
     const { toSun, sun, sky, low, fog, lamps } = by.uniforms
     return {
         name, kind: 'world', soft: 0.012, reach: 0.4,
@@ -104,7 +104,7 @@ export function farWorld(options: FarWorldOptions = {}): ShaderPart {
     if (!Array.isArray(size) || size.length !== 2) throw new Error(`farWorld: size is ${said(size)}. Give the frame of the pictures, such as [1920, 1080]`)
     size.forEach((v) => within('farWorld', 'size', v, 1, 16384))
     const ripple = within('farWorld', 'ripple', options.ripple ?? 1, 0, 2), rim = within('farWorld', 'rim', options.rim ?? 1, 0, 10), lens = within('farWorld', 'lens', options.lens ?? 1680, 1, 1e6), horizon = within('farWorld', 'horizon', options.horizon ?? 0, -8192, 8192), bright = within('farWorld', 'bright', options.bright ?? 2.4, 0.01, 1000), texels = within('farWorld', 'texels', options.texels ?? 2880, 16, 8192), sides = oneOf('farWorld', 'sides', options.sides ?? 'mirror', ['mirror', 'end'])
-    if (options.ground !== undefined) colorOf('farWorld', 'ground', options.ground)
+    const soil = options.ground, color = typeof soil === 'function' ? (time: number) => colorOf('farWorld', `ground at ${time.toFixed(2)} s`, soil(time)) : soil === undefined ? '#5c574d' : colorOf('farWorld', 'ground', soil)
     for (const key of ['ground', 'name'] as const) if (world && options[key] !== undefined) throw new Error(`farWorld: there is a world, and a ${key}. Give ${key === 'ground' ? 'the color to that world' : 'the name to that world'}`)
     if (world !== undefined && world?.kind !== 'world') throw new Error(`farWorld: world is ${world?.kind ? `${world.name}, a ${world.kind}` : said(world)}. Give a world, such as stillWater()`)
     if (!Array.isArray(layers)) throw new Error(`farWorld: layers is ${said(layers)}. Give a list, such as [{ at: 40, pictures: 'plates/hills.png' }]`)
@@ -148,7 +148,7 @@ export function farWorld(options: FarWorldOptions = {}): ShaderPart {
     const wets = ripple > 0 && /\bvec3\s+ground\s*\(/.test(world?.glsl ?? '')
     if (layers.length > MOST) throw new Error(`farWorld: there are ${layers.length} layers, and it has room for ${MOST}. Two or three show how deep a world is`)
     if (names.length > 1) textures.turn = turn
-    const base = world ?? ground(options.name ?? 'farWorld', options.ground ?? '#5c574d', by), airy = /\bvec4\s+air\s*\(/.test(base.glsl)
+    const base = world ?? ground(options.name ?? 'farWorld', color, by), airy = /\bvec4\s+air\s*\(/.test(base.glsl)
     if (/OfWorld\b|\bfarLight\b/.test(base.glsl)) throw new Error(`farWorld: ${base.name} already has pictures behind it. Give all layers to one farWorld`)
     const text = ['env', 'fill', 'sun', ...(airy ? ['air'] : [])].reduce((glsl_, name) => glsl_.replace(new RegExp(`\\b${name}\\b(?=\\s*\\()`, 'g'), `${name}OfWorld`), base.glsl)
     return definePart({
