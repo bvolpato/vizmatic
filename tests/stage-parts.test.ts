@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { runObjectsCommand } from '../src/film-cli'
 import * as parts from '../src/parts'
-import { block, castBell, coatFigure, stillWater, studio } from '../src/parts'
+import { block, burnEdge, castBell, coatFigure, hotMetal, metalSkin, paperSkin, stillWater, stoneSkin, studio, woodSkin } from '../src/parts'
 import { PART_RECORDS } from '../src/parts/records'
 import * as stage from '../src/stage'
 import { compileFilm, definePart, film, letters, shader, type ImageOp, type ShaderOptions, type ShaderPart, type Stage, type Value } from '../src/stage'
@@ -164,6 +164,75 @@ describe('parts of a picture', () => {
     })
 })
 
+describe('the skins of a part and of a film', () => {
+    const paint = (color: string, more: Partial<ShaderPart> = {}): ShaderPart => ({ name: 'paint', kind: 'skin', uniforms: { tint: color }, gives: ['deep'], glsl: 'float deep(vec3 p) { return p.x; }\nSurface skin(vec3 p, float id, inout vec3 n) { return surface(tint, 0.5); }', ...more })
+    const wears = (skins: Record<string, ShaderPart>, more: Partial<ShaderPart> = {}) => thing({ skins, glsl: 'float map(vec3 p) { return length(p) - red_deep(p); }\nSurface skin(vec3 p, float id, inout vec3 n) { if (id > 0.5) return blue(p, n); Surface s = red(p, n); s.color = s.color; return s; }', ...more })
+    const LIGHT = 'vec3 light(Ray ray) { Hit h = march(ray); return oak(h, ray).color; }\nfloat map(vec3 p) { return length(p) - oak_deep(p); }'
+
+    it('are functions of the names that the part gives them, and each skin is in the program one time', () => {
+        const red = paint('#ff0000'), { glsl, uniforms } = of([world(), wears({ red, blue: paint('#0000ff') }), wears({ red, blue: paint('#00ff00') }, { name: 'bar' }), thing({ name: 'ball', skin: paint('#ff0000') })]).options
+        // Three skins: the red one is one, also where it is made two times.
+        expect(Object.fromEntries(Object.entries(uniforms!).filter(([name]) => name.endsWith('_tint')))).toEqual({ paint_tint: '#ff0000', paint2_tint: '#0000ff', paint3_tint: '#00ff00' })
+        expect(glsl).toContain('Surface post_red(vec3 p, inout vec3 n) { return paint_skin(p, 0.0, n); }')
+        expect(glsl).toContain('Surface post_blue(vec3 p, inout vec3 n) { return paint2_skin(p, 0.0, n); }')
+        expect(glsl).toContain('Surface bar_blue(vec3 p, inout vec3 n) { return paint3_skin(p, 0.0, n); }')
+        expect(glsl).toContain('#define post_red_deep paint_deep')
+        expect(glsl).toContain('if (id > 0.5) return post_blue(p, n)')
+        expect(glsl).toContain('return length(p) - post_red_deep(p)')
+        expect(glsl.match(/Surface paint_skin\(/g)).toHaveLength(1)
+        // A world has no number of a place.
+        expect(of([world({ skins: { boards: red } })]).options.glsl).toContain('Surface room_boards(vec3 p, inout vec3 n) { nth = 0; return paint_skin(p, 0.0, n); }')
+    })
+
+    it('can wear skins, and what is worn comes first', () => {
+        const inner = paint('#ff0000'), outer: ShaderPart = { name: 'rust', kind: 'skin', skins: { under: inner }, glsl: 'Surface skin(vec3 p, float id, inout vec3 n) { return under(p, n); }' }, { glsl } = of([world(), thing({ skin: outer })]).options
+        expect(glsl.indexOf('Surface paint_skin(')).toBeLessThan(glsl.indexOf('Surface rust_under('))
+        expect(glsl.indexOf('Surface rust_under(')).toBeLessThan(glsl.indexOf('Surface rust_skin('))
+    })
+
+    it('are in a film with no parts, which keeps its own samples, light and names', async () => {
+        const compiled = await compileFilm(film({ width: 400, height: 300 }, (s) => { s.add(shader({ camera: CAMERA, skins: { oak: paint('#ff0000') }, glsl: LIGHT })); s.wait(1) }))
+        const picture = compiled.frame(0.5).ops.find((one): one is ImageOp => one.kind === 'image' && !!one.image.gpu)!.image.gpu as GpuPicture<ShaderData>, { glsl } = picture.data
+        expect(picture).toMatchObject({ samples: { film: 16 } })
+        expect((picture as { adapts?: { most: number } }).adapts?.most).toBe(16)
+        expect(picture.data.mostLight).toBeUndefined()
+        expect(glsl).toContain('Surface oak(inout Hit h, Ray r) { nth = 0; away = vzAway = h.t; toEye = -r.direction; here = r.origin + r.direction * h.t; return paint_skin(h.p, h.id, h.n); }')
+        expect(glsl).toContain('#define oak_deep paint_deep')
+        // Nothing of what holds parts together.
+        for (const name of ['meetAll', 'vzPath', 'open(', 'contact(']) expect(glsl).not.toContain(name)
+        expect([...functionsOf(glsl).keys()]).toEqual(['paint_deep', 'paint_skin', 'oak', 'light', 'map'])
+        // A film with parts has them too, under a name of its own where a part has that name.
+        expect(of([world(), thing()], { skins: { near: paint('#ff0000') }, glsl: 'vec3 light(Ray ray) { Hit h = meetAll(ray, 9.0); return near(h, ray).color; }' }).options.glsl).toContain('return film_near(h, ray).color')
+    })
+
+    it('stop at a skin that cannot be', () => {
+        const wrong = (part: ShaderPart, say: RegExp) => expect(() => definePart(part)).toThrow(say)
+        for (const [skins, said] of [[null, 'null'], [[paint('#ff0000')], 'a list'], [paint('#ff0000'), 'a skin']] as const) {
+            wrong(thing({ skins: skins as never }), new RegExp(`part post: skins is ${said}\\. Give skins by their names in the GLSL, such as skins: \\{ oak: woodSkin\\(\\) \\}`))
+            expect(() => shader({ camera: CAMERA, skins: skins as never, glsl: LIGHT })).toThrow(new RegExp(`shader: skins is ${said}\\. Give skins by their names`))
+        }
+        wrong(wears({ red: paint('#ff0000'), blue: paint('#0000ff') }, { glsl: `float map(vec3 p) { return red_depp(p); }\n${SKIN}` }), /it calls red_depp, and the skin red has no such function\. It gives red_deep/)
+        expect(() => of([world(), paint('#ff0000')])).toThrow(/part 1 is the skin paint, and nothing wears it\. Give it to a thing: skin: paint\(\)/)
+        wrong(wears({ red: thing() }), /part post: skins\.red is a thing\. Give a part of the kind skin, such as woodSkin\(\)/)
+        wrong(wears({ red: woodSkin as never }), /skins\.red is a function/)
+        wrong(thing({ skin: woodSkin as never }), /skin is a function\. Give a part of the kind skin/)
+        wrong(thing({ skins: { map: paint('#ff0000') } }), /its GLSL and its values both have the name map/)
+        wrong(thing({ skins: { mix: paint('#ff0000') } }), /mix cannot be a name of its own/)
+        wrong(thing({ skins: { red: paint('#ff0000') }, uniforms: { red_deep: 1 } }), /red_deep is a function of the skin red/)
+        wrong({ name: 'wave', kind: 'tool', skins: { red: paint('#ff0000') }, glsl: 'float rise(float x) { return x; }' }, /skins is for a thing, a world, air or a skin, and this is a tool/)
+        const alone = (more: Partial<ShaderOptions>, say: RegExp) => expect(() => shader({ camera: CAMERA, skins: { oak: paint('#ff0000') }, glsl: LIGHT, ...more })).toThrow(say)
+        alone({ skins: {} }, /skins is \{\}\. Give a skin by its name in the GLSL/)
+        alone({ skins: { oak: woodSkin as never } }, /skins\.oak is a function/)
+        alone({ skins: { 'my oak': paint('#ff0000') } }, /"my oak" cannot be the name of a skin/)
+        alone({ glsl: `${LIGHT}\nfloat oak_deep(vec3 p) { return 1.0; }` }, /the GLSL has oak_deep, and the skin oak has that name too/)
+        alone({ uniforms: { oak: 1 } }, /a value and a skin have the name oak/)
+        alone({ up: 'y' }, /skins have z up/)
+        alone({ glsl: 'float rise(float x) { return x; }' }, /the GLSL has no function that the picture starts with/)
+        alone({ glsl: 'vec4 paint(vec2 at) { return vec4(1.0); }', camera: undefined as never }, /skins are in space, and the GLSL has paint/)
+        alone({ skins: { oak: paint('#ff0000', { glsl: 'float deep(vec3 p) { return 1.0; }\nSurface skin(vec3 p, float id, inout vec3 n) { return surface(tint * contact(p, n), 0.5); }' }) } }, /the skin paint asks about all things with open, contact or near, and there are no parts/)
+    })
+})
+
 describe('a picture of parts', () => {
     it('has samples and a limit of light of its own, and those of the film where it says', async () => {
         const own = await pictureOf([world()]), said = await pictureOf([world()], 0.5, { samples: 8, mostLight: 3 })
@@ -268,7 +337,7 @@ describe('the parts of the library', () => {
             expect(tags.split(', ').length, name).toBeGreaterThan(5)
             expect(summary, name).toMatch(/: take (it|them) for .*\.$/)
             expect(readFileSync(`catalog/examples/${name}.ts`, 'utf8'), name).toContain(`${name}(`)
-            for (const other of related) expect(PART_RECORDS.some((one) => one.name === other) || Object.hasOwn(stage, other), `${name} ${other}`).toBe(true)
+            for (const other of related) expect(other.includes('/') || PART_RECORDS.some((one) => one.name === other) || Object.hasOwn(stage, other), `${name} ${other}`).toBe(true)
             expect(() => made[name]!({ wrong: 1 })).toThrow(/there is no option wrong\. The options are /)
         }
     })
@@ -295,6 +364,13 @@ describe('the parts of the library', () => {
         const rests = async (make: () => readonly ShaderPart[]) => (await dataOf(() => make(), 0.5, { shutter: 1 / 60 })).times.every((time) => time === 0)
         expect(await rests(() => [studio(), block({ words: ['A', 'B'], edges: ['1', '2'] }), castBell({ words: ['C'] }), coatFigure({ alive: 0, wind: 0 })])).toBe(true)
         expect(await rests(() => [stillWater(), castBell()])).toBe(false)
+        const skins = [woodSkin(), woodSkin({ kind: 'birch' }), woodSkin({ kind: 'painted' }), metalSkin({ green: 0.5 }), metalSkin({ kind: 'steel' }), metalSkin({ kind: 'lead' }), metalSkin({ kind: 'iron' }), hotMetal(), stoneSkin(), stoneSkin({ kind: 'brick', lime: 0.5 }), stoneSkin({ kind: 'concrete' }), stoneSkin({ kind: 'tile' }), paperSkin(), burnEdge()]
+        for (const skin of skins) expect(await rests(() => [studio(), thing({ skin })]), skin.name).toBe(true)
+        // A heat that moves is read at each time, and a spring that goes past its end is at its end.
+        const heat = async (make: (t: number) => number) => uniform(await dataOf(() => [studio(), thing({ skin: hotMetal({ heat: make }) })], 2), 'hotMetal_heat_').values[0]
+        expect(await heat((t) => 0.1 * t)).toBeCloseTo(0.2, 6)
+        expect(await heat((t) => 1 + 0.1 * t)).toBe(1)
+        expect(await heat((t) => 1 - 900 * t)).toBe(0)
     })
 
     it('stop at options that cannot be', async () => {
@@ -308,6 +384,15 @@ describe('the parts of the library', () => {
             [() => castBell({ words: ['A'], at: [{ at: [0, 0, 0], word: 3 }] }), /castBell: word of place 0 is 3, and there are 1 words/], [() => castBell({ at: [{ at: [0, 0, 0], green: 3 }] }), /castBell: green of place 0 is 3/], [() => castBell({ at: [{ turn: 1 } as never] }), /castBell: place 0 is \{"turn":1\}/], [() => castBell({ at: [{ at: [0, 0, 0], clapper: 'x' as never }] }), /castBell: clapper of place 0 is "x"/],
             [() => coatFigure({ at: [{ at: [0, 0, 0], head: 'crown' as never }] }), /coatFigure: head of place 0 is "crown"/], [() => coatFigure({ at: [{ at: [0, 0, 0], weight: 9 }] }), /coatFigure: weight of place 0 is 9/], [() => coatFigure({ at: [{ at: [0, 0, 0], look: [1] as never }] }), /coatFigure: look of place 0 is \[1\]/], [() => coatFigure({ at: [{ at: [0, 0, 0], reach: [0, 0] as never }] }), /coatFigure: reach of place 0 is \[0,0\]/], [() => coatFigure({ at: [{ at: [0, 0, 0], step: 'a' as never }] }), /coatFigure: step of place 0 is "a"/],
         ]
+        wrong.push(
+            [() => woodSkin({ kind: 'pine' as never }), /woodSkin: kind is "pine"\. Give 'oak', 'birch', 'weathered' or 'painted'/], [() => woodSkin({ along: 'turned' as never }), /woodSkin: along is "turned"\. Give 'x', 'y' or 'z'/], [() => woodSkin({ plank: -1 }), /woodSkin: plank is -1\. Give a number from 0 to 100/], [() => woodSkin({ color: 5 as never }), /woodSkin: color is 5\. Give a color/], [() => woodSkin({ size: 0 }), /woodSkin: size is 0/], [() => woodSkin({ bump: 3 }), /woodSkin: bump is 3\. Give a number from 0 to 2/],
+            [() => metalSkin({ kind: 'steel', green: 0.5 }), /metalSkin: green is for bronze and brass, and this is steel\. Give age, which is its rust/], [() => metalSkin({ kind: 'gold' as never }), /metalSkin: kind is "gold"/], [() => metalSkin({ brush: 2 }), /metalSkin: brush is 2/],
+            [() => hotMetal({ heat: 2 }), /hotMetal: heat is 2\. Give a number from 0 to 1/], [() => hotMetal({ skin: metalSkin as never }), /hotMetal: skin is a function\. Give a part of the kind skin, such as metalSkin/],
+            [() => stoneSkin({ block: 0.5 as never }), /stoneSkin: block is 0\.5\. Give how long and how high a block is, such as \[0\.6, 0\.3\], or 'one' for one piece/], [() => stoneSkin({ block: [0.5, 0] }), /stoneSkin: the height of block is 0/], [() => stoneSkin({ kind: 'concrete', joint: 0.01 }), /stoneSkin: there is a joint, and concrete has no joints\. Leave joint out/], [() => stoneSkin({ block: 'one', mortar: '#ffffff' }), /stoneSkin: there is a mortar, and one piece has no joints/], [() => hotMetal({ scale: 0.5 } as never), /hotMetal: there is no option scale/], [() => burnEdge({ at: 0.5 } as never), /burnEdge: there is no option at/], [() => stoneSkin({ lime: 0.5 }), /stoneSkin: lime is for brick, and this is ashlar/], [() => stoneSkin({ kind: 'brick', joint: 0.05 }), /stoneSkin: joint is 0\.05\. Give a number from 0 to 0\.0375/],
+            [() => paperSkin({ fibers: 2 }), /paperSkin: fibers is 2/], [() => burnEdge({ way: [0, 0, 0] }), /burnEdge: way is \[0,0,0\]/], [() => burnEdge({ from: [0, 0, 0], way: [1, 0, 0] }), /burnEdge: there is more than one of way, from and mark/], [() => burnEdge({ mark: 'HOT' as never }), /burnEdge: mark is "HOT"\. Give letters, such as letters\('HOT'/], [() => burnEdge({ plane: 'xz' }), /burnEdge: plane is that of mark/],
+            [() => block({ words: ['A'], skin: woodSkin as never }), /block: skin is a function\. Give a part of the kind skin, such as woodSkin\(\)/], [() => block({ words: ['A'], skin: woodSkin(), material: 'wood' }), /block: there is a skin and a material\. Give the skin alone/], [() => block({ words: ['A'], skin: woodSkin(), at: [{ at: [0, 0, 0], color: '#ff0000' }] }), /block: there is a skin, and place 0 has a color/],
+            [() => castBell({ skin: studio() as never }), /castBell: skin is \{"name":"studio"/], [() => castBell({ skin: metalSkin(), green: 0.5 }), /castBell: there is a skin and green, which is of its bronze/], [() => castBell({ skin: metalSkin(), at: [{ at: [0, 0, 0], heat: 0.5 }] }), /castBell: there is a skin, and place 0 has heat/],
+        )
         for (const [make, say] of wrong) expect(make, String(make)).toThrow(say)
         // A letter that no font has stops the film, and is no box.
         await inFilm(() => letters(['A'], { font: 'noto', weight: 700 }))

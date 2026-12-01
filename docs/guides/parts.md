@@ -3,7 +3,7 @@ title: Parts
 nav: Parts
 section: Motion
 order: 5.5
-description: Worlds, things and people for a picture from GLSL, with no GLSL of your own. They do not know of each other, and they share light, shadows, mirrors and air. A film can write its own.
+description: Worlds, things, people and skins for a picture from GLSL, with no GLSL of your own. They do not know of each other, and they share light, shadows, mirrors and air. A film can write its own.
 ---
 
 ## A first picture
@@ -35,9 +35,10 @@ Import them from `vizmatic/parts`. `vizmatic objects` lists them, with `--json` 
 |---|---|
 | `studio({ light, wall, floor, side, sun, panes, back, gloss, size })` | A world: a bright, quiet product studio with a plaster wall, a soft floor, and a window at the side. `light` is `'day'` or `'evening'`. `sun: 0` is an overcast day. `size: 3` is for a person. |
 | `stillWater({ light, fog, swell, sun, water })` | A world: still water in fog to the horizon, which mirrors all. `light` is `'white'`, `'gold'`, `'grey'` or `'night'`. Put something dark near the camera. |
-| `block({ words, edges, material, relief, at, ... })` | Blocks of porcelain, wood or metal with a raised or carved word on the face, and a second line on the front edge: tokens, cards, keys, labels. |
-| `castBell({ words, at, height, green, heat, ... })` | Bells of bronze with a raised word, from new to green. They stand, hang and swing. With no turn, bells and blocks look to -y, to the camera. |
+| `block({ words, edges, material, skin, relief, at, ... })` | Blocks of porcelain, wood or metal with a raised or carved word on the face, and a second line on the front edge: tokens, cards, keys, labels. `skin` is another material. |
+| `castBell({ words, at, height, green, heat, skin, ... })` | Bells of bronze with a raised word, from new to green. They stand, hang and swing. With no turn, bells and blocks look to -y, to the camera. |
 | `coatFigure({ at, color, head, alive, wind, ... })` | A person in a long coat, from behind or from the side. It breathes, shifts its weight and looks around. With no turn it looks to +y, away from the camera. |
+| `woodSkin`, `metalSkin`, `hotMetal`, `stoneSkin`, `paperSkin`, `burnEdge` | [Skins](#skins): what things are made of. |
 
 ```film label="The same bells and the same person over still water"
 import { film, shader, swing } from 'vizmatic/stage'
@@ -86,6 +87,115 @@ export default film({ bloom: 0 }, (s) => {
 - A part with up to 32 places has motion blur of them. With more, they are in a texture, which is read one time for each frame. All values of a picture have room for about 940 vectors, and a block takes 11 of them for each place: past that, the parts with the most places go to textures too, as long as the picture has one of its 16 free.
 - `block(...).row` has the places of the row, and `block(...).widths` how wide each block is. Call a part with words inside of `film()`, because it measures them. A letter that the font does not have stops the film.
 
+## Skins
+
+A skin is what a thing is made of: its color, its relief, and how it mirrors. Any thing can wear any skin.
+
+```film label="A bell of iron, and blocks of oak and of stone"
+import { film, shader } from 'vizmatic/stage'
+import { block, castBell, metalSkin, stoneSkin, studio, woodSkin } from 'vizmatic/parts'
+
+export default film({ fps: 30, bloom: 0 }, (s) => {
+    s.add(shader({
+        camera: (t) => ({ eye: [0.5 - t * 0.05, -2, 0.75], target: [0, 0.1, 0.16], lens: 2400, aperture: 0.008, focus: [0, -0.1, 0.12] }),
+        parts: [
+            studio(),
+            block({ words: ['OAK'], skin: woodSkin(), at: [-0.22, -0.15, 0] }),
+            block({ name: 'stone', words: ['STONE'], skin: stoneSkin({ block: 'one' }), at: [0.2, -0.2, 0] }),
+            castBell({ words: ['FERRUM'], height: 0.36, skin: metalSkin({ kind: 'iron' }), at: [0, 0.25, 0] }),
+        ],
+    }))
+    s.wait(3)
+})
+```
+
+| Skin | What it is |
+|---|---|
+| `woodSkin({ kind, color, age, along, plank })` | `'oak'`, `'birch'`, `'weathered'` boards that are grey with age, and `'painted'` boards with paint that peels. It is cut from one trunk, so the sides and the ends of a thing fit. `along` is the way of the grain, and `plank` the width of a board. |
+| `metalSkin({ kind, color, age, green, brush, along })` | `'bronze'`, `'brass'`, `'steel'`, `'lead'` and cast `'iron'`. `green` is the green of old bronze and brass, and `age` is the brown of bronze or the rust of iron. `along: 'turned'` has the lines of a lathe, around z. |
+| `hotMetal({ heat, crust, skin })` | Metal that glows, from 0, which is cold, to 1, which is white, with a crust that cracks. A heat that moves past an end stays there. `skin` is the metal when it is cold. |
+| `stoneSkin({ kind, color, mortar, block, joint, age, wet, lime })` | `'ashlar'`, which is cut stone, `'brick'`, `'concrete'` that was cast between boards, and glazed `'tile'`. Courses lie, and go around a corner. `block: 'one'` is one piece. |
+| `paperSkin({ color, age, fibers })` | Paper with fibers and a tooth. |
+| `burnEdge({ gone, way, from, mark, ember, skin })` | The edge of a fire on another skin: brown, black, and a line that glows. It is a front, a hole that grows, or the burn around the letters of a brand. |
+
+- All skins have `size`, `seed` and `bump`: how large the pattern is, which piece of the material it is, and how much relief it has. With the defaults, 1 is the real size in meters. Each place of a thing has a piece of its own, and two things with the same skin have the same piece: give one of them another `seed`. In a film whose unit is a centimeter, give `size: 100`.
+- Down is -z of the thing: rust, rain and dirt run there.
+- What is finer than a pixel fades, so a far wall does not boil in a slow move of the camera.
+- A metal is what it mirrors. What is round gets dark at its sides, as from the black cards of a photographer, so that it is metal also in a white room. In a dark world, give it a window.
+- A thing that is hot or that burns lights nothing by itself. Give it a lamp in `lights`, or `glowOn`.
+
+### A thing of your own with skins
+
+`skin: oak` of a thing is the skin of all of it. `skins` are skins by their names, for a thing of more than one material. Each one is a function of its GLSL, `Surface oak(vec3 p, inout vec3 n)`, and what it gives can be changed.
+
+```film label="A mallet with a head of brass and a handle of oak"
+import { definePart, film, shader } from 'vizmatic/stage'
+import { metalSkin, studio, woodSkin } from 'vizmatic/parts'
+
+const mallet = definePart({
+    name: 'mallet', kind: 'thing', bound: [[-0.12, -0.09, 0], [0.42, 0.09, 0.15]], at: [{ at: [-0.16, 0, 0], turn: 0.5 }],
+    skins: { oak: woodSkin({ age: 0.6 }), brass: metalSkin({ kind: 'brass' }) },
+    glsl: `
+    vec2 map(vec3 p) {
+        vec3 q = p - vec3(0.0, 0.0, 0.06);
+        float head = sdRoundBox(q, vec3(0.055, 0.08, 0.06), 0.012), handle = sdCapsule(q, vec3(0.0), vec3(0.38, 0.0, 0.0), 0.021);
+        return nearer(vec2(head, 0.0), vec2(handle, 1.0));
+    }
+    Surface skin(vec3 p, float id, inout vec3 n) {
+        if (id < 0.5) return brass(p, n);
+        Surface s = oak(p, n);
+        s.rough *= 0.8; // from hands
+        return s;
+    }`,
+})
+
+export default film({ fps: 30, bloom: 0 }, (s) => {
+    s.add(shader({ camera: (t) => ({ eye: [0.35 - t * 0.04, -1.1, 0.48], target: [0.02, 0.03, 0.05], lens: 2700, aperture: 0.004, focus: [-0.1, -0.05, 0.08] }), parts: [studio(), mallet] }))
+    s.wait(3)
+})
+```
+
+- Functions of a skin have its name in front: `wall_relief(p, n)` of `skins: { wall: stoneSkin() }` is how deep the face of the stone is under the form, for a side that looks to `n`. A `map` that adds it, near the surface only, has joints that throw shadows: `if (d < 0.02) d += wall_relief(p, n)`. Give it the side of the form, such as `vec3(0.0, -1.0, 0.0)` for a wall that looks to -y, and not a side with bumps. Give the skin `bump: 0.4` then, because the map has the relief too, and the part a `step` of 0.75.
+- `burn_front(p)` of `skins: { burn: burnEdge({ way: [1, 0, 0], gone: (t) => -0.15 + 0.03 * t }) }` is how far the fire is from a place. `max(sheet, -burn_front(p))` cuts what is gone. `gone: 0` is a front through the middle of the thing, so a sheet that is 0.3 wide starts to burn at -0.15 and is gone at 0.15. With `from`, `gone` is how large the hole is.
+- `hot_glowing(heat)` of `skins: { hot: hotMetal() }` is the light of a heat, and `hot_heatAt(p)` how hot a place is.
+- A world, air and a skin can have `skins` too. The same skin of many things is in the program one time.
+
+### A skin in the GLSL of a film
+
+A film with a light of its own takes skins in one line, with parts or with none: `skins: { oak: woodSkin() }` of `shader` is `Surface oak(inout Hit hit, Ray ray)`. It gives the surface at the hit, and turns the side of the hit by its relief.
+
+```film label="A cylinder of steel on boards, in the light of a window"
+import { film, shader } from 'vizmatic/stage'
+import { metalSkin, woodSkin } from 'vizmatic/parts'
+
+export default film({ bloom: 0 }, (s) => {
+    s.add(shader({
+        camera: (t) => ({ eye: [0.3 - t * 0.04, -1.6, 0.62], target: [0, 0, 0.12], lens: 2500, aperture: 0.006, focus: [0, -0.12, 0.14] }),
+        samples: { film: 16, most: 48 }, mostLight: 8,
+        skins: { boards: woodSkin({ kind: 'weathered', plank: 0.12 }), steel: metalSkin({ kind: 'steel', along: 'turned' }) },
+        glsl: `
+        Window day() { return window(vec3(-0.9, 0.15, 0.75), vec3(0.15, 0.6, 0.0), vec3(0.0, 0.0, 0.6), vec3(6.4, 6.8, 7.4), vec2(2.0, 3.0), 0.04); }
+        Window wall() { return window(vec3(0.9, -1.3, 0.5), vec3(0.5, 0.45, 0.0), vec3(0.0, 0.0, 0.8), vec3(1.5, 1.4, 1.25)); }
+        vec2 map(vec3 p) { return nearer(vec2(p.z, 0.0), vec2(sdCylinder(p - vec3(0.0, 0.0, 0.13), 0.11, 0.115) - 0.015, 1.0)); }
+        vec3 light(Ray ray) {
+            Hit hit = march(ray, 8.0);
+            if (!hit.found) return vec3(0.02);
+            vec3 side = hit.n;
+            Surface s;
+            if (hit.id < 0.5) s = boards(hit, ray);
+            else s = steel(hit, ray);
+            float open = occlusion(hit.p, side, 0.15);
+            // What is under the horizon of the steel is the light of the boards.
+            vec3 below = vec3(0.22, 0.21, 0.19) * smoothstep(0.1, -0.2, reflect(ray.direction, hit.n).z) * s.metal;
+            return windowShade(s, hit, ray, day()) * windowShadow(day(), hit.p + side * 0.002) + (windowShade(s, hit, ray, wall()) + s.color * (0.05 + below)) * open;
+        }`,
+    }))
+    s.wait(3)
+})
+```
+
+For a thing that moves, give the hit and the ray in its own space, and turn the side back: `Hit own = Hit(true, hit.t, toThing(hit.p), toThingWay(hit.n), 0.0); s = steel(own, Ray(toThing(ray.origin), toThingWay(ray.direction))); hit.n = fromThingWay(own.n);`. A skin looks to the eye along the ray.
+
 ## A part of your own
 
 A part is plain data. `definePart` of `vizmatic/stage` checks it. **All names at the top of its GLSL are its own:** functions, structs, constants, macros, uniforms, textures and random numbers. Two parts and the film can all have a `map`, a `SIZE` and a texture `word`.
@@ -123,12 +233,13 @@ export default film({ fps: 30, bloom: 0 }, (s) => {
 |---|---|---|
 | `world` | `vec3 env(vec3 p, vec3 d, float rough)`, what a mirror of this roughness at `p` sees of the world in the direction `d`, and what a ray of the camera sees with 0. `vec3 toSun(vec3 p)`, `vec3 sun(vec3 p)`, `vec3 fill(vec3 p, vec3 n)`: the way to its sun, the light of it there, and the light from all around on a side. | `float meet(Ray r)`, where a ray meets its ground, or -1, with one of two: `Surface skin(vec3 p, float t, inout vec3 n)` for a floor or a wall, which is lit as a thing, or `vec3 ground(Ray r, float t, float open, out vec3 mirror, out float shine)` for water. It gives its own light, without its mirror, and says where its mirror looks and how strong it is: the picture adds what is there. `vec4 air(Ray r, float t)`, the light of the air up to `t` in `rgb`, and what is left of the light behind it in `a`. `vec3 area(vec3 p, vec3 n, out vec3 to, out float far, out float soft)`, the light of a window before its shadow, and where that comes from. `vec3 lamps(vec3 p, vec3 n)`, light with no shadow. |
 | `thing` | `float map(vec3 p)`, the distance to it, or `vec2 map(vec3 p)` with a number of its material from 0 to 15 in y, or `bool meet(Ray r, inout Hit h)` with a formula. `Surface skin(vec3 p, float id, inout vec3 n)`. A `bound`. | `float shadowMap(vec3 p)`: a simpler form for shadows and for the dark where it stands. `vec3 glowOn(vec3 p, vec3 n)`: light that it throws. |
-| `skin` | `Surface skin(vec3 p, float id, inout vec3 n)`, for the option `skin` of a thing. | |
+| `skin` | `Surface skin(vec3 p, float id, inout vec3 n)`, for `skin` and `skins` of a thing, and for `skins` of a film. | |
 | `air` | `vec4 through(Ray r, float t)`: the light of the air in `rgb`, and what is left of the light behind it in `a`. | |
 | `tool` | Functions for parts that have it in `needs`. | |
 
 - A place `p` is in the space of the thing. `int nth` is the number of its place, `float away` how far the eye is, for `footprint(away)` and `fine(away, size)`, and `vec3 toEye` the way to the eye. `vec3 here` is the place in the world.
 - `each` is a value for each place: a number, two to four numbers, or a color. It is a variable of that name in the GLSL.
+- `skins` are skins that its GLSL calls, by their names: see [Skins](#a-thing-of-your-own-with-skins). `skin` is one skin for all of it, which takes the place of the skin in its GLSL.
 - `lights: [{ at, color, reach, radius }]` are lamps that move with the place. `reach` is how far a lamp lights, and `radius` how large it is, for the edge of its shadows. Without one, it is a twentieth of `reach`. `uniforms`, `textures` and `points` are as in `shader`. The places do not move `points`.
 - `bound` is a radius or two corners of a box. A tight one is faster. `bounds` is a box for each place. `steps` and `step` are for a `map` that is not quite a distance.
 - `open(p, toLight)` and `open(p, toLight, far, soft)` say how much of a light comes to a place past all things. `contact(p, n)` is 0 in a corner and 1 in the open. `near(p)` is how near the next thing is, up to 1. A skin asks in the space of its thing. A `map` cannot ask, because the answer comes from it. A part cannot call `march`, `shadow` and `occlusion`, because they look at the one map of a film.
@@ -172,6 +283,8 @@ On an Apple M5 Max, a frame of the examples of these parts takes 0.35 to 0.9 sec
 - Put many things of one kind into one part with many places. Three parts of `coatFigure` are three programs in one, which takes the GPU some seconds more to compile.
 - A GPU has 16 textures for one picture, and room for some values. The message for too many says how many each part has.
 - Metal, and a floor with much gloss, look for other things in their mirror, so they cost about two times as much.
+- A skin is cheap next to the form of a thing. A large thing near the eye takes 0.04 seconds in a plain color, 0.04 to 0.2 seconds in a skin, and 0.3 seconds in `woodSkin({ kind: 'painted' })`. The compiler takes 1.2 to 1.4 seconds one time for three skins in one picture, and 0.9 seconds for that picture in plain colors.
+- `wall_relief(p, n)` in a `map` is called in each step of a ray, so call it near the surface only.
 
 ## Use them as a start
 

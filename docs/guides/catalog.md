@@ -6,7 +6,7 @@ order: 2
 description: One index of everything that a film or a figure can use, with parameters, a picture, and an example that runs. Search it by meaning before you build an object.
 ---
 
-The catalog has one entry for each thing that a film or a figure can use: an object, a chart, a material, a prop, a person, a motion, a function of GLSL, a sound, a mood of music, a look, a template, or a TSX component. A person browses it on [the catalog page](../catalog.html). A coding agent reads the same data from the command line, or as [catalog.json](../catalog.json).
+The catalog has one entry for each thing that a film or a figure can use: an object, a chart, a material, a skin, a prop, a person, a motion, a function of GLSL, a sound, a mood of music, a look, a template, or a TSX component. A person browses it on [the catalog page](../catalog.html). A coding agent reads the same data from the command line, or as [catalog.json](../catalog.json).
 
 ## Search it
 
@@ -89,7 +89,7 @@ export default film((s) => {
 `pnpm catalog:check` runs in CI. It runs each example as a film, and it draws a small frame of those that a processor draws fast: text, charts, systems and light. Solids and materials take seconds on a processor, and GLSL needs a GPU, so only their films run there. It prints how many entries of each kind have an example and a picture. It fails, with what to run, on each of these:
 
 - An export of `vizmatic/stage` has no record, and no other record covers it.
-- An entry of a kind that is drawn has no example: objects, charts, text, layout, materials, worlds, things and people.
+- An entry of a kind that is drawn has no example: objects, charts, text, layout, materials, skins, worlds, things and people.
 - An example does not run or does not draw, has no picture, or has changed after its picture was drawn. Or the picture is not the one that was drawn from it.
 - Fewer entries of a kind have examples or pictures than `catalog/coverage.json` says. `pnpm catalog:update` raises these numbers, and nothing lowers them by itself.
 - `dist/catalog.json` is not what the sources say. `pnpm docs:check` looks at `docs/catalog.json`.

@@ -1,6 +1,6 @@
 /** Cast bells with a word, bronze or green with age. */
 import { definePart, type LettersOptions, type PartPlace, type ShaderPart, type Value } from '../stage'
-import { known, moves as canMove, now, placesOf, within, colorOf, type Moving, type Vec3 } from './options'
+import { colorOf, glsl, known, moves as canMove, now, placesOf, within, type Moving, type Vec3 } from './options'
 import { sheetOf } from './words'
 
 export interface BellPlace extends PartPlace {
@@ -31,6 +31,8 @@ export interface CastBellOptions {
     heat?: Moving<number> | Value
     /** The color of its bronze. Defaults to '#b98a52'. */
     color?: string
+    /** Another skin, in place of its bronze: a part of the kind skin, such as metalSkin({ kind: 'iron' }). It has no green, heat and color then. */
+    skin?: ShaderPart
     /** Set to false for a bell with no clapper. Defaults to true. */
     clapper?: boolean
     /** The font of the words. Defaults to 'serif'. */
@@ -41,7 +43,7 @@ export interface CastBellOptions {
     name?: string
 }
 
-const KEYS: readonly (keyof CastBellOptions)[] = ['words', 'at', 'height', 'green', 'heat', 'color', 'clapper', 'font', 'weight', 'name']
+const KEYS: readonly (keyof CastBellOptions)[] = ['words', 'at', 'height', 'green', 'heat', 'color', 'skin', 'clapper', 'font', 'weight', 'name']
 const PLACE_KEYS: readonly (keyof BellPlace)[] = ['at', 'turn', 'lean', 'roll', 'scale', 'word', 'swing', 'clapper', 'green', 'heat']
 /** The ring that a bell hangs from, in heights of the bell. */
 const PIVOT = 1.22
@@ -56,12 +58,18 @@ export function castBell(options: CastBellOptions = {}): ShaderPart {
     const fits = [...numbers.values()].map((i) => Math.min(1, 0.43 / sheet!.places[i * 4 + 2]!))
     const { at = [0, 0, 0] } = options, moves = [at, options.green, options.heat].some((value) => typeof value === 'function') || canMove(options.green) || canMove(options.heat), share = (value: Moving<number> | Value, time: number, key: string) => within('castBell', key, now(value, time), 0, 1)
     if (options.color !== undefined) colorOf('castBell', 'color', options.color)
+    const worn = options.skin
+    if (worn !== undefined) {
+        if (!worn || typeof worn !== 'object' || worn.kind !== 'skin') throw new Error(`castBell: skin is ${typeof worn === 'function' ? 'a function' : JSON.stringify(worn)?.slice(0, 60)}. Give a part of the kind skin, such as metalSkin({ kind: 'iron' })`)
+        for (const key of ['green', 'heat', 'color'] as const) if (options[key] !== undefined) throw new Error(`castBell: there is a skin and ${key}, which is of its bronze. Give it to the skin: metalSkin({ green: 0.5 }) or hotMetal({ heat: 0.5 })`)
+    }
     interface One { place: PartPlace; word: number; fit: number; hang: number; green: number; heat: number }
     let latest: { time: number; list: One[] } = { time: NaN, list: [] }
     /** The bells at a time. The picture asks for `at` first, and then for what else a bell has. */
     const all = (time: number, anew = false): One[] => {
         if (!anew && latest.time === time) return latest.list
         const list = placesOf<BellPlace>('castBell', typeof at === 'function' ? at(time) : at, PLACE_KEYS, time).map((place, i): One => {
+            if (worn && (place.green !== undefined || place.heat !== undefined)) throw new Error(`castBell: there is a skin, and place ${i} has ${place.green !== undefined ? 'green' : 'heat'}, which is of its bronze. Give it to the skin`)
             const { word: chosen, swing = 0, clapper, green, heat, ...rest } = place, scale = (place.scale ?? 1) * height, text = chosen === undefined ? words[i] ?? '' : typeof chosen === 'number' ? words[chosen] : chosen
             if (text === undefined) throw new Error(`castBell: word of place ${i} is ${chosen}, and there are ${words.length} words`)
             const word = text.trim() === '' ? -1 : numbers.get(text) ?? -2
@@ -82,6 +90,7 @@ export function castBell(options: CastBellOptions = {}): ShaderPart {
         each: { word: each((one) => one.word), fit: each((one) => one.fit), hang: each((one) => one.hang), green: each((one) => one.green), hot: each((one) => one.heat) },
         uniforms: { bronzeColor: options.color ?? '#b98a52' },
         textures: sheet ? { names: sheet } : {},
+        ...(worn ? { skins: { worn } } : {}),
         gives: ['profile'],
         glsl: `
         // How far the wall of a bell is from its axis. The lip is at 0 and the crown at 1.
@@ -126,6 +135,9 @@ export function castBell(options: CastBellOptions = {}): ShaderPart {
                 float worn = tile(q * 5.0, w * 5.0).x;
                 return surface(vec3(0.16, 0.145, 0.13) * (1.0 + worn), 0.42 + 0.3 * worn, 0.9);
             }
+            ${worn ? `// The pattern of a skin is in meters, and a bell is in heights.
+            away *= ${glsl(height)};
+            return worn(p * ${glsl(height)}, n);` : ''}
             vec4 large = tile(q * 2.6, w * 2.6), small = tile(q * 13.0, w * 13.0);
             float streak = tile(vec3(th * 7.0 + seed, p.z * 1.1, seed), w * 8.0).x, grain = tileFbm(q * 34.0, 5, w * 34.0), wet = smoothstep(0.1, 0.5, streak + 0.2);
             // Green grows where rain runs and stays: in streaks, over the lip, under the moldings, and around the letters.
