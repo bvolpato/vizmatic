@@ -1,6 +1,6 @@
 /** Dust that a blow throws up: soft balls with a lit side, and splinters of what breaks. */
 import { definePart, type ShaderPart, type ShaderPointsOptions } from '../stage'
-import { airOf, atTimes, grainsOf, isFlat, lightsOf, pairsOf, placeOf, placesIn, put, rnd, smooth, type Place, type Size } from './grains'
+import { airOf, atTimes, grainsOf, halvesOf, isFlat, lightsOf, pairsOf, placeOf, placesIn, put, rnd, smooth, type Place, type Size } from './grains'
 import { known, oneOf, within, type Vec3 } from './options'
 
 export interface DustPuffsOptions {
@@ -10,7 +10,7 @@ export interface DustPuffsOptions {
     from?: Place | readonly Place[]
     /** When, in seconds of the film. A list is one for each point, or many blows at one point. Defaults to 0. */
     at?: number | readonly number[]
-    /** How wide the thing is, as a half of its sides. The dust comes from its edge. Defaults to the kind. */
+    /** How wide the thing is, as a half of its sides: a number, [x, y, z], or [x, y]. The dust comes from its edge. Defaults to the kind. */
     wide?: number | Place
     /** How far the dust runs, in units of the scene. Defaults to the kind: 0.35, 0.4 and 0.12, and 520 times as much over the stage. */
     reach?: number
@@ -35,8 +35,8 @@ const KINDS = {
     break: { balls: 24, reach: 0.4, life: 2.2, wide: [0.08, 0.08, 0.08], thick: 1.15, splinters: 50 },
     step: { balls: 7, reach: 0.12, life: 1.1, wide: [0.05, 0.09, 0], thick: 1.1, splinters: 0 },
 } as const
-/** The balls of one picture. With more blows at a time, the thickest ones are there. */
-const MOST = 48
+/** The balls of one picture. Where many blows are in the air at a time, each of them has fewer, which are larger. */
+const MOST = 96
 
 /**
  * Dust of a blow: `dustPuffs({ from: [0, 0, 0], at: 2 })` runs out from under a thing that lands at 2 s. It is thick for a moment and then thin, so that what
@@ -50,25 +50,28 @@ function make(options: DustPuffsOptions, stage: Size | null): ShaderPart {
     known('dustPuffs', options, NAMES)
     const kind = oneOf('dustPuffs', 'kind', options.kind ?? 'landing', ['landing', 'break', 'step']), K = KINDS[kind], { seed = 1 } = options, froms = placesIn('dustPuffs', 'from', options.from ?? (stage ? [0, 0] : [0, 0, 0]))
     const flat = stage !== null || [options.from].flat().some(() => isFlat(options.from) || Array.isArray(options.from) && isFlat(options.from[0])), unit = flat ? 520 : 1, blows = pairsOf('dustPuffs', froms, atTimes('dustPuffs', options.at ?? 0))
-    const wide: Vec3 = options.wide === undefined ? K.wide.map((v) => v * unit) as unknown as Vec3 : typeof options.wide === 'number' ? [options.wide, options.wide, kind === 'break' ? options.wide : 0] : placeOf('dustPuffs', 'wide', options.wide).map(Math.abs) as unknown as Vec3
+    const wide: Vec3 = options.wide === undefined ? K.wide.map((v) => v * unit) as unknown as Vec3 : halvesOf('dustPuffs', options.wide, flat).map((v, k) => (k === 2 && kind !== 'break' && typeof options.wide === 'number' ? 0 : v)) as unknown as Vec3
     const reach = within('dustPuffs', 'reach', options.reach ?? K.reach * unit, 1e-6, 1e6), life = within('dustPuffs', 'life', options.life ?? K.life, 0.1, 100), strength = within('dustPuffs', 'strength', options.strength ?? 1, 0, 20), wind = placeOf('dustPuffs', 'wind', options.wind ?? [0, 0, 0]), each = within('dustPuffs', 'splinters', options.splinters ?? K.splinters, 0, 2000)
     if (!Number.isInteger(each)) throw new Error(`dustPuffs: splinters is ${each}. Give a whole number, such as 50`)
-    const [tint, chip = tint!] = lightsOf('dustPuffs', 'colors', options.colors ?? ['#bfae92', '#8f806a']), count = Math.min(MOST, blows.length * K.balls)
+    const [tint, chip = tint!] = lightsOf('dustPuffs', 'colors', options.colors ?? ['#bfae92', '#8f806a']), starts = blows.map(({ time }) => time), airborne = (time: number) => starts.filter((one) => one <= time && time < one + life).length
+    // So none has to go before its time.
+    const shares = starts.map((time) => Math.max(1, Math.min(K.balls, Math.floor(MOST / Math.max(...starts.filter((one) => one >= time && one < time + life).map(airborne)))))), count = Math.max(...starts.map((time) => starts.reduce((sum, one, n) => sum + (one <= time && time < one + life ? shares[n]! : 0), 0)))
+    if (count > MOST) throw new Error(`dustPuffs: ${starts.length} blows are ${count} balls of dust at a time, and ${MOST} are the most. Give a second part for some of them`)
     /** The balls at a time: each has a place, a radius, how thick it is, and where its lumps come from. */
     const balls = (time: number): number[][] => {
         const out: number[][] = []
         blows.forEach(({ at: p, time: start }, n) => {
             const age = time - start, u = age / life
             if (!(age >= 0) || u >= 1) return
-            for (let i = 0; i < K.balls; i++) {
-                const id = n * 131 + i, a = 6.2832 * (i + 0.8 * rnd(seed, id, 1)) / K.balls, far = reach * (0.35 + 0.75 * rnd(seed, id, 2)), run = 1 - Math.exp(-4.2 * u), up = kind === 'break' && i % 3 > 0 ? 0.1 + 0.9 * rnd(seed, id, 3) : 0, flat_ = Math.sqrt(1 - up * up)
-                const r = reach * (kind === 'break' ? 0.15 + 0.30 * run : kind === 'step' ? 0.20 + 0.42 * run : 0.12 + 0.34 * run) * (0.7 + 0.6 * rnd(seed, id, 4)), rise = reach * (kind === 'break' ? 0.25 * u : 0.22 * u), swirl = 0.1 * reach * run * Math.sin(age * 2 + id)
+            const have = shares[n]!, more = (K.balls / have) ** 0.4
+            for (let i = 0; i < have; i++) {
+                const id = n * 131 + i, a = 6.2832 * (i + 0.8 * rnd(seed, id, 1)) / have, far = reach * (0.35 + 0.75 * rnd(seed, id, 2)), run = 1 - Math.exp(-4.2 * u), up = kind === 'break' && i % 3 > 0 ? 0.1 + 0.9 * rnd(seed, id, 3) : 0, flat_ = Math.sqrt(1 - up * up)
+                const r = reach * (kind === 'break' ? 0.15 + 0.30 * run : kind === 'step' ? 0.20 + 0.42 * run : 0.12 + 0.34 * run) * (0.7 + 0.6 * rnd(seed, id, 4)) * more, rise = reach * (kind === 'break' ? 0.25 * u : 0.22 * u), swirl = 0.1 * reach * run * Math.sin(age * 2 + id)
                 const at: Vec3 = [p[0] + Math.cos(a) * (wide[0] + far * flat_ * run) + swirl + wind[0] * age, p[1] + Math.sin(a) * (wide[1] + far * flat_ * run) - swirl + wind[1] * age, p[2] + 0.55 * r + wide[2] * up + far * up * run * 0.5 + rise + wind[2] * age]
                 const thick = K.thick * strength * Math.min(1, age / 0.05) * Math.exp(-2.2 * u) * (1 - smooth(0.45, 1, u)) * (0.6 + 0.8 * rnd(seed, id, 5))
                 out.push([...at, r, thick, 9 * rnd(seed, id, 6) + n, 0.55 * run + 0.25 * u, u])
             }
         })
-        if (out.length > count) out.sort((a, b) => b[4]! * b[3]! - a[4]! * a[3]!).length = count
         while (out.length < count) out.push([0, 0, 0, 0, 0, 0, 0, 0])
         return out
     }

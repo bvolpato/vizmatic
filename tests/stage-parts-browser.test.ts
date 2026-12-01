@@ -357,14 +357,14 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('parts in a browser',
             const half = await stillOf(() => [sunny(), smoke({ at: 0, life: 4 })], { samples: 8 })
             expect(less(half, 70, 90, 62, 74)).toBeGreaterThan(3)
             expect(less(half, 60, 100, 15, 40)).toBeLessThan(0.5)
-            const right = await stillOf(() => [sunny(), smoke({ wind: [4, 0, 0] })], { samples: 8 })
+            const right = await stillOf(() => [sunny(), smoke({ wind: [1.2, 0, 0] })], { samples: 8 })
             expect(less(right, 88, 120, 20, 40)).toBeGreaterThan(less(right, 40, 72, 20, 40) + 1)
             const wall = await stillOf(() => [sunny(), smoke(), slab('front', 0, -5, 'vec3(9.0, 0.4, 9.0)')], { samples: 8 })
             expect(mean(wall, 70, 90, 40, 70)).toBeLessThan(1)
         }, 120_000)
 
         it('a shaft has the shadow of a thing in it, panes, and nothing where a door is shut', async () => {
-            const shaft = (more: object = {}) => lightShafts({ kind: 'window', from: [-8, 0, 0], to: [8, 0, 0], wide: [2, 3], panes: [1, 2], haze: 3, strength: 2, colors: '#ff0000', ...more }), still = await stillOf(() => [sunny(), shaft()], { samples: 16 }), row = (a: typeof still, x: number, y: number) => mean(a, x - 4, x + 4, y - 1, y + 1)
+            const shaft = (more: object = {}) => lightShafts({ kind: 'window', from: [-8, 0, 0], to: [8, 0, 0], wide: [2, 3], panes: [1, 2], haze: 3, strength: 2, colors: '#ff0000', shadows: true, ...more }), still = await stillOf(() => [sunny(), shaft()], { samples: 16 }), row = (a: typeof still, x: number, y: number) => mean(a, x - 4, x + 4, y - 1, y + 1)
             expect(row(still, 80, 30)).toBeGreaterThan(20)
             for (const y of [3, 87]) expect(row(still, 80, y), `${y}`).toBeLessThan(2)
             // The bar between two panes.
@@ -377,10 +377,40 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('parts in a browser',
             const door = async (opened: number) => (await stillOf(() => [sunny(), lightShafts({ kind: 'door', from: [-8, 0, 0], to: [8, 0, 0], wide: [2, 3], opened, haze: 3, strength: 2, colors: '#ff0000' })], { samples: 16 }))
             expect((await door(0)).pixels.map((c) => c[0])).toEqual((await stillOf(() => [sunny()])).pixels.map((c) => c[0]))
             expect(row(await door(1), 80, 45)).toBeGreaterThan(1.3 * row(await door(0.4), 80, 45))
+            // It opens from its left side, as one sees it from the way that the light goes.
+            const side = await door(0.4)
+            expect(Math.abs(row(side, 80, 45) - row(await door(1), 80, 45))).toBeGreaterThan(8)
             // The sun of the room, as the world has it.
             const room = await stillOf(() => [sunny('vec3(2.0) * step(0.0, p.x)'), lightShafts({ haze: 4 })], { samples: 16 })
             expect(row(room, 120, 45)).toBeGreaterThan(row(room, 40, 45) + 10)
         }, 120_000)
+
+        it('a shaft has its color, its haze, its gaps and its seed, and a world that has a sun with no shadow gives it that', async () => {
+            const of = async (more: object, world = sunny()) => stillOf(() => [world, lightShafts({ kind: 'window', from: [-8, 0, 0], to: [8, 0, 0], wide: [2, 3], strength: 2, ...more } as never)], { samples: 16 }), at = (a: Awaited<ReturnType<typeof of>>, c: number, x = 80) => { let sum = 0; for (let i = -6; i < 6; i++) for (let j = -2; j < 2; j++) sum += a.at(x + i, 30 + j)[c]!; return sum / 48 }, spread = (a: Awaited<ReturnType<typeof of>>) => { const list = Array.from({ length: 50 }, (_, i) => { let sum = 0; for (let k = 0; k < 8; k++) sum += a.at(60 + k, 20 + i)[0]!; return sum / 8 }), mean = list.reduce((p, q) => p + q, 0) / 50; return Math.sqrt(list.reduce((p, q) => p + (q - mean) ** 2, 0) / 50) / mean }
+            const red_ = await of({ colors: '#ff0000' }), green = await of({ colors: '#00ff00' })
+            expect(at(red_, 0)).toBeGreaterThan(at(red_, 1) + 20)
+            expect(at(green, 1)).toBeGreaterThan(at(green, 0) + 20)
+            expect(at(await of({ colors: '#ff0000', haze: 0.3 }), 0)).toBeLessThan(0.75 * at(red_, 0))
+            expect(at(await of({ colors: '#ff0000', to: [0, 0, 0], reach: 0.5 }), 0, 130)).toBeLessThan(0.5 * at(await of({ colors: '#ff0000', to: [0, 0, 0] }), 0, 130))
+            // Leaves have gaps, others at another seed.
+            const leaves = await of({ kind: 'leaves', colors: '#ff0000' }), other = await of({ kind: 'leaves', colors: '#ff0000', seed: 4 })
+            expect(spread(leaves)).toBeGreaterThan(1.6 * spread(await of({ colors: '#ff0000', panes: [1, 1] })))
+            expect(Math.abs(at(leaves, 0) - at(other, 0)) + Math.abs(at(leaves, 0, 120) - at(other, 0, 120)) + Math.abs(at(leaves, 0, 40) - at(other, 0, 40))).toBeGreaterThan(10)
+            // Its place is in the shadow of the window of the world, and its light is that of the sun.
+            const barred = sunny('vec3(1.0) * step(90.0, p.x)'), open: ShaderPart = { ...barred, glsl: `${barred.glsl}\nvec3 sunColor() { return vec3(0.0, 1.0, 0.0); }` }
+            expect(at(await of({}, open), 1)).toBeGreaterThan(at(await of({}, open), 0) + 20)
+        }, 120_000)
+
+        it('flashes and shafts are paint over a bright page', async () => {
+            const page = async (part: ShaderPart) => { const compiled = await compileFilm(film({ width: 160, height: 90, fps: 30, bloom: 0, background: '#ffffff' }, (s) => { s.add(overlay(part, { over: 'light' })); s.wait(2) })), { outputPath } = await renderFilmFrame(compiled, 1, join(folder, `page-${part.name}.png`), { width: 160, dither: false }), { data, channels } = decode(await readFile(outputPath)); return (x: number, y: number) => [0, 1, 2].map((c) => data[(y * 160 + x) * channels + c]!) }
+            const flash = await page(lensBurst({ from: [0, 0], at: 0.98, size: 0.1, flare: 0, strength: 0.4, colors: '#ff0000' })), shaft = await page(lightShafts({ kind: 'window', from: [-80, 0], to: [80, 0], wide: [20, 20], panes: [1, 1], colors: '#ff0000', strength: 3 }))
+            expect(flash(83, 45)[1]!).toBeLessThan(200)
+            expect(flash(83, 45)[0]!).toBeGreaterThan(220)
+            expect(shaft(80, 45)[1]!).toBeLessThan(235)
+            expect(shaft(80, 45)[0]!).toBeGreaterThan(235)
+            expect(shaft(80, 88)).toEqual([255, 255, 255])
+            expect(flash(2, 2)[1]!).toBeGreaterThan(flash(83, 45)[1]! + 30)
+        }, 60_000)
 
         it('a flash glows in pixels of the stage, has flares, and is hidden by a thing', async () => {
             const burst = (more: object = {}) => lensBurst({ from: [0, 0, 0], at: 0.98, colors: '#ff0000', strength: 0.05, ...more }), still = await stillOf(() => [sunny(), burst()]), glow = (a: typeof still) => Array.from({ length: 160 * 90 }, (_, i) => a.pixels[i]![0]!).filter((v) => v > 60).length

@@ -4,7 +4,7 @@ import { airOf, atTimes, lightsOf, pairsOf, placesIn, rnd, type Place, type Size
 import { known, within } from './options'
 
 export interface LensBurstOptions {
-    /** Where the light flashes: a point, or up to 12 points. Defaults to 0, 0, 0.2, and to the middle of the stage. */
+    /** Where the light flashes: a point, or up to 12 points, in front of a thing and not in it. Defaults to 0, 0, 0.2, and to the middle of the stage. */
     from?: Place | readonly Place[]
     /** When, in seconds of the film. A list is one for each point, or many flashes of one point. Defaults to 0. */
     at?: number | readonly number[]
@@ -66,7 +66,8 @@ function make(options: LensBurstOptions, stage: Size | null): ShaderPart {
                 }
                 vec3 give = h.rgb * f.w * (2.2 * glow + 1.6 * thin) * smoothstep(reach, 0.6 * reach, e) + vec3(f.w * 3.0 * exp(-e * e / 110.0));
                 // What a thing hides is not there. Only where one would see it, because that costs the most.
-                if (max(give.r, max(give.g, give.b)) > 0.008) sum += give${stage ? '' : ' * open(r.origin, to / far, far * 0.999, 0.002)'};
+                float most_ = max(give.r, max(give.g, give.b));
+                if (most_ > 0.006) sum += give * (1.0 - 0.006 / most_)${stage ? '' : ' * open(r.origin, to / far, far * 0.999, 0.002)'};
             }
             return vec4(sum, 1.0);
         }`,

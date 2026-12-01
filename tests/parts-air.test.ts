@@ -295,6 +295,7 @@ describe('swarm', () => {
 
 describe('dust, smoke, shafts and flashes', () => {
     const uniform = <T = number[][]>(part: ShaderPart, name: string, time = 0): T => read<T>(part.uniforms![name], time)
+    const wide2 = (list: readonly { at: Vec3 }[]) => [0, 1, 2].map((k) => Math.round(1000 * most(list.map(({ at }) => Math.abs(at[k]!)))))
     /** The balls of dust that are there: a place and a radius, and how thick it is. */
     const balls = (options: DustPuffsOptions, t: number) => { const part = dustPuffs(options), more = uniform(part, 'more', t); return uniform(part, 'ball', t).map((b, i) => ({ at: b.slice(0, 3) as Vec3, r: b[3]!, thick: more[i]![0]! })).filter(({ thick }) => thick > 0) }
     const total = (options: DustPuffsOptions, t: number) => balls(options, t).reduce((sum, { thick }) => sum + thick, 0), wide = (options: DustPuffsOptions, t: number, k = 0) => most(balls(options, t).map(({ at }) => Math.abs(at[k]!)))
@@ -322,7 +323,28 @@ describe('dust, smoke, shafts and flashes', () => {
         expect(balls(two, 1.2).every(({ at }) => at[0] < 2)).toBe(true)
         expect(balls(two, 3.2).filter(({ at }) => at[0] > 3).length).toBeGreaterThan(5)
         expect(balls({ at: [1, 3] }, 3.1).length).toBeGreaterThan(5)
-        for (const t of [0, 1, 2]) expect(uniform(dustPuffs({ from: Array.from({ length: 9 }, (_, i): Vec3 => [i, 0, 0]), at: 0 }), 'ball', t).length).toBe(48)
+        const nine = { from: Array.from({ length: 9 }, (_, i): Vec3 => [5 * i, 0, 0]), at: 0 }
+        for (const t of [0, 1, 2]) expect(uniform(dustPuffs(nine), 'ball', t).length).toBe(90)
+        for (let i = 0; i < 9; i++) expect(balls(nine, 0.3).filter(({ at }) => Math.abs(at[0] - 5 * i) < 2).length).toBe(10)
+        expect(() => dustPuffs({ kind: 'step', from: Array.from({ length: 120 }, (_, i): Vec3 => [i, 0, 0]) })).toThrow(/120 blows are 120 balls of dust at a time, and 96 are the most/)
+    })
+
+    it('dust never loses a ball from one frame to the next, and two sides are x and y', () => {
+        const ways: DustPuffsOptions[] = [{ from: [[-0.5, 0, 0], [0, 0, 0], [0.5, 0, 0]], at: [1, 1.5, 2] }, { from: Array.from({ length: 5 }, (_, i): Vec3 => [i, 0, 0]), at: 1 }, { at: [1, 1.3, 1.6, 1.9] }, { at: Array.from({ length: 14 }, (_, i) => 1 + 0.12 * i) }]
+        for (const [n, options] of ways.entries()) {
+            const part = dustPuffs(options)
+            let before = new Map<number, number>()
+            for (let t = 0.95; t < 4.5; t += 1 / 60) {
+                const now = new Map(uniform(part, 'more', t).filter(([thick]) => thick! > 0).map(([thick, lumps]) => [lumps!, thick!]))
+                for (const [ball, thick] of before) if (!now.has(ball)) expect(1 - Math.exp(-thick), `${n} at ${t}`).toBeLessThan(0.06)
+                before = now
+            }
+        }
+        for (const part of [(wide: never) => wide2(balls({ wide }, 0.04)), (wide: never) => wide2(there(flyingDrops({ kind: 'embers', wide, reach: 0.001 }), 'drops', 3))]) expect(part([2, 1] as never)).toEqual(part([2, 1, 0] as never))
+        // Over the stage they are its two sides.
+        expect(there(flyingDrops({ kind: 'embers', from: [0, 0], wide: [1, 200], reach: 0.001 }), 'drops', 3).some(({ at }) => Math.abs(at[2]) > 100)).toBe(true)
+        const part = dustPuffs({ colors: ['#ffffff', '#ff0000'], splinters: 3 })
+        expect(there(part, 'splinters', 0.1).every(({ light }) => light[0] > 0 && light[1] === 0)).toBe(true)
     })
 
     it('splinters fly off, lie on the floor, and are gone', () => {
@@ -344,7 +366,7 @@ describe('dust, smoke, shafts and flashes', () => {
         expect(flow({ at: 2, until: 5, life: 4 }, 7)[1]).toBeCloseTo(0.5, 6)
         expect(flow({}, 3)[0]).toBe(9)
         expect(uniform<number>(smokeWisps({ height: 2, wide: 0.5 }), 'wide')).toBeCloseTo(0.25, 6)
-        expect(uniform<Vec3>(smokeWisps({ height: 2, wind: [1, 0, 0] }), 'wind')).toEqual([0.5, 0, 0])
+        expect(uniform<Vec3>(smokeWisps({ height: 2, life: 3, wind: [1, 0, 0] }), 'wind')).toEqual([1.5, 0, 0])
         expect(uniform<number>(smokeWisps({ strength: 2 }), 'much')).toBe(2)
     })
 
@@ -386,7 +408,7 @@ describe('dust, smoke, shafts and flashes', () => {
 
     it('stop at what cannot be', () => {
         for (const [make, options, said] of [
-            [dustPuffs, { kind: 'crash' }, /kind is "crash"/], [dustPuffs, { at: [0.1, 0, 0.2] }, /Give times of the film that rise.* A place is from: \[0\.1,0,0\.2\]/], [dustPuffs, { from: [[0, 0, 0], [1, 0, 0]], at: [1, 2, 3] }, /from has 2 points, and at has 3 times/], [dustPuffs, { splinters: 1.5 }, /splinters is 1\.5/], [dustPuffs, { from: 'x' }, /from is "x"/], [dustPuffs, { color: '#fff' }, /there is no option color/], [dustPuffs, { at: [] }, /at is an empty list/],
+            [dustPuffs, { kind: 'crash' }, /kind is "crash"/], [dustPuffs, { at: [0.1, 0, 0.2] }, /Give times of the film that rise.* A place is from: \[0\.1,0,0\.2\]/], [dustPuffs, { at: [-0.5, 0, 0.3] }, /at is \[-0\.5,0,0\.3\].* A place is from/], [lensBurst, { at: [-0.5, 0, 0.3] }, /A place is from/], [dustPuffs, { wide: 'x' }, /wide is "x"/], [smokeWisps, { colors: ['#ff0000', '#00ff00'] }, /colors has 2 colors, and it has one/], [lightShafts, { colors: ['#ff0000', '#00ff00'] }, /colors has 2 colors/], [lightShafts, { kind: 'door', size: 2 }, /size is for kind: 'room'/], [lightShafts, { shadows: 1 }, /shadows is 1/], [dustPuffs, { from: [[0, 0, 0], [1, 0, 0]], at: [1, 2, 3] }, /from has 2 points, and at has 3 times/], [dustPuffs, { splinters: 1.5 }, /splinters is 1\.5/], [dustPuffs, { from: 'x' }, /from is "x"/], [dustPuffs, { color: '#fff' }, /there is no option color/], [dustPuffs, { at: [] }, /at is an empty list/],
             [smokeWisps, { from: Array.from({ length: 9 }, () => [0, 0, 0]) }, /from has 9 points, and 8 are the most/], [smokeWisps, { at: 3, until: 2 }, /until is 2, which is before 3/], [smokeWisps, { colors: 'grey-ish' }, /no color/], [smokeWisps, { height: 0 }, /height is 0/],
             [lightShafts, { panes: [2, 2] }, /panes is for kind: 'window', and this is 'room'/], [lightShafts, { kind: 'window', opened: 1 }, /opened is for kind: 'door'/], [lightShafts, { from: [0, 0, 1] }, /from is for kind: 'window', 'leaves' or 'door'/], [lightShafts, { kind: 'door', wide: [1, 2, 3] }, /wide is \[1,2,3\]/], [lightShafts, { kind: 'window', panes: [0, 1] }, /panes is \[0,1\]/], [lightShafts, { kind: 'door', from: [0, 0, 0.1], to: [0, 0, 0.1] }, /from and to are one point/],
             [lensBurst, { from: Array.from({ length: 13 }, (_, i) => [i, 0, 0]) }, /there are 13 flashes, and 12 are the most/], [lensBurst, { at: 'x' }, /at is "x"\. Give a time/], [lensBurst, { size: 0 }, /size is 0/],

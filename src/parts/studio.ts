@@ -70,6 +70,7 @@ export function studio(options: StudioOptions = {}): ShaderPart {
         }
         vec3 toSun(vec3 p) { return sunWay; }
         vec3 sun(vec3 p) { return sunLight * patch(p, 0.0); }
+        vec3 sunColor() { return sunLight; }
         // The light of the room on a side: the ceiling, the floor, and what the sunny floor and the wall give back.
         vec3 fill(vec3 p, vec3 n) {
             float up = 0.5 + 0.5 * n.z, low = exp(-max(p.z, 0.0) / (0.5 * unit)), near_ = exp(-max(back - p.y, 0.0) / (0.5 * unit));

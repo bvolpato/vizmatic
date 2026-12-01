@@ -32,6 +32,15 @@ function painted(part: ShaderPart): ShaderPart {
     return { ...part, points: Object.fromEntries(points) }
 }
 
+/** Air over a bright page: what covers has its color, and light is paint of its color. */
+const PAPER = `vec4 light(Ray ray) {
+    vec4 a = through(ray, 1e5);
+    float most = max(a.r, max(a.g, a.b)), cover = 1.0 - a.a, more = 1.0 - exp(-1.4 * max(most - cover, 0.0));
+    vec3 c = a.rgb * min(cover / max(most, 1e-5), 1.0) + a.a * more * 0.92 * a.rgb / max(most, 1e-5);
+    cover += a.a * more;
+    return vec4(c / max(cover, 1e-4), cover);
+}`
+
 /** How far the eye is, in pixels of the stage. What comes 600 nearer is half as large again. */
 const FAR = 1800
 
@@ -48,7 +57,7 @@ export function overlay(parts: ShaderPart | readonly ShaderPart[], options: Over
     const { size } = shader({ name: 'overlay', glsl: 'vec4 paint(vec2 at) { return vec4(0.0); }', ...(options.width !== undefined ? { width: options.width } : {}), ...(options.height !== undefined ? { height: options.height } : {}) }), there = list.map((part) => onStage(part, size))
     const node = shader({
         name: 'overlay', camera: { eye: [0, -FAR, 0], target: [0, 0, 0], lens: FAR }, samples: { film: list.some(({ glsl }) => glsl !== '') ? 12 : 4, draft: 2 }, parts: dark ? there : there.map(painted), glare: dark ? 0.08 : 0, vignette: 0, grain: 0, tone: dark ? 'film' : 'plain',
-        glsl: dark ? 'vec3 light(Ray ray) { return through(ray, 1e5).rgb; }' : 'vec4 light(Ray ray) { vec4 a = through(ray, 1e5); return vec4(a.rgb / max(1.0 - a.a, 1e-4), 1.0 - a.a); }', ...rest,
+        glsl: dark ? 'vec3 light(Ray ray) { return through(ray, 1e5).rgb; }' : PAPER, ...rest,
     })
     return dark ? node.set('blend', 'screen') : node
 }

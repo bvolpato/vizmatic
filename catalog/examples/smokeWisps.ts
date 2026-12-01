@@ -21,7 +21,7 @@ export default film({ fps: 30, bloom: 0, background: '#0d0b0a', shader: { vignet
     })
     s.add(shader({
         camera: cameraPath([[0, { eye: [0.3, -1.9, 0.5], target: [0.01, 0, 0.38], lens: 2500, aperture: 0.01, focus: [0, -0.02, 0.3] }], [5, { eye: [0.15, -1.85, 0.47], target: [0.01, 0, 0.38] }]]),
-        parts: [studio({ light: 'evening', wall: '#4d4641', floor: '#3b3531', sun: 0.4 }), candles, smokeWisps({ from: [[-0.156, 0.02, 0.32], [0.023, -0.08, 0.23], [0.174, 0.06, 0.285]], height: 0.42, wind: [0.06, 0, 0] })],
+        parts: [studio({ light: 'evening', wall: '#4d4641', floor: '#3b3531', sun: 0.4 }), candles, smokeWisps({ from: [[-0.156, 0.02, 0.32], [0.023, -0.08, 0.23], [0.174, 0.06, 0.285]], height: 0.42, wind: [0.02, 0, 0] })],
     }))
     s.wait(5)
 })
