@@ -212,6 +212,17 @@ describe('the skins of a part and of a film', () => {
             expect(() => shader({ camera: CAMERA, skins: skins as never, glsl: LIGHT })).toThrow(new RegExp(`shader: skins is ${said}\\. Give skins by their names`))
         }
         wrong(wears({ red: paint('#ff0000'), blue: paint('#0000ff') }, { glsl: `float map(vec3 p) { return red_depp(p); }\n${SKIN}` }), /it calls red_depp, and the skin red has no such function\. It gives red_deep/)
+        wrong(wears({ wall: paint('#ff0000'), wall_b: paint('#0000ff') }, { glsl: `float map(vec3 p) { return wall_b_depp(p); }\n${SKIN}` }), /it calls wall_b_depp, and the skin wall_b has no such function\. It gives wall_b_deep/)
+        // In a macro and in a value too.
+        wrong(wears({ red: paint('#ff0000') }, { glsl: `#define D(p) red_depp(p)\nfloat map(vec3 p) { return D(p); }\n${SKIN}` }), /it calls red_depp/)
+        wrong(wears({ red: paint('#ff0000') }, { glsl: `float most = red_depp(vec3(0.0));\nfloat map(vec3 p) { return most; }\n${SKIN}` }), /it calls red_depp/)
+        // Two skins that give one name, in a part and in a film.
+        const two = { wall: paint('#ff0000', { gives: ['b_deep'], glsl: 'float b_deep(vec3 p) { return p.x; }\nSurface skin(vec3 p, float id, inout vec3 n) { return surface(tint, 0.5); }' }), wall_b: paint('#0000ff') }
+        wrong(wears(two), /part post: the skins wall and wall_b both have a function wall_b_deep\. Give one of them another name/)
+        expect(() => shader({ camera: CAMERA, skins: two, glsl: LIGHT })).toThrow(/the skins wall and wall_b both have the name wall_b_deep\. Give one of them another name/)
+        expect(definePart(wears({ wall: two.wall, wall_b: paint('#0000ff', { gives: [] }) }, { glsl: `float map(vec3 p) { return wall_b_deep(p); }\n${SKIN}` })).name).toBe('post')
+        // Another skin can have a longer name that starts with it, and a comment can say what it likes.
+        expect(definePart(thing({ skins: { wall: paint('#ff0000'), wall_b: paint('#0000ff') }, glsl: `// wall_depp(p)\nfloat map(vec3 p) { return wall_b_deep(p) + wall_deep(p); /* wall_x(p) */ }\nSurface skin(vec3 p, float id, inout vec3 n) { return wall(p, n); }` })).name).toBe('post')
         expect(() => of([world(), paint('#ff0000')])).toThrow(/part 1 is the skin paint, and nothing wears it\. Give it to a thing: skin: paint\(\)/)
         wrong(wears({ red: thing() }), /part post: skins\.red is a thing\. Give a part of the kind skin, such as woodSkin\(\)/)
         wrong(wears({ red: woodSkin as never }), /skins\.red is a function/)
