@@ -87,13 +87,53 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('parts in a browser',
         near(air.at(80, 45), [0, 124, 0])
     }, 60_000)
 
-    it('has the dark foot of a thing in its mirror', async () => {
-        // A bright floor, and a post of rough metal that stands on it. With the floor in its mirror as if nothing stood there, the post is as bright at its foot as over it.
-        const bright = dark({ reach: 0.6 }, 'float meet(Ray r) { return r.direction.z < 0.0 ? (-1.0 - r.origin.z) / r.direction.z : -1.0; }\nSurface skin(vec3 p, float t, inout vec3 n) { return surface(vec3(0.5), 1.0); }')
-        const still = await stillOf(() => [{ ...bright, glsl: bright.glsl.replace('return vec3(0.0); }', 'return vec3(d.z < 0.0 ? 0.8 : 0.0); }') }, ball('post', '#ffffff', { bound: [[-1.5, -0.5, -1], [1.5, 0.5, 2]], glsl: 'float map(vec3 p) { return sdBox(p - vec3(0.0, 0.0, 0.5), vec3(1.5, 0.5, 1.5)); }\nSurface skin(vec3 p, float id, inout vec3 n) { return surface(tint, 0.7, 1.0); }' })], { camera: { eye: [0, -7, 5], target: [0, 0, -0.2], lens: 300 } })
-        // The row 75 is 0.1 over the floor, and the row 60 is 0.6 over it, where no mirror sees the foot.
-        expect(still.at(80, 75)[0]!).toBeLessThan(still.at(80, 60)[0]! - 30)
-    }, 60_000)
+    describe('the dark foot of a thing', () => {
+        /** A bright world. Its floor is at z = -1, or far away, and there can be a wall. */
+        const bright = (floor = -1, wall = 90) => { const of = dark({ reach: 0.6 }, `float meet(Ray r) { float f = r.direction.z < 0.0 ? (${floor.toFixed(1)} - r.origin.z) / r.direction.z : -1.0, w = r.direction.y > 0.0 ? (${wall.toFixed(3)} - r.origin.y) / r.direction.y : -1.0; return f > 0.0 && (w <= 0.0 || f < w) ? f : w; }\nSurface skin(vec3 p, float t, inout vec3 n) { return surface(vec3(0.5), 1.0); }`); return { ...of, glsl: of.glsl.replace('return vec3(0.0); }', 'return vec3(d.z < 0.0 ? 0.8 : 0.6); }') } }
+        const round = (at: readonly (readonly [number, number, number])[], skin = 'surface(tint, 0.7, 1.0)') => ball('round', '#ffffff', { at: [...at], glsl: `float map(vec3 p) { return length(p) - 0.5; }\nSurface skin(vec3 p, float id, inout vec3 n) { return ${skin}; }` })
+        /** How bright a picture is, with the ball in the middle that has its middle at a height. Its radius is 29 pixels. */
+        const red = async (z: number, parts: () => readonly ShaderPart[]) => { const still = await stillOf(parts, { camera: { eye: [0, -20, z + 3.5], target: [0, 0, z], lens: 1200 } }); return (x: number, y: number) => still.at(x, y)[0]! }
+        /** The pixels of the ball in the middle, without its edge. */
+        const inside = Array.from({ length: 53 * 53 }, (_, i) => [54 + i % 53, 19 + Math.floor(i / 53)] as const).filter(([x, y]) => Math.hypot(x - 80, y - 45) < 26)
+
+        it('is in its mirror', async () => {
+            // A bright floor, and a post of rough metal that stands on it. With the floor in its mirror as if nothing stood there, the post is as bright at its foot as over it.
+            const post = (rough: string, metal: string) => ball('post', '#ffffff', { bound: [[-1.5, -0.5, -1], [1.5, 0.5, 2]], glsl: `float map(vec3 p) { return sdBox(p - vec3(0.0, 0.0, 0.5), vec3(1.5, 0.5, 1.5)); }\nSurface skin(vec3 p, float id, inout vec3 n) { return surface(tint, ${rough}, ${metal}); }` }), camera = { eye: [0, -7, 5], target: [0, 0, -0.2], lens: 300 } as const
+            const still = await stillOf(() => [bright(), post('0.7', '1.0')], { camera })
+            // The row 75 is 0.1 over the floor, and the row 60 is 0.6 over it, where no mirror sees the foot.
+            expect(still.at(80, 75)[0]!).toBeLessThan(still.at(80, 60)[0]! - 30)
+            // What mirrors nothing has none.
+            const [a, b] = [await stillOf(() => [bright(), post('1.0', '0.0')], { camera }), await stillOf(() => [bright(-90), post('1.0', '0.0')], { camera })]
+            for (let y = 50; y < 76; y++) expect(a.at(80, y), `${y}`).toEqual(b.at(80, y))
+        }, 60_000)
+
+        it('is not in the rough mirror of another thing', async () => {
+            // Balls in a row, and the same with no floor: what the floor changes in the middle one is what it changes in one ball alone.
+            const row = [[-1.02, 0, -0.5], [0, 0, -0.5], [1.02, 0, -0.5]] as const, one = [[0, 0, -0.5]] as const
+            for (const skin of ['surface(tint, 0.7, 1.0)', 'surface(vec3(0.0), 0.3)']) {
+                const [a, b, c, d] = [await red(-0.5, () => [bright(), round(row, skin)]), await red(-0.5, () => [bright(-90), round(row, skin)]), await red(-0.5, () => [bright(), round(one, skin)]), await red(-0.5, () => [bright(-90), round(one, skin)])]
+                for (const [x, y] of inside) expect(Math.abs(b(x, y) - a(x, y) - (d(x, y) - c(x, y))), `${skin} ${x} ${y}`).toBeLessThan(12)
+            }
+            // It has one of its own.
+            const [c, d] = [await red(-0.5, () => [bright(), round(one)]), await red(-0.5, () => [bright(-90), round(one)])]
+            expect(c(80, 72)).toBeLessThan(d(80, 72) - 40)
+        }, 60_000)
+
+        it('is not in what stands on another thing', async () => {
+            // On a plinth, the floor of the world is far. Nothing has an edge.
+            const on = [[0, 0, -0.125]] as const, plinth = ball('plinth', '#ffffff', { bound: [[-1.5, -1, -1], [1.5, 1, -0.625]], glsl: 'float map(vec3 p) { return sdBox(p - vec3(0.0, 0.0, -0.8125), vec3(1.4, 0.9, 0.1875)); }\nSurface skin(vec3 p, float id, inout vec3 n) { return surface(tint, 1.0); }' })
+            const a = await red(-0.125, () => [bright(), round(on), plinth]), b = await red(-0.125, () => [bright(-90), round(on), plinth])
+            let most = 0
+            for (const [x, y] of inside) most = Math.max(most, Math.abs(b(x, y) - a(x, y) - b(x, y - 1) + a(x, y - 1)))
+            expect(most).toBeLessThan(6)
+        }, 60_000)
+
+        it('is not that of a wall', async () => {
+            // Balls in the air, a hundredth before a wall.
+            const air = [[-1.02, 0, -0.1], [0, 0, -0.1], [1.02, 0, -0.1]] as const, c = await red(-0.1, () => [bright(-9, 0.51), round(air)]), d = await red(-0.1, () => [bright(-9), round(air)])
+            for (const [x, y] of inside) expect(Math.abs(c(x, y) - d(x, y)), `${x} ${y}`).toBeLessThan(2)
+        }, 60_000)
+    })
 
     it('gives a film the parts, for a light of its own', async () => {
         const still = await stillOf(() => [dark(), ball('red', '#ff0000', { at: [[-3, 0, 0], [0, 0, 0]] })], { glsl: 'vec3 light(Ray ray) { Hit h = meetAll(ray, 100.0); if (!h.found) return vec3(red_shape(vec3(0.5 + 0.1, 0.0, 0.0))); return placeOf(h) == 1 && red_is(h) ? vec3(0.0, 0.0, 1.0) : lit(h, ray); }' })

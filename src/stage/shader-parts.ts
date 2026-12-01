@@ -3,7 +3,7 @@
  * own, so parts from different films meet in one picture. `composeParts` writes what holds them together.
  */
 import { linear } from './color'
-import { argumentsOf, bySource, callsOf, fieldsOf, formsIn, functionsOf, GLSL_FUNCTIONS, renamed, topNames, wordsIn, type GlslSource } from './gpu-glsl'
+import { argumentsOf, bySource, callsOf, fieldsOf, formsIn, functionsOf, GLSL_FUNCTIONS, renamed, topNames, uncommented, wordsIn, type GlslSource } from './gpu-glsl'
 import { GLSL_LIBRARY } from './gpu-glsl-library'
 import type { Moving, ShaderNumbers, ShaderOptions, ShaderPointsOptions, UniformValue } from './shader'
 import { clock } from './track'
@@ -172,16 +172,23 @@ function check(part: ShaderPart): ShaderPart {
     const calls = callsOf(glsl)
     for (const hook of ['map', 'shadowMap', 'meet']) for (const one of reached(calls, hook)) if (kind === 'thing' && OF_ALL.includes(one) && !own.has(one)) stop(`its ${hook} calls ${one}, which looks at the ${hook === 'meet' ? 'forms' : 'maps'} of all things, so it would call itself. Call it in skin`)
     for (const one of part.gives ?? []) if (!found.has(one)) stop(`it gives ${one}, and its GLSL has no such function`)
+    const worn = new Map<string, string>()
     for (const [key, skin] of Object.entries(skins)) {
         if (kind === 'tool') stop('skins is for a thing, a world, air or a skin, and this is a tool')
         if (!isSkin(skin)) stop(`skins.${key} is ${saidPart(skin)}. Give a part of the kind skin, such as woodSkin()`)
-        for (const one of skin.gives ?? []) if (own.has(`${key}_${one}`) || given.includes(`${key}_${one}`)) stop(`${key}_${one} is a function of the skin ${key}, and another thing of the part has the same name. Give one of them another name`)
+        for (const one of skin.gives ?? []) {
+            const full = `${key}_${one}`
+            if (own.has(full) || given.includes(full)) stop(`${full} is a function of the skin ${key}, and another thing of the part has the same name. Give one of them another name`)
+            if (worn.has(full)) stop(`the skins ${worn.get(full)} and ${key} both have a function ${full}. Give one of them another name`)
+            worn.set(full, key)
+        }
         check(skin)
     }
-    // A call is of the skin with the longest name that it starts with.
-    for (const one of new Set([...calls.values()].flat())) {
-        const key = Object.keys(skins).filter((name_) => one.startsWith(`${name_}_`)).sort((a, b) => b.length - a.length)[0], gives = (skins[key!]?.gives ?? []).map((fn) => `${key}_${fn}`)
-        if (key && !own.has(one) && !given.includes(one) && !gives.includes(one)) stop(`it calls ${one}, and the skin ${key} has no such function. It gives ${gives.join(', ') || 'none'}`)
+    // A call that no skin gives is a mistake in that of the skin with the longest name that it starts with.
+    for (const [, one] of uncommented(glsl).matchAll(/(?<!\w|\.[ \t]*)([A-Za-z]\w*)\s*\(/g)) {
+        if (own.has(one!) || given.includes(one!) || worn.has(one!)) continue
+        const key = Object.keys(skins).filter((name_) => one!.startsWith(`${name_}_`)).sort((a, b) => b.length - a.length)[0]
+        if (key) stop(`it calls ${one}, and the skin ${key} has no such function. It gives ${(skins[key]!.gives ?? []).map((fn) => `${key}_${fn}`).join(', ') || 'none'}`)
     }
     for (const tool of part.needs ?? []) if (check(tool).kind !== 'tool') stop(`it needs ${tool.name}, which is a ${tool.kind}. Give a part of the kind tool`)
     if (part.skin) check(part.skin)
@@ -443,11 +450,13 @@ export function composeParts(who: string, options: ShaderOptions): Composed {
         if (part.kind === 'skin') throw new Error(`${who}: part ${i} is the skin ${part.name}, and nothing wears it. Give it to a thing: skin: ${part.name}(), or to the film: skins: { name: ${part.name}() }`)
         put(part)
     })
-    const filmNames = topNames(film), filmCalls = Object.entries(worn).map(([key, skin]) => {
+    const filmNames = topNames(film), wornNames = new Map<string, string>(), filmCalls = Object.entries(worn).map(([key, skin]) => {
         const stop = (text: string): never => { throw new Error(`${who}: ${text}`) }
         if (!isSkin(skin)) stop(`skins.${key} is ${saidPart(skin)}. Give a part of the kind skin, such as woodSkin()`)
         if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(key) || RESERVED.has(key) || GLSL_FUNCTIONS.has(key) || /^(vz_|gl_|_)|__/.test(key)) stop(`${JSON.stringify(key)} cannot be the name of a skin in GLSL. Give it another one, with letters and digits`)
         for (const one of [key, ...(skin.gives ?? []).map((name) => `${key}_${name}`)]) {
+            if (wornNames.has(one)) stop(`the skins ${wornNames.get(one)} and ${key} both have the name ${one}. Give one of them another name`)
+            wornNames.set(one, key)
             if (filmNames.has(one)) stop(`the GLSL has ${one}, and the skin ${key} has that name too. Give one of them another name`)
             for (const given of [options.uniforms, options.textures, options.points]) if (given && Object.hasOwn(given, one)) stop(`a value and a skin have the name ${one}. Give one of them another name`)
         }
@@ -687,19 +696,26 @@ ${maps || found.has('shadowMap') ? `    float least = (e - a) * 0.02, t = a + le
     return ${X}meet(r, h) && h.t < e ? 0.0 : 1.0;`}
 }
 float ${X}vzOpen(vec3 p, vec3 l, float far, float soft) { float o = 1.0; ${loop(`o = min(o, ${X}vzOpenOne(p, l, far, soft, i)); if (o < 0.002) return 0.0;`, 'vzPastBox(p, l, low_, high_, far, soft)')} return o; }
-${maps || found.has('shadowMap') ? `float ${X}vzDark(vec3 p, vec3 n, float reach) {
-    float dark = 0.0;
-    ${loop(`vec4 b = ${ball}; if (distance(p, b.xyz) < b.w + reach) { vec3 o = ${X}vzTo(p, i), low = ${own[0]}, high = ${own[1]}, m = ${X}vzIn(n, i); float far = reach / ${X}vzScale(i), w = 1.0; if (length(max(max(low - o, o - high), 0.0)) < far) { ${X}vzSet(i); float sum = 0.0; for (int k = 0; k < 5; k++) { float h = far * (0.03 + (float(k) + random(10, 5)) / 5.0); vec3 q = o + m * h; sum += max(h - ${block}, 0.0) * w / far; w *= 0.72; } dark = max(dark, sum); } }`, 'length(max(max(low_ - p, p - high_), 0.0)) > reach')}
-    return dark;
+${maps || found.has('shadowMap') ? `float ${X}vzDarkOne(vec3 p, vec3 n, float reach, int i) {
+    vec4 b = ${ball};
+    if (distance(p, b.xyz) >= b.w + reach) return 0.0;
+    vec3 o = ${X}vzTo(p, i), low = ${own[0]}, high = ${own[1]}, m = ${X}vzIn(n, i);
+    float far = reach / ${X}vzScale(i), w = 1.0, sum = 0.0;
+    if (length(max(max(low - o, o - high), 0.0)) >= far) return 0.0;
+    ${X}vzSet(i);
+    for (int k = 0; k < 5; k++) { float h = far * (0.03 + (float(k) + random(10, 5)) / 5.0); vec3 q = o + m * h; sum += max(h - ${block}, 0.0) * w / far; w *= 0.72; }
+    return sum;
 }
+float ${X}vzDark(vec3 p, vec3 n, float reach) { float dark = 0.0; ${loop(`dark = max(dark, ${X}vzDarkOne(p, n, reach, i));`, 'length(max(max(low_ - p, p - high_), 0.0)) > reach')} return dark; }
 float ${X}vzNear(vec3 p, float most) { ${loop(`vec4 b = ${ball}; if (distance(p, b.xyz) - b.w < most) { vec3 q = ${X}vzTo(p, i), low = ${own[0]}, high = ${own[1]}; float s = ${X}vzScale(i), far = length(max(max(low - q, q - high), 0.0)) * s; if (far < most) { ${X}vzSet(i); most = min(most, max(far, ${block} * s)); } }`, 'length(max(max(low_ - p, p - high_), 0.0)) > most')} return most; }
 ` : ''}${found.has('glowOn') ? `vec3 ${X}vzGlow(vec3 p, vec3 n) { vec3 c = vec3(0.0); ${loop(`${X}vzSet(i); ${asks ? `vzWho = ${number}; vzWhich = i; ` : ''}here = p; c += ${X}glowOn(${X}vzTo(p, i), ${X}vzIn(n, i));`)} ${asks ? 'vzWho = -1; ' : ''}return c; }
 ` : ''}bool ${X}is(Hit h) { return h.found && int(h.id / ${float(ID_PART)}) == ${number}; }`
 }
 
 function composer(all: readonly Placed[], world: Placed, has: { lamps: boolean; seen: boolean; asks: boolean; wears: boolean }): string {
-    const things = all.filter(({ part }) => part.kind === 'thing'), airs = all.filter(({ part }) => part.kind === 'air'), W = world.id, can = (hook: string) => world.found.has(hook), soft = float(world.part.soft ?? 0.02), reach = float(world.part.reach ?? 0.3)
+    const things = all.filter(({ part }) => part.kind === 'thing'), airs = all.filter(({ part }) => part.kind === 'air'), W = world.id, can = (hook: string) => world.found.has(hook), soft = float(world.part.soft ?? 0.02), reach = float(world.part.reach ?? 0.3), lift = float(0.1 * (world.part.reach ?? 0.3))
     const shape = things.filter(({ found }) => found.has('map') || found.has('shadowMap'))
+    const foot = can('meet') && can('skin') && shape.length > 0
     const pick = (say: (one: Placed) => string) => things.map((one) => `if (k == ${one.number}) { ${say(one)} }`).join('\n    else ')
     const area = can('area'), first = area ? 2 : 1, lights = has.lamps ? `${first} + vzLampAtCount` : String(first)
     return `${things.map((one) => thing(one, has.asks)).join('\n')}
@@ -711,7 +727,8 @@ float vzMineScale() { int k = vzWho, i = vzWhich; float s = 1.0; ${pick(({ id })
 ` : ''}float open(vec3 p, vec3 l, float far, float soft) { float o = 1.0; ${things.map(({ id }) => `o = min(o, ${id}vzOpen(p, l, far, soft));`).join(' if (o > 0.002) ')} ${has.asks ? 'vzBack(); ' : ''}return o; }
 float open(vec3 p, vec3 l) { return open(p, l, 1e3, ${soft}); }
 // The thing that hides the most counts, so that many of them together are not black.
-float contact(vec3 p, vec3 n, float reach) { float dark = 0.0; ${shape.map(({ id }) => `dark = max(dark, ${id}vzDark(p, n, reach));`).join(' ')} ${has.asks ? 'vzBack(); ' : ''}return clamp(exp(-1.15 * dark) * 1.02, 0.0, 1.0); }
+float vzLeft(float dark) { return clamp(exp(-1.15 * dark) * 1.02, 0.0, 1.0); }
+float contact(vec3 p, vec3 n, float reach) { float dark = 0.0; ${shape.map(({ id }) => `dark = max(dark, ${id}vzDark(p, n, reach));`).join(' ')} ${has.asks ? 'vzBack(); ' : ''}return vzLeft(dark); }
 float contact(vec3 p, vec3 n) { return contact(p, n, ${reach}); }
 float near(vec3 p) { float d = 1.0; ${shape.map(({ id }) => `d = ${id}vzNear(p, d);`).join(' ')} ${has.asks ? 'vzBack(); ' : ''}return d; }
 int vzSlot(Hit h) { return int(mod(h.id, ${float(ID_PART)}) / ${float(ID_PLACE)}); }
@@ -739,7 +756,9 @@ ${has.asks ? '    vzWho = -1;\n' : ''}    // A side that looks away from the eye
     h.n = normalize(h.n - min(dot(h.n, -r.direction) - 0.02, 0.0) * -r.direction);
     return s;
 }
-// The light that a surface gives back, without its mirror. f is how strong that is, and room how open the place is.
+${foot ? `// How dark it is on the floor at p, from the thing of a hit alone.
+float vzFoot(Hit h, vec3 p) { int k = int(h.id / ${float(ID_PART)}), i = vzSlot(h); float dark = 0.0; ${pick(({ id, found }) => (found.has('map') || found.has('shadowMap') ? `dark = ${id}vzDarkOne(p, UP, ${reach}, i);` : ''))} return vzLeft(dark); }
+` : ''}// The light that a surface gives back, without its mirror. f is how strong that is, and room how open the place is.
 vec3 vzDirect(Surface s, Hit h, Ray r, out vec3 f, out float room) {
     vec3 n = h.n, base = s.color * (1.0 - s.metal), p = h.p + n * (0.0006 + 1.5 * footprint(h.t + vzFrom)), f0 = mix(vec3(0.04), s.color, s.metal);
     float m_ = 1.0 - clamp(dot(n, -r.direction), 0.0, 1.0), m2 = m_ * m_;
@@ -819,10 +838,13 @@ ${can('ground') ? `        else if (!miss) {
         }
 ` : ''}        in_ = ${W}env(miss ? r.origin : h.p, m, rough);
         if (miss) { sum = in_; vzLastT = -1.0; break; }
-${can('meet') && can('skin') ? `        // A thing that stands on the floor has its dark foot in its mirror. Without it, its lowest edge is a bright line.
-        if (first_ && thing_ && m.z < 0.0) {
-            float foot_ = ${W}meet(Ray(h.p, m));
-            if (foot_ > 0.0) in_ *= contact(h.p + m * foot_, UP);
+${foot ? `        // A thing that stands on the floor has its own dark foot in its mirror. Without it, its lowest edge is a bright line. The floor is what is
+        // right under it, as a plane, so that a wall beside it is none. What is far from it, or stands on another thing, fades out.
+        float down_ = -dot(m, UP), strong_ = max(f.r, max(f.g, f.b));
+        if (first_ && thing_ && down_ > 0.0 && strong_ > 0.042 && max(1.0 - rough, strong_) > 0.12) {
+            float high_ = ${W}meet(Ray(h.p + UP * ${lift}, -UP)), way_ = max(high_ - ${lift}, 0.0) / down_;
+            float much_ = high_ > 0.0 ? smoothstep(${reach}, 0.4 * ${reach}, way_) * smoothstep(0.0, 0.15, down_) * smoothstep(0.042, 0.07, strong_) * smoothstep(0.12, 0.2, max(1.0 - rough, strong_)) : 0.0;
+            if (much_ > 0.0) in_ *= mix(1.0, vzFoot(h, h.p + m * way_), much_);
         }
 ` : ''}        if (lit_) {
             in_ *= mix(1.0, room, 0.7 * rough + 0.2);

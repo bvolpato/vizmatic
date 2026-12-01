@@ -38,7 +38,8 @@ const CALLS: Record<GlslCall, { ahead: string; returns: readonly string[]; say: 
     airLight: { ahead: 'vec3 vz_airLightAt(vec3 p);\n', returns: ['vec3'], say: 'the light in the air. Write vec3 airLight(vec3 p) { return ...; }', behind: () => 'vec3 vz_airLightAt(vec3 p) { return airLight(p); }\n' },
 }
 
-const comments = (text: string) => text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (found) => found.replace(/[^\n]/g, ' '))
+/** A text with blanks where its comments are. Each letter stays at its place. */
+export const uncommented = (text: string): string => text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (found) => found.replace(/[^\n]/g, ' '))
 
 const DECLARED = /^[ \t]*uniform\s+(?:(?:highp|mediump|lowp)\s+)?\w+\s+([\w\s,[\]]+);/gm
 /** The names of a declaration, such as `a, b[3]`. */
@@ -47,7 +48,7 @@ const namesOf = (list: string): string[] => list.split(',').map((one) => one.rep
 const GIVEN = ['time', 'size', 'iTime', 'iResolution']
 
 /** The uniforms that a text declares and the library does not give. */
-export const uniformsOf = (text: string): string[] => [...comments(text).matchAll(DECLARED)].flatMap(([, list]) => namesOf(list!)).filter((name) => !GIVEN.includes(name))
+export const uniformsOf = (text: string): string[] => [...uncommented(text).matchAll(DECLARED)].flatMap(([, list]) => namesOf(list!)).filter((name) => !GIVEN.includes(name))
 
 /** The text of an author without what the library says before it. Each line stays on its line. */
 function cleaned(text: string, own: readonly string[]): string {
@@ -77,14 +78,14 @@ const FUNCTION = /(?:^|[;}\n])\s*(?:(?:highp|mediump|lowp)\s+)?([A-Za-z_]\w*)(?:
 /** The functions that a text defines: their names and what they return. */
 export function functionsOf(text: string): Map<string, string> {
     const out = new Map<string, string>()
-    for (const [, type, name] of comments(text).matchAll(FUNCTION)) if (!['return', 'else'].includes(type!)) out.set(name!, type!)
+    for (const [, type, name] of uncommented(text).matchAll(FUNCTION)) if (!['return', 'else'].includes(type!)) out.set(name!, type!)
     return out
 }
 
 /** The function of a text that a place is in. */
 export function functionAt(text: string, place: number): string | null {
     let name: string | null = null
-    for (const found of comments(text).matchAll(FUNCTION)) {
+    for (const found of uncommented(text).matchAll(FUNCTION)) {
         if (found.index > place) break
         if (!['return', 'else'].includes(found[1]!)) name = found[2]!
     }
@@ -93,12 +94,12 @@ export function functionAt(text: string, place: number): string | null {
 
 /** What a function of a text takes, such as `['Ray ray']`. */
 export function argumentsOf(text: string, name: string): readonly string[] {
-    for (const [, , found, list] of comments(text).matchAll(FUNCTION)) if (found === name) return list!.split(',').map((one) => one.trim()).filter((one) => one !== '' && one !== 'void')
+    for (const [, , found, list] of uncommented(text).matchAll(FUNCTION)) if (found === name) return list!.split(',').map((one) => one.trim()).filter((one) => one !== '' && one !== 'void')
     return []
 }
 
 /** What a vertex shader would give to a text, which a picture does not have. */
-export const inputsOf = (text: string): string[] => [...comments(text).matchAll(/^[ \t]*(?:(?:flat|smooth|centroid)\s+)?(?:varying|in)\s+(?:(?:highp|mediump|lowp)\s+)?\w+\s+(\w+)\s*;/gm)].map(([, name]) => name!)
+export const inputsOf = (text: string): string[] => [...uncommented(text).matchAll(/^[ \t]*(?:(?:flat|smooth|centroid)\s+)?(?:varying|in)\s+(?:(?:highp|mediump|lowp)\s+)?\w+\s+(\w+)\s*;/gm)].map(([, name]) => name!)
 
 /** What a text declares outside of its functions, with no values. */
 function globals(text: string): string {
@@ -109,7 +110,7 @@ function globals(text: string): string {
 
 /** The names that a text has at its top: functions, structs, macros, constants and variables. */
 export function topNames(text: string): Set<string> {
-    const plain = comments(text), out = new Set(functionsOf(text).keys())
+    const plain = uncommented(text), out = new Set(functionsOf(text).keys())
     for (const [, name] of plain.matchAll(/(?:\bstruct\s+|^[ \t]*#[ \t]*define[ \t]+)(\w+)/gm)) out.add(name!)
     for (const one of globals(plain.replace(/\\\n/g, ' ')).split(';')) {
         const [, type, list] = /^\s*(?:const\s+)?(?:(?:highp|mediump|lowp)\s+)?(\w+)\s+([^]+)$/.exec(one) ?? []
@@ -120,7 +121,7 @@ export function topNames(text: string): Set<string> {
 
 /** The fields of the structs of a text, with the name of the struct, and where each is. */
 export function fieldsOf(text: string): { field: string; struct: string; at: number }[] {
-    const plain = comments(text).replace(/^[ \t]*#.*$/gm, (line) => ' '.repeat(line.length))
+    const plain = uncommented(text).replace(/^[ \t]*#.*$/gm, (line) => ' '.repeat(line.length))
     return [...plain.matchAll(/\bstruct\b\s*(\w*)\s*\{([^}]*)\}/g)].flatMap((found) => {
         const start = found.index + found[0].indexOf('{') + 1
         // A declaration is a type, and then names with a comma between them.
@@ -135,11 +136,11 @@ export function renamed(text: string, names: ReadonlyMap<string, string>): strin
 }
 
 /** The words that a text has outside of its comments. */
-export const wordsIn = (text: string): Set<string> => new Set(comments(text).match(/(?<!\w|\.[ \t]*)[A-Za-z_]\w*/g) ?? [])
+export const wordsIn = (text: string): Set<string> => new Set(uncommented(text).match(/(?<!\w|\.[ \t]*)[A-Za-z_]\w*/g) ?? [])
 
 /** What each function of a text calls, by its name. Functions with one name are one. */
 export function callsOf(text: string): Map<string, string[]> {
-    const plain = comments(text), out = new Map<string, string[]>()
+    const plain = uncommented(text), out = new Map<string, string[]>()
     for (const found of plain.matchAll(FUNCTION)) {
         const start = found.index + found[0].length
         let depth = 1, end = start
@@ -150,14 +151,14 @@ export function callsOf(text: string): Map<string, string[]> {
 }
 
 /** The arguments of each function of a text that has a name. */
-export const formsIn = (text: string, name: string): string[][] => [...comments(text).matchAll(FUNCTION)].filter(([, , found]) => found === name).map(([, , , list]) => list!.split(',').map((one) => one.trim().replace(/^(?:const\s+|in\s+)*/, '').split(/\s+/)[0]!).filter((one) => one !== '' && one !== 'void'))
+export const formsIn = (text: string, name: string): string[][] => [...uncommented(text).matchAll(FUNCTION)].filter(([, , found]) => found === name).map(([, , , list]) => list!.split(',').map((one) => one.trim().replace(/^(?:const\s+|in\s+)*/, '').split(/\s+/)[0]!).filter((one) => one !== '' && one !== 'void'))
 
 /** The parts of the library that are no functions. */
 const THINGS = new Set(['time', 'size', 'eye', 'focus', 'aperture', 'pixel', 'UP', 'Ray', 'Hit', 'Surface', 'Window'])
 
 /** The parts of the library that a text uses, and the text itself. `before` goes before the text and `after` behind it. */
 export function glslFor(text: string, options: { who: string; up: 'y' | 'z'; own?: readonly string[] }): { before: string; names: string; author: string; after: string } {
-    const author = cleaned(text, options.own ?? []), plain = comments(author), used = new Set(plain.match(/[A-Za-z_]\w*/g) ?? [])
+    const author = cleaned(text, options.own ?? []), plain = uncommented(author), used = new Set(plain.match(/[A-Za-z_]\w*/g) ?? [])
     const defined = functionsOf(author), own = new Set([...options.own ?? [], ...defined.keys()])
     for (const [, name] of plain.matchAll(/(?:\bstruct\s+|^[ \t]*#[ \t]*define[ \t]+)(\w+)/gm)) own.add(name!)
     for (const [name] of globals(plain).matchAll(/\b(?:focus|aperture)\b/g)) own.add(name)
@@ -335,7 +336,7 @@ export function authorError(who: string, log: string, author: string, names: Nam
         shown.push(`  ${source.name ? `${source.name}, ` : ''}line ${line}: ${token ? `${token}: ` : ''}${message}${hint ? `. ${hint}` : ''}\n${around.join('\n')}`)
     }
     if (told.size === 0) for (const { name, text } of sources) {
-        const many = (what: string) => comments(text).split(what).length - 1
+        const many = (what: string) => uncommented(text).split(what).length - 1
         if (many('{') !== many('}')) shown.unshift(`  ${name || 'It'} has ${many('{')} { and ${many('}')} }`)
     }
     return new GpuPictureError(`${who}: the GLSL does not compile.\n${shown.join('\n') || log}`)
