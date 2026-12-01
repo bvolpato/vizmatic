@@ -98,8 +98,8 @@ export const themed = (look: TableMaterials, theme: TableTheme): TableLook => ({
 export const signal: TableTheme = {
     name: 'signal', lit: '#ffc53d', paint: { color: '#1a49c8', ink: '#f7f8fb' }, share: { color: '#e88e00' }, vector: { plus: '#ff7a1c', minus: '#1d5bd2', zero: '#34373d' },
     ink: {
-        pale: { word: '#c8182a', number: '#0f3cae', share: '#8f5000', accent: '#0d6b4f' },
-            dark: { word: '#ff8d92', number: '#b8d0ff', share: '#ffd27f', accent: '#a5ecca' },
+        pale: { word: '#b21525', number: '#0f3cae', share: '#804700', accent: '#0d6b4f' },
+            dark: { word: '#ffa0a4', number: '#b8d0ff', share: '#ffd27f', accent: '#a5ecca' },
             body: { word: '#b81626', number: '#1442b8', share: '#8f5000', accent: '#0d6b4f' },
     },
 }
@@ -108,8 +108,8 @@ export const warm: TableTheme = {
     name: 'warm', lit: '#ffcb45', paint: { color: '#dfa84c', ink: '#120b04', grain: 'brass', rough: 0.3, gloss: 1 },
         share: { color: '#b5592b', grain: 'brass', rough: 0.32, gloss: 1 }, vector: { plus: '#ff8a2a', minus: '#4f9dff', zero: '#2c2723' },
     ink: {
-        pale: { word: '#7c1a12', number: '#7a5312', share: '#8f3f1a', accent: '#1d5b40' },
-            dark: { word: '#ffb08a', number: '#f0c274', share: '#f3a070', accent: '#9fd8b4' },
+        pale: { word: '#7c1a12', number: '#6d4a10', share: '#8f3f1a', accent: '#1d5b40' },
+            dark: { word: '#ffbf9e', number: '#f0c274', share: '#f6b288', accent: '#9fd8b4' },
             body: { word: '#6a140d', number: '#5c3d0a', share: '#7c3312', accent: '#174a34' },
     },
 }

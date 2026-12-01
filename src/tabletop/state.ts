@@ -3,6 +3,7 @@ import { lerp, type CameraView } from '../stage'
 import { around, type Box, type Maker, type TableAtom } from './atoms'
 import { cameraOf, mixPose, type CameraOf, type TableShot, type View } from './camera'
 import { Layout, shownOf, type Shown } from './layout'
+import type { FullLight } from './looks'
 import { go, kitAt, type TableKit } from './measure'
 import { onTable, PX } from './project'
 import { listed, said, type TableSpot, type TableThing } from './things'
@@ -107,7 +108,7 @@ export class Pictures {
     }
 
     /** The light of a time. */
-    lightOf(t: number): unknown { return this.maker.light(t) }
+    lightOf(t: number): FullLight { return this.maker.light(t) }
     /** The ids that the light is on at a time, and those before, and how far it is on its way. */
     litAt(t: number): { now: readonly string[] | null; before: readonly string[] | null; u: number } {
         let k = -1

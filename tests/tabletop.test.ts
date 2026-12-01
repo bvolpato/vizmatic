@@ -78,6 +78,24 @@ describe('the layout of a tabletop', () => {
         expect(line?.atom === 'line' && Math.abs(line.ty - box.y) < box.h / 2).toBe(true)
     })
 
+    it('lands on the table, and does not go under it', async () => {
+        const things: TableThing[] = [{ kind: 'block', text: 'a' }, { kind: 'plate', text: '1', x: 300 }, { kind: 'card', w: 200, h: 100, x: -300 }, { kind: 'paper', w: 200, h: 200, y: 200 }, { kind: 'vector', values: [1, 2], y: -200 },
+            { kind: 'tiles', n: 4, cols: 2, tone: () => 'body', x: 600 }, { kind: 'counter', value: 4, x: -600 }, { kind: 'model', w: 200, h: 100, y: 400 }, { kind: 'layer', w: 200, y: -400 }, { kind: 'tower', levels: ['a', 'b', 'c'], x: 700, w: 200, y: 300 },
+            { kind: 'table', rows: [['1', 'a'], ['2', 'b'], ['3', 'c']], x: -700, w: 300, y: 300 }, { kind: 'row', row: ['1', 'a'], x: -700, w: 300, y: -300 }], { state } = await filmOf({ things: things.map((thing) => ({ ...thing, on: 1 })) })
+        const lift = (atom: TableAtom) => (atom.atom === 'slab' || atom.atom === 'cells' ? [atom.lift] : atom.atom === 'tiles' ? atom.drops : [])
+        for (let n = 30; n < 72; n++) for (const atom of state(n / 30).atoms) for (const up of lift(atom)) expect(up, `${atom.id} at ${(n / 30).toFixed(2)}`).toBeGreaterThanOrEqual(0)
+        // It comes from over the table.
+        expect(Math.max(...state(1.07).atoms.flatMap(lift))).toBeGreaterThan(40)
+    })
+
+    it('lets bars grow, with their values', async () => {
+        const { state } = await filmOf({ things: [{ kind: 'bars', id: 'b', on: 1, values: [{ name: 'on', value: 100 }, { name: 'in', value: 50 }] }] }), high = (t: number) => (slabs(state(t).atoms)[0] as { h: number } | undefined)?.h ?? 0
+        expect(high(1.4)).toBeGreaterThan(10)
+        expect(high(1.4)).toBeLessThan(0.95 * high(3))
+        expect(said(state(1.4).atoms)).not.toContain('100')
+        expect(said(state(3).atoms)).toContain('100')
+    })
+
     it('draws an arrow from its start', async () => {
         const { state } = await filmOf({ things: [{ kind: 'arrow', from: [-400, 0], to: [400, 0], drawn: 0.5, tip: false }] }), [line] = state(1).atoms
         expect(line).toMatchObject({ atom: 'line', x: -400, tx: 400, part: [0, 0.5] })
@@ -228,6 +246,15 @@ describe('the two views of a tabletop', () => {
 })
 
 describe('the camera of a tabletop', () => {
+    it('has a ring around a bar and its value, at each side of the table', async () => {
+        for (const shot of ['table', 'wide'] as const) for (const x of [-560, 0, 560]) {
+            const { table } = await filmOf({ view: 'solid', camera: { shot }, things: [{ kind: 'bars', id: 'b', x, y: 320, w: 600, values: [{ name: 'on', value: 61 }, { name: 'in', value: 24 }, { name: 'by', value: 15 }], unit: '%' }, { kind: 'ring', id: 'ring', of: 'b.0' }] })
+            const ring = table.box('ring', 1)!, value = table.box('b.value0', 1)!
+            expect(Math.abs(ring.x - value.x) + value.w / 2, `${shot} at ${x}`).toBeLessThan(ring.w / 2 - 8)
+            expect(ring.y - ring.h / 2, `${shot} at ${x}`).toBeLessThan(value.y - value.h / 2)
+        }
+    })
+
     it('looks from a chair by default, with what stands upright in the picture, and has all of the layout in the frame', async () => {
         const seen = seenBy((await filmOf({ things: [{ kind: 'block', text: 'a' }] })).state(1).pose), low = seen([3, 0, 0])!, high = seen([3, 0, 2])!
         expect(low.x).toBeCloseTo(high.x, 6)

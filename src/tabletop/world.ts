@@ -528,7 +528,7 @@ Surface skinAt(inout Hit hit, float id, float wide, inout float gloss) {
         mat = 2; tint = mix(col.rgb, LIT, 0.045 * litUp); second = P(i, 9).rgb; gives2 = gives3 = 0.16 * ROOM.g + INK_GLOW * 0.7; glow = LIT * 0.03 * litUp;
         if (n0.z > 0.7 && q.z > b.z - 0.03) {
             float rim = -sdRoundBox(vec2(q.x, (q.y - 0.5 * b.y) * pose.y), vec2(b.x, 0.5 * b.y * pose.y), P(i, 2).x) - 0.13, hum = 0.8 + 0.2 * sin(time * 2.1);
-            glow += mix(LINE, LIT, litUp) * (1.0 + litUp) * hum * GLOW * (1.1 * exp(-rim * rim * 3200.0) + (0.04 + ${shade ? '0.04' : '0.07'} * warm) * exp(-rim * rim * 12.0));
+            glow += mix(LINE, LIT, litUp) * (1.0 + litUp) * hum * GLOW * (1.1 * exp(-rim * rim * 3200.0) + (0.04 + ${shade ? '0.04' : '0.05'} * warm) * exp(-rim * rim * 12.0));
         }
         // A layer that works has its line also on its front.
         if (n0.y < -0.6 && warm + litUp > 0.01) { float e = min(b.z - q.z, q.z) - 0.06; glow += mix(LINE, LIT, litUp) * GLOW * max(warm, litUp) * (0.9 + litUp) * exp(-e * e * 2600.0); }
@@ -570,7 +570,7 @@ Surface skinAt(inout Hit hit, float id, float wide, inout float gloss) {
         if (kind > 12.5) {
             // A cell of a vector: enamel that gives more light the larger its number is.
             float v = tones(int(n.x + cell.y * n.z + cell.x + 0.5)), size_ = pow(min(abs(v), 1.0), 1.7);
-            tint = mix(ZERO, v > 0.0 ? PLUS : MINUS, size_) * mix(1.0, 0.31, col.a);
+            tint = mix(ZERO, v > 0.0 ? PLUS : MINUS, size_) * mix(1.0, 0.24, col.a);
             glow = tint * size_ * mix(0.08, ${shade ? '0.24' : '0.40'}, clamp(INK_GLOW * 3.0, 0.0, 1.0));
             tint *= ${f(shade ? dark * 0.44 : dark * 0.94)}; mat = 5; rough = 0.22; gives3 = 0.25 * ROOM.g + INK_GLOW * ${shade ? '1.4' : '0.7'}; gloss = 0.5 * (1.0 - ink.a);
         } else {

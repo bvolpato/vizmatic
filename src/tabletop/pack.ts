@@ -212,9 +212,11 @@ export function primsOf(state: State, sheets: WordSheets, look: TableLook, cap: 
                 if (atom.foot !== undefined) {
                     // Around a thing that stands, it stands before it.
                     const low = spot(atom.x, atom.y + atom.h / 2, atom.foot, 0), high = spot(atom.x, atom.y - atom.h / 2, atom.foot, 0), k = (low.k + high.k) / 2,
-                        half = Math.max(0.05, (high.at[2] - low.at[2]) / 2), [x, y] = low.at
-                    list.push({ ...base(atom, KIND.hoop), x, y, z: low.at[2] + half, hw: hw * k, D: half, HF: 0, round: Math.min(atom.round * U * k, half), k, ws: w * k,
-                        wx: atom.drawn, color, box: [x - hw * k - w, y - w, x + hw * k + w, y + w], top: low.at[2] + 2 * half + w })
+                        half = Math.max(0.05, (high.at[2] - low.at[2]) / 2), y = low.at[1],
+                        // What is higher is nearer to the middle of the picture, so it is wide enough for its foot and for its top.
+                        x = (low.at[0] + high.at[0]) / 2, side = hw * k + Math.abs(low.at[0] - high.at[0]) / 2
+                    list.push({ ...base(atom, KIND.hoop), x, y, z: low.at[2] + half, hw: side, D: half, HF: 0, round: Math.min(atom.round * U * k, half), k, ws: w * k,
+                        wx: atom.drawn, color, box: [x - side - w, y - w, x + side + w, y + w], top: low.at[2] + 2 * half + w })
                     break
                 }
                 const z = under(atom.x - pan, atom.y), p = onTable((atom.x - pan) * U, -atom.y * U, z)

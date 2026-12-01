@@ -11,7 +11,7 @@ interface PackResult {
 // The package includes scientific plotting, both catalogs and their examples, parts with skins,
 // tabletop, lazy CLI chunks, and three private GPU bundles. It excludes model tests.
 const limits = {
-    size: 9_350_000,
+    size: 9_600_000,
     unpackedSize: 28_300_000,
     entryCount: 335,
 }

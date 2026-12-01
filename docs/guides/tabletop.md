@@ -261,7 +261,7 @@ export default film({ bloom: 0 }, (s) => {
 
 - A thing that is there for less than four frames at 30 a second, or is gone for less.
 - A text that can be read for less than two seconds. Frames in which the camera moves fast, or the text is out of focus or of the frame, do not count.
-- A text under 44 pixels, and a text of a block, a plate or a row under 30. A text that is large enough, and that a shot makes small, is a note: the check prints it, and it stops nothing.
+- A text under 44 pixels, and a text of a block, a plate or a row under 30. A text that is large enough, and that a shot makes small, is a note: the check prints it, and it stops nothing. Under 30 pixels on the picture it is an error.
 - More than 12 words of text at one time. The words of blocks, tables and bars are not counted, and a definition is not. A definition has 14 words at the most.
 - Two texts that are on each other, a text that something covers or a line crosses, and a text that is wider than what it is on. A beam over a text is a note.
 - A text out of the part of the frame that can be read: 912 pixels to each side, and 448 down. `safe` changes it.

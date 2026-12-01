@@ -28,13 +28,13 @@ export interface TableFinding { severity: 'error' | 'warning' | 'note'; message:
 const FPS = 30
 /** A thing that is there for fewer frames than this is a flash, and so is a gap. */
 const LEAST_FRAMES = 4
-/** The least size of a text and of data in stage pixels, and the least part of it on the picture of a shot. */
-const LEAST_SIZE = 44, LEAST_DATA = 30, LEAST_SHARE = 0.55
+/** The least size of a text and of data in stage pixels. What a shot shows smaller than that is a note, and what it shows smaller than data is an error. */
+const LEAST_SIZE = 44, LEAST_DATA = 30
 const MOST_WORDS = 12, MOST_MEANS = 14, LEAST_SECONDS = 2
 /** Seconds that a fault must last, so that what passes on its way is none. */
 const LASTS = 0.4, WORDS_LAST = 0.6
-/** A text that has this part of another one under it, and the parts of a text that can be hidden. */
-const COVERS = 0.12, HIDES = 0.1, HIDES_DATA = 0.25
+/** A text that has this part of another one under it, and the part of a text that can be hidden. */
+const COVERS = 0.12, HIDES = 0.1
 /** What a viewer reads as text. The words of blocks, rows and bars are the data. */
 const READ: readonly TableKind[] = ['label', 'heading', 'card', 'bracket', 'paper'], DATA: readonly TableKind[] = ['block', 'row', 'table', 'plate', 'socket']
 /** A text that is more out of focus than this, in pixels, or faster than this, in pixels a second, cannot be read. */
@@ -51,7 +51,7 @@ const plain = (text: string): string => text.replace(/[-+−]?\d+(?:[.,]\d+)*/g,
 const readable = (text: string): boolean => /[\p{L}\p{N}]/u.test(text)
 
 /** A text as the camera sees it. */
-interface Read { key: string; of: string; atom: TableAtom; kind: TableKind; text: string; size: number; own: number; a: number; rect: Rect; blur: number; over: boolean; means: boolean; order: number; corners: TextShape['corners'] | null }
+interface Read { key: string; of: string; atom: TableAtom; kind: TableKind; text: string; size: number; own: number; a: number; rect: Rect; blur: number; over: boolean; means: boolean; order: number; corners: TextShape['corners'] | null; bright: number; /** Its place in the list of the state. */ rank: number }
 interface Scene { eye: Vec3; seen: ReturnType<typeof seenBy>; texts: Read[]; bodies: { shape: BodyShape; rect: Rect | null }[]; strokes: Shapes['strokes'] }
 
 /** The camera that the view has. The flat view is that of the whole picture from above, so its layout is that of the film. */
@@ -70,7 +70,7 @@ function sceneOf(state: State, { look, type, cap, view }: Pick<Guarded, 'look' |
         return { rect: { x0: Math.min(...points.map((p) => p.x)), y0: Math.min(...points.map((p) => p.y)), x1: Math.max(...points.map((p) => p.x)), y1: Math.max(...points.map((p) => p.y)) },
             blur: view === 'flat' ? 0 : Math.min(...points.map((p) => p.blur)) }
     }
-    shapes.forEach(({ of, atom, text, corners, a, size }, order) => {
+    shapes.forEach(({ of, atom, text, corners, a, size, bright, order: rank }, order) => {
         const at = rectOf(corners)
         if (!at) return
         const n = (counts.get(atom.id) ?? 0) + 1, live = atom.atom === 'words' && atom.live, mid = (u: Vec3, v: Vec3): Vec3 => [(u[0] + v[0]) / 2, (u[1] + v[1]) / 2, (u[2] + v[2]) / 2]
@@ -78,13 +78,13 @@ function sceneOf(state: State, { look, type, cap, view }: Pick<Guarded, 'look' |
         // How high it is in its middle: the box of a text that is turned is higher.
         const low = seen(mid(corners[0], corners[1])), high = seen(mid(corners[2], corners[3])), tall = low && high ? Math.hypot(high.x - low.x, high.y - low.y) : at.rect.y1 - at.rect.y0
         texts.push({ key: `${atom.id}/${n}|${live ? '' : plain(text)}`, of, atom, kind: atom.kind, text, size: tall / cap, own: size, a, ...at, over: false,
-            means: atom.atom === 'words' && (atom.means ?? false), order, corners })
+            means: atom.atom === 'words' && (atom.means ?? false), order, corners, bright, rank })
     })
     for (const atom of state.atoms) if (atom.atom === 'words' && atom.over) {
         const high = atom.size * 0.78
         texts.push({ key: `${atom.id}|${plain(atom.text)}`, of: atom.of, atom, kind: atom.kind, text: atom.text, size: atom.size, own: atom.size, a: atom.a,
             rect: { x0: atom.x - atom.w / 2, y0: atom.y - high / 2, x1: atom.x + atom.w / 2, y1: atom.y + high / 2 }, blur: 0, over: true, means: atom.means ?? false,
-            order: 1e6, corners: null })
+            order: 1e6, corners: null, bright: 0, rank: 1e6 })
     }
     return { eye: pose.eye as Vec3, seen, texts, strokes, bodies: bodies.map((shape) => ({ shape, rect: rectOf(shape.corners)?.rect ?? null })) }
 }
@@ -97,7 +97,7 @@ function hiddenBy({ shape, rect }: Scene['bodies'][number], one: Read, eye: Vec3
     let n = 0
     for (let i = 0; i < 7; i++) for (let j = 0; j < 3; j++) {
         const u = (i + 0.5) / 7, v = (j + 0.5) / 3, at = [0, 1, 2].map((k) => (a[k]! * (1 - u) + b[k]! * u) * (1 - v) + (c[k]! * (1 - u) + d[k]! * u) * v) as unknown as Vec3
-        if (shape.hides(eye, at)) n++
+        if (shape.hides(eye, at) || shape.order > one.rank && shape.holds(at)) n++
     }
     return n / places
 }
@@ -220,7 +220,7 @@ export function findingsOf(guarded: Guarded): TableFinding[] {
     }
 
     function judge(one: Read, { texts, bodies, strokes, seen }: Scene, state: State, n: number, eye: Vec3): void {
-        const { x0, y0, x1, y1 } = one.rect, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, near = state.view.zoom > 1.05, data = DATA.includes(one.kind), socket = one.kind === 'socket'
+        const { x0, y0, x1, y1 } = one.rect, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, near = state.view.zoom > 1.05, socket = one.kind === 'socket'
         // In a near picture, what is beside it is cut by the frame. Is it the thing that we look at? A viewer knows.
         const away = Math.abs(cx) > 960 || Math.abs(cy) > 540
         if (!(near && (away || !READ.includes(one.kind))) && (x0 < -safe.side || x1 > safe.side || y0 < -safe.top || y1 > safe.bottom)) {
@@ -236,7 +236,7 @@ export function findingsOf(guarded: Guarded): TableFinding[] {
         for (const body of one.over ? [] : bodies) {
             const part = hiddenBy(body, one, eye)
             hidden = Math.max(hidden, part)
-            if (part > (data ? HIDES_DATA : HIDES)) covered.see(`${one.key}#${body.shape.of}`, n,
+            if (part > HIDES) covered.see(`${one.key}#${body.shape.of}`, n,
                 () => ({ severity: 'error',
                     message: `${quoted(body.shape.of)} covers the text ${quoted(one.text)} of ${quoted(one.of)}. Move one of them, take one away before the other comes, or give the shot another camera.`,
                     ...boxOf(one.rect), text: one.text }),
@@ -283,7 +283,7 @@ export function findingsOf(guarded: Guarded): TableFinding[] {
     for (const { of, size, own, text, first, last: until, rect, kind } of sizes.values()) {
         const least = DATA.includes(kind) ? LEAST_DATA : LEAST_SIZE, at = { time: first / FPS, until: until / FPS, ...boxOf(rect), text }, px = Math.round(size)
         if (!readable(text) || size >= least - 0.5) continue
-        if (Math.max(own, size) < least - 0.5 || size < least * LEAST_SHARE) out.push({ severity: 'error',
+        if (Math.max(own, size) < least - 0.5 || size < LEAST_DATA - 0.5) out.push({ severity: 'error',
             message: `The text ${quoted(text)} of a ${kind} is ${px} px at the most, and ${least} px is the least that a viewer can read on a phone. Give it a larger size${own >= least ? ', or a nearer shot' : ''}.`,
             ...at })
         else if (!flat && !small.has(of)) small.set(of,
@@ -304,6 +304,8 @@ export function findingsOf(guarded: Guarded): TableFinding[] {
 
 /** The least contrast of a text with what is behind it, as the guides for the web count it. The soft edges of small letters take a part of it. */
 const LEAST_CONTRAST = 4.5, EDGES = 0.95
+/** An ink that is brighter than this is pale. */
+const PALE = 0.18
 /** With fewer pixels than this, the contrast of a text is a guess. */
 const FEW = 420
 /** A text is looked at so often. */
@@ -336,7 +338,7 @@ export function darkTexts(guarded: Guarded, time: number, { width, height, data 
     if (time < guarded.from || time >= guarded.to) return []
     const { pictures } = guarded, state = pictures.at(time)
     if (state.moving) return []
-    const scene = sceneOf(state, guarded), k = width / 1920, out: TableFinding[] = [], spot = state.spot.amount > 0.5
+    const scene = sceneOf(state, guarded), k = width / 1920, out: TableFinding[] = [], spot = state.spot.amount > 0.5, pale = pictures.lightOf(time).dark < 0.5
     for (const one of scene.texts) {
         const { x0, y0, x1, y1 } = one.rect
         if (one.over || one.kind === 'socket' || one.a < 0.95 || one.blur > MOST_BLUR || one.size < 24 || Math.abs((x0 + x1) / 2) > 900 || Math.abs((y0 + y1) / 2) > 500 || !readable(one.text)) continue
@@ -348,7 +350,8 @@ export function darkTexts(guarded: Guarded, time: number, { width, height, data 
         for (let y = py0; y <= py1; y++) for (let x = px0; x <= px1; x++) { const o = (y * width + x) * 4; light.push(luminance([data[o]!, data[o + 1]!, data[o + 2]!, 1])) }
         if (light.length < 12) continue
         light.sort((a, b) => a - b)
-        const low = light[Math.floor(light.length * 0.02)]!, high = light[Math.floor(light.length * 0.98)]!, contrast = (high + 0.05) / (low + 0.05)
+        // The darkest pixels of a pale ink on a pale table are the sides and the shadows of its letters.
+        const low = light[Math.floor(light.length * (pale && one.bright > PALE ? 0.1 : 0.02))]!, high = light[Math.floor(light.length * 0.98)]!, contrast = (high + 0.05) / (low + 0.05)
         // A letter that is some pixels wide has soft edges all over.
         if (contrast < LEAST_CONTRAST * EDGES) out.push({ severity: light.length < FEW ? 'note' : 'error',
             message: `The text ${quoted(one.text)} of ${quoted(one.of)} has too little contrast with what is behind it, measured on the picture: ${two(contrast)}, and ${LEAST_CONTRAST} is the least that can be read on a phone. Give it another ink, or the picture another light, or move what is over it.`,

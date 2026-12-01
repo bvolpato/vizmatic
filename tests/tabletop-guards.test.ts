@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest'
-import { checkFilm, compileFilm, film, type Stage } from '../src/stage'
+import { describe, expect, it, vi } from 'vitest'
+import { checkFilmFile } from '../src/film-cli'
+import { checkFilm, compileFilm, film, flatOps, type Stage } from '../src/stage'
+import { GpuPictures } from '../src/stage/gpu-pictures'
 import { tabletop, type Tabletop, type TabletopOptions, type TableThing } from '../src/tabletop'
 
 /** What the check says about a table: its findings, and its notes. */
@@ -48,6 +50,8 @@ describe('the guards of a tabletop', () => {
         expect(await found(things({ kind: 'plate', text: '12', size: 24 }))).toEqual(one(/"12" of a plate is 2[34] px at the most, and 30 px is the least/))
         expect(await check({ things: [{ kind: 'label', text: 'far away', size: 46, y: -300 }] })).toEqual({ found: [], notes: one(/"far away" of a label has 46 px, and this camera shows it with 3\d px/) })
         expect((await check({ things: [{ kind: 'vector', values: [0.1, 0.2, 0.3], digits: 1, y: -200 }] })).notes).toHaveLength(1)
+        // What a shot makes as small as that is no note.
+        expect(await found({ things: [{ kind: 'label', text: 'too far', size: 44 }], camera: { shot: 'table', zoom: 0.75 } })).toEqual(one(/"too far" of a label is 2\d px at the most/))
         // A near shot makes a small one large.
         expect(await found({ things: [{ kind: 'label', text: 'small', size: 30 }], camera: { shot: 'near', of: 'label:small' } })).toEqual([])
     })
@@ -84,6 +88,10 @@ describe('the guards of a tabletop', () => {
     it('find a text that is under something, or is crossed', async () => {
         const label: TableThing = { kind: 'label', text: 'hidden words' }, over: TableThing[] = [{ kind: 'block', text: '', w: 500, size: 150 }, { kind: 'tiles', n: 60, cols: 10, tone: () => 'body' }, { kind: 'vector', values: [1, 1, 1, 1, 1] }, { kind: 'many', rows: 9, at: 3, cell: (row) => String(row) }, { kind: 'model', w: 700, h: 200 }]
         for (const thing of over) expect(await found(things({ ...label, layer: -1 }, thing)), thing.kind).toContainEqual(expect.stringMatching(/covers the text "hidden words"/))
+        // A digit that is hidden is another number.
+        expect(await found(things({ kind: 'plate', id: 'a', text: '2017', w: 220, x: 0 }, { kind: 'plate', id: 'b', text: '2018', w: 220, x: 160 }))).toContainEqual(expect.stringMatching(/"b" covers the text "2017" of "a"/))
+        // Two things of one height: the later one is drawn.
+        for (const under of [{ kind: 'counter', value: 50257 }, { kind: 'vector', values: [0.8, -0.3, 0.1], digits: 1 }] as TableThing[]) expect(await found(things(under, { kind: 'many', rows: 40, at: 5, w: 700, cell: (row) => String(row) })), under.kind).toContainEqual(expect.stringMatching(/"many" covers the text/))
         // Tiles that are not there cover nothing.
         expect(await found(things(label, { kind: 'tiles', n: 60, cols: 10, tone: () => 'none' }))).toEqual([])
         expect(await found(things(label, { kind: 'arrow', from: [-400, 0], to: [400, 0] }))).toEqual(one(/goes through the text "hidden words" .* Let it go another way/))
@@ -107,13 +115,29 @@ describe('the guards of a tabletop', () => {
     })
 })
 
+describe('the picture of a tabletop in a check of the command line', () => {
+    it('is looked at, and its findings and notes are in the report', async () => {
+        // A picture of one gray, and no browser.
+        const frame = vi.spyOn(GpuPictures.prototype, 'frame').mockImplementation(async (made) => ({ ...made, ops: flatOps(made.ops).map((op) => (op.kind === 'image' ? { ...op, image: { ...op.image, pixels: { width: 960, height: 540, data: new Uint8ClampedArray(960 * 540 * 4).fill(200) } } } : op)) as typeof made.ops }))
+        try {
+            const pale = film({ fps: 30, bloom: 0 }, (s: Stage) => { tabletop(s, { view: 'solid', sway: 0, ...things({ kind: 'label', text: 'can you read it' }, { kind: 'plate', text: '1', y: 200 }) }); s.wait(3) })
+            const [report] = await checkFilmFile('pale.ts', async () => ({ default: pale }), [])
+            expect(frame).toHaveBeenCalled()
+            expect(report!.diagnostics.filter(({ code }) => code === 'film.tabletop')).toEqual([expect.objectContaining({ severity: 'error', message: expect.stringMatching(/"can you read it" .* too little contrast/) as string })])
+            // There are too few pixels of it to be sure.
+            expect(report!.notes).toContainEqual(expect.objectContaining({ message: expect.stringMatching(/"1" .* too little contrast/) as string }))
+            expect(report!.ok).toBe(false)
+        } finally { frame.mockRestore() }
+    })
+})
+
 describe('the picture of a tabletop', () => {
     /** The table, and what it says about a picture of one gray with print of another one. */
-    async function looked(options: TabletopOptions, ground: number, ink: number, seconds = 6) {
+    async function looked(options: TabletopOptions, ground: number, ink: number, seconds = 6, every = 5) {
         let table: Tabletop
         await compileFilm(film({ fps: 30, bloom: 0 }, (s: Stage) => { table = tabletop(s, { view: 'solid', sway: 0, ...options }); s.wait(seconds) }))
         const look = table!.node.children[0]!.children[0]!.data['looks'] as { times(seconds: number): number[]; at(time: number, pixels: object): { message: string }[] }, width = 960, height = 540, data = new Uint8Array(width * height * 4)
-        for (let i = 0; i < width * height; i++) data.fill((i % 5 === 0 ? ink : ground), i * 4, i * 4 + 3)
+        for (let i = 0; i < width * height; i++) data.fill((i % every === 0 ? ink : ground), i * 4, i * 4 + 3)
         return { times: look.times(seconds), at: (time: number) => look.at(time, { width, height, data }).map(({ message }) => message) }
     }
     const pair: TabletopOptions = { things: [{ kind: 'block', text: 'cat', x: -400 }, { kind: 'block', text: 'dog', x: 400 }], camera: { shot: 'wide' } }
@@ -122,6 +146,10 @@ describe('the picture of a tabletop', () => {
         // 4 : 1, and 5 : 1.
         expect((await looked(pair, 255, 130)).at(1)).toEqual([expect.stringMatching(/"cat" .* too little contrast .* measured on the picture: 3\.\d+, and 4\.5 is the least/), expect.stringMatching(/"dog"/)])
         expect((await looked(pair, 255, 100)).at(1)).toEqual([])
+        // A few dark pixels are thin letters of a dark ink. Of a pale one, they are the sides and the shadows of its letters.
+        const label = (ink: string) => looked(things({ kind: 'label', text: 'read it', ink }), 255, 60, 6, 23).then(({ at }) => at(1))
+        expect(await label('#1b1e23')).toEqual([])
+        expect(await label('#c4bfb6')).toEqual(one(/"read it" .* too little contrast/))
         // What the light is not on is dark on purpose.
         expect((await looked({ ...pair, spotlight: [[0.2, 'cat']] }, 255, 130)).at(3)).toEqual(one(/"cat"/))
     })

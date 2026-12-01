@@ -30,12 +30,14 @@ export function shownOf(things: unknown, t: number): Shown[] {
         const lands = on !== undefined && come === 'land', fades = on !== undefined && come === 'fade'
         out.push({
             thing, id, a, u: on === undefined || come !== 'grow' ? 1 : go(t, on, thing.kind === 'bars' ? 1.86 : 0.5),
-            dy: lands ? 90 * (1 - snap(t, on, { life: 0.5, over: 0.08 })) : fades ? -14 * (1 - go(t, on, 0.4)) : 0,
+            dy: lands ? fall(90, snap(t, on, { life: 0.5, over: 0.08 })) : fades ? -14 * (1 - go(t, on, 0.4)) : 0,
         })
     }
     return out.map((one, i) => [one, i] as const).sort(([a, i], [b, j]) => (a.thing.layer ?? 0) - (b.thing.layer ?? 0) || i - j).map(([one]) => one)
 }
 
+/** How high a thing is on its way down. The spring goes past its end, and the table is there. */
+const fall = (high: number, come: number): number => high * Math.max(0, 1 - come)
 /** How much of the picture the front of a body takes that is so high, in units. */
 const frontOf = (high: number): number => high * C * PX
 interface WordsAt { x: number; y: number; size: number; weight?: Weight; ink?: TableInk; align?: 'left' | 'center' | 'right'; a?: number; raised?: boolean; stand?: boolean; over?: boolean; means?: boolean; live?: boolean; color?: string; room?: readonly [number,
@@ -280,7 +282,7 @@ export class Layout {
             const lands = on !== undefined && (thing.come ?? 'land') === 'land', come = lands ? snap(t, on + i * 0.07, { life: 0.45, over: 0.08 }) : 1,
                 shown = on === undefined ? 1 : go(t, on + i * 0.07, 0.08), lit = i === thing.find ? found : 0
             if (shown <= 0.004) continue
-            const made = this.oneRow({ ...one, a: one.a * shown, dy: 70 * (1 - come) }, `.${i}`, rows[i]!,
+            const made = this.oneRow({ ...one, a: one.a * shown, dy: fall(70, come) }, `.${i}`, rows[i]!,
                 { x, y: y + (i - (n - 1) / 2) * pitch, w, h: pitch - 12, size, kw, cols, lit: Math.max(lit, thing.lit ? clamp(thing.lit(i)) : 0), out: lit })
             boxes.set(`${id}.${i}`, { x: made.x, y: made.y - made.lift, w: made.w, h: made.h, side: true })
         }
@@ -365,7 +367,7 @@ export class Layout {
             if (v === null) return
             const [cx, cy] = cell(i)
             this.words(one, `.${i}`, v.toFixed(digits).replace('-', '−'),
-                { x: cx, y: cy - front / 2 - (thing.lift ?? 0), size: thing.size ?? Math.min(54, size[1] * 0.58), weight: 700, color: '#ffffff', live: true,
+                { x: cx, y: cy - front / 2 - (thing.lift ?? 0), size: thing.size ?? Math.min(54, size[1] * 0.66), weight: 700, color: '#ffffff', live: true,
                     a: clamp(filled(i) * 2 - 1), room: [cx - pitch[0] / 2, cx + pitch[0] / 2] })
         })
         if (n <= 256) for (let i = 0; i < n; i++) { const [cx, cy] = cell(i); this.boxes.set(`${id}.${i}`, { x: cx, y: cy - lift, w: size[0], h: size[1] }) }
@@ -422,7 +424,7 @@ export class Layout {
     }
 
     private paper(one: Shown, thing: Thing<'paper'>, x: number, y: number): void {
-        const { look, type } = this.maker, { w, h } = thing, size = thing.size ?? 48, up = thing.lift ?? 0, centered = thing.align === 'center'
+        const { look, type } = this.maker, { w, h } = thing, size = thing.size ?? 54, up = thing.lift ?? 0, centered = thing.align === 'center'
         const made = this.slab(one, '', { x, y, w, h, front: frontOf(0.03), round: 4, skin: 'paper', floor: true, lit: clamp(thing.lit ?? 0) })
         if (thing.text) {
             const rows = type.lines(thing.text, size, 600, w - size * 1.4), middle = y - made.front / 2 - up - (rows.length - 1) * size * 0.64
@@ -449,7 +451,7 @@ export class Layout {
                 ...(level.num === undefined ? [] : [this.print(level.num, size * 0.9, 600, look.model.line, { on: 'edge', dx: w / 2 - size * 0.7 - long / 2 })])]
             this.slab({ ...one, a: one.a * shown, dy: 0 }, `.${i}`,
                 { x, y: low - (high + deep) / 2, w, h: high + deep, front: high, round: 16, skin: 'model', lit: clamp(level.lit ?? 0), warm: clamp(level.warm ?? 0),
-                    lift: (thing.lift ?? 0) + 120 * (1 - come), pose: 'stack', foot: bottom, prints, ...(level.color ? { color: level.color } : {}) })
+                    lift: (thing.lift ?? 0) + fall(120, come), pose: 'stack', foot: bottom, prints, ...(level.color ? { color: level.color } : {}) })
             this.boxes.set(`${one.id}.${i}`, { x, y: low - high / 2, w, h: high, side: true })
         })
     }
