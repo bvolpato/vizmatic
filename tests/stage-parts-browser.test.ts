@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { decode } from 'fast-png'
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { block, burnEdge, castBell, cellPanel, coatFigure, dustPuffs, farWorld, flyingDrops, hotMetal, lensBurst, lightShafts, metalSkin, overlay, paperSkin, smokeWisps, stillWater, stoneSkin, studio, thingGrid, woodSkin } from '../src/parts'
+import { block, burnEdge, castBell, cellPanel, coatFigure, dustPuffs, farWorld, flyingDrops, glass, hotMetal, lensBurst, lightShafts, metalSkin, overlay, paperSkin, smokeWisps, stillWater, stoneSkin, studio, thingGrid, woodSkin, type GlassOptions } from '../src/parts'
 import { cellColor, compileFilm, film, group, hours, letters, linearColor, rect, shader, type ShaderOptions, type ShaderPart } from '../src/stage'
 import { renderFilmFrame } from '../src/stage/export'
 import { renderPlates } from '../src/stage/plates'
@@ -806,6 +806,71 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('parts in a browser',
         expect(await renderPlates(at, { one: plate, two: farWorld.plate({ glsl: 'vec4 light(Ray ray) { return vec4(0.2, 0.4, 0.6, 1.0); }', camera: { eye: [0, -8, 1], target: [0, 0, 1] } }, { size: [64, 36] }) }, { width: 64 })).toEqual(['two'])
         expect(await renderPlates(at, { one: plate, two: plate }, { width: 64, again: ['two'] })).toEqual(['two'])
     }, 120_000)
+
+    it('has air that leaves some colors of what is behind it, and throws light on things', async () => {
+        const pane = (name: string, keep: string, more = ''): ShaderPart => ({ name, kind: 'air', glsl: `vec4 through(Ray r, float t) { return vec4(0.0, 0.0, 0.0, 1.0); }\nvec3 clear(Ray r, float t) { return ${keep}; }\n${more}` }), white = ball('white', '#ffffff', { glsl: `float map(vec3 p) { return length(p) - 3.0; }\n${SKIN}`, bound: 3 }), mist: ShaderPart = { name: 'mist', kind: 'air', glsl: 'vec4 through(Ray r, float t) { return vec4(0.0, 0.0, 0.0, 0.5); }' }
+        const middle = async (...air: ShaderPart[]) => (await stillOf(() => [dark(), white, ...air])).at(80, 45)
+        near(await middle(pane('red', 'vec3(1.0, 0.0, 0.0)')), [255, 0, 0])
+        near(await middle(pane('red', 'vec3(1.0, 0.0, 0.0)'), pane('green', 'vec3(0.0, 1.0, 0.0)')), BLACK)
+        const [r, g] = await middle(pane('yellow', 'vec3(1.0, 1.0, 0.0)'), mist)
+        near([r!, g!], (await middle(mist)).slice(0, 2), 2)
+        // A shadow is light under zero.
+        near(await middle(pane('shade', 'vec3(1.0)', 'vec3 glowOn(vec3 p, vec3 n) { return vec3(0.0, -2.0, 0.0); }')), [255, 0, 255])
+    })
+
+    it('has glass whose color deepens along the way, with a rim, a level, a light that runs, and a color on what is near', async () => {
+        const room = (light = 1): ShaderPart => ({ name: 'room', kind: 'world', reach: 0.001, glsl: `vec3 env(vec3 p, vec3 d, float rough) { return vec3(${light.toFixed(2)}); }\nvec3 toSun(vec3 p) { return vec3(0.0, 0.0, 1.0); }\nvec3 sun(vec3 p) { return vec3(0.0); }\nvec3 fill(vec3 p, vec3 n) { return vec3(0.0); }` })
+        const of = (options: GlassOptions, world = room(), more = {}) => stillOf(() => [world, glass({ dust: 0, ...options })], { samples: { film: 16, least: 16 }, ...more })
+        // Across a block, and along one of the same thickness.
+        const block = async (size: readonly [number, number, number]) => (await of({ color: '#ff5030', at: { at: [0, 0, 0], size } })).at(80, 45), thin = await block([8, 2, 5]), wide = await block([8, 7, 2])
+        expect(thin[0]! - thin[2]!).toBeGreaterThan(40)
+        expect(wide[2]!).toBeLessThan(0.6 * thin[2]!)
+        expect(wide[0]!).toBeGreaterThan(3 * wide[2]!)
+        // At an edge one looks along it: from the side, the far edge is a band that is deeper than the face.
+        const side = await of({ color: '#ff5030', at: { at: [0, 0, 0], size: [8, 1.6, 5], turn: 0.5 } }), row = Array.from({ length: 160 }, (_, x) => side.at(x, 45)), face = row[80]!, least = Math.min(...row.map((p) => p[2]!))
+        expect(least).toBeLessThan(0.6 * face[2]!)
+        // By night: the light stands as high as it says, and what is over it is dark.
+        const night = room(0), half = await of({ color: '#ff9a2e', at: { at: [0, 0, 0], size: [8, 1, 6], lit: 1, fill: 0.5 } }, night)
+        expect(half.at(80, 60)[0]!).toBeGreaterThan(half.at(80, 30)[0]! + 60)
+        // The rim is brighter than the middle.
+        const lamp = await of({ color: '#4aa6ff', at: { at: [0, 0, 0], size: [8, 1, 6], lit: 0.8 } }, night)
+        expect(Math.max(...Array.from({ length: 12 }, (_, k) => lamp.at(40 + k, 45)[1]!))).toBeGreaterThan(lamp.at(80, 45)[1]! + 25)
+        // A light that runs has its tail behind it, and nothing before it.
+        const run = await of({ color: '#5fe0d0', at: { at: [0, 0, 0], size: [14, 1, 1.4], run: 0.5 } }, night), light = (x: number) => run.at(x, 45)[1]!
+        expect(light(80)).toBeGreaterThan(light(60))
+        expect(light(60)).toBeGreaterThan(light(102) + 12)
+        // A ring from inside: the wall is all around, and the middle is open.
+        const ring = await of({ shape: 'ring', size: [6, 0.8, 4], color: '#30c0b0', at: { at: [0, -6, 0], lean: Math.PI / 2 } }, room(0.6), { camera: { eye: [0, -10, 0], target: [0, 0, 0], lens: 60 } })
+        expect(ring.at(80, 45)[0]!).toBeGreaterThan(ring.at(80, 12)[0]! + 20)
+        // On a floor: a lamp is a light of its color, and by day there is a shadow of its color.
+        const floor = (sun: string): ShaderPart => ({ name: 'floor', kind: 'world', reach: 0.001, glsl: `vec3 env(vec3 p, vec3 d, float rough) { return vec3(0.0); }\nvec3 toSun(vec3 p) { return normalize(vec3(-1.0, 0.0, 1.0)); }\nvec3 sun(vec3 p) { return vec3(${sun}); }\nvec3 fill(vec3 p, vec3 n) { return vec3(0.0); }\nfloat meet(Ray r) { return r.direction.z < -1e-5 ? (-2.0 - r.origin.z) / r.direction.z : -1.0; }\nSurface skin(vec3 p, float t, inout vec3 n) { return surface(vec3(0.8), 1.0); }` }), down = { camera: { eye: [0, -8, 6], target: [0, 0, -2], lens: 100 } }
+        const glow = await of({ color: '#ff3020', at: { at: [0, 0, 0], size: [3, 1, 2], lit: 1 } }, floor('0.0'), down), shade = await of({ color: '#ff3020', caustics: 0, at: { at: [0, 0, -0.5], size: [0.4, 4, 3] } }, floor('1.5'), down), bare = await of({ at: { at: [0, 0, 0], scale: 0 } }, floor('1.5'), down)
+        const under = glow.at(80, 66)
+        expect(under[0]!).toBeGreaterThan(under[2]! + 25)
+        const changed = shade.pixels.map((p, i) => ({ p, b: bare.pixels[i]!, x: i % 160 })).filter(({ p, b, x }) => x > 92 && Math.abs(p[2]! - b[2]!) > 40)
+        expect(changed.length).toBeGreaterThan(60)
+        expect(changed.every(({ p }) => p[0]! >= p[2]!)).toBe(true)
+    }, 180_000)
+
+    it('has numbers in glass that are read on each color, lit and not, by day and by night', async () => {
+        const seen = (p: number[]) => { const [r, g, b] = p.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)); return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! }
+        const of = async (color: string, lit: number, light: string, more: object = {}) => {
+            const world: ShaderPart = { name: 'room', kind: 'world', reach: 0.001, glsl: `vec3 env(vec3 p, vec3 d, float rough) { return vec3(${light}); }\nvec3 toSun(vec3 p) { return vec3(0.0, 0.0, 1.0); }\nvec3 sun(vec3 p) { return vec3(0.0); }\nvec3 fill(vec3 p, vec3 n) { return vec3(${light}); }` }
+            return (await stillOf(() => [world, glass({ dust: 0, words: ['24'], at: { at: [0, 0, 0], size: [12, 1, 8], color, lit, word: '24', ...more } })], { samples: { film: 8, least: 8 }, tone: 'film' })).pixels.map(seen)
+        }
+        // Where the ink is, and what is right beside it, from a picture where nothing else is bright.
+        const clear = await of('#104040', 0, '0.001'), white = (x: number, y: number) => (clear[y * 160 + x] ?? 0) > 0.05, around = (x: number, y: number, r: number) => [[r, 0], [-r, 0], [0, r], [0, -r]].some(([a, b]) => white(x + a!, y + b!)), places = clear.map((_, i) => [i % 160, Math.floor(i / 160)] as const)
+        const ink = places.flatMap((_, i) => (clear[i]! > 0.6 ? [i] : [])), beside = places.flatMap(([x, y], i) => (around(x, y, 2) && !around(x, y, 1) && !white(x, y) ? [i] : [])), mean = (all: number[], at: number[]) => at.reduce((sum, i) => sum + all[i]!, 0) / at.length
+        expect([ink.length, beside.length].map((n) => n > 80)).toEqual([true, true])
+        for (const light of ['0.02', '1.2']) for (const lit of [0, 0.5, 1]) for (const color of ['#ffb347', '#36d6d0', '#7b8cff', '#ff6a4a', '#ffffff', '#2f8f8a']) {
+            const all = await of(color, lit, light)
+            expect((mean(all, ink) + 0.05) / (mean(all, beside) + 0.05), `${color}, lit ${lit}, in a light of ${light}`).toBeGreaterThan(4.5)
+        }
+        // A bare word has no glass around it.
+        const bare = await of('#104040', 1, '0.3', { bare: true }), none = await of('#104040', 1, '0.3', { scale: 0 })
+        expect(mean(bare, ink)).toBeGreaterThan(0.6)
+        expect(Math.abs(bare[12 * 160 + 30]! - none[12 * 160 + 30]!)).toBeLessThan(0.01)
+    }, 240_000)
 
     it('has the example of a far world in a preview, with its pictures', async () => {
         const said: string[] = [], preview = await startPreview({ file: 'catalog/examples/farWorld.ts', port: 0, log: (line) => said.push(line) }), browser = await chromium.launch({ headless: true, executablePath: process.env.VIZMATIC_BROWSER_EXECUTABLE_PATH, args: ['--enable-gpu', '--enable-unsafe-swiftshader'] })

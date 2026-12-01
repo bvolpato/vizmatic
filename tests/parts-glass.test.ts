@@ -1,0 +1,172 @@
+import { describe, expect, it } from 'vitest'
+import { glass, sums, type GlassOptions, type SumBox } from '../src/parts'
+import { compileFilm, film, linearColor, shader, type ImageOp, type ShaderNumbers, type ShaderPart } from '../src/stage'
+import type { ShaderData } from '../src/stage/gpu-shader'
+
+const read = <T>(value: unknown, time: number): T => (typeof value === 'function' ? value(time) : value) as T
+const WORLD: ShaderPart = { name: 'room', kind: 'world', glsl: 'vec3 env(vec3 p, vec3 d, float rough) { return vec3(0.1); }\nvec3 toSun(vec3 p) { return vec3(0.0, 0.0, 1.0); }\nvec3 sun(vec3 p) { return vec3(1.0); }\nvec3 fill(vec3 p, vec3 n) { return vec3(0.2); }\nfloat meet(Ray r) { return -1.0; }\nSurface skin(vec3 p, float t, inout vec3 n) { return surface(vec3(0.5), 0.9); }' }
+const AIR = 'vec4 through(Ray r, float t) { return vec4(0.0, 0.0, 0.0, 0.5); }'
+const picture = async (parts: () => readonly ShaderPart[], times = [1]) => {
+    const compiled = await compileFilm(film({ width: 320, height: 180, fps: 30 }, (s) => { s.add(shader({ camera: { eye: [0, -8, 1], target: [0, 0, 1] }, parts: parts() })); s.wait(9) }))
+    return times.map((t) => compiled.frame(t).ops.find((one): one is ImageOp => one.kind === 'image' && !!one.image.gpu)!.image.gpu!)
+}
+const glslOf = async (...parts: ShaderPart[]) => ((await picture(() => [WORLD, ...parts]))[0]!.data as ShaderData).glsl
+
+describe('air that colors what is behind it', () => {
+    it('changes nothing in a picture whose air does not', async () => {
+        const glsl = await glslOf({ name: 'mist', kind: 'air', glsl: AIR })
+        expect(glsl).toContain('sum = vec4(sum.rgb + sum.a * a.rgb, sum.a * a.a)')
+        expect(glsl).toContain('c = c * a.a + a.rgb;')
+        expect(glsl).not.toMatch(/vzClear|worldEnv/)
+        const asks = await glslOf({ name: 'mist', kind: 'air', glsl: 'vec4 through(Ray r, float t) { return vec4(worldFill(r.origin, UP), 0.5); }' })
+        expect(asks).toContain('vec3 worldFill(vec3 p, vec3 n)')
+        expect(asks).not.toContain('worldEnv')
+    })
+
+    it('can say what it leaves of each color, throw light on things, and ask what a mirror sees', async () => {
+        const glsl = await glslOf({ name: 'mist', kind: 'air', glsl: AIR }, { name: 'pane', kind: 'air', glsl: `${AIR}\nvec3 clear(Ray r, float t) { return vec3(1.0, 0.0, 0.0); }\nvec3 glowOn(vec3 p, vec3 n) { return worldEnv(p, n, 0.1); }` })
+        expect(glsl).toContain('vzClear *= a.a;')
+        expect(glsl).toContain('vzClear *= pane_clear(r, t);')
+        expect(glsl).toContain('c = c * vzClear + a.rgb;')
+        expect(glsl).toContain('c += base * pane_glowOn(h.p, n);')
+        expect(glsl).toContain('vec3 worldEnv(vec3 p, vec3 d, float rough) { return room_env(p, d, rough); }')
+        await expect(glslOf({ name: 'pane', kind: 'air', glsl: `${AIR}\nvec4 clear(Ray r, float t) { return vec4(1.0); }` })).rejects.toThrow('part pane: it has vec4 clear(Ray r, float t). Write vec3 clear(Ray r, float t)')
+    })
+})
+
+describe('glass', () => {
+    it('has each piece with its size, its color, its light and what is in it', () => {
+        const part = glass({ size: [2, 1, 4], color: '#ff0000', at: (t) => [{ at: [1, 2, 3], scale: 0.5, lit: t, fill: 0.25, run: 0.5 }, { at: [0, 0, 0], size: [1, 1, 1], cells: ['#00ff00', -1], show: 0.5 }] })
+        const { array, size } = read<ShaderNumbers>(part.textures!.piece, 3), row = (i: number, k: number) => [...array.subarray((i * size[0]! + k) * 4, (i * size[0]! + k) * 4 + 4)]
+        expect(row(0, 0)).toEqual([1, 2, 3, 1])
+        expect(row(0, 2)).toEqual([0.5, 0.25, 1, 0.5])
+        expect(row(0, 3)).toEqual([3, 0.25, 0.5, -1])
+        expect(row(1, 0)[3]).toBe(0.5)
+        expect(row(1, 4)[3]).toBe(2)
+        expect([...read<ShaderNumbers>(part.textures!.core_, 3).array.subarray(16 * 4, 16 * 4 + 3)]).toEqual([...linearColor('#00ff00').slice(0, 3)].map(Math.fround))
+        expect(read<number>(part.uniforms!.count, 3)).toBe(2)
+        const ring = glass({ shape: 'ring', size: [2, 0.25, 0.5] }), half = [...read<ShaderNumbers>(ring.textures!.piece, 0).array.subarray(8, 12)]
+        expect(half).toEqual([1, 0.75, 0.25, 0.25])
+    })
+
+    it('is drawn one time where nothing moves', async () => {
+        const keys = async (at: GlassOptions['at']) => (await picture(() => [WORLD, glass({ at })], [1, 2])).map(({ key }) => key)
+        const [a, b] = await keys({ at: [0, 0, 1], lit: 1, fill: 0.5 }), [c, d] = await keys((t) => ({ at: [0, 0, 1], lit: t, fill: 0.5 }))
+        expect(a).toBe(b)
+        expect(c).not.toBe(d)
+    })
+
+    it('takes a word only from its list, and says what to give', async () => {
+        const of = (options: GlassOptions) => () => { const part = glass(options); read(part.textures!.piece, 0) }
+        await compileFilm(film((s) => {
+            // Its font is there after this.
+            glass({ words: ['A'] })
+            expect(of({ at: { at: [0, 0, 0], word: 'B' }, words: ['A'] })).toThrow('glass: word of piece 0 is "B", and words has "A". Give all words of the part: words: ["B"]')
+            expect(of({ at: { at: [0, 0, 0], bare: true }, words: ['A'] })).toThrow('piece 0 is bare, and it has no word')
+            // A bare word has no level, because it has no glass.
+            expect(read<ShaderNumbers>(glass({ words: ['A'], at: { at: [0, 0, 0], bare: true, word: 'A' } }).textures!.piece, 0).array[13]).toBe(-1)
+            s.wait(1)
+        }))
+        expect(of({ shape: 'ring', words: ['A'] })).toThrow('a ring has no words')
+        expect(of({ at: { at: [0, 0, 0], size: [1, 0, 1] } })).toThrow('glass: size of piece 0 is [1,0,1]. Give three numbers over 0: how wide, deep and high it is')
+        expect(of({ shape: 'ring', size: [1, 0.5, 1] })).toThrow('The wall of a ring is thinner than half of its width')
+        expect(of({ at: { at: [0, 0, 0], fill: 1.2 } })).toThrow(/fill of piece 0 is 1\.2. Give a number from 0 to 1/)
+        expect(of({ at: { at: [0, 0, 0], cells: Array(17).fill(1) } })).toThrow('Give up to 16 colors or numbers')
+        expect(of({ at: Array.from({ length: 65 }, () => [0, 0, 0] as const) })).toThrow('glass: there are 65 pieces at 0.00 s, and one part has room for 64. Give a second part')
+    })
+})
+
+describe('sums', () => {
+    const of = (list: readonly SumBox[], value: number) => list.filter((one) => !one.edge && Math.abs(one.value - value) < 1e-9)
+    const all = (list: readonly SumBox[]) => list.filter(({ edge }) => !edge)
+
+    it('draw a product as the area of its sides, which is written when it is full, with a number at each side', () => {
+        const m = sums({ unit: 0.5 })
+        m.product(1.3, 6.6, { time: 1, seconds: 2, is: 8.6 })
+        expect(m.boxes(0.9)).toEqual([])
+        const sides = m.boxes(1.89).filter(({ edge }) => edge).map(({ w, h }) => Math.max(w, h)).sort((a, b) => a - b)
+        expect(sides[0]).toBeCloseTo(0.65, 2)
+        expect(sides[1]).toBeCloseTo(3.3, 2)
+        for (const t of [2, 2.4, 2.9]) { const [one] = of(m.boxes(t), 8.58); expect(one!.h).toBeCloseTo(0.65, 9); expect(one!.w).toBeLessThan(3.3); expect([one!.word, one!.flows]).toEqual([undefined, true]) }
+        const [full] = of(m.boxes(3), 8.58)
+        expect(full!.w * full!.h).toBeCloseTo(8.58 * 0.25, 9)
+        expect([full!.word, full!.flows]).toEqual(['8.6', false])
+        expect(m.labels(3).map(({ word }) => word)).toEqual(['1.3', '6.6'])
+        const [left, under] = m.labels(3)
+        expect(left!.x + left!.w / 2).toBeLessThan(full!.x)
+        expect(under!.z + under!.h / 2).toBeLessThan(full!.z)
+        expect(m.words).toEqual(['8.6', '1.3', '6.6'])
+        // All of it as glass, with the words bare.
+        expect(m.pieces(5).map(({ word, bare }) => [word, bare ?? false])).toEqual([['8.6', false], ['1.3', true], ['6.6', true]])
+    })
+
+    it('keep the area while it is poured and shared, and the length while it is joined', () => {
+        const m = sums({ unit: 1 }), a = m.product(2, 6, { time: 0, seconds: 1 })
+        m.pour(a, { time: 1, seconds: 1, wide: 3 })
+        for (let t = 1; t <= 2; t += 0.1) { const [one] = all(m.boxes(t)); expect(one!.w * one!.h).toBeCloseTo(12, 9) }
+        expect(all(m.boxes(2))[0]!.w).toBeCloseTo(3, 9)
+        expect(m.labels(1.5)).toEqual([])
+        m.share(a, [60, 30, 10], { time: 2, seconds: 1, of: 100, gap: 0.5 })
+        for (let t = 2; t <= 3.2; t += 0.1) expect(all(m.boxes(t)).reduce((sum, { w, h }) => sum + w * h, 0), String(t)).toBeCloseTo(12, 9)
+        expect(all(m.boxes(3.2)).map(({ word, value }) => [word, value])).toEqual([['60 %', 7.2], ['30 %', 3.6], ['10 %', 1.2]].map(([w, v]) => [w, expect.closeTo(v as number, 9)]))
+        // The parts begin where the whole was.
+        expect(all(m.boxes(2)).map(({ x }) => x)).toEqual([0, 1.8, 2.7].map((x) => expect.closeTo(x, 6)))
+        const n = sums({ unit: 1 }), bars = [2, 3, 4].map((v, i) => n.bar(v, { time: 0, seconds: 0.5, at: [i, i] }))
+        n.join(bars, { time: 1, seconds: 1.5, is: 9, at: [0, 0] })
+        for (let t = 1; t < 2.6; t += 0.1) expect(all(n.boxes(t)).reduce((sum, { w }) => sum + w, 0), String(t)).toBeCloseTo(9, 9)
+        // One lands after the other, and the sum is there when the last one has landed.
+        expect(all(n.boxes(2)).map(({ x, z }) => [x, z])).toEqual([[0, 0], [2, 0], [2, 2]].map((p) => p.map((v) => expect.closeTo(v, 9))))
+        expect(all(n.boxes(2.49)).map(({ word }) => word)).toEqual(['2', '3', '4'])
+        expect(all(n.boxes(2.5)).map(({ word, w }) => [word, w])).toEqual([['9', 9]])
+    })
+
+    it('take an end away, lay one thing on another, and fill a glass', () => {
+        const m = sums({ unit: 1 }), a = m.product(2, 5, { time: 0, seconds: 1 }), b = m.product(1, 4, { time: 0, seconds: 1, at: [9, 0] })
+        expect(m.take(a, b, { time: 1, seconds: 1, is: 6 }).value).toBe(6)
+        // What is taken away gets the form of the end, with its own area, and has its number.
+        for (let t = 1; t < 1.55; t += 0.05) { const [one] = of(m.boxes(t), 4); expect(one!.w * one!.h).toBeCloseTo(4, 9); expect(one!.word).toBe('4') }
+        expect(of(m.boxes(1.5), 6)[0]!.word).toBe('10')
+        const [left] = of(m.boxes(2), 6)
+        expect([left!.w, left!.h, left!.word]).toEqual([3, 2, '6'])
+        expect(of(m.boxes(2), 4)).toEqual([])
+        const n = sums({ unit: 1 }), long = n.bar(7, { time: 0 }), short = n.bar(5, { time: 0, at: [0, 2] }), rest = n.compare(long, short, { time: 1, seconds: 1, is: 2 })
+        expect(rest.value).toBe(2)
+        const [over] = of(n.boxes(3), 2)
+        expect([over!.x, over!.w, over!.word]).toEqual([5, 2, '2'])
+        const c = sums()
+        c.percent(99.1, { time: 0, seconds: 1 })
+        c.percent(3, { time: 0, seconds: 1, of: 4 })
+        expect(c.boxes(1).map(({ fill, word }) => [fill, word])).toEqual([[0.991, '99.1 %'], [0.75, '3 / 4']])
+        expect(c.boxes(0)[0]!.fill).toBe(0)
+    })
+
+    it('stop at a number that is not true, with the true one', () => {
+        const m = sums(), a = m.product(1.3, 6.6, { time: 0, seconds: 1, is: 8.6 }), b = m.product(1, 0.6, { time: 0, seconds: 1 }), p = { time: 2 }
+        expect(() => m.product(1.3, 6.6, { time: 0, is: 8.7 })).toThrow('sums: 1.3 × 6.6 is 8.58, and not 8.7. What is drawn is 8.58')
+        expect(() => m.product(1.3, 6.6, { time: 0, is: 9 })).not.toThrow()
+        expect(() => m.join([m.bar(6, { time: 0 }), m.bar(7, { time: 0 })], { ...p, is: 14 })).toThrow('sums: 6 + 7 is 13, and not 14')
+        expect(() => m.take(b, a, p)).toThrow('less than nothing cannot be drawn')
+        expect(() => m.share(m.bar(90, { time: 0 }), [61, 24, 20], { ...p, of: 100 })).toThrow('sums: 61 + 24 + 20 is 105, and the whole is 100. Give parts that are the whole')
+        expect(() => m.share(m.bar(90, { time: 0 }), [61, 24, 15], p)).toThrow('is 100, and the whole is 90. Give parts that are the whole, or of: 100 for percents')
+        // Percents that are rounded: 33.3 + 33.3 + 33.3 is 99.9.
+        expect(() => m.share(m.bar(90, { time: 0 }), [33.3, 33.3, 33.3], { ...p, of: 100 })).not.toThrow()
+        expect(() => m.percent(5, { ...p, of: 4 })).toThrow('sums: 5 of 4 is more than all of it')
+        expect(() => m.compare(m.bar(6, { time: 0 }), m.bar(4, { time: 0 }), { ...p, is: 3 })).toThrow('sums: 6 − 4 is 2, and not 3')
+        expect(() => m.join([m.bar(6, { time: 0 }), m.bar(7, { time: 0, high: 0.9 })], p)).toThrow('6 and 7, which are not equally high')
+        expect(() => m.pour(m.bar(6, { time: 0 }) , { ...p, wide: 2 })).toThrow('pour has 6, which is a length. Give an area')
+    })
+
+    it('stop where the numbers that are written do not add up, and where a step is too early', () => {
+        const written = (is: number, write = true) => () => { const m = sums({ write }), a = m.product(2.6, 6.6, { time: 0, seconds: 1, is: 17.2 }), b = m.product(1, 2, { time: 0, seconds: 1 }); m.take(a, b, { time: 1, is }) }
+        expect(written(15.2)).not.toThrow()
+        expect(written(15.16)).toThrow('sums: 17.16 − 2 is written as 15.2 with the numbers that are in the pieces, and 15.16 would stand beside them. Give all of them with the same digits')
+        expect(written(15.16, false)).not.toThrow()
+        const m = sums(), a = m.bar(6, { time: 1 }), b = m.bar(7, { time: 1 })
+        expect(() => m.join([a, b], { time: 1.5 })).toThrow('6 + 7 is at 1.5 s, and 6 is whole at 1.8 s. Give a later time')
+        m.join([a, b], { time: 2 })
+        expect(() => m.compare(a, b, { time: 4 })).toThrow('compare is at 4 s, and 6 is gone at 2.8 s')
+        expect(() => m.compare(a, sums().bar(6, { time: 0 }), { time: 4 })).toThrow(/gone at 2\.8 s|no number of these sums/)
+        expect(() => m.bar(0, { time: 1 })).toThrow('the number of bar is 0. Give a number over 0')
+        expect(() => m.bar(1, {} as never)).toThrow(/the time of 1 is undefined/)
+    })
+})

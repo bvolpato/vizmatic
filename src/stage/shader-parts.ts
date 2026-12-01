@@ -91,7 +91,7 @@ const HOOKS: Record<PartKind, Readonly<Record<string, { returns: string; takes: 
         shadowMap: { returns: 'float', takes: 'vec3 p' }, glowOn: { returns: 'vec3', takes: 'vec3 p, vec3 n' },
     },
     skin: { skin: { returns: 'Surface', takes: 'vec3 p, float id, inout vec3 n', must: true } },
-    air: { through: { returns: 'vec4', takes: 'Ray r, float t', must: true } },
+    air: { through: { returns: 'vec4', takes: 'Ray r, float t', must: true }, clear: { returns: 'vec3', takes: 'Ray r, float t' }, glowOn: { returns: 'vec3', takes: 'vec3 p, vec3 n' } },
     tool: {},
 }
 /** Words that have a meaning in GLSL or in each part, so they cannot be private. */
@@ -416,7 +416,8 @@ function same(a: unknown, b: unknown): boolean {
 /** The functions of the composer that a film calls, with what they take. A film can have its own with other arguments. */
 const API: Readonly<Record<string, readonly string[]>> = { open: ['vec3,vec3', 'vec3,vec3,float,float'], contact: ['vec3,vec3', 'vec3,vec3,float'], near: ['vec3'], meetAll: ['Ray,float'], lit: ['Hit,Ray'], see: ['Ray'], through: ['Ray,float'], placeOf: ['Hit'] }
 /** What the composer has beside its functions. */
-const OF_COMPOSER: ReadonlySet<string> = new Set(['nth', 'away', 'toEye', 'here', 'worldSun', 'worldSunColor', 'worldSunWay', 'worldFill'])
+const WORLD_LIGHT = ['worldSun', 'worldSunColor', 'worldSunWay', 'worldFill', 'worldEnv'] as const
+const OF_COMPOSER: ReadonlySet<string> = new Set(['nth', 'away', 'toEye', 'here', ...WORLD_LIGHT])
 /** Functions of a film that the library or the picture calls by their names, and structs of the library. */
 const CALLED: ReadonlySet<string> = new Set(['light', 'map', 'land', 'air', 'airLight', 'shadowMap', 'Ray', 'Hit', 'Surface', 'Window'])
 const LIBRARY: ReadonlySet<string> = new Set(GLSL_LIBRARY.filter(({ hidden }) => !hidden).map(({ name }) => name))
@@ -538,11 +539,11 @@ export function composeParts(who: string, options: ShaderOptions): Composed {
     // A skin that asks nothing needs no way back, and the program is shorter.
     const asks = all.some(({ part }) => ['thing', 'skin', 'tool'].includes(part.kind) && ['open', 'contact', 'near'].some((name) => wordsIn(part.glsl).has(name) && !topNames(part.glsl).has(name)))
     if (alone && asks) throw new Error(`${who}: the skin ${all.find(({ part }) => part.kind === 'skin' && ['open', 'contact', 'near'].some((name) => wordsIn(part.glsl).has(name)))?.part.name ?? ''} asks about all things with open, contact or near, and there are no parts. Give parts: [...]`)
-    const wears = all.some(({ part }) => part.kind === 'skin'), asksWorld = all.some(({ part }) => part.kind === 'air' && ['worldSun', 'worldSunColor', 'worldSunWay', 'worldFill'].some((name) => wordsIn(part.glsl).has(name) && !topNames(part.glsl).has(name)))
+    const wears = all.some(({ part }) => part.kind === 'skin'), asked = WORLD_LIGHT.filter((name) => all.some(({ part }) => part.kind === 'air' && wordsIn(part.glsl).has(name) && !topNames(part.glsl).has(name)))
     const order: PartKind[] = ['tool', 'skin', 'world', 'thing', 'air'], seen = Object.keys(points).length > 0
     const glsl = [
         ...(alone ? [ALONE] : [AHEAD, ...(asks ? [ASKING] : [])]), ...(wears ? [WEARS] : []), ...head,
-        ...order.flatMap((kind) => [...(kind === 'air' && asksWorld ? [worldLight(world)] : []), ...all.filter(({ part }) => part.kind === kind).map((one) => `${wearing(one.id, one.skins ?? [], kind)}#line 1 ${one.file}\n${texts.get(one)!}\n#line 1 0`)]),
+        ...order.flatMap((kind) => [...(kind === 'air' && asked.length > 0 ? [worldLight(world, asked.includes('worldEnv'))] : []), ...all.filter(({ part }) => part.kind === kind).map((one) => `${wearing(one.id, one.skins ?? [], kind)}#line 1 ${one.file}\n${texts.get(one)!}\n#line 1 0`)]),
         ...(alone ? [] : [composer(all, world, { lamps: !!lamps, seen, asks, wears }), ...(ownLight ? [] : ['vec3 light(Ray ray) { return see(ray); }'])]),
         ...(filmWears.length > 0 ? [wearing('', filmWears.map((one) => ({ ...one, key: inside.get(one.key) ?? one.key })), 'film')] : []),
         '#line 1 1', inside.size > 0 ? renamed(film, inside) : film,
@@ -597,7 +598,7 @@ vec3 toEye = vec3(0.0, 0.0, 1.0), here = vec3(0.0);`
 const WEARS = 'float vzAway = 1.0, vzMirror = 0.5;'
 
 /** The light of the world, for the air. */
-const worldLight = ({ id, part, found }: Placed): string => `vec3 worldSun(vec3 p) { return ${id}sun(p); }\nvec3 worldSunColor(vec3 p) { return ${found.get('sunColor') === 'vec3' && formsIn(part.glsl, 'sunColor').some((form) => form.length === 0) ? `${id}sunColor()` : `${id}sun(p)`}; }\nvec3 worldSunWay(vec3 p) { return ${id}toSun(p); }\nvec3 worldFill(vec3 p, vec3 n) { return ${id}fill(p, n); }`
+const worldLight = ({ id, part, found }: Placed, mirror: boolean): string => `vec3 worldSun(vec3 p) { return ${id}sun(p); }\nvec3 worldSunColor(vec3 p) { return ${found.get('sunColor') === 'vec3' && formsIn(part.glsl, 'sunColor').some((form) => form.length === 0) ? `${id}sunColor()` : `${id}sun(p)`}; }\nvec3 worldSunWay(vec3 p) { return ${id}toSun(p); }\nvec3 worldFill(vec3 p, vec3 n) { return ${id}fill(p, n); }${mirror ? `\nvec3 worldEnv(vec3 p, vec3 d, float rough) { return ${id}env(p, d, rough); }` : ''}`
 
 /** The skins that a part or a film calls, by the names that they have there. What is no thing has no number of a place, and a film says which hit it is. */
 const wearing = (id: string, skins: readonly Worn[], kind: PartKind | 'film'): string => skins.map(({ key, skin }) => {
@@ -719,7 +720,7 @@ float ${X}vzNear(vec3 p, float most) { ${loop(`vec4 b = ${ball}; if (distance(p,
 }
 
 function composer(all: readonly Placed[], world: Placed, has: { lamps: boolean; seen: boolean; asks: boolean; wears: boolean }): string {
-    const things = all.filter(({ part }) => part.kind === 'thing'), airs = all.filter(({ part, found }) => part.kind === 'air' && found.has('through')), W = world.id, can = (hook: string) => world.found.has(hook), soft = float(world.part.soft ?? 0.02), reach = float(world.part.reach ?? 0.3), lift = float(0.1 * (world.part.reach ?? 0.3))
+    const things = all.filter(({ part }) => part.kind === 'thing'), airs = all.filter(({ part, found }) => part.kind === 'air' && found.has('through')), colored = airs.some(({ found }) => found.has('clear')), W = world.id, can = (hook: string) => world.found.has(hook), soft = float(world.part.soft ?? 0.02), reach = float(world.part.reach ?? 0.3), lift = float(0.1 * (world.part.reach ?? 0.3))
     const shape = things.filter(({ found }) => found.has('map') || found.has('shadowMap'))
     const foot = can('meet') && can('skin') && shape.length > 0
     const pick = (say: (one: Placed) => string) => things.map((one) => `if (k == ${one.number}) { ${say(one)} }`).join('\n    else ')
@@ -772,7 +773,7 @@ vec3 vzDirect(Surface s, Hit h, Ray r, out vec3 f, out float room) {
     base *= 1.0 - f;
     room = contact(h.p, n);
     vec3 c = s.glow + base * (${W}fill(h.p, n) * room${can('lamps') ? ` + ${W}lamps(h.p, n)` : ''});
-${things.filter(({ found }) => found.has('glowOn')).map(({ id }) => `    c += base * ${id}vzGlow(h.p, n);\n`).join('')}    // The sun${area ? ', the window' : ''}${has.lamps ? ' and the lamps' : ''}, with one call for the shadows of all.
+${[...things.filter(({ found }) => found.has('glowOn')).map(({ id }) => `${id}vzGlow`), ...airs.filter(({ found }) => found.has('glowOn')).map(({ id }) => `${id}glowOn`)].map((call) => `    c += base * ${call}(h.p, n);\n`).join('')}    // The sun${area ? ', the window' : ''}${has.lamps ? ' and the lamps' : ''}, with one call for the shadows of all.
     for (int i = 0; i < ${lights}; i++) {
         vec3 to = vec3(0.0, 0.0, 1.0), give;
         float far = 1e3, soft = ${soft};
@@ -794,9 +795,13 @@ ${area ? `        else if (i == 1) give = base * ${W}area(h.p, n, to, far, soft)
 Surface vzLast = Surface(vec3(0.0), 1.0, 0.0, vec3(0.0));
 vec3 vzLastN = vec3(0.0);
 float vzLastT = -1.0;
-vec4 through(Ray r, float t) {
+${colored ? `// What is left of each color of the light behind the air.
+vec3 vzClear = vec3(1.0);
+` : ''}vec4 through(Ray r, float t) {
     vec4 sum = vec4(0.0, 0.0, 0.0, 1.0), a;
-${airs.map(({ id }) => `    a = ${id}through(r, t); sum = vec4(sum.rgb + sum.a * a.rgb, sum.a * a.a);\n`).join('')}    return sum;
+${colored ? `    vzClear = vec3(1.0);
+${airs.map(({ id, found }) => `    a = ${id}through(r, t); sum.rgb += vzClear * a.rgb; vzClear *= ${found.has('clear') ? `${id}clear(r, t)` : 'a.a'};\n`).join('')}    sum.a = dot(vzClear, vec3(0.2126, 0.7152, 0.0722));
+` : airs.map(({ id }) => `    a = ${id}through(r, t); sum = vec4(sum.rgb + sum.a * a.rgb, sum.a * a.a);\n`).join('')}    return sum;
 }
 // What a ray sees, and what is in the mirror of that. With a hit that is given, only the light of that.
 vec3 vzPath(Ray r, Hit given, bool is_) {
@@ -879,6 +884,6 @@ vec3 lit(Hit h, Ray r) { return vzPath(r, h, true); }
 // The picture of all parts: what a ray of the camera sees.
 vec3 see(Ray r) {
     vec3 c = vzPath(r, Hit(false, 1e4, vec3(0.0), vec3(0.0), -1.0), false);
-${airs.length > 0 ? '    vec4 a = through(r, vzLastT > 0.0 ? vzLastT : 1e4);\n    c = c * a.a + a.rgb;\n' : ''}${has.seen ? `    seen(Hit(vzLastT > 0.0, vzLastT, r.origin + r.direction * vzLastT, vzLastN, 0.0), vzLast${airs.length > 0 ? ', a.a' : ''});\n` : ''}    return c;
+${airs.length > 0 ? '    vec4 a = through(r, vzLastT > 0.0 ? vzLastT : 1e4);\n    c = c * ' + (colored ? 'vzClear' : 'a.a') + ' + a.rgb;\n' : ''}${has.seen ? `    seen(Hit(vzLastT > 0.0, vzLastT, r.origin + r.direction * vzLastT, vzLastN, 0.0), vzLast${airs.length > 0 ? ', a.a' : ''});\n` : ''}    return c;
 }`
 }
