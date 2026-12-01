@@ -354,7 +354,7 @@ describe('the parts of the library', () => {
             if (name === 'sums') expect(parts.sums().pieces(0)).toEqual([expect.objectContaining({ scale: 0 })])
             else if (kind === 'object') expect(await inFilm(() => parts.overlay(parts.stream())), name).toBeInstanceOf(stage.ShaderNode)
             else {
-                const part = await inFilm(() => made[name]!(name === 'block' ? { words: ['A'] } : name === 'cellPanel' ? { values: [1, -1] } : {}))
+                const part = await inFilm(() => made[name]!(name === 'block' ? { words: ['A'] } : name === 'cellPanel' ? { values: [1, -1] } : name === 'splinters' ? { at: 1 } : {}))
                 expect(part.kind, name).toBe(kind === 'person' ? 'thing' : kind)
                 expect(part.name, name).toBe(name)
             }

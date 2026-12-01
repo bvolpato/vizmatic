@@ -39,6 +39,7 @@ Import them from `vizmatic/parts`. `vizmatic objects` lists them, with `--json` 
 | `cellPanel({ values, cols, kind, width, at, ... })` | [Numbers as cells](#numbers-as-cells): lights behind glass, tiles, or print. |
 | `thingGrid({ count, pitch, shape, high, lit, tone, there, ... })` | [Very many of one thing](#very-many-things) in rows and columns, each in its own state. |
 | `glass({ shape, at, size, color, words, ... })` | [Glass](#glass): plates, blocks and rings with light in them. |
+| `splinters({ of, at, crack, back, many, from, floor, ... })` | A piece of [glass](#glass) that breaks into pieces of itself, and comes back. |
 | `sums({ unit, at, deep, ... })` | [Arithmetic that one sees](#arithmetic-that-one-sees): areas, lengths and levels with the size of their numbers. |
 | `block({ words, edges, material, skin, relief, at, ... })` | Blocks of porcelain, wood or metal with a raised or carved word on the face, and a second line on the front edge: tokens, cards, keys, labels. `skin` is another material. |
 | `castBell({ words, at, height, green, heat, skin, ... })` | Bells of bronze with a raised word, from new to green. They stand, hang and swing. With no turn, bells and blocks look to -y, to the camera. |
@@ -167,6 +168,26 @@ export default film({ bloom: 0.15 }, (s) => {
 - `words` are all words of the part. A number is white with a soft dark behind it, so it is read on each color. `bare: true` is a word with no glass.
 - A frame of 1920 by 1080 costs 0.05 s with a few blocks, 0.15 s with the 7 rings of the example, and 0.8 s with 60 rings behind each other. A part has up to 64 pieces, and a ray is drawn through the 16 nearest ones. Glass does not bend what is behind it, and it is not in the mirror of water. With other air, the first one in the list of parts is in front.
 - In a [light of your own](#a-light-of-your-own), `beyond(r, t, c)` is the color `c` at the distance `t` as it is seen through all air. `through` has one number for what is left, so glass is gray there.
+
+`splinters` is a piece of glass that breaks. It cracks from the blow, its pieces fly and lie down, and with `back` they come back. Before and after that it is the piece, so it stands in place of `glass`.
+
+```film label="A block by day that breaks, and comes back"
+import { film, shader } from 'vizmatic/stage'
+import { splinters, studio } from 'vizmatic/parts'
+
+export default film({ bloom: 0.12 }, (s) => {
+    s.add(shader({
+        camera: { eye: [0.6, -2.6, 1], target: [0, 0, 0.3], lens: 2000 },
+        parts: [studio({ size: 1.6, floor: '#b5aea2' }), splinters({ of: { at: [0, 0, 0.3], size: [0.6, 0.5, 0.6], turn: 0.5, color: '#ff8a3c' }, at: 1, crack: 0.5, back: 3.4, many: 110, floor: 0, from: [0.1, -0.3, 0.55] })],
+    }))
+    s.wait(6)
+})
+```
+
+- `of` is the piece, as in `glass`, and `shape`, `words` and the other options are those of `glass`. It breaks where it is at the time of the blow. Its pieces go on as it moved and turned, and with `back` they come to the place that it has then.
+- The blow comes from `from`, and hits the nearest place of the piece. There are many small pieces at that place, and long ones far from it. `power`, `gravity` and `spin` are how they fly. `floor` is where they lie down.
+- Without `back` they are gone after `life` seconds. 130 pieces cost 0.25 to 0.30 s for a frame of 1920 by 1080.
+- A picture has up to 5 parts of `splinters`, or 4 with words: each takes 3 or 4 of the 16 textures of a picture.
 
 ## Arithmetic that one sees
 

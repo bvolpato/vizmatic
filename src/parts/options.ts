@@ -43,12 +43,12 @@ export function colorOf(part: string, key: string, value: unknown): string {
     return value
 }
 
-/** The places of a thing as a list: a point, a place, or a list of both. */
-export function placesOf<P extends PartPlace>(part: string, value: unknown, keys: readonly string[], time: number): P[] {
+/** The places of a thing as a list: a point, a place, or a list of both. `single` is what messages call one that is not in a list. */
+export function placesOf<P extends PartPlace>(part: string, value: unknown, keys: readonly string[], time: number, single = 'at'): P[] {
     const list: readonly unknown[] = isVec(value) || !Array.isArray(value) ? [value] : value
     if (list.length === 0) throw new Error(`${part}: at is an empty list at ${time.toFixed(2)} s. Give at least one place, with scale: 0 for one that is not there`)
     return list.map((one, i) => {
-        const what = value === one || isVec(value) ? 'at' : `place ${i}`
+        const what = value === one || isVec(value) ? single : `place ${i}`
         if (isVec(one)) return { at: one } as unknown as P
         if (!one || typeof one !== 'object' || Array.isArray(one) || !isVec((one as PartPlace).at)) throw new Error(`${part}: ${what} is ${said(one)}. Give a point [x, y, z], a place { at: [0, 0, 0], turn: 0.4 }, or a list of them`)
         for (const key of Object.keys(one)) if (!keys.includes(key)) throw new Error(`${part}: ${what} has no ${key}. A place has ${keys.join(', ')}`)

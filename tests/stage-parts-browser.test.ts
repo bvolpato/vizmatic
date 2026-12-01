@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { decode } from 'fast-png'
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { block, burnEdge, castBell, cellPanel, coatFigure, dustPuffs, farWorld, flyingDrops, glass, hotMetal, lensBurst, lightShafts, metalSkin, overlay, paperSkin, smokeWisps, stillWater, stoneSkin, studio, thingGrid, woodSkin, type GlassOptions } from '../src/parts'
+import { block, burnEdge, castBell, cellPanel, coatFigure, dustPuffs, farWorld, flyingDrops, glass, hotMetal, lensBurst, lightShafts, metalSkin, overlay, paperSkin, smokeWisps, splinters, stillWater, stoneSkin, studio, thingGrid, woodSkin, type GlassOptions } from '../src/parts'
 import { cellColor, compileFilm, film, group, hours, letters, linearColor, rect, shader, type ShaderOptions, type ShaderPart } from '../src/stage'
 import { renderFilmFrame } from '../src/stage/export'
 import { renderPlates } from '../src/stage/plates'
@@ -904,6 +904,30 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('parts in a browser',
         expect(Math.max(...[68, 70, 72].map((x) => hung.at(x, 45)[1]!))).toBeGreaterThan(hung.at(58, 45)[1]! + 15)
         expect(jump).toBeLessThan(16)
     }, 120_000)
+
+    it('has glass that breaks: the piece before and after, its cracks, its pieces with a gap, and their shadow on a floor', async () => {
+        const room: ShaderPart = { name: 'room', kind: 'world', reach: 0.001, glsl: 'vec3 env(vec3 p, vec3 d, float rough) { return vec3(0.3); }\nvec3 toSun(vec3 p) { return normalize(vec3(-1.0, -0.2, 1.0)); }\nvec3 sun(vec3 p) { return vec3(0.8); }\nvec3 fill(vec3 p, vec3 n) { return vec3(0.2); }\nfloat meet(Ray r) { return r.direction.z < -1e-5 ? (-3.0 - r.origin.z) / r.direction.z : -1.0; }\nSurface skin(vec3 p, float t, inout vec3 n) { return surface(vec3(0.8), 1.0); }' }, piece = { at: [0, 0, 0], size: [8, 0.8, 5], color: '#4fd6e0', lit: 0.3 } as const
+        const more = { camera: { eye: [0, -10, 1], target: [0, 0, -0.6], lens: 100 }, samples: { film: 16, least: 16 } } as const, of = (time: number) => stillOf(() => [room, splinters({ dust: 0, of: piece, at: 0.5, crack: 0.3, back: 1.2, backSeconds: 0.4, many: 60, from: [0, -0.5, 0], floor: -3, gravity: 30, power: 3 })], more, time), whole = await stillOf(() => [room, glass({ dust: 0, at: () => piece })], more, 0.1)
+        const off = (a: { pixels: number[][] }, b: { pixels: number[][] }) => { const all = a.pixels.map((p, i) => Math.max(...p.map((v, k) => Math.abs(v - b.pixels[i]![k]!)))); return { mean: all.reduce((x, y) => x + y, 0) / all.length, most: all.filter((d) => d > 12).length } }
+        // It moves a little, as lit glass does.
+        for (const time of [0.1, 0.199]) expect(off(await of(time), whole).most, String(time)).toBeLessThan(12)
+        const cracked = await of(0.38), flying = await of(0.62), before = await of(1.598), after = await of(1.602)
+        expect(off(cracked, whole).most).toBeGreaterThan(80)
+        expect(off(cracked, whole).mean).toBeLessThan(12)
+        expect(off(flying, whole).most).toBeGreaterThan(1200)
+        // At first the pieces fill the place of the piece, and then one sees between them what is behind.
+        const bare = await stillOf(() => [room], more, 0.1), open = (still: { pixels: number[][] }) => still.pixels.filter((p, i) => i % 160 > 45 && i % 160 < 115 && i > 160 * 22 && i < 160 * 62 && Math.max(...p.map((v, k) => Math.abs(v - bare.pixels[i]![k]!))) < 5).length, apart = await of(0.9)
+        expect(open(flying)).toBeLessThan(150)
+        expect(open(apart)).toBeGreaterThan(open(flying) + 300)
+        // No jump where the whole is there again.
+        expect(off(before, after).most).toBeLessThan(12)
+        // The pieces that lie on the floor take the sun from it, and not only the light of the room.
+        const low = await of(1.15)
+        expect(low.pixels.filter((p, i) => i >= 160 * 63 && bare.pixels[i]![0]! - p[0]! > 12).length).toBeGreaterThan(930)
+        // The floor under a heap of them is dark, and never darker than no light: what air adds in front of it is all there.
+        const veil: ShaderPart = { name: 'veil', kind: 'air', glsl: 'vec4 through(Ray r, float t) { return vec4(vec3(0.2), 1.0); }' }, heap = (time: number) => stillOf(() => [room, veil, splinters({ dust: 0, of: { at: [0, 0, -2], size: [2, 1.7, 2], color: '#ff8a3c' }, at: 0.1, many: 160, floor: -3, gravity: 30, power: 0.4 })], more, time)
+        for (const time of [0.3, 1.5]) { const { pixels } = await heap(time); for (const k of [0, 1, 2]) expect(Math.min(...pixels.map((p) => p[k]!)), `${time} ${k}`).toBeGreaterThan(121) }
+    }, 180_000)
 
     it('has numbers in glass that are read on each color, lit and not, by day and by night', async () => {
         const seen = (p: number[]) => { const [r, g, b] = p.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)); return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! }

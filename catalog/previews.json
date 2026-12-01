@@ -302,6 +302,7 @@
     "sparkline": {"source":"ab0029d20e6ed610","time":1.9,"picture":"5d2177671a823b25","cost":null},
     "sphere": {"source":"df7b7abd61019fc6","time":2.6,"picture":"a3ee2d3ad76cac4f","cost":null},
     "spin": {"source":"a5f525479add6e2d","time":1.2,"picture":"45cff3ca658702b7","cost":null},
+    "splinters": {"source":"ef439dc3a376ee28","time":1.22,"picture":"2a197c219215e35f","cost":{"seconds":0.53,"by":"gpu","on":"Apple M5 Max, with other load"}},
     "spotlight": {"source":"c01e71d9d731a784","time":1.1,"picture":"c63ab85f9fdf386a","cost":null},
     "stagger": {"source":"1b8082d75ec6d92f","time":2.2,"picture":"18ba332aa63e4103","cost":null},
     "stateGrid": {"source":"8ff7f10c5542f9c8","time":4,"picture":"ed7978257af5024b","cost":{"seconds":0.17,"by":"cpu","on":"Apple M5 Max, one thread, with other load"}},
