@@ -154,7 +154,7 @@ export const PART_RECORDS: readonly PartRecord[] = [
         ...OF_AIR, name: 'lensBurst', title: 'A flash in the lens', call: 'shader({ camera, parts: [studio(), lensBurst({ from: [0.2, 0, 0.2], at: 2 })] })',
         summary: 'What a lens does with a flash: a hot core, a glow that is as wide for a small light as for a large one, a veil and thin flares: take it for a hit, a spark, a switch, a light that answers.',
         tags: 'flash, lens flare, flare, star, glint, sparkle, glow, bloom, hit, impact, spark, explosion, light, anamorphic, veil',
-        notes: ['from and at are pairs, or many times at one point, up to 12 flashes.', 'It is up at once and goes out over life. A thing before it hides it, so put it in front of the thing and not in it.', 'Its sizes are pixels of the stage, so it is as wide far away as near. size is a factor, and flare: 0 has no flares.', 'Together with sparks of flyingDrops at the same time, it is a hit.', 'A frame at 1920 takes about 0.005 s more on an Apple M5 Max.'],
+        notes: ['from and at are pairs, or many times at one point, up to 12 flashes.', 'It is up at once and goes out over life. A thing before it hides it, so put it in front of the thing and not in it.', 'Its sizes are pixels of the stage, so it is as wide far away as near. size is a factor, and flare: 0 has no flares.', 'Together with sparks of flyingDrops at the same time, it is a hit.', 'A frame at 1920 takes about 0.01 s more on an Apple M5 Max while it flashes.'],
         related: ['flyingDrops', 'dustPuffs', 'stream', 'overlay', 'shader'],
     },
     {

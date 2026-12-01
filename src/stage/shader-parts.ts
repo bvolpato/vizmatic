@@ -81,7 +81,8 @@ const OF_THINGS: readonly (keyof ShaderPart)[] = ['at', 'each', 'bound', 'bounds
 /** The functions of each kind: what they return, and the types of what they take. */
 const HOOKS: Record<PartKind, Readonly<Record<string, { returns: string; takes: string; must?: true }>>> = {
     world: {
-        env: { returns: 'vec3', takes: 'vec3 p, vec3 d, float rough', must: true }, toSun: { returns: 'vec3', takes: 'vec3 p', must: true }, sun: { returns: 'vec3', takes: 'vec3 p', must: true }, fill: { returns: 'vec3', takes: 'vec3 p, vec3 n', must: true }, sunColor: { returns: 'vec3', takes: '' },
+        // Besides these, vec3 sunColor() with no argument. It came later, and a world can have another function with that name.
+        env: { returns: 'vec3', takes: 'vec3 p, vec3 d, float rough', must: true }, toSun: { returns: 'vec3', takes: 'vec3 p', must: true }, sun: { returns: 'vec3', takes: 'vec3 p', must: true }, fill: { returns: 'vec3', takes: 'vec3 p, vec3 n', must: true },
         meet: { returns: 'float', takes: 'Ray r' }, skin: { returns: 'Surface', takes: 'vec3 p, float t, inout vec3 n' }, ground: { returns: 'vec3', takes: 'Ray r, float t, float open, out vec3 mirror, out float shine' },
         air: { returns: 'vec4', takes: 'Ray r, float t' }, lamps: { returns: 'vec3', takes: 'vec3 p, vec3 n' }, area: { returns: 'vec3', takes: 'vec3 p, vec3 n, out vec3 to, out float far, out float soft' },
     },
@@ -596,7 +597,7 @@ vec3 toEye = vec3(0.0, 0.0, 1.0), here = vec3(0.0);`
 const WEARS = 'float vzAway = 1.0, vzMirror = 0.5;'
 
 /** The light of the world, for the air. */
-const worldLight = ({ id, found }: Placed): string => `vec3 worldSun(vec3 p) { return ${id}sun(p); }\nvec3 worldSunColor(vec3 p) { return ${found.has('sunColor') ? `${id}sunColor()` : `${id}sun(p)`}; }\nvec3 worldSunWay(vec3 p) { return ${id}toSun(p); }\nvec3 worldFill(vec3 p, vec3 n) { return ${id}fill(p, n); }`
+const worldLight = ({ id, part, found }: Placed): string => `vec3 worldSun(vec3 p) { return ${id}sun(p); }\nvec3 worldSunColor(vec3 p) { return ${found.get('sunColor') === 'vec3' && formsIn(part.glsl, 'sunColor').some((form) => form.length === 0) ? `${id}sunColor()` : `${id}sun(p)`}; }\nvec3 worldSunWay(vec3 p) { return ${id}toSun(p); }\nvec3 worldFill(vec3 p, vec3 n) { return ${id}fill(p, n); }`
 
 /** The skins that a part or a film calls, by the names that they have there. What is no thing has no number of a place, and a film says which hit it is. */
 const wearing = (id: string, skins: readonly Worn[], kind: PartKind | 'film'): string => skins.map(({ key, skin }) => {
