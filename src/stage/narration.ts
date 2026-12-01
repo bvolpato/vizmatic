@@ -11,6 +11,7 @@ import { cutAt, placeShots, type ShotNode, type ShotPicture } from './shots'
 import { listed, notAPlace, type MarkOptions } from './sound-marks'
 import type { Stage } from './stage'
 import { TextNode } from './text'
+import { clock as filmClock } from './track'
 
 /** One spoken word, timed in seconds from the start of its beat. */
 export interface NarrationWord {
@@ -568,7 +569,8 @@ export class SceneClock extends SceneTimes {
         const where = `narration: scene "${this.id}": shots`
         if (this.cutShots.length > 0) throw new Error(`${where}: the scene has shots already. Give all shots of a scene in one list`)
         // What comes after the call is over the pictures, so a text that comes before it is behind them, where nobody sees it.
-        const words = this.nodesBefore === null ? undefined : this.stage.root.children.slice(this.nodesBefore).flatMap((node) => node.all()).find((node) => typeof (node as { source?: unknown }).source === 'string')
+        // With a `z` over 0 it is in front of them.
+        const words = this.nodesBefore === null ? undefined : this.stage.root.children.slice(this.nodesBefore).filter((node) => node.get('z') <= 0).flatMap((node) => node.all()).find((node) => typeof (node as { source?: unknown }).source === 'string')
         if (words) throw new Error(`${where}: ${describe(words)} is in the scene before its shots, so the pictures are over it. Call c.shots first, and then s.add and c.show`)
         if (!Array.isArray(list)) throw new Error(`${where}: give a list of shots, each with its time or a spoken phrase and a function that makes its nodes, such as [[0, () => wide()], ['the bell', () => near()]]`)
         const seconds = (at: ShotTime): number => (typeof at === 'string' ? this.cue(at).start - CUT_LEAD : typeof at === 'object' && at !== null ? at.start - CUT_LEAD : at)
@@ -1028,11 +1030,16 @@ interface PlacedScene {
     last: boolean
 }
 
-/** The place of each scene: its first word, the place of each beat, and the end of its last hold. */
-function placedScenes(timing: NarrationTiming, options: NarrationOptions): { lead: number; gap: number; scenes: PlacedScene[] } {
+function leadAndGap(timing: NarrationTiming, options: Pick<NarrationOptions, 'lead' | 'gap'>): { lead: number; gap: number } {
     const lead = options.lead ?? timing.lead ?? 0.6, gap = options.gap ?? timing.gap ?? 0.4
     if (!Number.isFinite(lead) || lead < 0) throw new Error('narration: lead must be a finite number of seconds, zero or more')
     if (!Number.isFinite(gap) || gap < 0) throw new Error('narration: gap must be a finite number of seconds, zero or more')
+    return { lead, gap }
+}
+
+/** The place of each scene: its first word, the place of each beat, and the end of its last hold. */
+function placedScenes(timing: NarrationTiming, options: NarrationOptions): { lead: number; gap: number; scenes: PlacedScene[] } {
+    const { lead, gap } = leadAndGap(timing, options)
     const seen = new Set<string>()
     const placed: { scene: NarrationScene; start: number; end: number; beats: PlacedBeat[] }[] = []
     let now = lead
@@ -1088,8 +1095,12 @@ export class Narration {
         const { lead, gap, scenes: placed } = placedScenes(timing, options)
         this.lead = lead
         this.gap = gap
-        for (const clock of clocks.get(timing) ?? []) clock.agree(lead, gap)
+        const known = clocks.get(timing) ?? [], own = known.find((clock) => clock.lead === lead && clock.gap === gap)
+        // Two films can have one timing with two leads, and a clock each. The clock of another film is not for this one.
+        if (own) own.taken = true
+        else for (const clock of known) if (!clock.taken) clock.agree(lead, gap)
         laid.set(timing, { lead, gap })
+        laidOn.set(stage, (laidOn.get(stage) ?? new Map<NarrationTiming, Laid>()).set(timing, { lead, gap }))
         const scenes: SceneClock[] = []
         for (const { scene, start, end, beats, next, opens, last } of placed) {
             const clock = new SceneClock(stage, scene.id, start, end, beats, next, opens, declaredCues(scene), scene.title)
@@ -1173,16 +1184,19 @@ export interface VoiceClock {
     word(scene: string, beat: number, words: string, options?: VoiceWordOptions): number
 }
 
+interface Laid { readonly lead: number; readonly gap: number }
+
 /** A clock and the lead and the gap that it has. */
-interface LaidClock {
+interface LaidClock extends Laid {
     readonly clock: VoiceClock
-    readonly lead: number
-    readonly gap: number
+    /** A narration has the same lead and gap, so the clock is for its film. */
+    taken: boolean
+    /** Stop when the film has another lead or gap: it would hear its words at other times. */
     agree(lead: number, gap: number): void
 }
 
-/** The clocks of a timing, and the lead and the gap of the last narration of it. A film with other ones would hear its words at other times. */
-const clocks = new WeakMap<NarrationTiming, LaidClock[]>(), laid = new WeakMap<NarrationTiming, { lead: number; gap: number }>()
+/** The clocks of a timing, the lead and the gap of the last narration of it, and those of the narrations of a film. */
+const clocks = new WeakMap<NarrationTiming, LaidClock[]>(), laid = new WeakMap<NarrationTiming, Laid>(), laidOn = new WeakMap<object, Map<NarrationTiming, Laid>>()
 
 /**
  * The clock of the voice for the top of a module: `const { word, beat, scene } = clockOf(timing)`. `word('hook', 2, 'bell')`
@@ -1192,8 +1206,10 @@ const clocks = new WeakMap<NarrationTiming, LaidClock[]>(), laid = new WeakMap<N
  */
 export function clockOf(timing: NarrationTiming, options: Pick<NarrationOptions, 'lead' | 'gap'> = {}): VoiceClock {
     if (!Array.isArray((timing as NarrationTiming | null)?.scenes)) throw new Error("clockOf: give the timing of the film, the content of timing.json: import timing from './timing.json'")
-    const { lead, gap, scenes: placed } = placedScenes(timing, options), known = clocks.get(timing)?.find((one) => one.lead === lead && one.gap === gap)
+    const { lead, gap } = leadAndGap(timing, options), known = clocks.get(timing)?.find((one) => one.lead === lead && one.gap === gap)
+    // A film asks for it on each frame, and the places of the scenes are the same.
     if (known) return known.clock
+    const { scenes: placed } = placedScenes(timing, options)
     let used = false
     const agree = (filmLead: number, filmGap: number): void => {
         if (!used || (filmLead === lead && filmGap === gap)) return
@@ -1206,8 +1222,10 @@ export function clockOf(timing: NarrationTiming, options: Pick<NarrationOptions,
     }))
     const scene = (id: string): OutsideTimes => {
         used = true
-        const film = laid.get(timing)
+        const film = filmClock.canvas ? laidOn.get(filmClock.canvas)?.get(timing) : undefined, last = laid.get(timing)
         if (film) agree(film.lead, film.gap)
+        // Outside of a film, a clock that a film has is right for that film.
+        else if (last && !own.taken) agree(last.lead, last.gap)
         const found = scenes.get(id)
         if (!found) throw new Error(`narration: no scene "${id}". The scenes are: ${[...scenes.keys()].join(', ')}`)
         return found
@@ -1227,7 +1245,9 @@ export function clockOf(timing: NarrationTiming, options: Pick<NarrationOptions,
             return scene(id).nth(beat, words, nth)[edge]
         },
     }
-    clocks.set(timing, [...(clocks.get(timing) ?? []), { clock, lead, gap, agree }])
+    const own: LaidClock = { clock, lead, gap, taken: false, agree }
+    if (laid.get(timing)?.lead === lead && laid.get(timing)!.gap === gap) own.taken = true
+    clocks.set(timing, [...(clocks.get(timing) ?? []), own])
     return clock
 }
 
