@@ -301,7 +301,7 @@
     "swap": {"source":"e1f300fc57c06ada","time":0.6,"picture":"8bc4697b2b33953c","cost":null},
     "swing": {"source":"099c1ca746695ba2","time":0.9,"picture":"fedf069576b34513","cost":null},
     "table": {"source":"26cd95862c3ab1e3","time":2.2,"picture":"c00df4f848b47ea0","cost":null},
-    "tabletop": {"source":"e040ee92186a30ee","time":6.6,"picture":"0f56874028e2cd34","cost":{"seconds":0.71,"by":"gpu","on":"Apple M5 Max, with other load"}},
+    "tabletop": {"source":"13a485a9624f64ac","time":6.6,"picture":"0987f41d27225095","cost":{"seconds":0.6,"by":"gpu","on":"Apple M5 Max, with other load"}},
     "tag": {"source":"89a885ad9d59d08a","time":1.4,"picture":"d093446ed6f73a0a","cost":null},
     "tagTrack": {"source":"325dee3ae9873e74","time":3.6,"picture":"8943d1f3ecd2755e","cost":null},
     "tangentLine": {"source":"0ac3361458797f1c","time":2.8,"picture":"0e61e61b1221a65c","cost":null},

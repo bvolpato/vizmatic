@@ -1,17 +1,17 @@
 # Tabletop: a clear explainer from plain things
 
-`tabletop(s, { things })` from `vizmatic/tabletop` is for a film that explains how a thing works: text is cut into blocks, a number is looked up, values go through a layer, shares add up to 100 %. The film is a list of plain things in stage pixels. The library draws it in two views with the same layout: flat marks (`VIZMATIC_TABLETOP=flat`, or `view: 'flat'`) and solid things with light and a camera. The guide is `docs/guides/tabletop.md`, and the types have all options.
+`tabletop(s, { things })` from `vizmatic/tabletop` is for a film that explains how a thing works: text is cut into blocks, a number is looked up, values go through a layer, shares add up to 100 %. The film is a list of plain things in stage pixels. The library draws it in two views: flat marks (`VIZMATIC_TABLETOP=flat`, or `view: 'flat'`) and solid things with light and a camera. Both have one layout. The shot `wide` shows it as the flat view does, and the default shot shows it from a chair, so what is far is lower in the frame and smaller. The guide is `docs/guides/tabletop.md`, and the types have all options.
 
 ```ts
 import { film, snap } from 'vizmatic/stage'
-import { tabletop } from 'vizmatic/tabletop'
+import { tabletop, type TableThing } from 'vizmatic/tabletop'
 
 export default film({ fps: 30, bloom: 0 }, (s) => {
     tabletop(s, {
-        look: 'porcelain', place: 'daylight', light: [[0, 'morning'], [6, 'gold']],
+        materials: 'porcelain', place: 'daylight', light: [[0, 'morning'], [6, 'gold']],
         strip: { parts: ['cut', 'number', 'choose'], at: [0.4, 3, 6] },
         pictures: [
-            { things: (t, { row, cut, go }) => [
+            { things: (t, { row, cut, go }): TableThing[] => [
                 { kind: 'heading', step: 1, text: 'Cut the text' },
                 ...cut(row(['The', 'cat', 'sat'].map((text, i) => ({ text, num: ['464', '3797', '3332'][i]!, painted: go(3 + i * 0.3) }))), (i) => snap(t, 0.8 + i * 0.4)),
             ] },
@@ -27,8 +27,8 @@ export default film({ fps: 30, bloom: 0 }, (s) => {
 
 1. **The state first.** Write the true numbers and test them with `assertEqual`. Then write `things(t)`: which thing is where, and when. Every number on the screen comes from the data.
 2. **The flat view.** `VIZMATIC_TABLETOP=flat npx vizmatic film my-film.ts --every 2 --sheet` takes seconds. Show it, or a draft of it, to a viewer. Do not go on before it is understood.
-3. **The check.** `npx vizmatic check my-film.ts` finds what flashes, what is too small, too short, too much, covered, out of the frame, or too dark on the picture.
-4. **The solid view.** Choose a look, a theme and a place, and then shots. Look at stills at full size: `npx vizmatic film my-film.ts --every 3 --out stills`.
+3. **The check.** `npx vizmatic check my-film.ts` finds what flashes, what is too small, too short, too much, covered, crossed, too wide, out of the frame, or too dark on the picture. A note stops nothing: it says what a shot makes small.
+4. **The solid view.** Choose materials, a theme and a place, and then shots. Look at stills at full size: `npx vizmatic film my-film.ts --every 3 --out stills`.
 
 ## Rules of a clear film
 
@@ -44,8 +44,11 @@ export default film({ fps: 30, bloom: 0 }, (s) => {
 ## What else is there
 
 - Kinds: `block plate label heading card paper bracket arrow ring mark row table many bars vector beam layer tower store model counter tiles socket solid`. A part has an id too: `table.2`, `bars.0`, `tower.1`.
-- Looks `porcelain` and `letterpress`, themes `signal` and `warm`, places `daylight`, `workbench` and `nightHall`. They go together in any way, and each is data: `{ ...daylight, mirror: 0 }`.
+- Materials `porcelain` and `letterpress`, themes `signal` and `warm`, places `daylight`, `workbench` and `nightHall`. They go together in any way, and each is data: `{ ...daylight, mirror: 0 }`.
 - A place of your own is GLSL of the film: `placeSky`, `placeGround`, `placeFloor`, `placeMap`, `placeSkin`, `placeCards`, `placeAir`. Give each film another place, or all films look the same.
 - A thing of your own is a part: `solids: { bell: { size: [200, 260], unit: 200, part: (at) => castBell({ at, height: 1 }) } }` and `{ kind: 'solid', of: 'bell' }`.
-- In a narrated film, times come from `clockOf(timing)`. Put `tabletop` in each scene with the same options, and with `from` and `to`.
+- In a narrated film, times come from `clockOf(timing)`. Put `tabletop` in each scene with the same options, and with `on: c.window.from, off: c.window.to` and `sceneFade: 'cut'`.
+- Write the type on the function, `(t, kit): TableThing[] => [...]`, so that the compiler finds a wrong option.
+- A thing that others go to, such as with `from`, `to` or `of`, comes before them in the list. In a shot, `of` is what the camera looks at.
+- `many` says what row `i` says: `cell: (row) => [String(row), words[row]]`. One of them has room in a picture.
 - Set `bloom: 0` in `film`. The picture has its own glare.

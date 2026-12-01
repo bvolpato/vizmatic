@@ -18,8 +18,11 @@ export const highAt = (v: number, y: number): number => (v * (FAR + y * C) - FAR
 /** Where a point of the table is for a camera, in stage pixels, how many pixels one unit is there, and how many pixels it is out of focus. */
 export interface Seen { x: number; y: number; scale: number; blur: number }
 export function seenBy(camera: CameraView): (p: readonly [number, number, number]) => Seen | null {
-    const { eye, target, lens, aperture, focus, center } = camera, sub = (a: readonly number[], b: readonly number[]) => [a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!] as const, dot = (a: readonly number[], b: readonly number[]) => a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!
-    const way = sub(target, eye), far = Math.hypot(...way), f = way.map((v) => v / far), l = Math.hypot(f[0]!, f[1]!) || 1, right = [f[1]! / l, -f[0]! / l, 0], up = [right[1]! * f[2]! - 0, -(right[0]! * f[2]!), right[0]! * f[1]! - right[1]! * f[0]!]
+    const { eye, target, lens, aperture, focus, center } = camera,
+        sub = (a: readonly number[], b: readonly number[]) => [a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!] as const,
+        dot = (a: readonly number[], b: readonly number[]) => a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!
+    const way = sub(target, eye), far = Math.hypot(...way), f = way.map((v) => v / far), l = Math.hypot(f[0]!, f[1]!) || 1, right = [f[1]! / l, -f[0]! / l, 0],
+        up = [right[1]! * f[2]! - 0, -(right[0]! * f[2]!), right[0]! * f[1]! - right[1]! * f[0]!]
     const sharp = typeof focus === 'number' ? focus : dot(sub(focus, eye), f)
     return (p) => {
         const q = sub(p, eye), d = dot(q, f)

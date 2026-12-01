@@ -1,7 +1,8 @@
 /** What can be on a tabletop: plain data in stage pixels. Two views draw it. */
+import { parseColor } from '../stage'
 
-/** A role of the colors of a look: what is said about a thing, what is less, what a person reads, what a machine reads, a share or a probability, and what is right. Or a color, such as '#c0392b'. */
-export type TableInk = 'plain' | 'quiet' | 'word' | 'number' | 'share' | 'accent' | `#${string}`
+/** A role of color: what is said about a thing, what is less, what a person reads, what a machine reads, a share or a probability, and what is right. Or a color, such as '#c0392b' or 'teal'. */
+export type TableInk = 'plain' | 'quiet' | 'word' | 'number' | 'share' | 'accent' | (string & {})
 /** A place in stage pixels from the middle of the frame, with y down, or the id of a thing. */
 export type TableSpot = readonly [x: number, y: number] | string
 
@@ -42,7 +43,7 @@ export interface TableBlock extends Common {
     painted?: number
     /** Defaults to 'word'. */
     ink?: TableInk
-    /** The color of the block. Defaults to that of the look. */
+    /** The color of the block. Defaults to that of the materials. */
     color?: string
     /** How much it is lit as the thing that is named or counted now, from 0 to 1. */
     lit?: number
@@ -159,7 +160,7 @@ export interface TableLayer extends Common { kind: 'layer'; text?: string; w?: n
 /** A level of a tower. */
 export interface TableLevel { text: string; num?: string; lit?: number; /** How much it works, from 0 to 1. */ warm?: number; color?: string }
 /** Layers that stand on each other. The first one is the lowest. Its place is the middle of all of it. */
-export interface TableTower extends Common { kind: 'tower'; levels: readonly (string | TableLevel)[]; w?: number; /** How high a level is on the picture. Defaults to 92. */ high?: number; /** Between two levels. Defaults to 12. */ gap?: number; /** How much of the upper side of the highest one shows. Defaults to 130. */ deep?: number; size?: number; align?: 'left' | 'center'; /** How far the levels are from each other as a factor, for a tower that opens. Defaults to 1. */ open?: number }
+export interface TableTower extends Common { kind: 'tower'; levels: readonly (string | TableLevel)[]; w?: number; /** How high a level is on the picture. Defaults to 92. */ high?: number; /** Between two levels. Defaults to 12. */ gap?: number; /** How much of the upper side of the highest one shows. Defaults to 130. */ deep?: number; size?: number; align?: 'left' | 'center'; /** How far the levels are from each other, as a factor of `gap`, for a tower that opens. Defaults to 1. */ spread?: number }
 /** A store of glass: what is in it can be seen. */
 export interface TableStore extends Common { kind: 'store'; w: number; h: number; text?: string; size?: number; /** How high it is, in stage pixels. Defaults to nearly all of `h`, so that no edge of it crosses what is in it. */ high?: number; lit?: number }
 /** A counter with its unit, for a time, an amount or a size. */
@@ -167,102 +168,158 @@ export interface TableCounter extends Common { kind: 'counter'; value: number; u
 /** A sheet of paper, for a document or for data. */
 export interface TablePaper extends Common { kind: 'paper'; w: number; h: number; text?: string; size?: number; align?: 'left' | 'center'; /** So many gray lines, in place of text that is not read. */ lines?: number; ink?: TableInk; lit?: number }
 /** The machine: a dark slab with a name, with slots, and with a tray when it is open. */
-export interface TableModel extends Common { kind: 'model'; text?: string; w?: number; h?: number; size?: number; /** Where the name is, from the middle. */ textAt?: readonly [number, number]; slots?: readonly { x: number; y: number; w: number; h: number }[]; /** How deep its tray is, from 0 to 1. Things that stand on it stand in the tray. */ open?: number; /** How much it works, from 0 to 1: its line gives more light. */ warm?: number; high?: number }
+export interface TableModel extends Common { kind: 'model'; text?: string; w?: number; h?: number; size?: number; /** Where the name is, from the middle. */ textAt?: readonly [number,
+    number]; slots?: readonly { x: number; y: number; w: number; h: number }[]; /** How deep its tray is, from 0 to 1. Things that stand on it stand in the tray. */ open?: number; /** How much it works, from 0 to 1: its line gives more light. */ warm?: number; high?: number }
 /** A state of a small tile: not there, empty, or with a color of a role. */
 export type TableTone = 'none' | 'off' | 'body' | 'word' | 'number' | 'share' | 'accent'
 /** Many small things with states. */
-export interface TableTiles extends Common { kind: 'tiles'; n: number; cols: number; /** From one to the next. Defaults to 46 and 46. */ pitch?: readonly [number, number]; /** Defaults to 0.8 of the pitch. */ size?: readonly [number, number]; tone: (tile: number) => TableTone; /** How far tile i is over its place, in stage pixels. */ drop?: (tile: number) => number }
+export interface TableTiles extends Common { kind: 'tiles'; n: number; cols: number; /** From one to the next. Defaults to 46 and 46. */ pitch?: readonly [number,
+    number]; /** Defaults to 0.8 of the pitch. */ size?: readonly [number,
+    number]; tone: (tile: number) => TableTone; /** How far tile i is over its place, in stage pixels. */ drop?: (tile: number) => number }
 /** An empty place that waits for a thing. */
 export interface TableSocket extends Common { kind: 'socket'; w?: number; h?: number; text?: string; size?: number; ink?: TableInk; lit?: number }
 /** Very many rows or plates, into the depth: a vocabulary, a corpus, all weights. `at` is the row that is at `y`, and it can run. */
 export interface TableMany extends Common {
     kind: 'many'
     of?: 'row' | 'plate'
-    /** What the cells say, one after the other, and then again from the start: a key and a text. */
-    cells: readonly (string | readonly [key: string, text?: string])[]
+    /** What cell i says: a key, or a key and a text. With `cols`, the cells go from left to right, row after row. While the rows run fast, and far away, where nobody can read, cells come again. */
+    cell: (cell: number) => string | readonly [key: string, text?: string]
     cols?: number
     w?: number
     h?: number
     pitch?: readonly [number, number]
     size?: number
+    /** The width of the key. Defaults to what the first, the last and the found one need. */
     keyWidth?: number
     /** The row that is at y. It can be between two rows. */
     at?: number
-    /** Rows in a second, for the blur of what runs. Defaults to 0. */
-    speed?: number
-    /** How many rows there are, and from which one to which one they are there. Defaults to no end. */
+    /** How many rows there are. Defaults to no end. */
     rows?: number
-    from?: number
-    to?: number
+    /** The first and the last row that is there. Defaults to all. */
+    first?: number
+    last?: number
     /** The row that is lit, and how much. */
     find?: number
     found?: number
 }
 /** A thing of the film, made from GLSL. `of` is its name in `solids`. */
-export interface TableSolid extends Common { kind: 'solid'; of: string; /** How many stage pixels one unit of it is. Defaults to that of `solids`. */ size?: number; turn?: number }
+export interface TableSolid extends Common { kind: 'solid'; of: string; /** How many stage pixels one unit of it is. Defaults to that of `solids`. */ unit?: number; turn?: number }
 
 export type TableThing = TableBlock | TablePlate | TableLabel | TableHeading | TableCard | TableBracket | TableArrow | TableRing | TableMark | TableRow | TableTable | TableBars | TableModel | TableTiles | TableSocket | TableSolid | TableVector | TableBeam | TableLayer | TableStore | TableCounter | TablePaper | TableTower | TableMany
 export type TableKind = TableThing['kind']
 
-/** The options of each kind, for a message. */
-const OF_ALL = ['kind', 'id', 'x', 'y', 'on', 'off', 'come', 'show', 'layer', 'lift', 'stand'] as const
-export const OPTIONS: { readonly [K in TableKind]: readonly Exclude<keyof Extract<TableThing, { kind: K }>, (typeof OF_ALL)[number]>[] } = {
-    block: ['text', 'num', 'size', 'w', 'h', 'edge', 'painted', 'ink', 'color', 'lit', 'joinLeft', 'joinRight', 'textAt', 'dot', 'scale'],
-    plate: ['text', 'size', 'w', 'h', 'dim', 'scale'],
-    label: ['text', 'means', 'size', 'ink', 'align', 'weight', 'width', 'to', 'over', 'strike'],
-    heading: ['text', 'step', 'size', 'ink', 'align'],
-    card: ['w', 'h', 'round', 'dark', 'color', 'text', 'size', 'ink', 'align', 'lit'],
-    bracket: ['of', 'w', 'down', 'text', 'size', 'ink', 'gap'],
-    arrow: ['from', 'to', 'tip', 'dash', 'width', 'ink', 'drawn'],
-    ring: ['of', 'w', 'h', 'round', 'gap', 'width', 'ink'],
-    mark: ['of', 'size', 'ink'],
-    row: ['row', 'w', 'h', 'size', 'keyWidth', 'lit', 'out'],
-    table: ['rows', 'head', 'w', 'pitch', 'size', 'keyWidth', 'find', 'found', 'lit'],
-    bars: ['values', 'w', 'h', 'way', 'max', 'unit', 'digits', 'grown', 'size', 'ink'],
-    model: ['text', 'w', 'h', 'size', 'textAt', 'slots', 'open', 'warm', 'high'],
-    tiles: ['n', 'cols', 'pitch', 'size', 'tone', 'drop'],
-    socket: ['w', 'h', 'text', 'size', 'ink', 'lit'],
-    solid: ['of', 'size', 'turn'],
-    vector: ['values', 'w', 'h', 'cols', 'way', 'max', 'digits', 'size', 'filled'],
-    beam: ['from', 'to', 'value', 'width', 'ink', 'bend', 'drawn'],
-    layer: ['text', 'w', 'h', 'size', 'align', 'warm', 'lit'],
-    store: ['w', 'h', 'text', 'size', 'high', 'lit'],
-    tower: ['levels', 'w', 'high', 'gap', 'deep', 'size', 'align', 'open'],
-    many: ['of', 'cells', 'cols', 'w', 'h', 'pitch', 'size', 'keyWidth', 'at', 'speed', 'rows', 'from', 'to', 'find', 'found'],
-    counter: ['value', 'unit', 'digits', 'places', 'size', 'text'],
-    paper: ['w', 'h', 'text', 'size', 'align', 'lines', 'ink', 'lit'],
+// ── Checks ──────────────────────────────────────────────────────────────────
+
+type Rule = keyof typeof RULES | readonly string[]
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+const pair = (v: unknown): boolean => Array.isArray(v) && v.length === 2 && v.every(finite)
+const isColor = (v: unknown): boolean => { if (typeof v !== 'string') return false; try { parseColor(v); return true } catch { return false } }
+const INKS = ['plain', 'quiet', 'word', 'number', 'share', 'accent']
+/** What an option can be, and what a message says to give. */
+const RULES = {
+    number: [finite, 'a number'],
+    over0: [(v: unknown) => finite(v) && v > 0, 'a number over 0'],
+    whole: [(v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) < 1e9, 'a whole number that is not under 0'],
+    count: [(v: unknown) => Number.isInteger(v) && (v as number) > 0 && (v as number) < 1e9, 'a whole number over 0'],
+    digits: [(v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 12, 'a whole number from 0 to 12'],
+    // A move with weight goes a little over its end.
+    part: [(v: unknown) => finite(v) && v > -0.3 && v < 1.3, 'a number from 0 to 1'],
+    partOf: [(v: unknown) => typeof v === 'function' || finite(v) && v > -0.3 && v < 1.3, 'a number from 0 to 1, or a function that gives one'],
+    call: [(v: unknown) => typeof v === 'function', 'a function'],
+    text: [(v: unknown) => typeof v === 'string', 'a text: String(value)'],
+    step: [(v: unknown) => typeof v === 'string' || finite(v), 'a number or a text'],
+    yes: [(v: unknown) => typeof v === 'boolean', 'true or false'],
+    ink: [(v: unknown) => INKS.includes(v as string) || isColor(v), "'plain', 'quiet', 'word', 'number', 'share' or 'accent', or a color, such as '#c0392b'"],
+    color: [isColor, "a color, such as '#c0392b'"],
+    spot: [(v: unknown) => typeof v === 'string' && v !== '' || pair(v), 'the id of a thing, or a place [x, y]'],
+    two: [pair, 'two numbers, such as [46, 46]'],
+    texts: [(v: unknown) => Array.isArray(v) && v.length > 0 && v.every((one) => typeof one === 'string'), "a list of texts, such as ['id', 'word']"],
+    ids: [(v: unknown) => Array.isArray(v) && v.length > 0 && v.every((one) => typeof one === 'string' && one !== ''), "a list of ids, such as ['cat', 'sat']"],
+    cells: [(v: unknown) => Array.isArray(v) && v.length > 0 && v.every((one) => typeof one === 'string' || one === null),
+        "its key and its cells, such as ['3797', 'cat'], and null for a cell that is not known yet"],
+    rows: [(v: unknown) => Array.isArray(v) && v.length > 0 && v.every((row) => Array.isArray(row) && row.length > 0 && row.every((one) => typeof one === 'string' || one === null)),
+        "a list of texts for each row, such as [['3796', 'cow'], ['3797', 'cat']], and null for a cell that is not known yet"],
+    numbers: [(v: unknown) => Array.isArray(v) && v.length > 0 && v.every((one) => one === null || finite(one)), 'finite numbers, such as [0.8, -0.3, 0.1], and null for one that is not known yet'],
+    bars: [(v: unknown) => Array.isArray(v) && v.length > 0 && v.every((bar) => isOnly(bar,
+        ['name', 'value', 'text', 'ink', 'lit']) && typeof bar['name'] === 'string' && finite(bar['value']) && bar['value'] >= 0),
+        "a name and a value that is not under 0 for each bar, and text, ink and lit where it has them, such as [{ name: 'mat', value: 62 }]"],
+    levels: [(v: unknown) => Array.isArray(v) && v.length > 0 && v.every((level) => typeof level === 'string' || isOnly(level,
+        ['text', 'num', 'lit', 'warm', 'color']) && typeof level['text'] === 'string'),
+        "a text for each level, from below, or { text, num, lit, warm, color }"],
+    slots: [(v: unknown) => Array.isArray(v) && v.every((slot) => isOnly(slot, ['x', 'y', 'w', 'h']) && ['x', 'y', 'w', 'h'].every((key) => finite(slot[key]))), 'a list of { x, y, w, h }'],
+} as const satisfies Record<string, readonly [(value: unknown) => boolean, string]>
+const isOnly = (value: unknown, keys: readonly string[]): value is Record<string, unknown> => typeof value === 'object' && value !== null && Object.keys(value).every((key) => keys.includes(key))
+
+const OF_ALL = { id: 'text', x: 'number', y: 'number', on: 'number', off: 'number', come: ['land', 'fade', 'grow', 'cut'], show: 'part', layer: 'number',
+    lift: 'number', stand: 'yes' } as const satisfies { readonly [O in keyof Common]-?: Rule }
+const SIDES = ['left', 'center', 'right'], TWO_SIDES = ['left', 'center']
+/** The options of each kind, with what they can be. */
+export const OPTIONS: { readonly [K in TableKind]: { readonly [O in Exclude<keyof Extract<TableThing, { kind: K }>, keyof Common | 'kind'>]-?: Rule } } = {
+    block: { text: 'text', num: 'text', size: 'over0', w: 'over0', h: 'over0', edge: 'over0', painted: 'part', ink: 'ink', color: 'color', lit: 'part',
+        joinLeft: 'part', joinRight: 'part', textAt: 'number', dot: 'yes', scale: 'over0' },
+    plate: { text: 'text', size: 'over0', w: 'over0', h: 'over0', dim: 'part', scale: 'over0' },
+    label: { text: 'text', means: 'text', size: 'over0', ink: 'ink', align: SIDES, weight: 'number', width: 'over0', to: 'spot', over: 'yes', strike: 'part' },
+    heading: { text: 'text', step: 'step', size: 'over0', ink: 'ink', align: SIDES },
+    card: { w: 'over0', h: 'over0', round: 'number', dark: 'yes', color: 'color', text: 'text', size: 'over0', ink: 'ink', align: TWO_SIDES, lit: 'part' },
+    bracket: { of: 'ids', w: 'over0', down: 'yes', text: 'text', size: 'over0', ink: 'ink', gap: 'number' },
+    arrow: { from: 'spot', to: 'spot', tip: 'yes', dash: 'yes', width: 'over0', ink: 'ink', drawn: 'part' },
+    ring: { of: 'text', w: 'over0', h: 'over0', round: 'number', gap: 'number', width: 'over0', ink: 'ink' },
+    mark: { of: ['check', 'cross', 'plus', 'equals'], size: 'over0', ink: 'ink' },
+    row: { row: 'cells', w: 'over0', h: 'over0', size: 'over0', keyWidth: 'over0', lit: 'part', out: 'part' },
+    table: { rows: 'rows', head: 'texts', w: 'over0', pitch: 'over0', size: 'over0', keyWidth: 'over0', find: 'whole', found: 'part', lit: 'call' },
+    bars: { values: 'bars', w: 'over0', h: 'over0', way: ['up', 'right'], max: 'over0', unit: 'text', digits: 'digits', grown: 'partOf', size: 'over0', ink: 'ink' },
+    model: { text: 'text', w: 'over0', h: 'over0', size: 'over0', textAt: 'two', slots: 'slots', open: 'part', warm: 'part', high: 'over0' },
+    tiles: { n: 'whole', cols: 'count', pitch: 'two', size: 'two', tone: 'call', drop: 'call' },
+    socket: { w: 'over0', h: 'over0', text: 'text', size: 'over0', ink: 'ink', lit: 'part' },
+    solid: { of: 'text', unit: 'over0', turn: 'number' },
+    vector: { values: 'numbers', w: 'over0', h: 'over0', cols: 'count', way: ['right', 'down'], max: 'over0', digits: 'digits', size: 'over0', filled: 'partOf' },
+    beam: { from: 'spot', to: 'spot', value: 'part', width: 'over0', ink: 'ink', bend: 'number', drawn: 'part' },
+    layer: { text: 'text', w: 'over0', h: 'over0', size: 'over0', align: TWO_SIDES, warm: 'part', lit: 'part' },
+    store: { w: 'over0', h: 'over0', text: 'text', size: 'over0', high: 'over0', lit: 'part' },
+    tower: { levels: 'levels', w: 'over0', high: 'over0', gap: 'number', deep: 'over0', size: 'over0', align: TWO_SIDES, spread: 'number' },
+    many: { of: ['row', 'plate'], cell: 'call', cols: 'count', w: 'over0', h: 'over0', pitch: 'two', size: 'over0', keyWidth: 'over0', at: 'number', rows: 'count',
+        first: 'whole', last: 'whole', find: 'whole', found: 'part' },
+    counter: { value: 'number', unit: 'text', digits: 'digits', places: 'digits', size: 'over0', text: 'text' },
+    paper: { w: 'over0', h: 'over0', text: 'text', size: 'over0', align: TWO_SIDES, lines: 'whole', ink: 'ink', lit: 'part' },
+}
+/** What each kind must have. */
+const MUST: Partial<Record<TableKind, readonly string[]>> = {
+    label: ['text'], heading: ['text'], plate: ['text'], card: ['w', 'h'], paper: ['w', 'h'], store: ['w', 'h'], arrow: ['from', 'to'], beam: ['from', 'to'],
+        row: ['row'], table: ['rows'], bars: ['values'],
+    tiles: ['n', 'cols', 'tone'], mark: ['of'], vector: ['values'], tower: ['levels'], many: ['cell'], counter: ['value'], solid: ['of'],
 }
 export const KINDS = Object.keys(OPTIONS) as TableKind[]
+/** The kinds that can stand upright. A label stands as letters. */
+export const STANDS: readonly TableKind[] = ['plate', 'card', 'paper', 'row', 'table', 'tiles', 'vector', 'socket']
 
-const at = (time: number) => `at ${time.toFixed(2)} s`
+export const said = (value: unknown): string => (typeof value === 'function' ? 'a function' : typeof value === 'number' ? String(value) : JSON.stringify(value)?.slice(0, 60) ?? String(value))
+export const listed = (list: readonly string[]): string => list.map((one) => `'${one}'`).join(', ').replace(/, ([^,]*)$/, ' or $1')
+const wants = (rule: Rule): string => (typeof rule === 'string' ? RULES[rule][1] : listed(rule))
+const right = (rule: Rule, value: unknown): boolean => (typeof rule === 'string' ? RULES[rule][0](value) : rule.includes(value as string))
+
 /** A thing that cannot be drawn stops the film, with what to write. */
 export function checked(thing: unknown, time: number): TableThing {
-    const one = thing as TableThing & Record<string, unknown>
-    if (!one || typeof one !== 'object' || Array.isArray(one)) throw new Error(`tabletop: a thing is ${JSON.stringify(thing)?.slice(0, 60) ?? String(thing)} ${at(time)}. Give a thing, such as { kind: 'label', text: 'token', x: 0, y: 200 }`)
-    if (!KINDS.includes(one.kind)) throw new Error(`tabletop: the kind of a thing is ${JSON.stringify(one.kind)} ${at(time)}. The kinds are ${KINDS.join(', ')}`)
-    const name = `the ${one.kind}${one.id ?? one['text'] ? ` ${JSON.stringify(one.id ?? one['text'])}` : ''}`, keys = OPTIONS[one.kind] as readonly string[]
+    const at = `at ${time.toFixed(2)} s`, one = thing as TableThing & Record<string, unknown>
+    if (!one || typeof one !== 'object' || Array.isArray(one)) throw new Error(`tabletop: a thing is ${said(thing)} ${at}. Give a thing, such as { kind: 'label', text: 'token', x: 0, y: 200 }`)
+    if (!KINDS.includes(one.kind)) throw new Error(`tabletop: the kind of a thing is ${said(one.kind)} ${at}. The kinds are ${KINDS.join(', ')}`)
+    const name = `the ${one.kind}${one.id ?? one['text'] ? ` ${said(one.id ?? one['text'])}` : ''}`, own = OPTIONS[one.kind] as Readonly<Record<string, Rule>>,
+        all = OF_ALL as Readonly<Record<string, Rule>>
     for (const key in one) {
-        if (!keys.includes(key) && !(OF_ALL as readonly string[]).includes(key)) throw new Error(`tabletop: ${name} has no ${key}. It has ${[...keys, ...OF_ALL.slice(1)].join(', ')}`)
-        const value = one[key]
-        if (typeof value === 'number' && !Number.isFinite(value)) throw new Error(`tabletop: ${key} of ${name} is ${value} ${at(time)}. Give a finite number`)
-        if (['x', 'y', 'on', 'off', 'show', 'layer', 'lift', 'w', 'h', 'size', 'lit', 'scale', 'open', 'found', 'painted'].includes(key) && value !== undefined && typeof value !== 'number' && !(key === 'size' && Array.isArray(value)) && !(key === 'lit' && typeof value === 'function')) throw new Error(`tabletop: ${key} of ${name} is ${JSON.stringify(value) ?? String(value)} ${at(time)}. Give a number`)
+        const value = one[key], rule = own[key] ?? all[key]
+        if (key === 'kind' || value === undefined) continue
+        if (!rule) throw new Error(`tabletop: ${name} has no ${key}. It has ${[...Object.keys(own), ...Object.keys(all)].join(', ')}`)
+        if (!right(rule, value)) throw new Error(`tabletop: ${key} of ${name} is ${said(value)} ${at}. Give ${wants(rule)}`)
     }
-    const must = (key: string, what: string) => { if (one[key] === undefined) throw new Error(`tabletop: ${name} has no ${key} ${at(time)}. Give ${what}`) }
-    if (one.kind === 'label' || one.kind === 'heading' || one.kind === 'plate') { must('text', `its text, such as { kind: '${one.kind}', text: 'token' }`); if (typeof one.text !== 'string') throw new Error(`tabletop: the text of ${name} is ${JSON.stringify(one.text)} ${at(time)}. Give a text: String(value)`) }
-    if (one.kind === 'card' || one.kind === 'paper' || one.kind === 'store') for (const key of ['w', 'h']) must(key, 'its size in stage pixels')
-    if (one.kind === 'arrow' || one.kind === 'beam') for (const key of ['from', 'to']) must(key, 'a place [x, y], or the id of a thing')
-    if (one.kind === 'row') must('row', "its key and its cells, such as ['72,600', 'strawberry']")
-    if (one.kind === 'table') { must('rows', "its rows, such as [['3796', 'cow'], ['3797', 'cat']]"); if (one.rows.length === 0 || one.rows.some((row) => !Array.isArray(row) || row.some((cell) => typeof cell !== 'string' && cell !== null))) throw new Error(`tabletop: the rows of ${name} are ${JSON.stringify(one.rows)?.slice(0, 60)} ${at(time)}. Give a list of texts for each row, such as [['3796', 'cow'], ['3797', 'cat']], and null for a cell that is not known yet`) }
-    if (one.kind === 'bars') { must('values', "its values, such as [{ name: 'mat', value: 62 }]"); if (one.values.length === 0 || one.values.some(({ name, value }) => typeof name !== 'string' || typeof value !== 'number' || !(value >= 0))) throw new Error(`tabletop: the values of ${name} are ${JSON.stringify(one.values)?.slice(0, 80)} ${at(time)}. Give a name and a value that is not under 0 for each bar, such as [{ name: 'mat', value: 62 }]`) }
-    if (one.kind === 'tiles') { for (const key of ['n', 'cols', 'tone']) must(key, key === 'tone' ? "a function that gives the state of tile i, such as (i) => (i < 3 ? 'word' : 'off')" : 'a whole number'); if (typeof one.tone !== 'function') throw new Error(`tabletop: tone of ${name} is ${JSON.stringify(one.tone)} ${at(time)}. Give a function that gives the state of tile i`) }
-    if (one.kind === 'bracket' && !one.of) must('w', 'how wide it is, or the things that it goes over: of: [ids]')
-    if (one.kind === 'ring' && one.of === undefined) for (const key of ['w', 'h']) must(key, 'its size, or the thing that it goes around: of: id')
-    if (one.kind === 'mark') must('of', "'check', 'cross', 'plus' or 'equals'")
-    if (one.kind === 'vector') { must('values', 'its numbers, such as [0.8, -0.3, 0.1]'); if (!Array.isArray(one.values) || one.values.length === 0 || one.values.some((v) => v !== null && (typeof v !== 'number' || !Number.isFinite(v)))) throw new Error(`tabletop: the values of ${name} are ${JSON.stringify(one.values)?.slice(0, 60)} ${at(time)}. Give finite numbers, such as [0.8, -0.3, 0.1], and null for one that is not known yet`) }
-    if (one.kind === 'tower') { must('levels', "its levels from below, such as ['embedding', 'layer 1', 'layer 2']"); if (!Array.isArray(one.levels) || one.levels.length === 0) throw new Error(`tabletop: the levels of ${name} are ${JSON.stringify(one.levels)} ${at(time)}. Give a text for each level, from below`) }
-    if (one.kind === 'many') { must('cells', "what its cells say, such as [['3796', 'cow'], ['3797', 'cat']]"); if (!Array.isArray(one.cells) || one.cells.length === 0 || one.cells.length > 256) throw new Error(`tabletop: ${name} has ${Array.isArray(one.cells) ? one.cells.length : 'no list of'} cells ${at(time)}. Give 1 to 256. They come again from the start, for as many rows as there are`) }
-    if (one.kind === 'counter') { must('value', 'the number that it shows'); if (typeof one.value !== 'number') throw new Error(`tabletop: the value of ${name} is ${JSON.stringify(one.value)} ${at(time)}. Give a number`) }
-    if (one.kind === 'solid') must('of', 'the name of one of the solids')
+    if (one.id === '') throw new Error(`tabletop: the id of ${name} is an empty text ${at}. Give a name, such as 'cat', or leave it out`)
+    for (const key of MUST[one.kind] ?? []) if (one[key] === undefined) throw new Error(`tabletop: ${name} has no ${key} ${at}. Give ${wants(own[key]!)}`)
+    if (one.kind === 'bracket' && !one.of && one.w === undefined) throw new Error(`tabletop: ${name} has no w ${at}. Give how wide it is, or the things that it goes over: of: ['cat', 'sat']`)
+    if (one.kind === 'ring' && one.of === undefined && (one.w === undefined || one.h === undefined)) throw new Error(`tabletop: ${name} has no size ${at}. Give w and h, or the thing that it goes around: of: 'cat'`)
+    if (one.kind === 'bars' && one.max !== undefined) { const over = one.values.find(({ value }) => value > one.max!); if (over) throw new Error(`tabletop: the value of the bar ${said(over.name)} is ${over.value} ${at}, and max is ${one.max}. Give a max that is not under it`) }
+    if (one.kind === 'table' && one.head && one.head.length > Math.max(...one.rows.map(({ length }) => length))) throw new Error(`tabletop: head of ${name} has ${one.head.length} names ${at}, and its rows have ${Math.max(...one.rows.map(({ length }) => length))} cells. Give one name for each column`)
+    if (one.kind === 'counter' && Math.abs(one.value) >= 1e15) throw new Error(`tabletop: value of ${name} is ${one.value} ${at}. Give a number with 15 digits or fewer, and a unit, such as value: 12, unit: 'trillion'`)
+    if (one.kind === 'label' && one.weight !== undefined && one.weight !== 600 && one.weight !== 700) throw new Error(`tabletop: weight of ${name} is ${said(one.weight)} ${at}. Give 600 or 700`)
+    if (one.on !== undefined && one.off !== undefined && one.off <= one.on) throw new Error(`tabletop: ${name} is gone at ${one.off} s, and it comes at ${one.on} s. Give an off that is later than its on`)
+    if (one.stand && one.kind !== 'label' && !STANDS.includes(one.kind)) throw new Error(`tabletop: a ${one.kind} cannot stand. ${STANDS.join(', ')} and label can. Write a tower for layers, or a solid for a thing of your own`)
     return one
 }
 
@@ -271,6 +328,6 @@ export function idOf(thing: TableThing): string {
     if (thing.id !== undefined) return thing.id
     if (thing.kind === 'arrow' || thing.kind === 'beam') return `${thing.kind}:${String(thing.from)}>${String(thing.to)}`
     if (thing.kind === 'ring' || thing.kind === 'bracket') return `${thing.kind}:${String(thing.of ?? `${thing.x ?? 0},${thing.y ?? 0}`)}`
-    const said = (thing as { text?: string }).text
-    return said ? (thing.kind === 'block' ? said : `${thing.kind}:${said}`) : thing.kind
+    const text = (thing as { text?: string }).text
+    return text ? (thing.kind === 'block' ? text : `${thing.kind}:${text}`) : thing.kind
 }

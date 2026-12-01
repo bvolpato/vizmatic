@@ -584,6 +584,7 @@ async function runCost(args: FilmArgs, files: readonly string[], load: FilmLoade
 /** Render films for every requested look and format, then write a manifest. */
 export async function runFilmCommand(args: FilmArgs, files: readonly string[], stems: Map<string, string>, load: FilmLoader): Promise<void> {
     if (files.length === 0) throw new Error('No film files were found.')
+    if (process.env.VIZMATIC_TABLETOP) console.error(`VIZMATIC_TABLETOP is ${process.env.VIZMATIC_TABLETOP}, so each table is drawn ${process.env.VIZMATIC_TABLETOP}`)
     if (args.marks !== undefined) return writeMarks(args, files[0]!, load)
     if (args.cost) return runCost(args, files, load)
     if (args.formats.length === 0 && args.frames.length === 0 && args.every === undefined && !args.sheet) args.formats = ['mp4']
@@ -697,12 +698,12 @@ const LOOK_WIDTH = 960
 /** What an object looks for in its own picture, and when. A place is in stage pixels from the middle of the frame. */
 interface PictureLook {
     times(seconds: number): readonly number[]
-    at(time: number, pixels: { readonly width: number; readonly height: number; readonly data: ArrayLike<number> }): readonly { severity: 'error' | 'warning'; message: string; x: number; y: number; width: number; height: number }[]
+    at(time: number, pixels: { readonly width: number; readonly height: number; readonly data: ArrayLike<number> }): readonly { severity: 'error' | 'warning' | 'note'; message: string; x: number; y: number; width: number; height: number }[]
 }
 
 /** Draw the GPU pictures of a film, small and at a few moments, so that a check finds GLSL that does not compile, and solids that nothing can draw. */
 async function withGpuPictures(compiled: CompiledFilm, report: FilmCheckReport): Promise<FilmCheckReport & { solids?: string }> {
-    const step = Math.max(1, Math.ceil(report.sampled.length / GPU_CHECK_MOMENTS)), found = new Map<string, FilmDiagnostic>()
+    const step = Math.max(1, Math.ceil(report.sampled.length / GPU_CHECK_MOMENTS)), found = new Map<string, FilmDiagnostic>(), notes = new Map<string, { message: string; time: number; until: number }>()
     const add = (time: number, code: 'film.gpu_picture' | 'film.gpu_missing', severity: FilmDiagnostic['severity'], message: string) => {
         const known = found.get(message)
         if (known) known.until = time
@@ -732,7 +733,8 @@ async function withGpuPictures(compiled: CompiledFilm, report: FilmCheckReport):
             try {
                 const drawn = await pictures.frame(frame, lookers.length > 0 ? LOOK_WIDTH : GPU_CHECK_WIDTH, 'live')
                 for (const op of flatOps(drawn.ops)) for (const { node, look } of lookers) if (op.kind === 'image' && op.node === node && op.image.pixels) for (const { x, y, width, height, message, severity } of look.at(time, op.image.pixels)) {
-                    // One finding for a text, with its first moment.
+                    // A note stops nothing. One finding for a text, with its first moment.
+                    if (severity === 'note') { notes.set(message.replace(/[\d.]+, and /, ''), { message, time, until: time }); continue }
                     const key = message.replace(/[\d.]+, and /, ''), known = found.get(key)
                     if (known) known.until = time
                     else found.set(key, { code: 'film.tabletop', severity, message, time, until: time, box: { x: x + compiled.width / 2, y: y + compiled.height / 2, width, height }, stage: { x: x + width / 2, y: y + height / 2 } })
@@ -751,7 +753,7 @@ async function withGpuPictures(compiled: CompiledFilm, report: FilmCheckReport):
     } finally {
         await pictures.close()
     }
-    const said = solids === undefined ? {} : { solids }
+    const said = { ...(solids === undefined ? {} : { solids }), ...(notes.size > 0 ? { notes: [...report.notes ?? [], ...notes.values()] } : {}) }
     if (found.size === 0) return { ...report, ...said }
     const errors = [...found.values()].filter(({ severity }) => severity === 'error').length
     return { ...report, ...said, ok: report.ok && errors === 0, diagnostics: [...report.diagnostics, ...found.values()], summary: { errors: report.summary.errors + errors, warnings: report.summary.warnings + found.size - errors } }
@@ -763,6 +765,7 @@ export function printFilmCheck(report: FilmCheckFileReport): void {
     const frames = report.frames === undefined ? '' : ` and ${report.frames} frames`
     console.log(`${report.source}: ${status}, ${report.diagnostics.length} finding(s) in ${report.sampled.length} sampled moments${frames} over ${report.duration.toFixed(1)}s`)
     if (report.solids) console.log(`  solids: ${report.solids}`)
+    for (const { message, time, until } of report.notes ?? []) console.log(`  note at ${time.toFixed(2)}s to ${until.toFixed(2)}s: ${message}`)
     for (const entry of report.diagnostics) {
         const span = entry.time === entry.until ? `${entry.time.toFixed(2)}s` : `${entry.time.toFixed(2)}s to ${entry.until.toFixed(2)}s`
         const repeats = entry.motion && entry.motion.spans > 1 ? `, ${entry.motion.spans} times, ${entry.motion.seconds}s in total` : ''

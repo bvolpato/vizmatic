@@ -1,10 +1,12 @@
-/** The solid view: the GLSL of a table. It draws what `pack` makes of a state, with the materials of a look and the light of a place. */
+/** The solid view: the GLSL of a table. It draws what `pack` makes of a state, with its materials and the light of a place. */
 import { toneColor } from './flat'
-import { linear, type TableGrain, type TableLook, type TableSkin } from './looks'
+import { linearColor } from '../stage'
+import type { TableGrain, TableLook, TableSkin } from './looks'
 import { CELL, GRID_H, GRID_W, HERE, TONE_SIDE, X0, Y0 } from './pack'
 import type { TablePlace } from './places'
 import { C, PX, S } from './project'
-import { PLACE, TONES } from './state'
+import { TONES } from './atoms'
+import { PLACE } from './state'
 
 const f = (v: number): string => { const text = String(Math.round(v * 1e6) / 1e6); return /[.e]/.test(text) ? text : `${text}.0` }
 const v3 = (c: readonly [number, number, number], k = 1): string => `vec3(${c.map((v) => f(v * k)).join(', ')})`
@@ -23,7 +25,7 @@ const GRAINS: Record<TableGrain, (skin: TableSkin) => string> = {
         return surface(tint * mix(1.25, 0.62, late) * (1.0 + 0.16 * tile(u * 0.25, wide * 0.4).x + 0.12 * fleck.x) * (1.0 - 0.5 * dark), ${f(rough)} + 0.12 * late + 0.25 * dark);`,
     brass: ({ rough }) => `vec4 g = tile(p * vec3(0.8, 18.0, 18.0), wide * 18.0), b = tile(p * 0.7, wide * 0.7), m = tile(p * 5.0, wide * 5.0);
         n = normalize(n + 0.035 * vec3(0.0, g.y, g.w) + 0.012 * vec3(b.y, b.w, 0.0));
-        return surface(tint * (1.0 + 0.10 * g.x + 0.16 * b.x) * (1.0 - 0.22 * smoothstep(0.25, 0.5, m.x)), ${f(rough)} + 0.08 * g.x + 0.10 * smoothstep(0.2, 0.5, m.x), 0.72);`,
+        return surface(tint * (1.0 + 0.10 * g.x + 0.16 * b.x) * (1.0 - 0.22 * smoothstep(0.25, 0.5, m.x)), ${f(rough)} + 0.08 * g.x + 0.10 * smoothstep(0.2, 0.5, m.x), 0.4);`,
     plaster: ({ rough }) => `vec4 a = tile(vec3(p.xy * 0.5, 0.2), wide * 0.5), b = tile(vec3(p.yx * 1.6, 0.7), wide * 1.6);
         n = normalize(n + vec3(a.y, 0.0, 0.0) * 0.012 + vec3(b.w, b.y, 0.0) * 0.010);
         return surface(tint * (1.0 + 0.05 * a.x + 0.025 * b.x), ${f(rough)});`,
@@ -50,10 +52,11 @@ export function worldGlsl({ look, place, parts }: { look: TableLook; place: Tabl
     return `
 #define top info(8)
 #define PLACE ${f(PLACE / PX)}
+const vec2 GRID0 = vec2(${f(X0)}, ${f(Y0)}), GRID1 = vec2(${f(X0 + GRID_W * CELL)}, ${f(Y0 + GRID_H * CELL)});
 const float S = ${S.toFixed(5)}, C = ${C.toFixed(5)}, MIRROR = ${f(mirror)};
-const vec3 LIT = ${v3(linear(look.lit))}, PAINT = ${v3(linear(paint.color), enamel(paint))}, PAINT_INK = ${v3(linear(paint.ink), 0.94)}, BODY = ${v3(linear(body.color))}, LINE = ${v3(linear(model.line))};
-const float INKS = ${pale ? '0.34' : '0.11'};
-const vec3 PLUS = ${v3(linear(vector.plus))}, MINUS = ${v3(linear(vector.minus))}, ZERO = ${v3(linear(vector.zero))};
+const vec3 LIT = ${v3(linearColor(look.lit))}, PAINT = ${v3(linearColor(paint.color), enamel(paint))}, PAINT_INK = ${v3(linearColor(paint.ink), 0.94)}, BODY = ${v3(linearColor(body.color))}, LINE = ${v3(linearColor(model.line))};
+const float INKS = ${pale ? '0.34' : '0.12'};
+const vec3 PLUS = ${v3(linearColor(vector.plus))}, MINUS = ${v3(linearColor(vector.minus))}, ZERO = ${v3(linearColor(vector.zero))};
 bool FINE = true, CAST = true, PLAIN = false, WHOLE = false;
 float SHUT = 0.0;
 ${around ? `// Is what stands around near the ray or the place? Where it is not, it is not looked at.
@@ -135,6 +138,15 @@ vec2 solid(int i, vec4 a, vec3 p, float best) {
         vec2 u = vec2(d2, abs(l.z - 0.5 * b.y) - 0.5 * b.y) + r;
         return vec2(min(best, max(length(max(u, 0.0)) + min(max(u.x, u.y), 0.0) - r, far)), 1.0);
     }
+    if (kind > 13.5) {
+        // A line through the air, or a ring that stands. They have no shadow, as letters.
+        if (!CAST) return vec2(best, 0.0);
+        vec3 w = p - a.xyz - P(i, 8).xyz * SHUT;
+        vec4 c = P(i, 2);
+        if (kind < 14.5) { vec3 l = b.xyz - a.xyz; return vec2(min(best, length(w - l * clamp(dot(w, l) / max(dot(l, l), 1e-5), 0.0, 1.0)) - c.x), 0.0); }
+        if (P(i, 3).z < 0.999 && fract(atan(w.x, w.z) / 6.28318 + 1.0) > P(i, 3).z) return vec2(best, 0.0);
+        return vec2(min(best, length(vec2(sdRoundBox(w.xz, b.xy, c.x), w.y)) - P(i, 3).y), 0.0);
+    }
     if (kind < 13.5) {
         // Many small tiles, or the cells of a vector: the one of this cell.
         vec4 c = P(i, 2), w = P(i, 3), n = P(i, 4);
@@ -170,7 +182,7 @@ vec2 scene(vec3 p) {
     if (info(16) > 0.5 && p.z < fld(8) + 0.6) { float f = fieldD(p); if (f < m.x) m = vec2(f, 4000.0); }
     if (p.z > top + 0.4) return p.z - top < m.x ? vec2(p.z - top, -1.0) : m;
     ivec2 cell = cellOf(p.xy);
-    if (!inGrid(cell)) return m.x < 0.5 ? m : vec2(0.5, -1.0);
+    if (!inGrid(cell)) { vec2 far_ = max(vec2(GRID0) - p.xy, p.xy - vec2(GRID1)); float step_ = max(0.5, max(far_.x, far_.y)); return m.x < step_ ? m : vec2(step_, -1.0); }
     vec4 g = texelFetch(grid, ivec2(cell.x * 4, cell.y), 0);
     if (abs(g.x) < m.x) m = vec2(abs(g.x), m.y);
     for (int k = 0; k < ${HERE}; k++) {
@@ -195,17 +207,19 @@ bool meet(Ray ray, float far, out float t, out float id) {
     vec2 m = vec2(1.0, -1.0);
     float fine_ = 0.001;
     int late = 0;
-    for (int i = 0; i < 132 && t < far && late < 3; i++) {
+    for (int i = 0; i < 132; i++) {
+        if (t >= far || late > 2) break;
         vec3 p = ray.origin + ray.direction * t;
         // A ray that goes up over all of it meets nothing.
         if (ray.direction.z > 0.0 && p.z > high + 0.2) { t = far; break; }
         m = scene(p);
         fine_ = max(0.0003, footprint(t) * 0.35);
-        if (late > 0 || m.x < fine_ || i > 128) late++;
+        if (late > 0 || m.x < fine_) late++;
         if (late < 3) t += m.x;
     }
     id = m.y;
-    return t < far && m.x < fine_ * 24.0;
+    // A ray that is still on its way after all steps meets nothing: what is there is far, and the room is behind it.
+    return t < far && (late > 0 || m.x < 0.02);
 }
 // ── Light ──
 float dusk(vec2 p) { vec2 g = vec2(repeat(p.x - 0.34 * p.y - 3.4, PLACE), p.y - 0.6), h = abs(abs(g) - vec2(2.5, 2.2)) - vec2(2.1, 1.8); return smoothstep(0.45, -0.45, max(h.x, h.y)); }
@@ -386,7 +400,7 @@ vec4 inkAt(vec3 p, float wide) {
 // The materials, each of them in one place, so that the program is short.
 Surface made(int mat, float rough, vec3 own, vec3 tint, float wide, inout vec3 n) {
     if (mat == 0) return skinBody(own, tint, wide, n);
-    if (mat == 1) return skinPaint(own, tint, wide, n);
+    if (mat == 1) { Surface s = skinPaint(own, tint, wide, n); s.glow += s.color * LIFT * 5.0 * s.metal; return s; }
     if (mat == 2) return skinModel(own, tint, wide, n);
     if (mat == 3) return skinShare(own, tint, wide, n);
     if (mat == 4) { Surface s = skinPaper(own, tint, wide, n); s.glow += s.color * LIFT * 0.7; return s; }
@@ -420,7 +434,7 @@ vec3 comesTo(inout Hit hit, float id, float wide) {
         int i = int(id * 0.25 + 0.01);
         vec4 a = P(i, 0);
         float by = a.w > 9.5 && a.w < 11.5 ? max(0.014, wide) : max(0.003, 0.6 * wide);
-        reach = a.w > 11.5 ? 0.25 : a.w > 9.5 ? 0.3 : a.w > 5.5 && a.w < 6.5 ? 0.2 : 0.45;
+        reach = a.w > 13.5 ? 0.3 : a.w > 11.5 ? 0.25 : a.w > 9.5 ? 0.3 : a.w > 5.5 && a.w < 6.5 ? 0.2 : 0.45;
         WHOLE = true;
         n = vec3(0.0);
         for (int k = 0; k < 4; k++) { vec3 e = 2.0 * vec3((((k + 3) >> 1) & 1), ((k >> 1) & 1), (k & 1)) - 1.0; n += e * solid(i, a, hit.p + e * by, 9.0).x; }
@@ -439,7 +453,7 @@ Surface skinAt(inout Hit hit, float id, float wide, inout float gloss) {
     bool lies = true;
     if (id < -0.5) {
         if (id < -1.5) { s = placeSkin(toWorld(hit.p), hit.n, wide); gloss = mix(0.9, 0.05, s.rough); return s; }
-        s = ${floor ? 'placeFloor(toWorld(hit.p), hit.n, wide)' : `skinGround(toWorld(hit.p), ${v3(linear(ground.color))}, wide, hit.n)`};
+        s = ${floor ? 'placeFloor(toWorld(hit.p), hit.n, wide)' : `skinGround(toWorld(hit.p), ${v3(linearColor(ground.color))}, wide, hit.n)`};
     } else if (id > 3999.0) {
         kind = 30.0;
         lies = false;
@@ -463,7 +477,7 @@ Surface skinAt(inout Hit hit, float id, float wide, inout float gloss) {
         float k = P(i, 2).w;
         vec4 w = P(i, 3), num = P(i, 4), j = P(i, 7);
         bool upper = n0.z > 0.7;
-        lies = upper && pose.x < 0.01 && kind > 0.5 && (kind < 9.5 || kind > 12.5);
+        lies = upper && pose.x < 0.01 && kind > 0.5 && (kind < 9.5 || kind > 12.5 && kind < 13.5);
         vec2 u = onFace(q, b.y, b.w, k, pose.y);
         if (kind < 0.5) {
             float o = over(q, b.z, b.w);
@@ -494,7 +508,7 @@ Surface skinAt(inout Hit hit, float id, float wide, inout float gloss) {
     float litUp = P(i, 2).z, gives1 = 0.0, gives2 = 0.0, gives3 = 0.0, shine = clamp(GLOW - 1.2, 0.0, 1.0), clear = 1.0 - max(ink.a, max(word_, num_));
     if (kind > 29.5) {
         tint = mat == 1 ? PAINT : mix(BODY, LIT, 0.72 * shown);
-        first = ${v3(linear(look.ink.body.word))} * INKS * (0.8 - 0.45 * shown);
+        first = ${v3(linearColor(look.ink.body.word))} * INKS * (0.8 - 0.45 * shown);
         gives2 = 0.16 * ROOM.g + 0.4 * INK_GLOW;
         gloss = mat == 1 ? ${f(paint.gloss)} : ${f(body.gloss)};
     } else if (kind < 0.5) {
@@ -511,13 +525,13 @@ Surface skinAt(inout Hit hit, float id, float wide, inout float gloss) {
         // The machine: dark, with a thin line of light that breathes.
         vec4 b = P(i, 1), pose = P(i, 10);
         float warm = P(i, 8).w, pit = P(i, 7).w;
-        mat = 2; tint = mix(col.rgb, LIT, 0.35 * litUp); second = P(i, 9).rgb; gives2 = gives3 = 0.16 * ROOM.g + INK_GLOW * 0.7; glow = LIT * 0.10 * litUp;
+        mat = 2; tint = mix(col.rgb, LIT, 0.045 * litUp); second = P(i, 9).rgb; gives2 = gives3 = 0.16 * ROOM.g + INK_GLOW * 0.7; glow = LIT * 0.03 * litUp;
         if (n0.z > 0.7 && q.z > b.z - 0.03) {
             float rim = -sdRoundBox(vec2(q.x, (q.y - 0.5 * b.y) * pose.y), vec2(b.x, 0.5 * b.y * pose.y), P(i, 2).x) - 0.13, hum = 0.8 + 0.2 * sin(time * 2.1);
-            glow += LINE * hum * GLOW * (1.1 * exp(-rim * rim * 3200.0) + (0.04 + ${shade ? '0.04' : '0.07'} * warm) * exp(-rim * rim * 12.0));
+            glow += mix(LINE, LIT, litUp) * (1.0 + litUp) * hum * GLOW * (1.1 * exp(-rim * rim * 3200.0) + (0.04 + ${shade ? '0.04' : '0.07'} * warm) * exp(-rim * rim * 12.0));
         }
         // A layer that works has its line also on its front.
-        if (n0.y < -0.6 && warm > 0.01) { float e = min(b.z - q.z, q.z) - 0.06; glow += LINE * GLOW * warm * 0.9 * exp(-e * e * 2600.0); }
+        if (n0.y < -0.6 && warm + litUp > 0.01) { float e = min(b.z - q.z, q.z) - 0.06; glow += mix(LINE, LIT, litUp) * GLOW * max(warm, litUp) * (0.9 + litUp) * exp(-e * e * 2600.0); }
         if (pit > 0.003 && q.z < b.z - pit + 0.03) tint *= 0.45;
         gloss = ${f(model.gloss)} * clear;
     } else if (kind < 3.5) {
@@ -549,19 +563,19 @@ Surface skinAt(inout Hit hit, float id, float wide, inout float gloss) {
         glow = LIT * 0.14 * litUp + col.rgb * (0.16 * shine + 0.06 * ROOM) + tint * LIFT * 1.6;
         gloss = ${f(share.gloss)} * (1.0 - ink.a); num_ = 0.0;
     } else if (kind < 9.5) { mat = 4; tint = mix(col.rgb * 0.96, LIT, 0.5 * litUp); first = ink1.rgb * INKS; third = ink.rgb * INKS; gloss = 0.0; num_ = 0.0; }
-    else if (kind < 11.5) { mat = 5; rough = ${pale ? '0.55' : '1.0'}; tint = col.rgb * INKED; glow = col.rgb * INK_GLOW * ${shade ? '2.2' : '1.4'}; gloss = ${pale ? '0.18' : '0.06'}; }
+    else if (kind < 11.5 || kind > 13.5) { mat = 5; rough = ${pale ? '0.55' : '1.0'}; tint = col.rgb * INKED; glow = col.rgb * INK_GLOW * ${shade ? '2.2' : '1.4'}; gloss = ${pale ? '0.18' : '0.06'}; }
     else {
         vec4 b = P(i, 1), n = P(i, 4);
         vec2 cell = clamp(floor(vec2(q.x / b.x, -q.y / b.y)), vec2(0.0), n.zw - 1.0);
         if (kind > 12.5) {
             // A cell of a vector: enamel that gives more light the larger its number is.
             float v = tones(int(n.x + cell.y * n.z + cell.x + 0.5)), size_ = pow(min(abs(v), 1.0), 1.7);
-            tint = mix(ZERO, v > 0.0 ? PLUS : MINUS, size_);
+            tint = mix(ZERO, v > 0.0 ? PLUS : MINUS, size_) * mix(1.0, 0.31, col.a);
             glow = tint * size_ * mix(0.08, ${shade ? '0.24' : '0.40'}, clamp(INK_GLOW * 3.0, 0.0, 1.0));
             tint *= ${f(shade ? dark * 0.44 : dark * 0.94)}; mat = 5; rough = 0.22; gives3 = 0.25 * ROOM.g + INK_GLOW * ${shade ? '1.4' : '0.7'}; gloss = 0.5 * (1.0 - ink.a);
         } else {
             float tn = tones(int(n.x + (cell.y * n.z + cell.x) * 2.0 + 0.5));
-            tint = ${TONES.slice(1, -1).map((name, j) => `tn < ${f(j + 1.5)} ? ${v3(linear(toneColor(look, place, TONES.indexOf(name))), name === 'off' || name === 'body' ? 0.95 : enamel(paint))}`).join(' : ')} : ${v3(linear(toneColor(look, place, TONES.length - 1)), dark)};
+            tint = ${TONES.slice(1, -1).map((name, j) => `tn < ${f(j + 1.5)} ? ${v3(linearColor(toneColor(look, place, TONES.indexOf(name))), name === 'off' || name === 'body' ? 0.95 : enamel(paint))}`).join(' : ')} : ${v3(linearColor(toneColor(look, place, TONES.length - 1)), dark)};
             mat = 0; gloss = ${f(body.gloss)} * (tn < 1.5 ? 0.3 : 0.8); ink.a = 0.0;
         }
     }

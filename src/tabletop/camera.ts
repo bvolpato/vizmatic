@@ -1,9 +1,9 @@
 /** The camera of a table: shots as data. Each shot is a pose, and the camera goes from pose to pose on a path of the stage. */
-import { cameraPath, type CameraPath, type CameraPose, type CameraView } from '../stage'
-import { clamp01, go, lerp } from './measure'
+import { cameraPath, clamp, lerp, type CameraPath, type CameraPose, type CameraView } from '../stage'
+import type { Box } from './atoms'
+import { go } from './measure'
 import { C, FAR, highAt, onTable, S } from './project'
-import type { Box } from './state'
-import type { TableSpot } from './things'
+import { listed, said, type TableSpot } from './things'
 
 /** How steep the camera looks down at the layout. */
 export const E = 0.90
@@ -14,11 +14,11 @@ export type TableShotName = 'table' | 'wide' | 'near' | 'macro' | 'low' | 'level
 export interface TableShot {
     /** When the camera starts to go there, in seconds of the film. The first shot is there from the start of its picture. */
     at?: number
-    /** 'table' is the whole picture from a chair: the far edge and the room are behind the things. 'wide' is the whole picture from above, for much text: there the layout is exact. 'near' frames a thing. 'macro' is near with little depth. 'low' looks along the table. 'level' is as low as the things. 'over' looks straight down. 'into' is so near that the thing is larger than the frame. Defaults to 'near' with `on`, and to 'table'. */
+    /** 'table' is the whole picture from a chair: the far edge and the room are behind the things. 'wide' is the whole picture from above, for much text: there the layout is exact. 'near' frames a thing. 'macro' is near with little depth. 'low' looks along the table. 'level' is as low as the things. 'over' looks straight down. 'into' is so near that the thing is larger than the frame. Defaults to 'near' with `of`, and to 'table'. */
     shot?: TableShotName
     /** What it looks at: a place, a thing, or things. */
-    on?: TableSpot | readonly string[]
-    /** The camera goes on from `on` to here, slowly, until the next shot or the end of its picture. */
+    of?: TableSpot | readonly string[]
+    /** The camera goes on from `of` to here, slowly, until the next shot or the end of its picture. */
     to?: TableSpot
     /** How long the way to this shot takes. 0 is a cut. Defaults to 1.4. */
     seconds?: number
@@ -46,7 +46,7 @@ const SHOTS: Record<TableShotName, { el: number; far: number; fills: number; mos
     into: { el: 0.78, far: 24, fills: 1.25, most: 6, soft: 8 },
 }
 export const SHOT_NAMES = Object.keys(SHOTS) as TableShotName[]
-const KEYS: readonly (keyof TableShot)[] = ['at', 'shot', 'on', 'to', 'seconds', 'focus', 'turn', 'zoom', 'open', 'pose']
+const KEYS: readonly (keyof TableShot)[] = ['at', 'shot', 'of', 'to', 'seconds', 'focus', 'turn', 'zoom', 'open', 'pose']
 
 /** What the flat view shows of a shot. */
 export interface View { x: number; y: number; zoom: number }
@@ -58,9 +58,9 @@ export interface CameraOf { path(t: number): CameraView; view(t: number): View; 
 /** Where the middle of the layout is on the picture of a shot from a chair, so that the room is over the things, and how many pixels one unit is there. */
 const CHAIR = { down: 150, scale: 84 }
 /** How far letters and walls rise to a camera that is as steep as this. */
-export function tiltAt(steep: number): number { const u = clamp01((0.85 - steep) / 0.17); return u * u * (3 - 2 * u) * (Math.PI / 2 - 0.03) }
+export function tiltAt(steep: number): number { const u = clamp((0.85 - steep) / 0.17); return u * u * (3 - 2 * u) * (Math.PI / 2 - 0.03) }
 /** A part of the height of what stands: a low camera sees all of it, and one from above sees less. */
-export const tallAt = (steep: number): number => 1 - (1 - C) * clamp01(tiltAt(steep) / 1.5)
+export const tallAt = (steep: number): number => 1 - (1 - C) * clamp(tiltAt(steep) / 1.5)
 /** The middle of a box in space. What stands is over the line of its foot. */
 export function middleOf({ x, y, foot }: Pick<Box, 'x' | 'y' | 'foot'>, up: number, steep: number): [number, number, number] {
     if (foot === undefined) { const p = onTable(x / PX, -y / PX, up); return [p.x, p.y, up] }
@@ -71,15 +71,23 @@ export function middleOf({ x, y, foot }: Pick<Box, 'x' | 'y' | 'foot'>, up: numb
 export function poseOf(name: TableShotName, box: Box | null, { turn = 0, zoom = 1, open = 1 }: TableShot, focus: Box | null): { pose: CameraPose; view: View } {
     const shot = SHOTS[name], whole = name === 'wide' || name === 'table', at = box ?? { x: 0, y: 0, w: 1920, h: 1080 }
     const near = whole ? zoom : Math.max(0.5, Math.min(shot.most, 1920 * shot.fills / Math.max(at.w, 60), 1080 * shot.fills / Math.max(at.h, 60))) * zoom
-    const [x, y] = whole && !box ? [0, 0] : [at.x, at.y], [px, py, up] = middleOf(whole ? { x, y } : at, whole ? 0 : name === 'level' ? 0.7 : 0.5 * clamp01((E - shot.el) / 0.4), shot.el), f = focus ? middleOf(focus, 0.3, shot.el) : null, far = name === 'wide' ? FAR / Math.sqrt(near) : shot.far
-    const view = { x, y, zoom: near }, sharp: [number, number, number] = f ? [f[0], f[1], focus!.foot === undefined ? 0.4 : f[2]] : at.foot !== undefined && !whole ? [px, py, up] : [px, py - (whole ? 0 : 0.3), 0.4]
+    const [x, y] = whole && !box ? [0, 0] : [at.x, at.y],
+        [px, py, up] = middleOf(whole ? { x, y } : at, whole ? 0 : name === 'level' ? 0.7 : 0.5 * clamp((E - shot.el) / 0.4), shot.el),
+        f = focus ? middleOf(focus, 0.3, shot.el) : null, far = name === 'wide' ? FAR / Math.sqrt(near) : shot.far
+    const view = { x, y, zoom: near },
+        sharp: [number, number, number] = f ? [f[0], f[1], focus!.foot === undefined ? 0.4 : f[2]] : at.foot !== undefined && !whole ? [px, py, up] : [px, py - (whole ? 0 : 0.3), 0.4]
     if (!SHIFTED.includes(name)) {
         const lens = far * PX * near
-        return { view, pose: { eye: [px + far * Math.sin(turn) * Math.cos(shot.el), py - far * Math.cos(turn) * Math.cos(shot.el), up + far * Math.sin(shot.el)], target: [px, py, up], lens, center: [0, 0], focus: sharp, aperture: shot.soft * open * far * (far + 3) / (3 * lens) } }
+        return { view,
+            pose: { eye: [px + far * Math.sin(turn) * Math.cos(shot.el), py - far * Math.cos(turn) * Math.cos(shot.el), up + far * Math.sin(shot.el)],
+                target: [px, py, up], lens, center: [0, 0], focus: sharp, aperture: shot.soft * open * far * (far + 3) / (3 * lens) } }
     }
     // A lens that shifts: the camera looks straight ahead from its height, and the picture is moved down, so that what stands is upright in the picture.
-    const back = far * Math.cos(shot.el), high = far * Math.sin(shot.el), lens = back * (name === 'table' ? CHAIR.scale * near : PX * near), down = name === 'table' ? CHAIR.down * Math.min(1, near) : name === 'level' ? 90 : 60
-    return { view, pose: { eye: [px + back * Math.sin(turn), py - back * Math.cos(turn), up + high], target: [px, py, up + high], lens, center: [0, down - lens * high / back], focus: sharp, aperture: shot.soft * open * back * (back + 3) / (3 * lens) } }
+    const back = far * Math.cos(shot.el), high = far * Math.sin(shot.el), lens = back * (name === 'table' ? CHAIR.scale * near : PX * near),
+        down = name === 'table' ? CHAIR.down * Math.min(1, near) : name === 'level' ? 90 : 60
+    return { view,
+        pose: { eye: [px + back * Math.sin(turn), py - back * Math.cos(turn), up + high], target: [px, py, up + high], lens, center: [0, down - lens * high / back],
+            focus: sharp, aperture: shot.soft * open * back * (back + 3) / (3 * lens) } }
 }
 /** The shots whose verticals stand. */
 const SHIFTED: readonly TableShotName[] = ['table', 'low', 'level']
@@ -89,18 +97,25 @@ export function steepness(pose: CameraView): number { const f = pose.focus as re
 /** The camera of one picture. `boxAt` says where a thing is at a time. */
 export function cameraOf(who: string, given: TableShot | readonly TableShot[] | undefined, from: number, until: number, boxAt: (spot: TableSpot | readonly string[], t: number) => Box): CameraOf {
     const shots = given === undefined ? [{}] : Array.isArray(given) ? given as readonly TableShot[] : [given as TableShot]
-    if (shots.length === 0) throw new Error(`tabletop: the camera of ${who} is an empty list. Give a shot: { shot: 'near', on: 'model' }`)
+    if (shots.length === 0) throw new Error(`tabletop: the camera of ${who} is an empty list. Give a shot: { shot: 'near', of: 'model' }`)
     const placed = shots.map((shot, i): Placed => {
         const what = `shot ${i} of ${who}`
-        if (!shot || typeof shot !== 'object') throw new Error(`tabletop: ${what} is ${JSON.stringify(shot)}. Give { at: 4, shot: 'near', on: 'model' }`)
+        if (!shot || typeof shot !== 'object') throw new Error(`tabletop: ${what} is ${said(shot)}. Give { at: 4, shot: 'near', of: 'model' }`)
         for (const key in shot) if (!KEYS.includes(key as keyof TableShot)) throw new Error(`tabletop: ${what} has no ${key}. A shot has ${KEYS.join(', ')}`)
-        const name = shot.shot ?? (shot.on === undefined ? 'table' : 'near'), seconds = i === 0 ? 0 : shot.seconds ?? 1.4, at = i === 0 ? from : shot.at, next = shots[i + 1]?.at
-        if (!SHOT_NAMES.includes(name)) throw new Error(`tabletop: the shot ${i} of ${who} is ${JSON.stringify(shot.shot)}. Give ${SHOT_NAMES.map((one) => `'${one}'`).join(', ')}`)
+        const name = shot.shot ?? (shot.of === undefined ? 'table' : 'near'), seconds = i === 0 ? 0 : shot.seconds ?? 1.4, at = i === 0 ? from : shot.at, next = shots[i + 1]?.at
+        if (!SHOT_NAMES.includes(name)) throw new Error(`tabletop: the shot ${i} of ${who} is ${said(shot.shot)}. Give ${listed(SHOT_NAMES)}`)
+        if (i === 0 && shot.at !== undefined && shot.at > from + 1e-6) throw new Error(`tabletop: ${what} starts at ${said(shot.at)} s, and the first shot is there from the start of its picture, at ${from} s. Leave at out, or put a shot before it: [{}, { at: ${said(shot.at)}, ... }]`)
         if (typeof at !== 'number') throw new Error(`tabletop: ${what} has no time. Give when the camera starts to go there: at: 4`)
         if (!(seconds >= 0)) throw new Error(`tabletop: seconds of ${what} is ${String(seconds)}. Give how long the way takes, such as 1.4, and 0 for a cut`)
         if (next !== undefined && next < at + seconds) throw new Error(`tabletop: ${what} starts at ${at} s and takes ${seconds} s, and the next one starts at ${next} s. Give a later time, or a shorter way`)
-        if (name !== 'wide' && name !== 'table' && shot.on === undefined && !shot.pose) throw new Error(`tabletop: ${what} is ${JSON.stringify(name)} and looks at nothing. Give on: the id of a thing, or a place [x, y]`)
-        const arrives = at + seconds, box = shot.on === undefined ? null : boxAt(shot.on, arrives), focus = shot.focus === undefined ? null : boxAt(shot.focus, arrives), leaves = next ?? until
+        for (const [key, right, want] of [['zoom', (v: number) => v > 0, 'a factor over 0, such as 1.3'],
+            ['open', (v: number) => v >= 0, 'a factor that is not under 0, such as 2'],
+            ['turn', () => true,
+                'an angle in radians, such as 0.3']] as const) { const v = shot[key]; if (v !== undefined && !(typeof v === 'number' && Number.isFinite(v) && right(v))) throw new Error(`tabletop: ${key} of ${what} is ${said(v)}. Give ${want}`) }
+        if (Array.isArray(shot.of) && shot.of.length === 0) throw new Error(`tabletop: of of ${what} is an empty list. Give the ids of things, such as ['cat', 'sat'], or a place [x, y]`)
+        if (shot.to !== undefined && shot.of === undefined) throw new Error(`tabletop: ${what} goes on to ${said(shot.to)} and starts at nothing. Give of: what it looks at first`)
+        if (name !== 'wide' && name !== 'table' && shot.of === undefined && !shot.pose) throw new Error(`tabletop: ${what} is ${said(name)} and looks at nothing. Give of: the id of a thing, or a place [x, y]`)
+        const arrives = at + seconds, box = shot.of === undefined ? null : boxAt(shot.of, arrives), focus = shot.focus === undefined ? null : boxAt(shot.focus, arrives), leaves = next ?? until
         const known = poseOf(name, box, shot, focus), made = shot.pose ? { view: known.view, pose: shot.pose } : known, to = shot.to === undefined ? null : boxAt(shot.to, leaves)
         return { at, arrives, leaves, ...made, end: to ? poseOf(name, { ...box!, x: to.x, y: to.y, ...(to.foot === undefined ? {} : { foot: to.foot }) }, shot, focus) : null }
     })
@@ -122,7 +137,7 @@ export function cameraOf(who: string, given: TableShot | readonly TableShot[] | 
         view: (t) => {
             let i = 0
             while (i + 1 < placed.length && t >= placed[i + 1]!.at) i++
-            const one = placed[i]!, before = placed[i - 1], here = one.end ? mix(one.view, one.end.view, clamp01((t - one.arrives) / Math.max(0.1, one.leaves - one.arrives))) : one.view
+            const one = placed[i]!, before = placed[i - 1], here = one.end ? mix(one.view, one.end.view, clamp((t - one.arrives) / Math.max(0.1, one.leaves - one.arrives))) : one.view
             return before && t < one.arrives ? mix(before.end?.view ?? before.view, one.view, go(t, one.at, one.arrives - one.at)) : here
         },
         moving: (t) => placed.some((one, i) => i > 0 && t >= one.at && t < one.arrives),
@@ -132,5 +147,7 @@ export function cameraOf(who: string, given: TableShot | readonly TableShot[] | 
 /** A camera between two. */
 export function mixPose(a: CameraView, b: CameraView, u: number, dx: number): CameraView {
     const v = (p: readonly number[], q: readonly number[], k: number): [number, number, number] => [lerp(p[0]!, q[0]! + k, u), lerp(p[1]!, q[1]!, u), lerp(p[2]!, q[2]!, u)]
-    return { eye: v(a.eye, b.eye, dx), target: v(a.target, b.target, dx), lens: lerp(a.lens, b.lens, u), roll: lerp(a.roll, b.roll, u), center: [lerp(a.center[0], b.center[0], u), lerp(a.center[1], b.center[1], u)], focus: v(a.focus as readonly number[], b.focus as readonly number[], dx), aperture: lerp(a.aperture, b.aperture, u) }
+    return { eye: v(a.eye, b.eye, dx), target: v(a.target, b.target, dx), lens: lerp(a.lens, b.lens, u), roll: lerp(a.roll, b.roll, u),
+        center: [lerp(a.center[0], b.center[0], u), lerp(a.center[1], b.center[1], u)], focus: v(a.focus as readonly number[], b.focus as readonly number[], dx),
+        aperture: lerp(a.aperture, b.aperture, u) }
 }

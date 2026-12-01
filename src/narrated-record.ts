@@ -155,8 +155,8 @@ export async function filmHashes(movie: FilmMovie): Promise<FilmHashes> {
         const hash = await fileHash(path)
         if (hash) hashes[relative(folder, path).split(sep).join('/')] = hash
     }
-    // A value can be a secret, so the record has its hash.
-    for (const name of movie.env) if (process.env[name] !== undefined) hashes[`the variable ${name}`] = createHash('sha256').update(process.env[name]).digest('hex')
+    // A value can be a secret, so the record has its hash. The view of the tables is one for a whole build.
+    for (const name of new Set([...movie.env, 'VIZMATIC_TABLETOP'])) if (process.env[name] !== undefined) hashes[`the variable ${name}`] = createHash('sha256').update(process.env[name]).digest('hex')
     return hashes
 }
 
