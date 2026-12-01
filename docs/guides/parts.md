@@ -156,7 +156,7 @@ export default film({ fps: 30, bloom: 0 }, (s) => {
 ```
 
 - Functions of a skin have its name in front: `wall_relief(p, n)` of `skins: { wall: stoneSkin() }` is how deep the face of the stone is under the form, for a side that looks to `n`. A `map` that adds it, near the surface only, has joints that throw shadows: `if (d < 0.02) d += wall_relief(p, n)`. Give it the side of the form, such as `vec3(0.0, -1.0, 0.0)` for a wall that looks to -y, and not a side with bumps. Give the skin `bump: 0.4` then, because the map has the relief too, and the part a `step` of 0.75.
-- `burn_front(p)` of `skins: { burn: burnEdge({ way: [1, 0, 0], gone: (t) => -0.15 + 0.03 * t }) }` is how far the fire is from a place. `max(sheet, -burn_front(p))` cuts what is gone. `gone: 0` is a front through the middle of the thing, so a sheet that is 0.3 wide starts to burn at -0.15 and is gone at 0.15. With `from`, `gone` is how large the hole is.
+- `burn_front(p)` of `skins: { burn: burnEdge({ way: [1, 0, 0], gone: (t) => -0.15 + 0.03 * t }) }` is how far the fire is from a place. `max(sheet, -burn_front(p))` cuts what is gone. With no `way`, it goes to the right. `gone: 0` is a front through the middle of the thing, so a sheet that is 0.3 wide starts to burn at -0.15 and is gone at 0.15. With `from`, `gone` is how large the hole is.
 - `hot_glowing(heat)` of `skins: { hot: hotMetal() }` is the light of a heat, and `hot_heatAt(p)` how hot a place is.
 - A world, air and a skin can have `skins` too. The same skin of many things is in the program one time.
 

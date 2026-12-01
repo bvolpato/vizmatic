@@ -177,7 +177,11 @@ function check(part: ShaderPart): ShaderPart {
         if (!isSkin(skin)) stop(`skins.${key} is ${saidPart(skin)}. Give a part of the kind skin, such as woodSkin()`)
         for (const one of skin.gives ?? []) if (own.has(`${key}_${one}`) || given.includes(`${key}_${one}`)) stop(`${key}_${one} is a function of the skin ${key}, and another thing of the part has the same name. Give one of them another name`)
         check(skin)
-        for (const [, one] of glsl.matchAll(new RegExp(`(?<!\\w|\\.[ \\t]*)${key}_(\\w+)\\s*\\(`, 'g'))) if (!own.has(`${key}_${one}`) && !given.includes(`${key}_${one}`) && !(skin.gives ?? []).includes(one!)) stop(`it calls ${key}_${one}, and the skin ${key} has no such function. It gives ${(skin.gives ?? []).map((name) => `${key}_${name}`).join(', ') || 'none'}`)
+    }
+    // A call is of the skin with the longest name that it starts with.
+    for (const one of new Set([...calls.values()].flat())) {
+        const key = Object.keys(skins).filter((name_) => one.startsWith(`${name_}_`)).sort((a, b) => b.length - a.length)[0], gives = (skins[key!]?.gives ?? []).map((fn) => `${key}_${fn}`)
+        if (key && !own.has(one) && !given.includes(one) && !gives.includes(one)) stop(`it calls ${one}, and the skin ${key} has no such function. It gives ${gives.join(', ') || 'none'}`)
     }
     for (const tool of part.needs ?? []) if (check(tool).kind !== 'tool') stop(`it needs ${tool.name}, which is a ${tool.kind}. Give a part of the kind tool`)
     if (part.skin) check(part.skin)
@@ -815,7 +819,12 @@ ${can('ground') ? `        else if (!miss) {
         }
 ` : ''}        in_ = ${W}env(miss ? r.origin : h.p, m, rough);
         if (miss) { sum = in_; vzLastT = -1.0; break; }
-        if (lit_) {
+${can('meet') && can('skin') ? `        // A thing that stands on the floor has its dark foot in its mirror. Without it, its lowest edge is a bright line.
+        if (first_ && thing_ && m.z < 0.0) {
+            float foot_ = ${W}meet(Ray(h.p, m));
+            if (foot_ > 0.0) in_ *= contact(h.p + m * foot_, UP);
+        }
+` : ''}        if (lit_) {
             in_ *= mix(1.0, room, 0.7 * rough + 0.2);
             if (rough < ${has.wears ? 'vzMirror' : '0.5'} && max(f.r, max(f.g, f.b)) > 0.06) { shine = 1.0; m = glossy(r.direction, h.n, rough, 3); }${has.wears ? '\n            fade_ = vzMirror > 0.5 ? smoothstep(0.75, 0.55, rough) : 1.0;' : ''}
             // A tiny mirror of the sun in a mirror is a speck that boils.
