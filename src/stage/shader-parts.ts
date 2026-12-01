@@ -729,6 +729,7 @@ function composer(all: readonly Placed[], world: Placed, has: { lamps: boolean; 
     const shape = things.filter(({ found }) => found.has('map') || found.has('shadowMap'))
     const foot = can('meet') && can('skin') && shape.length > 0
     const pick = (say: (one: Placed) => string) => things.map((one) => `if (k == ${one.number}) { ${say(one)} }`).join('\n    else ')
+    const glows = airs.filter((one) => airHas(one, 'glowOn')).map(({ id }) => `${id}glowOn`)
     const area = can('area'), first = area ? 2 : 1, lights = has.lamps ? `${first} + vzLampAtCount` : String(first)
     return `${things.map((one) => thing(one, has.asks)).join('\n')}
 ${has.asks ? `// A question from a skin goes back to its thing, because the values of a place are those of the last one that was asked.
@@ -778,7 +779,13 @@ vec3 vzDirect(Surface s, Hit h, Ray r, out vec3 f, out float room) {
     base *= 1.0 - f;
     room = contact(h.p, n);
     vec3 c = s.glow + base * (${W}fill(h.p, n) * room${can('lamps') ? ` + ${W}lamps(h.p, n)` : ''});
-${[...things.filter(({ found }) => found.has('glowOn')).map(({ id }) => `${id}vzGlow`), ...airs.filter((one) => airHas(one, 'glowOn')).map(({ id }) => `${id}glowOn`)].map((call) => `    c += base * ${call}(h.p, n);\n`).join('')}    // The sun${area ? ', the window' : ''}${has.lamps ? ' and the lamps' : ''}, with one call for the shadows of all.
+${[...things.filter(({ found }) => found.has('glowOn')).map(({ id }) => `${id}vzGlow`), ...(glows.length > 1 ? [] : glows)].map((call) => `    c += base * ${call}(h.p, n);\n`).join('')}${glows.length > 1 ? `    // Airs that take light away: each one takes it from what the ones before it have left of the sun, and then of the room.
+    vec3 g_, s_, day_ = ${W}sun(h.p) * max(dot(n, ${W}toSun(h.p)), 0.0), low_ = max(${W}fill(h.p, n) * room, 1e-5), sunLeft_ = vec3(1.0), roomLeft_ = vec3(1.0);
+    bool asked_ = false;
+${glows.map((call) => `    g_ = ${call}(h.p, n); c += base * max(g_, 0.0); g_ = min(g_, 0.0);
+    if (g_.r + g_.g + g_.b < 0.0) { if (!asked_) { asked_ = true; day_ *= open(p, ${W}toSun(h.p)); } s_ = max(g_, -day_); sunLeft_ *= 1.0 + s_ / max(day_, 1e-5); roomLeft_ *= max(1.0 + (g_ - s_) / low_, 0.0); }
+`).join('')}    c += base * (day_ * (sunLeft_ - 1.0) + low_ * (roomLeft_ - 1.0));
+` : ''}    // The sun${area ? ', the window' : ''}${has.lamps ? ' and the lamps' : ''}, with one call for the shadows of all.
     for (int i = 0; i < ${lights}; i++) {
         vec3 to = vec3(0.0, 0.0, 1.0), give;
         float far = 1e3, soft = ${soft};

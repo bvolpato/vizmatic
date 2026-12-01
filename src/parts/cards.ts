@@ -299,17 +299,20 @@ ${lamps ? `            // All lamps as one, from where most of their light is.
                     left *= mix(1.0, lit_, A.z);
                 }
             }
-            return shade * (day * (left - 1.0) * 0.96 - worldFill(p, n) * 0.6 * (1.0 - foot));
+            // Where a thing hides the sun, there is nothing left to take.
+            if (left < 0.999) left = mix(1.0, left, open(p + n * 0.002, way));
+            return -day * min(0.96 * shade * (1.0 - left), 1.0) - worldFill(p, n) * min(0.6 * shade * (1.0 - foot), 0.9);
         }`
 }
 
 /** A ring of places around the middle: `cards.ring({ n: 366, radius: 24 })`. It begins in front and goes to the right. `open` is how much of it is left out there, as an angle. */
-cards.ring = ({ n, radius, middle = [0, 0, 0], open = 0, jitter = 0 }: { n: number; radius: number; middle?: Vec3; open?: number; jitter?: number }): Vec3[] => Array.from({ length: n }, (_, i) => { const a = open / 2 + (2 * Math.PI - open) * (i + 0.5) / n, r = radius * (1 + jitter * (rnd(5, i, 1) - 0.5)); return [middle[0] + r * Math.sin(a), middle[1] - r * Math.cos(a), middle[2]] })
+cards.ring = (options: { n: number; radius: number; middle?: Vec3; open?: number; jitter?: number }): Vec3[] => { known('cards.ring', options, ['n', 'radius', 'middle', 'open', 'jitter']); const { n, radius, middle = [0, 0, 0], open = 0, jitter = 0 } = options; return Array.from({ length: n }, (_, i) => { const a = open / 2 + (2 * Math.PI - open) * (i + 0.5) / n, r = radius * (1 + jitter * (rnd(5, i, 1) - 0.5)); return [middle[0] + r * Math.sin(a), middle[1] - r * Math.cos(a), middle[2]] }) }
 /** Places in rows: `cards.row({ n: [12, 4], gap: [3, 5] })` is 12 to the right in 4 rows, from at on away. */
-cards.row = ({ n, gap = 3, at = [0, 0, 0], jitter = 0.1 }: { n: number | readonly [number, number]; gap?: number | readonly [number, number]; at?: Vec3; jitter?: number }): Vec3[] => { const [cols, rows] = typeof n === 'number' ? [n, 1] : n, [gx, gy] = typeof gap === 'number' ? [gap, gap] : gap; return Array.from({ length: cols * rows }, (_, i) => { const c = i % cols, r = Math.floor(i / cols); return [at[0] + (c - (cols - 1) / 2 + jitter * (rnd(7, i, 1) - 0.5)) * gx, at[1] + (r + jitter * (rnd(7, i, 2) - 0.5)) * gy, at[2]] }) }
+cards.row = (options: { n: number | readonly [number, number]; gap?: number | readonly [number, number]; at?: Vec3; jitter?: number }): Vec3[] => { known('cards.row', options, ['n', 'gap', 'at', 'jitter']); const { n, gap = 3, at = [0, 0, 0], jitter = 0.1 } = options, [cols, rows] = typeof n === 'number' ? [n, 1] : n, [gx, gy] = typeof gap === 'number' ? [gap, gap] : gap; return Array.from({ length: cols * rows }, (_, i) => { const c = i % cols, r = Math.floor(i / cols); return [at[0] + (c - (cols - 1) / 2 + jitter * (rnd(7, i, 1) - 0.5)) * gx, at[1] + (r + jitter * (rnd(7, i, 2) - 0.5)) * gy, at[2]] }) }
 /** Places all over a round, each as far from the others as there is room: `cards.grove({ n: 120, radius: 20 })`. `clear` is how much of its middle is left out. */
-cards.grove = ({ n, radius, middle = [0, 0, 0], clear = 0, seed = 1 }: { n: number; radius: number; middle?: Vec3; clear?: number; seed?: number }): Vec3[] => {
-    const list: [number, number][] = []
+cards.grove = (options: { n: number; radius: number; middle?: Vec3; clear?: number; seed?: number }): Vec3[] => {
+    known('cards.grove', options, ['n', 'radius', 'middle', 'clear', 'seed'])
+    const { n, radius, middle = [0, 0, 0], clear = 0, seed = 1 } = options, list: [number, number][] = []
     for (let i = 0; i < n; i++) {
         // The one of a few that is the farthest from all others.
         const tries = Array.from({ length: 12 }, (_, k): [number, number] => { const a = 2 * Math.PI * rnd(seed, 12 * i + k, 1), r = Math.sqrt(clear * clear + (radius * radius - clear * clear) * rnd(seed, 12 * i + k, 2)); return [r * Math.cos(a), r * Math.sin(a)] }), room = tries.map(([x, y]) => list.reduce((m, [a, b]) => Math.min(m, (a - x) ** 2 + (b - y) ** 2), Infinity))
@@ -318,7 +321,9 @@ cards.grove = ({ n, radius, middle = [0, 0, 0], clear = 0, seed = 1 }: { n: numb
     return list.map(([x, y]) => [middle[0] + x, middle[1] + y, middle[2]])
 }
 /** Sheets of trees: `renderPlates` draws `plates` one time, and `cards({ ...trees.from(folder), at })` has them. */
-cards.trees = ({ kinds = ['apple'], seed = 1 }: { kinds?: readonly TreeKind[]; seed?: number } = {}) => {
+cards.trees = (options: { kinds?: readonly TreeKind[]; seed?: number } = {}) => {
+    known('cards.trees', options, ['kinds', 'seed'])
+    const { kinds = ['apple'], seed = 1 } = options
     if (!Array.isArray(kinds) || kinds.length === 0) throw new Error(`cards.trees: kinds is ${said(kinds)}. Give one or more of ${TREE_KINDS.join(', ')}`)
     for (const kind of kinds) oneOf('cards.trees', 'kinds', kind, TREE_KINDS)
     within('cards.trees', 'seed', seed, -1000, 1000)

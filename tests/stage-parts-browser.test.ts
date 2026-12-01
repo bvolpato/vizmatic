@@ -969,6 +969,12 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('parts in a browser',
         const top = { camera: { eye: [0, -0.5, 14] as const, target: [0, 0, -3] as const, lens: 100 } }, floor = await stillOf(() => [room()], { ...top, samples: { film: 8, least: 8 } }), shadow = await still([[-2, 0, -3]], { shade: 1 }, top), none = await still([[-2, 0, -3]], {}, top), dark = (s: { pixels: number[][] }, x0: number, x1: number) => s.pixels.filter((p, i) => i % 160 >= x0 && i % 160 < x1 && floor.pixels[i]![0]! - p[0]! > 10).length
         expect(dark(shadow, 72, 100)).toBeGreaterThan(dark(none, 72, 100) + 20)
         expect(dark(shadow, 30, 62) - dark(none, 30, 62)).toBeLessThan(8)
+        // Where the sun is hidden by a thing, or by the cards of another part, its shadow takes only what is left of it: no place is darker than with no sun.
+        const high: ShaderPart = { name: 'fence', kind: 'thing', bound: [[-5, -7, -3], [5, 7, 5]], glsl: 'float map(vec3 p) { return sdBox(p - vec3(-4.0, 0.0, 1.0), vec3(0.1, 6.0, 4.0)); }\nSurface skin(vec3 p, float id, inout vec3 n) { return surface(vec3(0.5), 1.0); }' }, tree = (shade: number, name: string, y = 0) => cards({ sheets: { oak: sheet() }, vary: 0, high: 4, season: 0.5, shade, name, at: [[-2, y, -3]] }), shot = (...parts: (() => ShaderPart)[]) => stillOf(() => [room(), ...parts.map((make) => make())], { ...top, samples: { film: 8, least: 8 } })
+        const [unlit, both_, one_, two_, lit_] = [await stillOf(() => [room({ day: '0.0' })], { ...top, samples: { film: 8, least: 8 } }), await shot(() => high, () => tree(1, 'cards')), await shot(() => tree(1, 'cards')), await shot(() => tree(1, 'cards'), () => tree(1, 'more', 0.02)), await shot(() => tree(0, 'cards'))]
+        const inShadow = one_.pixels.flatMap((p, i) => (i % 160 >= 80 && i % 160 < 100 && lit_.pixels[i]![0]! - p[0]! > 30 ? [i] : []))
+        expect(inShadow.length).toBeGreaterThan(20)
+        for (const i of inShadow) { for (const still_ of [both_, two_]) expect(still_.pixels[i]![0]!, String(i)).toBeGreaterThan(unlit.pixels[i]![0]! - 6); expect(two_.pixels[i]![0]!, String(i)).toBeLessThan(one_.pixels[i]![0]! + 8) }
         // A lamp lights it, and the floor near it. In the haze it goes over into its color.
         const lit = await still([[0, 0, -3]], { lamps: [{ at: [1.5, -1, -1], color: [6, 0, 0], reach: 4 }] }), plain = await still([[0, 0, -3]])
         expect(lit.at(79, 60)[0]!).toBeGreaterThan(plain.at(79, 60)[0]! + 25)

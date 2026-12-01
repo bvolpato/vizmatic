@@ -304,7 +304,7 @@ import { film, hours, shader } from 'vizmatic/stage'
 import { cards, farWorld } from 'vizmatic/parts'
 import { trees } from './trees.mjs'
 
-const day = hours([[0, 'dawn'], [10, { hour: 'gold', fog: 0.15 }]]), year = cards.ring({ n: 366, radius: 24, jitter: 0.3 })
+const day = hours([[0, { hour: 'dawn', fog: 0.15 }], [10, { hour: 'gold', fog: 0.15 }]]), year = cards.ring({ n: 366, radius: 24, jitter: 0.3 })
 export default film({ fps: 30, bloom: 0.1 }, (s) => {
     s.add(shader({ camera: { eye: [0, -40, 26], target: [0, 0, 0] }, exposure: day.uniforms.exposure, parts: [farWorld({ light: day }), cards({ ...trees.from(new URL('./plates/', import.meta.url)), at: year.map((at, i) => ({ at, season: i / 366 })) })] }))
     s.wait(20)
@@ -315,7 +315,7 @@ export default film({ fps: 30, bloom: 0.1 }, (s) => {
 - `season` is from 0 to 1, and goes on after 1: 0 is winter with snow, 0.25 blossom, 0.5 summer, 0.7 fruit, 0.85 red leaves. It is for all of them, or for one card. `season: { snow: 0.5, leaf: 0.2, hue: 1 }` of a card says it by hand, with `bloom` and `fruit` too. A fir is green all year.
 - `high` is how high a tree is, a little more or less. Each one leans, and has its own trunk and width: `vary: 0` is as on the sheet. `wind: 1` moves them.
 - `lamps: [{ at, color, reach }]` are the `lights` of a part, up to 8. They light the trees, the ground and the things. `lit` of a card is warm light on it alone.
-- Before the sun, light comes through the leaves at the edge of a crown. Their shadows are their pictures along the sun. `shade: 0` is none, which saves up to 0.04 s. Trees have no shadows on each other, and they are not in mirrors.
+- Before the sun, light comes through the leaves at the edge of a crown. Their shadows are their pictures along the sun. `shade: 0` is none, which saves up to 0.04 s. Trees have no shadows on each other, and they are not in mirrors. They stand upright and turn on the ground only, so from right above they lie outward: look from the side, or down by up to 45 degrees.
 - They stand in the haze of the world. The hours have much of it: give `fog: 0.15` for trees that are clear at 30 meters. For snow on the ground, `ground` of `farWorld` can be a function of the time.
 - A sheet is 2880 wide. For trees near the lens, draw it with `{ width: 5376 }`, and give `texels: 5376`. A frame of 1920 by 1080 in the middle of 366 trees is about 0.2 s, and 1,024 cost the same.
 - A sheet of your own has the same layout: seven layers beside each other, which are wood, snow, leaves behind, in the middle and in front, blossom and fruit, and three trees above each other. A cell is 0.8 as wide as it is high, and the foot is at 0.97 of it. Red is the side that a place looks to, green how much sky it sees, blue a random number of the leaf, and the cover says where it is.

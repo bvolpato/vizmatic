@@ -31,7 +31,7 @@
     "callout": {"source":"3614c2fdda5494ed","time":1.4,"picture":"c3a236c12d570c79","cost":null},
     "cameraPath": {"source":"136d5bf589711955","time":1.2,"picture":"e8815ae6985a3103","cost":null},
     "card": {"source":"3d365bcaba79868a","time":1.4,"picture":"40954d5325b3293b","cost":null},
-    "cards": {"source":"ca7c93bd467f080a","time":1.6,"picture":"2460c414b11d659f","cost":{"seconds":0.4,"by":"gpu","on":"Apple M5 Max, with other load"}},
+    "cards": {"source":"ca7c93bd467f080a","time":1.6,"picture":"7c51da4a8a4c99e2","cost":{"seconds":0.4,"by":"gpu","on":"Apple M5 Max, with other load"}},
     "castBell": {"source":"c282211a4f1262fa","time":5.6,"picture":"ee090d7b4050c4d9","cost":{"seconds":0.47,"by":"gpu","on":"Apple M5 Max, with other load"}},
     "cellColor": {"source":"4d78c5a5b98a53db","time":1,"picture":"83be22e07da9b6aa","cost":{"seconds":0.11,"by":"cpu","on":"Apple M5 Max, one thread, with other load"}},
     "cellPanel": {"source":"7f0be9cc214bac8d","time":3,"picture":"5c048db7adf4d571","cost":{"seconds":0.36,"by":"gpu","on":"Apple M5 Max, with other load"}},
