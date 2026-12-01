@@ -4,6 +4,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { renderFilmFrame } from './export'
+import { frameAt } from './export-frame'
 import type { FilmDefinition } from './stage'
 
 export interface PlatesOptions {
@@ -53,8 +54,16 @@ async function versionOf(): Promise<string> {
 }
 /** A number of all that makes a picture. The GLSL counts with no comments and no spaces, because a build has other ones, and six digits of a value, because the last ones are those of the machine. */
 export async function numberOf(plate: FilmDefinition, width: number): Promise<string> {
-    const gpu = (await plate.compile()).frame(0).ops.flatMap((op) => (op.kind === 'image' && op.image.gpu ? [op.image.gpu] : [])), plain = (key: string, value: unknown): unknown => (ArrayBuffer.isView(value) ? [...value as Float32Array] : key === 'glsl' ? String(value).replace(/\/\*[^]*?\*\/|\/\/.*/g, '').replace(/\s+/g, '') : typeof value === 'number' ? Number(value.toPrecision(6)) : value)
-    return createHash('sha256').update(JSON.stringify([width, gpu.map(({ data, develop, samples, width: w, height: h }) => [data, develop, samples, w, h])], plain)).digest('hex').slice(0, 16)
+    const { width: w, height: h, ops } = await frameAt(await plate.compile(), 0), hash = (value: string | Buffer): string => createHash('sha256').update(value).digest('hex').slice(0, 16)
+    const plain = (key: string, value: unknown): unknown => {
+        // The key of a GPU picture has numbers of this process, and a node is what a mark came from.
+        if (key === 'node' || key === 'key' || key === 'sources' || key === 'asset') return undefined
+        if (value instanceof Float32Array || value instanceof Float64Array) return [...value]
+        if (ArrayBuffer.isView(value)) return hash(Buffer.from(value.buffer, value.byteOffset, value.byteLength))
+        if (key === 'glsl') return String(value).replace(/\/\*[^]*?\*\/|\/\/.*/g, '').replace(/\s+/g, '')
+        return typeof value === 'number' ? Number(value.toPrecision(6)) : value
+    }
+    return hash(JSON.stringify([width, w, h, ops], plain))
 }
 
 /**
@@ -89,4 +98,12 @@ export async function renderPlates(folder: string | URL, plates: Readonly<Record
         }
     }
     return drawn
+}
+
+/** How the examples of the catalog have theirs: small, and the same in the next version of the library. */
+export const EXAMPLE_PLATES: PlatesOptions = { width: 1280, version: false }
+/** The pictures of an example of the catalog, beside its file. An example with a far world exports its `plates`. */
+export async function drawExamplePlates(file: string, module: unknown): Promise<string[]> {
+    const { plates } = module as { plates?: Readonly<Record<string, FilmDefinition>> }
+    return plates ? renderPlates(join(dirname(file), 'plates'), plates, EXAMPLE_PLATES) : []
 }

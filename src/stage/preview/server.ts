@@ -88,7 +88,7 @@ function findUp(start: string, target: string): string | null {
     return null
 }
 
-const TYPES: Record<string, string> = { '.js': 'text/javascript; charset=utf-8', '.ttf': 'font/ttf', '.otf': 'font/otf', '.map': 'application/json' }
+const TYPES: Record<string, string> = { '.js': 'text/javascript; charset=utf-8', '.ttf': 'font/ttf', '.otf': 'font/otf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.map': 'application/json' }
 
 /** The browser engine: prebuilt in a package, or built on demand when running from source. */
 async function loadEngine(esbuild: EsbuildApi): Promise<Map<string, Uint8Array>> {
@@ -232,7 +232,7 @@ export async function startPreview(options: PreviewOptions): Promise<PreviewHand
 
     const directories = new Map<string, FSWatcher>()
     let inputs = new Set<string>([file])
-    // The fonts that the page has read. An edit of one builds the film again.
+    // The fonts and the pictures that the page has read. An edit of one builds the film again.
     const read = new Set<string>()
     const syncWatchers = () => {
         for (const input of [...inputs, ...read]) {
@@ -324,22 +324,22 @@ export async function startPreview(options: PreviewOptions): Promise<PreviewHand
             if (bundle) respond(response, 200, TYPES['.js']!, bundle)
             else respond(response, 503, 'text/plain; charset=utf-8', lastError ?? 'The film has not been built yet.')
         } else if (path.startsWith(FILM_FILES)) {
-            // Only a font, and only one in a folder of the film or of a module that it imports.
+            // Only a font or a picture, and only one in a folder of the film or of a module that it imports.
             const address = /^\/film-files\/\d+(\/.+)$/.exec(path)?.[1]
             let target: string | null = null
             try { target = address ? fileURLToPath(new URL(`file://${address}`)) : null } catch { target = null }
             const type = target && TYPES[extname(target).toLowerCase()]
-            const isFont = type?.startsWith('font/')
-            const allowed = isFont && [...inputs].some((input) => inside(dirname(input), target!))
+            const isFont = type?.startsWith('font/'), isPicture = type?.startsWith('image/')
+            const allowed = (isFont || isPicture) && [...inputs].some((input) => inside(dirname(input), target!))
             const bytes = allowed ? await readFile(target!).catch(() => null) : null
-            // A font that is not there yet builds the film again when it comes.
+            // A file that is not there yet builds the film again when it comes.
             if (allowed && existsSync(dirname(target!))) {
                 read.add(target!)
                 syncWatchers()
             }
             if (bytes) respond(response, 200, type!, bytes)
             else {
-                const reason = allowed ? 'The file is not there' : isFont ? 'The preview serves a font from the folder of the film, or from a folder in it. Move this font there' : 'The preview serves .ttf and .otf files'
+                const reason = allowed ? 'The file is not there' : isFont || isPicture ? `The preview serves a ${isFont ? 'font' : 'picture'} from the folder of the film, or from a folder in it. Move this ${isFont ? 'font' : 'picture'} there` : 'The preview serves .ttf, .otf, .png, .jpg and .gif files'
                 respond(response, 404, 'text/plain; charset=utf-8', `${reason}: ${target ?? path}`)
             }
         } else if (path.includes('/assets/fonts/')) {

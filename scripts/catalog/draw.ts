@@ -6,6 +6,7 @@ import { cpus, loadavg } from 'node:os'
 import { promisify } from 'node:util'
 import { checkFilm, film, isFilm, shader, type CompiledFilm, type FilmDefinition } from '../../src/stage/index'
 import { renderFilmFrame } from '../../src/stage/export'
+import { drawExamplePlates } from '../../src/stage/plates'
 import { gpuPage, GpuPictures } from '../../src/stage/gpu-pictures'
 import { RasterPool } from '../../src/stage/raster'
 import type { CatalogCost } from '../../src/catalog/types'
@@ -56,6 +57,7 @@ export class Drawer {
     private readonly empty: Partial<Record<'cpu' | 'gpu', Promise<CompiledFilm>>> = {}
 
     async still(example: Example, target: string, width = PREVIEW_WIDTH): Promise<Pick<PreviewRecord, 'source' | 'time'>> {
+        await drawExamplePlates(resolve(example.path), await import(pathToFileURL(resolve(example.path)).href))
         const { film, gpu, solid, time } = await compileExample(example), png = join(SCRATCH, 'still.png')
         if (gpu) this.page ??= new GpuPictures()
         // An author copies the example, so it passes the check of a film. A picture has nothing for the check to read.

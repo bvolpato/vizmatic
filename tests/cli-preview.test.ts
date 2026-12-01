@@ -97,7 +97,7 @@ describe('vizmatic preview', () => {
         expect(failure.message).toContain('intro.ts')
     }, 60_000)
 
-    it('serves the fonts beside the film, and no other file', async () => {
+    it('serves the fonts and the pictures beside the film, and no other file', async () => {
         const directory = await mkdtemp(join(tmpdir(), 'vizmatic-preview-'))
         tempDirs.push(directory)
         await mkdir(join(directory, 'film', 'fonts'), { recursive: true })
@@ -123,6 +123,10 @@ export default film((s) => { s.add(text('A', { font: square })); s.add(text("new
         expect(font.status).toBe(200)
         expect(font.headers.get('content-type')).toBe('font/ttf')
         expect(new Uint8Array(await font.arrayBuffer())).toEqual(new Uint8Array(await readFile(join(directory, 'film', 'fonts', 'square.ttf'))))
+        for (const name of ['film/dot.png', 'outside.png']) await writeFile(join(directory, name), 'dot')
+        const dot = await get('./dot.png')
+        expect([dot.status, dot.headers.get('content-type'), await dot.text()]).toEqual([200, 'image/png', 'dot'])
+        expect(await (await get('../outside.png')).text()).toBe(`The preview serves a picture from the folder of the film, or from a folder in it. Move this picture there: ${join(await realpath(directory), 'outside.png')}`)
         for (const path of ['./secret.txt', './intro.ts', '../outside.ttf', './fonts/none.ttf', './fonts/%2e%2e/%2e%2e/outside.ttf', './fonts/..%2f..%2foutside.ttf']) expect((await get(path)).status, path).toBe(404)
         expect(await (await get('../outside.ttf')).text()).toBe(`The preview serves a font from the folder of the film, or from a folder in it. Move this font there: ${join(await realpath(directory), 'outside.ttf')}`)
         // A font that was not there, and then an edit of the font builds the film again, at an address that the page has not read.
@@ -134,6 +138,19 @@ export default film((s) => { s.add(text('A', { font: square })); s.add(text("new
             await copyFile(join(__dirname, 'fixtures', 'fonts', 'square.ttf'), join(directory, 'film', 'fonts', name))
             const before = last
             await expect.poll(async () => (last = /location\.origin \+ "([^"]+)"/.exec(await (await fetch(`${preview.url}film.js`)).text())![1]!), { timeout: 10_000 }).not.toBe(before)
+        }
+    }, 30_000)
+
+    it('runs the example of a far world, and gives it its pictures', async () => {
+        const preview = await startPreview({ file: 'catalog/examples/farWorld.ts', port: 0 })
+        handles.push(preview)
+        const response = await fetch(`${preview.url}film.js`), film = await response.text()
+        expect(response.status, film.slice(0, 300)).toBe(200)
+        const base = new URL(/location\.origin \+ "([^"]+farWorld\.ts)"/.exec(film)![1]!, preview.url)
+        for (const name of ['sky', 'hills', 'wood']) {
+            const picture = await fetch(new URL(`./plates/${name}-dawn.png`, base))
+            expect([picture.status, picture.headers.get('content-type')]).toEqual([200, 'image/png'])
+            expect((await readFile(`catalog/examples/plates/${name}-dawn.png`)).equals(Buffer.from(await picture.arrayBuffer()))).toBe(true)
         }
     }, 30_000)
 

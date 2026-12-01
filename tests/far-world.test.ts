@@ -5,8 +5,8 @@ import { describe, expect, it } from 'vitest'
 import { encode } from 'fast-png'
 import { cellPanel, farWorld, stillWater, studio, thingGrid, type FarWorldOptions, type Landscape } from '../src/parts'
 import { pathOf } from '../src/parts/far-world'
-import { compileFilm, definePart, film, HOURS, hours, rect, shader, snap, type ShaderNumbers, type ShaderPart } from '../src/stage'
-import { numberOf, renderPlates, signed, textOf } from '../src/stage/plates'
+import { circle, compileFilm, definePart, film, HOURS, hours, image, Node, picture, rect, shader, snap, type ShaderNumbers, type ShaderPart } from '../src/stage'
+import { EXAMPLE_PLATES, numberOf, renderPlates, signed, textOf } from '../src/stage/plates'
 
 const read = <T>(value: unknown, time: number): T => (typeof value === 'function' ? value(time) : value) as T
 const inside = (part: ShaderPart, key: string, time: number) => (read<{ node: { children: unknown[] } }>(part.textures![key], time)).node.children[0]
@@ -139,10 +139,24 @@ describe('what a picture was drawn from', () => {
         } finally { await rm(folder, { recursive: true, force: true }) }
     })
 
+    it('is also in the drawings and in the files that a picture shows', async () => {
+        const folder = await mkdtemp(join(tmpdir(), 'vizmatic-plates-')), file = join(folder, 'a.png')
+        try {
+            const number = (art: Node) => numberOf(farWorld.plate({ glsl: 'vec4 light(Ray ray) { return texture(art, ray.direction.xz); }', camera: { eye: [0, -8, 1], target: [0, 0, 1] }, textures: { art: picture(art, { texels: 64 }) } }), 320)
+            const put = (light: number) => writeFile(file, encode({ width: 2, height: 2, channels: 4, depth: 8, data: new Uint8Array(16).fill(light) }))
+            const red = await number(rect(9, 9, { fill: '#ff0000' })), numbers = [red, await number(rect(9, 9, { fill: '#00ff00' })), await number(rect(9, 8, { fill: '#ff0000' })), await number(circle(5, { fill: '#ff0000' }))]
+            for (const light of [40, 200]) { await put(light); numbers.push(await number(image(file, { width: 9, height: 9 }))) }
+            expect(new Set(numbers).size).toBe(numbers.length)
+            expect(await number(rect(9, 9, { fill: '#ff0000' }))).toBe(red)
+            // Half of a file stops the film that shows it, with its name.
+            await writeFile(file, (await readFile(file)).subarray(0, 50))
+            await expect(number(image(file, { width: 9, height: 9 }))).rejects.toThrow(`${file}: `)
+        } finally { await rm(folder, { recursive: true, force: true }) }
+    })
+
     it('is as the library draws it for the example of the catalog: after a change, run pnpm catalog:update farWorld', async () => {
-        const at = (name: string) => readFile(`catalog/examples/plates/${name}-dawn.png`), before = await Promise.all(['sky', 'hills', 'wood'].map(at))
-        await import('../catalog/examples/farWorld')
-        for (const [k, name] of ['sky', 'hills', 'wood'].entries()) expect(before[k]!.equals(await at(name)), name).toBe(true)
+        const { plates } = await import('../catalog/examples/farWorld')
+        expect(await renderPlates(new URL('../catalog/examples/plates/', import.meta.url), plates, { ...EXAMPLE_PLATES, draw: false })).toEqual([])
     }, 60_000)
 })
 

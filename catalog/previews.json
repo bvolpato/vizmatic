@@ -72,7 +72,7 @@
     "fade": {"source":"dec75c4a6657f49d","time":1.2,"picture":"0af1b9209b3d41d1","cost":null},
     "fadeIn": {"source":"529f5b413d78f1f7","time":1.2,"picture":"360d913df87ec838","cost":null},
     "fadeOut": {"source":"ba2ecee474cfe609","time":1.3,"picture":"d4ed1733322b05fd","cost":null},
-    "farWorld": {"source":"7beb2163e7d9eebd","time":3,"picture":"b8d58fdf255aa8cc","cost":{"seconds":0.47,"by":"gpu","on":"Apple M5 Max, with other load"}},
+    "farWorld": {"source":"8b66c5e2f4593e6e","time":3,"picture":"b8d58fdf255aa8cc","cost":{"seconds":0.37,"by":"gpu","on":"Apple M5 Max, with other load"}},
     "field3d": {"source":"ca7cd825c6d53a8d","time":1.6,"picture":"3dc609629ccfa060","cost":null},
     "figure3d": {"source":"744a31782ab75feb","time":1.6,"picture":"991328ccb71e6fdd","cost":null},
     "figurePoses": {"source":"4bfb8d405fb9b482","time":1.2,"picture":"2144d4bd6cf6265e","cost":null},

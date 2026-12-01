@@ -3,13 +3,14 @@ import { existsSync } from 'fs'
 import { mkdtemp, readFile, rm } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join, resolve } from 'path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { buildCatalog, catalogJson, missingExports, type CatalogBuild } from '../scripts/catalog/build'
 import { catalogProblems, coverageOf, readCoverage, staleFile } from '../scripts/catalog/check'
 import { compileExample } from '../scripts/catalog/draw'
 import { readExample } from '../scripts/catalog/examples'
 import { readComment } from '../scripts/catalog/params'
 import { readMoods, readSounds } from '../scripts/catalog/sounds'
+import { runCatalogCommand } from '../src/catalog-cli'
 import { CatalogSearch, stem, strongHits } from '../src/catalog/search'
 import type { CatalogEntry } from '../src/catalog/types'
 import { ENGINE_EXPORTS, FILM_RECORDS } from '../src/stage/catalog'
@@ -277,6 +278,17 @@ describe('vizmatic catalog', () => {
         const png = await readFile(join(folder, 'stills', 'legend.png'))
         expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([320, 180])
     }, 60_000)
+
+    it('draws the pictures that an example needs beside its file', async () => {
+        const folder = await newFolder(), asked: string[] = [], drawer = { film: async () => {}, frame: async () => {}, plates: async (file: string) => { asked.push(file); return ['plates/sky-dawn.png'] } }, said = vi.spyOn(console, 'log').mockImplementation(() => {})
+        try {
+            for (const [id, name] of [['farWorld', 'lake.ts'], ['circle', 'circle.ts']] as const) await runCatalogCommand(['example', id, '--out', join(folder, name)], drawer)
+            expect(asked).toEqual([join(folder, 'lake.ts')])
+            expect(said.mock.calls.some(([line]) => /^drew .*plates\/sky-dawn\.png$/.test(String(line).replaceAll('\\', '/')))).toBe(true)
+            await runCatalogCommand(['still', 'farWorld', '--out', join(folder, 'stills')], drawer)
+            expect(asked).toHaveLength(2)
+        } finally { said.mockRestore() }
+    })
 
     it('stops on a mistake with what to do', () => {
         expect(cli(['show', 'barchrt']).stderr).toMatch(/no entry "barchrt".*nearest are: .*barChart/)

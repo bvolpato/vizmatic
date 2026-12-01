@@ -157,6 +157,12 @@ export function farWorld(options: FarWorldOptions = {}): ShaderPart {
 ${skies > 0 ? `        // The sun over a picture of the sky: a disc with a glow. A mirror sees it wide, as water that is not flat does.
         float mirror_ = 0.0;
         vec3 sunIn(vec3 d) { float q = (1.0 - max(dot(d, farSun), 0.0)) * 1e4; return farSunLight * (mirror_ > 0.5 ? 1.5 * exp(-0.05 * q) : 9.0 * smoothstep(0.125, 0.085, q) + 0.9 * exp(-0.9 * q) + 0.2 * exp(-0.05 * q)); }
+        // What is behind the pictures shows to the sides. It has the haze around the sun, and not a disc of its own.
+        vec3 besideSun(vec3 d) {
+            vec2 across = normalize(vec2(farSun.y, -farSun.x) + vec2(1e-6, 0.0));
+            float s = dot(d.xy, across), by = 0.0016 * smoothstep(0.90, 0.97, dot(d, farSun)) * smoothstep(0.0, 0.06, farSun.y);
+            return normalize(vec3(d.xy + across * ((s < 0.0 ? -1.0 : 1.0) * sqrt(s * s + by) - s), d.z));
+        }
 ` : ''}        // The layers on a ray, from far to near, over what is behind them.
         const vec2 FRAME = vec2(${glsl(size[0])}, ${glsl(size[1])});
         vec3 over(Ray r, float far, vec3 c);
@@ -177,7 +183,7 @@ ${sides === 'mirror' ? `                u.x = abs(mod(u.x + ${glsl(size[0] * 1.5
                     // To the sides, a picture that stands across the view is stretched, so it goes over into the haze of the world.
                     a = ${read} * smoothstep(0.17, 0.50, r.direction.y / max(length(r.direction.xy), 1e-6));
                     sum = sum * (1.0 - a.a) + vec4(a.rgb * ${glsl(bright)}, a.a);
-                }${i === skies - 1 ? '\n                sum.rgb += sunIn(r.direction) * smoothstep(0.17, 0.50, r.direction.y / max(length(r.direction.xy), 1e-6));' : ''}
+                }${i === skies - 1 ? '\n                sum.rgb += sunIn(r.direction) * smoothstep(0.0, 0.06, r.direction.y);' : ''}
             }
 `).join('')}            return sum;
         }
@@ -185,7 +191,7 @@ ${sides === 'mirror' ? `                u.x = abs(mod(u.x + ${glsl(size[0] * 1.5
         ${text}
         // A rough mirror sees no picture.
         vec3 env(vec3 p, vec3 d, float rough) {
-            vec3 c = envOfWorld(p, d, rough);
+            vec3 c = envOfWorld(p, ${skies > 0 ? 'besideSun(d)' : 'd'}, rough);
             if (rough > 0.45) return c;
 ${wets ? `            // Water that moves breaks the picture in its mirror: lights are drawn out to the eye, and bands of wind go over it. It is a little darker.
             vec3 l = vec3(0.0);

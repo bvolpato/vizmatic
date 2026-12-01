@@ -11,11 +11,16 @@ const ACTIONS = ['search', 'show', 'example', 'still'] as const
 const SEARCH_LIMIT = 8
 const LINE = 118
 
-/** What `catalog still` needs from the command line of films and frames. */
+/** What `catalog still` and `catalog example` need from the command line of films and frames. */
 export interface StillDrawer {
     film: (file: string, path: string, options: { time?: number; width: number }) => Promise<void>
+    /** Draw the pictures that an example needs, beside its file. */
+    plates: (file: string) => Promise<string[]>
     frame: (file: string, outDir: string) => Promise<void>
 }
+
+/** An example with pictures of a far world exports them, and they are files beside it. */
+const hasPlates = (source: string): boolean => /^export const plates\b/m.test(source)
 
 let loaded: Catalog | undefined
 
@@ -177,7 +182,7 @@ function withoutExample(entry: CatalogEntry): Error {
     return new Error(`${entry.id} has no example.${instead}`)
 }
 
-async function runExample(argv: readonly string[]): Promise<void> {
+async function runExample(argv: readonly string[], drawer: StillDrawer): Promise<void> {
     const { words, out } = parse('example', argv, ['--out'])
     const entry = entryOf(words[0], 'example')
     if (entry.example === null) throw withoutExample(entry)
@@ -191,6 +196,7 @@ async function runExample(argv: readonly string[]): Promise<void> {
     await mkdir(dirname(path), { recursive: true })
     await writeFile(path, source)
     console.log(`wrote ${relative(process.cwd(), path)}`)
+    if (hasPlates(source)) for (const name of await drawer.plates(path)) console.log(`drew ${relative(process.cwd(), join(dirname(path), name))}`)
 }
 
 async function runStill(argv: readonly string[], drawer: StillDrawer): Promise<void> {
@@ -207,6 +213,7 @@ async function runStill(argv: readonly string[], drawer: StillDrawer): Promise<v
         if (frame) await drawer.frame(file, out)
         else {
             const path = join(resolve(out), `${name}.png`)
+            if (hasPlates(entry.example)) await drawer.plates(file)
             await drawer.film(file, path, { time: entry.preview?.time, width: width ?? 960 })
             console.log(`drew ${relative(process.cwd(), path)}`)
         }
@@ -224,7 +231,7 @@ export async function runCatalogCommand(argv: readonly string[], drawer: StillDr
         else printKinds(catalog)
     } else if (action === 'search') runSearch(rest)
     else if (action === 'show') runShow(rest)
-    else if (action === 'example') await runExample(rest)
+    else if (action === 'example') await runExample(rest, drawer)
     else if (action === 'still') await runStill(rest, drawer)
     else throw new Error(`vizmatic catalog has ${ACTIONS.join(', ')}, and no ${JSON.stringify(action)}. To search, write: vizmatic catalog search ${JSON.stringify(argv.filter((arg) => !arg.startsWith('--')).join(' '))}`)
 }

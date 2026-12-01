@@ -8,6 +8,7 @@ import { block, burnEdge, castBell, cellPanel, coatFigure, dustPuffs, farWorld, 
 import { cellColor, compileFilm, film, group, hours, letters, linearColor, rect, shader, type ShaderOptions, type ShaderPart } from '../src/stage'
 import { renderFilmFrame } from '../src/stage/export'
 import { renderPlates } from '../src/stage/plates'
+import { startPreview } from '../src/stage/preview/server'
 import { tabletop } from '../src/tabletop'
 
 const SKIN = 'Surface skin(vec3 p, float id, inout vec3 n) { return surface(tint, 1.0); }'
@@ -745,6 +746,15 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('parts in a browser',
         expect(open.at(80, 33)[0]!).toBeGreaterThan(150)
         near(shut.at(80, 33), BLACK, 2)
         const water = (ripple: number) => stillOf(() => [farWorld({ world: dark({ name: 'floor' }, 'float meet(Ray r) { return r.direction.z < -1e-5 ? (-1.0 - r.origin.z) / r.direction.z : -1.0; }\nvec3 ground(Ray r, float t, float open, out vec3 mirror, out float shine) { mirror = reflect(r.direction, vec3(0.0, 0.0, 1.0)); shine = 1.0; return vec3(0.0); }'), light: 'day', ripple, eye: [0, -10, 0], lens: 100, size: [160, 90], bright: 1, layers: [{ at: 4, pictures: group(...Array.from({ length: 9 }, (_, i) => rect(160, 5, { fill: i % 2 ? '#ffffff' : '#000000', stroke: null }).at(0, i * 5 - 42))) }] })]), still = await water(0), broken = await water(1)
+        // To the sides, where the pictures go over into the haze, there is one sun and not a larger one behind it.
+        const disc = async (side: number) => {
+            const way = [Math.sin(side), Math.cos(side), 0.2] as const, hour = hours([[0, { hour: 'night', toSun: way, sun: [1.6, 1.2, 0.8], lamps: 0, fog: 0.1 }]])
+            const still = await stillOf(() => [farWorld({ light: hour, eye: [0, -10, 0], lens: 100, size: [160, 180], bright: 1, layers: [{ at: 4000, pictures: sky }] })], { camera: { eye: [0, -10, 0], target: [10 * way[0], -10 + 10 * way[1], 2], lens: 900 } })
+            return still.pixels.filter((p) => p[1] === 255).length
+        }
+        const ahead = await disc(0), aside = await disc(1.2)
+        expect(ahead).toBeGreaterThan(100)
+        expect(Math.abs(aside - ahead), `${ahead} and ${aside}`).toBeLessThan(0.4 * ahead)
         // A wind draws the bands out: no pixel of the water is as bright, and no other place changes.
         const most = (s: { pixels: number[][] }) => Math.max(...s.pixels.slice(60 * 160).map((p) => p[1]!))
         expect(most(still)).toBeGreaterThan(240)
@@ -796,6 +806,20 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('parts in a browser',
         expect(await renderPlates(at, { one: plate, two: farWorld.plate({ glsl: 'vec4 light(Ray ray) { return vec4(0.2, 0.4, 0.6, 1.0); }', camera: { eye: [0, -8, 1], target: [0, 0, 1] } }, { size: [64, 36] }) }, { width: 64 })).toEqual(['two'])
         expect(await renderPlates(at, { one: plate, two: plate }, { width: 64, again: ['two'] })).toEqual(['two'])
     }, 120_000)
+
+    it('has the example of a far world in a preview, with its pictures', async () => {
+        const said: string[] = [], preview = await startPreview({ file: 'catalog/examples/farWorld.ts', port: 0, log: (line) => said.push(line) }), browser = await chromium.launch({ headless: true, executablePath: process.env.VIZMATIC_BROWSER_EXECUTABLE_PATH, args: ['--enable-gpu', '--enable-unsafe-swiftshader'] })
+        try {
+            const page = await browser.newPage({ viewport: { width: 900, height: 640 } }), files: string[] = []
+            page.on('response', (response) => { if (response.url().endsWith('.png')) files.push(`${response.status()} ${response.url().split('/').pop()}`) })
+            await page.goto(preview.url)
+            await expect.poll(() => said.join('\n'), { timeout: 60_000 }).toMatch(/Compiled in the browser|Film error/)
+            expect(said.join('\n')).not.toContain('Film error')
+            await expect.poll(() => [...files].sort(), { timeout: 60_000 }).toEqual(['200 hills-dawn.png', '200 sky-dawn.png', '200 wood-dawn.png'])
+            // The sky of the dawn is pale, and what is before its picture is drawn is not.
+            await expect.poll(async () => { const { data, width, height, channels } = decode(await page.locator('canvas').first().screenshot()); return data[(Math.round(height * 0.2) * width + Math.round(width * 0.5)) * channels + 2]! }, { timeout: 60_000 }).toBeGreaterThan(150)
+        } finally { await browser.close(); await preview.close() }
+    }, 180_000)
 
     it('has the hours of a film on a table: by day the print is dark on a pale ground, and at night it is light on a dark one', async () => {
         const compiled = await compileFilm(film({ fps: 30, bloom: 0 }, (s) => {

@@ -168,7 +168,7 @@ export default film({ fps: 30, bloom: 0 }, (s) => {
 ```
 
 - The pictures depend on the hours and not on their times. So in a film with a voice, `plates.mjs` can have `hours([[0, 'dawn'], [1, 'gold']])`, and the film the same hours at its cues.
-- A film can draw them itself, with `await renderPlates(...)` before its `export default`.
+- Keep `renderPlates` in a script of its own, as here. `vizmatic preview` runs a film in a browser, so a film that imports `vizmatic/stage/export` has no preview. Run the script again after a change of the hours or of the lake: it draws what is another one now, and a preview that is open shows it.
 - `seed` is other hills and trees. `gap: [9, 43]` is where the near wood is open, in meters from the middle, and `gap: null` is a wood with no gap. `town: true` is on the far shore behind the gap, and a number is another place there. `season: 'autumn'` has red and gold leaves.
 - An hour can have `mist` and `clouds`, from 0 to 1. Look toward the sun with `toSun: [-0.16, 0.95, 0.19]`, where y is away from the camera.
 - `renderPlates` draws each picture in about 2 seconds. It stays until it is another one: each picture has in it from which values, GLSL, size and version of the library it was drawn. `again: ['wood-dawn']` draws one in any case, `version: false` keeps what another version drew, and `draw: false` only says what it would draw. Give each film a folder of its own. A picture of yours with the same name stays.
