@@ -2188,9 +2188,10 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         tags: 'palette, color scale, shades, series colors, interpolate colors',
         notes: [
             'mixColor(a, b, 0.5) mixes two colors of parseColor in OKLab, which keeps blends bright.',
+            'linearColor(color) is its light as three numbers from 0 to 1, for GLSL. luminance(parseColor(color)) is how bright it is, from 0 to 1.',
         ],
         related: ['linearGradient', 'colorBar'],
-        covers: ['mixColor', 'parseColor', 'css', 'toPaint'],
+        covers: ['mixColor', 'parseColor', 'css', 'toPaint', 'linearColor', 'luminance'],
     },
     {
         name: 'curveThrough', kind: 'helper', group: PATHS, since: '0.5.0', title: 'Paths',

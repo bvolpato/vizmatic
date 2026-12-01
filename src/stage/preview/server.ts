@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { withParts } from '../parts-entry'
+import { viewOfTables, withParts } from '../parts-entry'
 import { previewPage } from './page'
 
 export interface PreviewOptions {
@@ -207,7 +207,7 @@ export async function startPreview(options: PreviewOptions): Promise<PreviewHand
         sourcemap: 'inline',
         logLevel: 'silent',
         jsx: 'automatic',
-        define: { 'import.meta.url': MODULE_URL },
+        define: { 'import.meta.url': MODULE_URL, ...viewOfTables() },
         plugins: [{
             name: 'vizmatic-preview',
             setup(build: {
@@ -224,7 +224,7 @@ export async function startPreview(options: PreviewOptions): Promise<PreviewHand
                 build.onResolve({ filter: /^vizmatic\/stage$/ }, () => ({ path: '/stage/stage.js', external: true }))
                 withParts(build, '/stage/stage.js')
                 build.onResolve({ filter: /^vizmatic(\/stage\/export)?$/ }, (args) => ({
-                    errors: [{ text: `A film preview runs in the browser, so it can only import "vizmatic/stage" and "vizmatic/parts", not "${args.path}".` }],
+                    errors: [{ text: `A film preview runs in the browser, so it can only import "vizmatic/stage", "vizmatic/parts" and "vizmatic/tabletop", not "${args.path}".` }],
                 }))
             },
         }],

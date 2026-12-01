@@ -9,7 +9,7 @@ export * from './geometry'
 export * from './ease'
 export * from './look'
 export {
-    parseColor, css, mixColor, linearGradient, radialGradient, along as colorAlong, ramp,
+    parseColor, css, mixColor, linear as linearColor, luminance, linearGradient, radialGradient, along as colorAlong, ramp,
     type Rgba, type Paint, type ColorInput, type Gradient,
 } from './color'
 export { Node, group, layer, dynamic, rebindCloneParts, type NodeProps, type PropName, type Side, type Edge, type BlendMode, type StageImage } from './node'

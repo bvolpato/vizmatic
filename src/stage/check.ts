@@ -10,6 +10,7 @@ import type { FilmShot } from './shots'
 import { isFilm, isSuspend, Stage, type CompiledFilm, type CompileOverrides, type FilmDefinition } from './stage'
 
 export type FilmDiagnosticCode = 'film.off_canvas' | 'film.text_edge' | 'film.text_crowded' | 'film.text_overlap' | 'film.text_crossed' | 'film.text_brief' | 'film.text_small' | 'film.text_contrast' | 'film.empty_space' | 'film.missing_glyph' | 'film.blank' | 'film.image_asset' | 'film.flash' | 'film.still_picture' | 'film.flat_light' | 'film.same_shots' | 'film.gpu_picture' | 'film.gpu_missing'
+    | 'film.tabletop'
 
 export interface FilmDiagnostic {
     code: FilmDiagnosticCode
@@ -38,6 +39,14 @@ export interface FilmDiagnostic {
     shot?: string
 }
 
+/** Ask, and ask again where a font comes in between. */
+async function patient<T>(ask: () => T): Promise<T> {
+    for (;;) try { return ask() } catch (error) { if (!isSuspend(error)) throw error; await error.promise }
+}
+
+/** What an object finds in its own picture: a place in stage pixels from the middle of the frame. */
+interface OwnFinding { severity: 'error' | 'warning' | 'note'; message: string; time: number; until: number; x: number; y: number; width: number; height: number; text?: string; other?: string }
+
 export interface FilmCheckReport {
     ok: boolean
     width: number
@@ -51,6 +60,8 @@ export interface FilmCheckReport {
     summary: { errors: number; warnings: number }
     /** The shots of the film, when it has any. */
     shots?: readonly FilmShot[]
+    /** What an object says that is no finding, such as a text that a shot makes small. */
+    notes?: readonly { message: string; time: number; until: number }[]
 }
 
 export interface FilmCheckOptions extends CompileOverrides {
@@ -2426,6 +2437,15 @@ async function inspectFilm(film: FilmDefinition | CompiledFilm, given: FilmCheck
         }
         flush()
     }
+    // An object can know more of its picture than its marks say, such as a table whose words are in GLSL.
+    const notes: { message: string; time: number; until: number }[] = []
+    if (!options.times) for (const node of compiled.stage.root.all()) {
+        const ask = node.data['findings'] as ((seconds: number) => readonly OwnFinding[]) | undefined
+        for (const [index, { x, y, width, height, severity, ...finding }] of (ask ? await patient(() => ask(compiled.duration)) : []).entries()) {
+            if (severity === 'note') notes.push({ message: finding.message, time: finding.time, until: finding.until })
+            else merged.set(`film.tabletop:${finding.time}:${index}:${finding.message}`, { ...finding, severity, code: 'film.tabletop', box: { x: x + compiled.width / 2, y: y + compiled.height / 2, width, height }, stage: { x: 0, y: 0 } })
+        }
+    }
     const round = (value: number) => Math.round(value * 100) / 100
     const shots = compiled.shots ?? [], shotAt = (time: number) => shots.find(({ start, end }) => start <= time && time < end)?.name
     const diagnostics = [...merged.values()].map((entry): FilmDiagnostic => ({
@@ -2450,5 +2470,6 @@ async function inspectFilm(film: FilmDefinition | CompiledFilm, given: FilmCheck
         diagnostics,
         summary: { errors, warnings: diagnostics.length - errors },
         ...(shots.length > 0 ? { shots } : {}),
+        ...(notes.length > 0 ? { notes } : {}),
     }
 }

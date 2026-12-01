@@ -14,7 +14,7 @@ interface Section {
 /** A heading or a name in small letters, in the singular: Boundaries and boundary, namedBox and named boxes. */
 const plain = (text: string): string => text.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().replace(/[^a-z0-9 ]/g, '').trim().replace(/ies$/, 'y').replace(/(x|ch|sh)es$/, '$1').replace(/(?<!s)s$/, '')
 
-const WEIGHT: Readonly<Record<string, number>> = { objects: 3, animations: 3, 'three-d': 3, shaders: 3, parts: 3, layout: 3, 'text-and-math': 3, looks: 2, camera: 2, 'narrated-films': 2, concepts: 1 }
+const WEIGHT: Readonly<Record<string, number>> = { objects: 3, animations: 3, 'three-d': 3, shaders: 3, parts: 3, layout: 3, 'text-and-math': 3, tabletop: 1, looks: 2, camera: 2, 'narrated-films': 2, concepts: 1 }
 
 /** Where the guides tell about an export. */
 export class GuideLinks {

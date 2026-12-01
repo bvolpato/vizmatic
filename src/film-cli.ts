@@ -9,11 +9,13 @@ import type { FilmCompileOptions, FilmJobsOptions, JobsProgress } from './film-j
 import { pictureReport, type PictureOptions } from './picture-report'
 import { captionsToVtt, posterTime, renderFilmFrame, renderFilmGif, renderFilmSheet, renderFilmSvg, renderFilmVideo, type FilmRenderOptions, type FilmVideoOutput, type Quality, type RenderBackend, type H264EncoderRequest } from './stage/export'
 import { checkFilm, type FilmCheckOptions, type FilmCheckReport, type FilmDiagnostic } from './stage/check'
+import { flatOps } from './stage/display'
 import { GpuPictures } from './stage/gpu-pictures'
 import { chooseSolids } from './stage/solids'
 import { LOOKS, type LookName } from './stage/look'
 import { FILM_TEMPLATES } from './stage/templates'
 import { PART_RECORDS } from './parts/records'
+import { TABLETOP_RECORDS } from './tabletop/records'
 import { FILM_OBJECTS } from './stage/catalog'
 import { LOOK_WORDS } from './catalog/families'
 import { isFilm, isSuspend, type CompiledFilm, type FilmDefinition } from './stage/stage'
@@ -583,6 +585,7 @@ async function runCost(args: FilmArgs, files: readonly string[], load: FilmLoade
 /** Render films for every requested look and format, then write a manifest. */
 export async function runFilmCommand(args: FilmArgs, files: readonly string[], stems: Map<string, string>, load: FilmLoader): Promise<void> {
     if (files.length === 0) throw new Error('No film files were found.')
+    if (process.env.VIZMATIC_TABLETOP) console.error(`VIZMATIC_TABLETOP is ${process.env.VIZMATIC_TABLETOP}, so each table is drawn ${process.env.VIZMATIC_TABLETOP}`)
     if (args.marks !== undefined) return writeMarks(args, files[0]!, load)
     if (args.cost) return runCost(args, files, load)
     if (args.formats.length === 0 && args.frames.length === 0 && args.every === undefined && !args.sheet) args.formats = ['mp4']
@@ -699,10 +702,17 @@ async function withPictures<T extends FilmCheckReport>(compiled: CompiledFilm, r
 
 /** The width at which a check draws a GPU picture, and the most moments at which it does. */
 const GPU_CHECK_WIDTH = 320, GPU_CHECK_MOMENTS = 8
+/** The width at which an object looks at its own picture. */
+const LOOK_WIDTH = 960
+/** What an object looks for in its own picture, and when. A place is in stage pixels from the middle of the frame. */
+interface PictureLook {
+    times(seconds: number): readonly number[]
+    at(time: number, pixels: { readonly width: number; readonly height: number; readonly data: ArrayLike<number> }): readonly { severity: 'error' | 'warning' | 'note'; message: string; x: number; y: number; width: number; height: number }[]
+}
 
 /** Draw the GPU pictures of a film, small and at a few moments, so that a check finds GLSL that does not compile, and solids that nothing can draw. */
 async function withGpuPictures(compiled: CompiledFilm, report: FilmCheckReport): Promise<FilmCheckReport & { solids?: string }> {
-    const step = Math.max(1, Math.ceil(report.sampled.length / GPU_CHECK_MOMENTS)), found = new Map<string, FilmDiagnostic>()
+    const step = Math.max(1, Math.ceil(report.sampled.length / GPU_CHECK_MOMENTS)), found = new Map<string, FilmDiagnostic>(), notes = new Map<string, { message: string; time: number; until: number }>()
     const add = (time: number, code: 'film.gpu_picture' | 'film.gpu_missing', severity: FilmDiagnostic['severity'], message: string) => {
         const known = found.get(message)
         if (known) known.until = time
@@ -719,14 +729,26 @@ async function withGpuPictures(compiled: CompiledFilm, report: FilmCheckReport):
             if (name !== 'GpuPictureError' && !missing(name)) throw error
             add(0, 'film.gpu_picture', 'error', message)
         }
-        if (compiled.drawsOnGpu && found.size === 0) for (const time of report.sampled.filter((_, index) => index % step === 0)) {
+        // An object can look at its own picture, such as a table whose words are in GLSL, at moments of its own.
+        const lookers = compiled.stage.root.all().filter((node) => node.data['looks']).map((node) => ({ node, look: node.data['looks'] as PictureLook }))
+        const moments = [...new Set([...report.sampled.filter((_, index) => index % step === 0), ...lookers.flatMap(({ look }) => look.times(compiled.duration))])].sort((a, b) => a - b)
+        if (compiled.drawsOnGpu && found.size === 0) for (const time of moments) {
             let frame
             try { frame = compiled.frame(time) } catch (error) {
                 if (!isSuspend(error)) throw error
                 await error.promise
                 continue
             }
-            try { await pictures.frame(frame, GPU_CHECK_WIDTH, 'live') } catch (error) {
+            try {
+                const drawn = await pictures.frame(frame, lookers.length > 0 ? LOOK_WIDTH : GPU_CHECK_WIDTH, 'live')
+                for (const op of flatOps(drawn.ops)) for (const { node, look } of lookers) if (op.kind === 'image' && op.node === node && op.image.pixels) for (const { x, y, width, height, message, severity } of look.at(time, op.image.pixels)) {
+                    // A note stops nothing. One finding for a text, with its first moment.
+                    if (severity === 'note') { notes.set(message.replace(/[\d.]+, and /, ''), { message, time, until: time }); continue }
+                    const key = message.replace(/[\d.]+, and /, ''), known = found.get(key)
+                    if (known) known.until = time
+                    else found.set(key, { code: 'film.tabletop', severity, message, time, until: time, box: { x: x + compiled.width / 2, y: y + compiled.height / 2, width, height }, stage: { x: x + width / 2, y: y + height / 2 } })
+                }
+            } catch (error) {
                 const { name, message } = error as Error
                 if (missing(name)) {
                     // The film can be right. A machine with no browser checks the rest of it.
@@ -740,7 +762,7 @@ async function withGpuPictures(compiled: CompiledFilm, report: FilmCheckReport):
     } finally {
         await pictures.close()
     }
-    const said = solids === undefined ? {} : { solids }
+    const said = { ...(solids === undefined ? {} : { solids }), ...(notes.size > 0 ? { notes: [...report.notes ?? [], ...notes.values()] } : {}) }
     if (found.size === 0) return { ...report, ...said }
     const errors = [...found.values()].filter(({ severity }) => severity === 'error').length
     return { ...report, ...said, ok: report.ok && errors === 0, diagnostics: [...report.diagnostics, ...found.values()], summary: { errors: report.summary.errors + errors, warnings: report.summary.warnings + found.size - errors } }
@@ -752,6 +774,7 @@ export function printFilmCheck(report: FilmCheckFileReport): void {
     const frames = report.frames === undefined ? '' : ` and ${report.frames} frames`
     console.log(`${report.source}: ${status}, ${report.diagnostics.length} finding(s) in ${report.sampled.length} sampled moments${frames} over ${report.duration.toFixed(1)}s`)
     if (report.solids) console.log(`  solids: ${report.solids}`)
+    for (const { message, time, until } of report.notes ?? []) console.log(`  note at ${time.toFixed(2)}s to ${until.toFixed(2)}s: ${message}`)
     for (const entry of report.diagnostics) {
         const span = entry.time === entry.until ? `${entry.time.toFixed(2)}s` : `${entry.time.toFixed(2)}s to ${entry.until.toFixed(2)}s`
         const repeats = entry.motion && entry.motion.spans > 1 ? `, ${entry.motion.spans} times, ${entry.motion.seconds}s in total` : ''
@@ -851,7 +874,7 @@ export function runObjectsCommand(argv: readonly string[]): void {
     const present = new Set(exported)
     const objects = FILM_OBJECTS.filter((entry) => present.has(entry.name))
     if (json) {
-        process.stdout.write(`${JSON.stringify({ objects, parts: PART_RECORDS, otherExports: exported.filter((name) => !known.has(name)).sort() }, null, 2)}\n`)
+        process.stdout.write(`${JSON.stringify({ objects, parts: PART_RECORDS, tabletop: TABLETOP_RECORDS, otherExports: exported.filter((name) => !known.has(name)).sort() }, null, 2)}\n`)
         return
     }
     const groups = new Map<string, typeof objects>()
@@ -863,6 +886,8 @@ export function runObjectsCommand(argv: readonly string[]): void {
     }
     console.log(`Parts of a picture from GLSL, for shader({ parts: [...] }). Import them from 'vizmatic/parts'`)
     for (const { name, call, summary } of PART_RECORDS) console.log(`  ${name.padEnd(18)}${call}: ${summary}`)
+    console.log(`\nA table with the things of an explainer. Import it from 'vizmatic/tabletop'`)
+    for (const { name, call, summary } of TABLETOP_RECORDS) console.log(`  ${name.padEnd(18)}${call}: ${summary}`)
     console.log('')
         console.log(`Import everything else from 'vizmatic/stage'. Add --json for a machine-readable list.\nTo search this and more by meaning, with parameters and examples: vizmatic catalog search "a queue that fills up"`)
 }

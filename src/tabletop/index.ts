@@ -1,0 +1,12 @@
+/** A table with the things of an explainer on it: one state, a flat view and a solid view. */
+export { tabletop } from './tabletop'
+export type { Tabletop, TabletopOptions, TableSolidOptions } from './tabletop'
+export { letterpress, porcelain, signal, warm } from './looks'
+export { daylight, nightHall, workbench } from './places'
+export type { TableGrain, TableLight, TableLightPlan, TableMaterials, TableMeanings, TableSkin, TableTheme } from './looks'
+export type { TablePlace } from './places'
+export type { TableCell, TableKit, TableRowOptions } from './measure'
+export type { TableStrip, TableStripPart } from './flat'
+export type { TableShot, TableShotName } from './camera'
+export type { TablePicture, TableSpotlight, TableThings } from './state'
+export type { TableArrow, TableBar, TableBars, TableBeam, TableBlock, TableBracket, TableCard, TableCounter, TableHeading, TableInk, TableKind, TableLabel, TableLayer, TableLevel, TableMany, TableMark, TableModel, TablePaper, TablePlate, TableRing, TableRow, TableSocket, TableSolid, TableSpot, TableStore, TableTable, TableThing, TableTiles, TableTone, TableTower, TableVector } from './things'

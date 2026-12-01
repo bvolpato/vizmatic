@@ -394,6 +394,7 @@ const STAGE_ENTRIES = {
     stage: { bundle: 'stage', source: 'stage/index.ts' },
     'stage/export': { bundle: 'stage-export', source: 'stage-export.ts' },
     parts: { bundle: 'parts', source: 'parts.ts' },
+    tabletop: { bundle: 'tabletop', source: 'tabletop.ts' },
 } as const
 type StageEntry = keyof typeof STAGE_ENTRIES
 
@@ -428,6 +429,7 @@ function resolveFrameDependency(request: string): string | undefined {
         if (request === 'vizmatic/stage') return resolveStageEntry('stage')
         if (request === 'vizmatic/stage/export') return resolveStageEntry('stage/export')
         if (request === 'vizmatic/parts') return resolveStageEntry('parts')
+        if (request === 'vizmatic/tabletop') return resolveStageEntry('tabletop')
         if (request === 'react' || request.startsWith('react/')) return cliRequire.resolve(request)
     } catch {
         return undefined

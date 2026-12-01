@@ -10,10 +10,10 @@ export default defineConfig({
         },
     },
     esbuildPlugins: [shortGlsl, {
-        // The parts and a film share one engine, because the engine has the clock.
+        // The parts, the tabletop and a film share one engine, because the engine has the clock.
         name: 'parts-share-the-engine',
         setup(context) {
-            context.onResolve({ filter: /^\.\.?\/stage$/ }, ({ importer }) => (/[\\/]src[\\/]parts(\.ts$|[\\/])/.test(importer) ? { path: context.initialOptions.format === 'cjs' ? './stage.cjs' : './stage.js', external: true } : undefined))
+            context.onResolve({ filter: /^\.\.?\/stage$/ }, ({ importer }) => (/[\\/]src[\\/](parts|tabletop)(\.ts$|[\\/])/.test(importer) ? { path: context.initialOptions.format === 'cjs' ? './stage.cjs' : './stage.js', external: true } : undefined))
         },
     }, {
         name: 'bundled-satori',
