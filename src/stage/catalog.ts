@@ -2004,6 +2004,23 @@ export const FILM_RECORDS: readonly FilmRecord[] = [
         related: ['dots', 'segments', 'polygon'],
     },
     {
+        name: 'hours', kind: 'helper', group: AIR, since: '0.12.0', needs: ['gpu'], guide: ['parts', 'The hours of a film'],
+        call: "const day = hours([[0, 'night'], [c.cue('the sun'), 'dawn'], [20, { hour: 'day', roof: '#c8b49a' }]]); shader({ exposure: day.uniforms.exposure, parts: [studio({ light: day })] })",
+        summary: 'The light of a film over its time: sun, sky, haze, exposure, lamps and values of your own, keyed by cues or seconds, for the world, the tabletop and the GLSL at once.',
+        tags: 'light over time, time of day, day to night, sunrise, sunset, dusk, dawn, golden hour, keyframes, keyed values, mood, lighting, exposure, sun, sky, color script, transition of light, interpolate',
+        notes: ["The hours of the library are 'night', 'dawn', 'day', 'overcast', 'gold' and 'dusk'. A record changes one: { hour: 'day', fog: 1 }. What it leaves out is that of the hour before.", 'The time is the middle of the turn, which is 2.4 s long. { seconds: 6, ease } as a third value is for one hour, and seconds: 0 is a cut.', 'uniforms has each value as a function of the time, for uniforms and exposure of a picture. mix(t) says which two hours a time is between.', 'studio, stillWater and tabletop take it as light. A table also takes lamp, pane, dark and glow from it.'],
+        related: ['studio', 'stillWater', 'tabletop', 'cameraPath', 'shader'],
+        covers: ['HOURS'],
+    },
+    {
+        name: 'cellColor', kind: 'helper', group: COLOR, since: '0.12.0', guide: ['parts', 'Numbers as cells'],
+        call: "cellColor(-0.4), heatmap(rows, { colors: cellColor.ramp(), domain: [-1, 1] }), cellColor.glsl()",
+        summary: 'The color of a number, one formula for a whole series: warm is plus, cool is minus, and brighter is larger. It is that of the vectors of a tabletop and of cellPanel.',
+        tags: 'diverging color, color scale, plus and minus, positive, negative, sign, orange and blue, weights, activations, vector, colormap, legend',
+        notes: ["colors: 'warm' is for brass and wood, and { plus, minus, zero } is your own.", 'cellColor.ramp(n) is n colors from -1 to 1.', 'cellColor.glsl() is vec3 cellColor(float v), the color of a surface, and vec3 cellLight(float v), a light where nothing is dark.'],
+        related: ['cellPanel', 'heatmap', 'tabletop', 'colorBar'],
+    },
+    {
         name: 'noise', kind: 'helper', group: AIR, since: '0.11.0',
         call: 'noise(time * 2), noise(x / 80, y / 80)',
         summary: 'Smooth random waves from 0 to 1, the same on each machine, for drift, flicker and terrain.',

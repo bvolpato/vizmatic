@@ -4,8 +4,8 @@ import { join } from 'node:path'
 import { decode } from 'fast-png'
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { block, burnEdge, castBell, coatFigure, dustPuffs, flyingDrops, hotMetal, lensBurst, lightShafts, metalSkin, overlay, paperSkin, smokeWisps, stillWater, stoneSkin, studio, woodSkin } from '../src/parts'
-import { compileFilm, film, letters, shader, type ShaderOptions, type ShaderPart } from '../src/stage'
+import { block, burnEdge, castBell, cellPanel, coatFigure, dustPuffs, flyingDrops, hotMetal, lensBurst, lightShafts, metalSkin, overlay, paperSkin, smokeWisps, stillWater, stoneSkin, studio, thingGrid, woodSkin } from '../src/parts'
+import { cellColor, compileFilm, film, letters, linearColor, shader, type ShaderOptions, type ShaderPart } from '../src/stage'
 import { renderFilmFrame } from '../src/stage/export'
 
 const SKIN = 'Surface skin(vec3 p, float id, inout vec3 n) { return surface(tint, 1.0); }'
@@ -625,6 +625,52 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('parts in a browser',
             near(bell.at(80, 45 - 34), [255, 0, 255], 40)
         }, 300_000)
     })
+
+    it('draws a number in one color: on a surface as cellColor says, as a light with the same hue, and none where it is not filled', async () => {
+        const values = [-1, -0.5, 0, 0.5, 1, 0.2, -0.2, 0.8], rgb = (v: number) => linearColor(cellColor(v)).map((c) => Math.round(255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055)))
+        const formula = await stillOf(() => [dark(), cellPanel({ values: [1] })], { glsl: `${cellColor.glsl()}\nvec3 light(Ray ray) { return cellColor(floor((ray.direction.x / ray.direction.y * 10.0 + 8.0) * 0.5) * 0.25 - 1.0); }` })
+        for (let k = 0; k < 8; k++) near(formula.at(10 + k * 20, 45), rgb(k * 0.25 - 1), 2)
+        const cell = 8 / 5.24, place = (i: number, j: number) => [Math.round(80 + 10.2 * (-4 + (0.62 + i + 0.5) * cell)), Math.round(45 - 10.2 * (-0.02 + 2.5 - (0.62 + j + 0.5) * cell))] as const
+        const panel = (kind: 'lights' | 'tiles' | 'print', filled = 1) => stillOf(() => [dark(), cellPanel({ values, kind, width: 8, cols: 4, gap: 0.1, at: [{ at: [0, 0, -2.5], filled }] })])
+        const print = await panel('print'), half = await panel('print', 0.5), lights = await panel('lights'), tiles = await panel('tiles')
+        values.forEach((v, n) => {
+            const [x, y] = place(n % 4, Math.floor(n / 4))
+            near(print.at(x, y), rgb(v), 20)
+            near(half.at(x, y), rgb(n < 4 ? v : 0), 20)
+            for (const still of [lights, tiles]) { const [r, , b] = still.at(x, y) as [number, number, number]; if (Math.abs(v) > 0.4) expect(Math.sign(r - b), `${v}: ${r} ${b}`).toBe(Math.sign(v)) }
+        })
+        // The gap of lights is dark.
+        const [x, y] = place(3, 0)
+        expect(Math.max(...lights.at(x + 8, y))).toBeLessThan(0.5 * Math.max(...lights.at(x, y)))
+        // Far away, plus is at the left and minus at the right, as bright as from near.
+        const field = (cols: number) => stillOf(() => [dark(), cellPanel({ values: Array.from({ length: cols * cols }, (_, n) => (n % cols < cols / 2 ? 0.5 : -0.5)), kind: 'print', cols, gap: 0, width: 4, at: [0, 0, -2], color: '#000000' })]), few = await field(8), many = await field(256)
+        near(many.at(70, 45), few.at(70, 45), 10)
+        near(many.at(90, 45), few.at(90, 45), 10)
+    }, 120_000)
+
+    it('draws many things in rows, each as high as it says, where it is there, and with no holes far away', async () => {
+        const grid = thingGrid({ count: [4, 1], pitch: 2, wide: 0.5, high: [1, 2, 3, 0.5], there: [1, 1, 0, 1], colors: ['#ff0000', '#0000ff'], tone: [0, 1, 0, 1], at: [0, 0, -2] }), still = await stillOf(() => [dark(), grid]), hit = (x: number, z: number) => still.at(Math.round(80 + 10.5 * x), Math.round(45 - 10.5 * (z - 2)))
+        expect(hit(-3, 0.6)[0]!).toBeGreaterThan(150)
+        near(hit(-3, 1.4), BLACK, 2)
+        expect(hit(-1, 1.7)[2]!).toBeGreaterThan(150)
+        near(hit(-1, 2.3), BLACK, 2)
+        near(hit(1, 0.4), BLACK, 2)
+        expect(hit(3, 0.25)[2]!).toBeGreaterThan(150)
+        near(hit(0, 0.4), BLACK, 2)
+        // A shape of the film, as large as it is there.
+        const own = (there: number) => stillOf(() => [dark(), thingGrid({ count: [1, 1], pitch: 6, high: 4, there, shape: 'float shape(vec3 p) { return length(p - vec3(0.0, 0.0, 0.5 * high)) - 1.9; }', colors: '#00ff00', at: [0, 0, -2] })]), full = await own(1), small = await own(0.5)
+        expect(full.at(80, 35)[1]!).toBeGreaterThan(120)
+        near(small.at(80, 35), BLACK, 2)
+        expect(small.at(80, 55)[1]!).toBeGreaterThan(120)
+        // A hundred thousand, closer than a pixel: one gray, from above.
+        const far = await stillOf(() => [dark(), thingGrid({ count: [320, 320], pitch: 0.02, wide: 1, high: (_, i, j) => 0.01 + 0.01 * ((i + j) % 2), colors: '#808080', at: [0, 0, -2] })], { camera: { eye: [0, -0.1, 8], target: [0, 0, -2], lens: 100 }, samples: 8 })
+        const tones = Array.from({ length: 40 }, (_, i) => far.at(60 + i, 45)[1]!)
+        expect(Math.max(...tones) - Math.min(...tones)).toBeLessThan(26)
+        expect(tones.reduce((a, b) => a + b) / 40).toBeGreaterThan(100)
+        // A light of one is on the things beside it.
+        const lit = (glow: number) => stillOf(() => [dark({}, 'vec3 unused(vec3 p) { return p; }'), thingGrid({ count: [5, 1], pitch: 1, wide: 0.6, high: 1, lit: [0, 0, 8, 0, 0], glow, colors: '#ff8000' }), ball('wall', '#202020', { bound: 9, glsl: `float map(vec3 p) { return sdBox(p - vec3(0.0, 2.0, 0.0), vec3(8.0, 0.1, 4.0)); }\n${SKIN}` })])
+        expect((await lit(1)).mean).toBeGreaterThan((await lit(0)).mean + 0.02)
+    }, 180_000)
 
     it('draws the parts of the library in both worlds', async () => {
         const things = () => [block({ words: ['ONE', 'TWO'], edges: ['1', '2'], at: (_, row) => row.map((place) => ({ ...place, at: [place.at[0], place.at[1] - 0.5, 0.5] })) }), castBell({ words: ['AUBE'], height: 0.8, at: [-0.7, 0, 0.1] }), coatFigure({ at: [{ at: [0.6, 0, 0] }] })]

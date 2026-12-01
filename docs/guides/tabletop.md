@@ -195,6 +195,8 @@ export default film({ bloom: 0 }, (s) => {
 })
 ```
 
+`light` can be the [hours](parts.md#the-hours-of-a-film) of the film too, `light: hours([[0, 'day'], [20, 'night']])`, so that the table and the world around it have one light.
+
 ## A place of your own
 
 A place is a ground, lights, and GLSL for what is around. The things, the labels, the camera, the guards and the flat view stay as they are. Each function can be left out.

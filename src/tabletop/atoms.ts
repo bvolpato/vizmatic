@@ -1,5 +1,5 @@
 /** What both views draw: the things of a table as atoms, in stage pixels. */
-import { luminance, parseColor } from '../stage'
+import { cellColor as colorOfCell, luminance, parseColor } from '../stage'
 import { blend, type FullLight, type TableLook } from './looks'
 import type { Type, Weight } from './measure'
 import type { TablePlace } from './places'
@@ -92,8 +92,7 @@ export function around(all: readonly Box[]): Box {
 export const TONES = ['none', 'off', 'body', 'word', 'number', 'share', 'accent'] as const
 /** The color of a cell with a value from -1 to 1. */
 export const cellColor = (look: TableLook, v: number,
-    printed = false): string => blend(blend(look.vector.zero, v > 0 ? look.vector.plus : look.vector.minus, Math.min(1, Math.abs(v)) ** 0.8), '#000000',
-    printed ? 0.36 : 0)
+    printed = false): string => blend(colorOfCell(v, { colors: look.vector }), '#000000', printed ? 0.36 : 0)
 /** White or black, by what can be read on a color. */
 export const readOn = (color: string): string => (luminance(parseColor(color)) > 0.18 ? '#101216' : '#ffffff')
 

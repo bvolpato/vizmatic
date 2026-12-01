@@ -35,6 +35,8 @@ Import them from `vizmatic/parts`. `vizmatic objects` lists them, with `--json` 
 |---|---|
 | `studio({ light, wall, floor, side, sun, panes, back, gloss, size })` | A world: a bright, quiet product studio with a plaster wall, a soft floor, and a window at the side. `light` is `'day'` or `'evening'`. `sun: 0` is an overcast day. `size: 3` is for a person. |
 | `stillWater({ light, fog, swell, sun, water })` | A world: still water in fog to the horizon, which mirrors all. `light` is `'white'`, `'gold'`, `'grey'` or `'night'`. Put something dark near the camera. |
+| `cellPanel({ values, cols, kind, width, at, ... })` | [Numbers as cells](#numbers-as-cells): lights behind glass, tiles, or print. |
+| `thingGrid({ count, pitch, shape, high, lit, tone, there, ... })` | [Very many of one thing](#very-many-things) in rows and columns, each in its own state. |
 | `block({ words, edges, material, skin, relief, at, ... })` | Blocks of porcelain, wood or metal with a raised or carved word on the face, and a second line on the front edge: tokens, cards, keys, labels. `skin` is another material. |
 | `castBell({ words, at, height, green, heat, skin, ... })` | Bells of bronze with a raised word, from new to green. They stand, hang and swing. With no turn, bells and blocks look to -y, to the camera. |
 | `coatFigure({ at, color, head, alive, wind, ... })` | A person in a long coat, from behind or from the side. It breathes, shifts its weight and looks around. With no turn it looks to +y, away from the camera. |
@@ -57,6 +59,78 @@ export default film({ fps: 30, bloom: 0, shader: { grain: 0.05, vignette: 0.2 } 
     s.wait(4)
 })
 ```
+
+## The hours of a film
+
+`hours` is the light of a film over its time, in one place. It is a function of the time. `studio`, `stillWater` and `tabletop` take it as `light`. All other parts have the light of the world that they are in.
+
+```ts
+import { film, hours, shader } from 'vizmatic/stage'
+import { block, studio } from 'vizmatic/parts'
+
+export default film({ bloom: 0 }, (s) => {
+    const day = hours([[0, { hour: 'dawn', sign: '#5a6b80' }], [8, 'day'], [20, { hour: 'gold', sign: '#ffb04a' }, { seconds: 6 }], [30, 'night']])
+    s.add(shader({ camera: { eye: [0.5, -2, 0.7], target: [0, 0, 0.1], lens: 2300 }, exposure: day.uniforms.exposure, parts: [studio({ light: day }), block({ words: ['HELLO'] })] }))
+    s.wait(34)
+})
+```
+
+- The hours of the library are `'night'`, `'dawn'`, `'day'`, `'overcast'`, `'gold'` and `'dusk'`. Each has `toSun`, `sun`, `sky`, `low` (the horizon), `fog`, `exposure` and `lamps`.
+- A record changes one, and can have values of the film: a number, some numbers, or a color. What it leaves out is that of the hour before. The first hour has all of them.
+- A time is the middle of its turn. A turn is 2.4 seconds long, or as long as there is room. `seconds` and `ease` are for all, or for one hour as its third value. `seconds: 0` is a cut.
+- `day.uniforms` has each value as a function of the time, for `uniforms` and `exposure`. `day(t).lamps` is one value at one time.
+- On a table, print is light where the hour is dark. `lamp`, `lampAt`, `pool`, `pane`, `open`, `dark` and `glow` of an hour are those of a [light of a place](tabletop.md#materials-themes-and-places).
+
+## Numbers as cells
+
+Warm is plus, cool is minus, and brighter is larger. `cellColor` is that formula, and it is the same one on a table, in a flat `heatmap`, on a `cellPanel` and in GLSL, so a number has one color in a whole series.
+
+```film label="Three vectors of 768 numbers, as panels of lights"
+import { cameraPath, film, seededRandom, shader, smoothstep } from 'vizmatic/stage'
+import { block, cellPanel, studio } from 'vizmatic/parts'
+
+export default film({ fps: 30, bloom: 0, shader: { vignette: 0.2 } }, (s) => {
+    const random = seededRandom(2), list = () => Float32Array.from({ length: 768 }, () => (random() + random() + random() - 1.5) * (random() + random()) * 0.9), words = ['The', 'robin', 'sings']
+    s.add(shader({
+        camera: cameraPath([[0, { eye: [0.9, -2.7, 0.75], target: [0, 0, 0.26], lens: 1900, aperture: 0.01 }], [5, { eye: [0.35, -2.2, 0.6], target: [0, 0, 0.26] }]]),
+        parts: [
+            studio({ light: 'evening', wall: '#4a4a50', floor: '#37373b', sun: 0.3 }),
+            cellPanel({ values: words.map(list), at: (t) => words.map((_, i) => ({ at: [(i - 1) * 0.76, 0, 0], filled: smoothstep((t - 0.4 - i * 0.7) / 1.1) })) }),
+            block({ words, ink: '#a3242c', at: words.map((_, i) => ({ at: [(i - 1) * 0.72, -0.4, 0] })) }),
+        ],
+    }))
+    s.wait(5)
+})
+```
+
+- `values` is a list as one reads it, a list of lists for many panels, or a function of the time with `max`. `kind` is `'lights'`, `'tiles'` or `'print'`.
+- A place has `list`, `lit` and `filled` besides its turn. With a `lean` of `Math.PI / 2`, a panel lies on its back.
+- From near, a cell is a lens, a tile or ink. From far, it stands for its neighbors, with no flicker.
+- `heatmap(rows, { colors: cellColor.ramp(), domain: [-1, 1] })` is the flat one. `cellColor.glsl()` is `vec3 cellColor(float v)` and `vec3 cellLight(float v)` for a picture of your own.
+
+## Very many things
+
+`thingGrid` is one thing in rows and columns. A ray walks through the cells, so 50,000 cost about as much as 5,000. `count: 50257` fills rows, and `count: [16, 6]` is columns and rows. Row 0 is the nearest one.
+
+```ts
+import { film, hash, shader, snap } from 'vizmatic/stage'
+import { studio, thingGrid } from 'vizmatic/parts'
+
+export default film({ bloom: 0 }, (s) => {
+    s.add(shader({
+        camera: { eye: [2, -9, 2.6], target: [0, 0, 0.4], lens: 1800 },
+        parts: [studio({ size: 4 }), thingGrid({
+            count: [40, 40], pitch: 0.2, jitter: 1, wide: 0.6, high: (t, i, j) => 0.5 + 0.3 * hash(i, j), there: (t, i, j) => snap(t, 0.02 * Math.hypot(i - 20, j - 20)), colors: ['#3d5a2a', '#7a8a34'], tone: (t, i, j) => hash(i, j + 50),
+            shape: 'float shape(vec3 p) { return min(max(length(p.xy) - 0.012, abs(p.z - 0.2 * high) - 0.2 * high), (length(p - vec3(0.0, 0.0, 0.65 * high)) - 0.06 - 0.04 * seed)); }',
+        })],
+    }))
+    s.wait(3)
+})
+```
+
+- `high`, `lit`, `tone` and `there` are a number, a list, or a function of the time, the column, the row and the number. A function runs for each thing in each frame, so give lists for what does not move.
+- `tone` goes from the first of the `colors` to the last one. `there` grows a thing out of its place, and 0 is none.
+- `shape` is `'box'`, `'post'`, `'dome'`, or GLSL with `float shape(vec3 p)` and, if you want, `Surface made(vec3 p, inout vec3 n)`. They can read `high`, `lit`, `tone`, `seed` and `number` of their thing. Keep it in its cell.
 
 ## Places
 
@@ -348,6 +422,8 @@ export default film({ bloom: 0 }, (s) => {
 - Each function of a part is there with the name of the part in front: `castBell_profile(0.5)`. A second part with the same name is `castBell2`, or the next number that is free, so give it a `name`.
 
 ## What it costs
+
+On an Apple M5 Max, a frame of 1920 by 1080 of a quiet room takes 0.04 seconds. It takes 0.01 seconds more with a panel of 768 lights, 0.02 with one of tiles, 0.08 with 96 things in rows, and 0.06 with 50,257 plates that fill the picture. A function that says a value of 50,257 things takes 0.04 seconds of JavaScript. `hours` costs nothing.
 
 On an Apple M5 Max, a frame of the examples of these parts takes 0.35 to 0.9 seconds at 1920 by 1080: the persons take the most. A tray of 200 blocks with raised words takes 0.9 seconds. Each thing is marched in its own bound only, so a thing does not slow down the others. What costs most is a `map` with much detail in shadows: give the thing a `shadowMap`.
 

@@ -114,9 +114,9 @@ function linearToSrgb(v: number): number {
     return Math.max(0, Math.min(255, x * 255))
 }
 
-type Lab = [number, number, number]
+export type Lab = [number, number, number]
 
-function toOklab(c: Rgba): Lab {
+export function toOklab(c: Rgba): Lab {
     const r = srgbToLinear(c[0]), g = srgbToLinear(c[1]), b = srgbToLinear(c[2])
     const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
     const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)

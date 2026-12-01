@@ -1,10 +1,10 @@
 /** Still water in fog, with the sun or the moon behind it. */
-import { definePart, type ShaderPart, type Value } from '../stage'
-import { colorOf, known, moving, oneOf, within, type Moving, type Vec3 } from './options'
+import { definePart, type HourLight, type Hours, type ShaderPart, type Value } from '../stage'
+import { colorOf, fromHours, hoursOf, known, moving, oneOf, pale, within, type Moving, type Vec3 } from './options'
 
 export interface StillWaterOptions {
-    /** The light. Defaults to 'white': the sun of a morning behind fog. */
-    light?: 'white' | 'gold' | 'grey' | 'night'
+    /** The light: a name, or hours() for a light that changes. Defaults to 'white': the sun of a morning behind fog. */
+    light?: 'white' | 'gold' | 'grey' | 'night' | Hours
     /** How thick the fog is, from 0, which is clear air, to 3. Defaults to 1, where a person is grey at 30 meters. */
     fog?: Moving<number> | Value
     /** How much the water moves, from 0, which is a mirror, to 1. Defaults to 0.25. */
@@ -30,15 +30,20 @@ const LIGHT = {
  */
 export function stillWater(options: StillWaterOptions = {}): ShaderPart {
     known('stillWater', options, KEYS)
-    const light = LIGHT[oneOf('stillWater', 'light', options.light ?? 'white', ['white', 'gold', 'grey', 'night'])], way = options.sun ?? light.way, n = Math.hypot(...way)
+    const day = hoursOf('stillWater', options.light), light = LIGHT[day ? 'white' : oneOf('stillWater', 'light', options.light ?? 'white', ['white', 'gold', 'grey', 'night'])], way = options.sun ?? light.way, n = Math.hypot(...way)
     if (!Array.isArray(way) || way.length !== 3 || !(n > 0) || !way.every((v) => typeof v === 'number' && Number.isFinite(v))) throw new Error(`stillWater: sun is ${JSON.stringify(way)}. Give the way to it, such as [0.3, 0.9, 0.3]`)
     if (options.water !== undefined) colorOf('stillWater', 'water', options.water)
     within('stillWater', 'the height of the sun', way[2]! / n, 0.02, 1)
+    /** What the hours give: the fog away from the sun, the one above, and the light around the sun. The sun has its own place, or that of the hours. */
+    const ofHours = (by: Hours) => {
+        const of = (make: (h: HourLight) => Vec3) => fromHours(by, make)
+        return { low: of((h) => pale(h.low, 0.62, 0.9)), high: of((h) => pale(h.sky, 0.62, 0.9).map((v, i) => v + 0.26 * h.low[i]!) as unknown as Vec3), wide: of((h) => pale(h.sun, 0.13, 0.9)), narrow: of((h) => pale(h.sun, 0.46, 1)), sunLight: of((h) => pale(h.sun, 0.32, 1)), focus_: [2.8, 18], disc: 4, ...(options.sun ? {} : { sunWay: fromHours(by, (h) => { const [x, y, z] = h.toSun, up = Math.max(z, 0.03), k = 1 / Math.hypot(x, y, up); return [x * k, y * k, up * k] as Vec3 }) }) }
+    }
     return definePart({
         name: 'stillWater', kind: 'world', soft: options.light === 'gold' || options.light === 'night' ? 0.03 : 0.12, reach: 0.4,
         uniforms: {
             low: light.low, high: light.high, wide: light.wide, narrow: light.near, sunLight: light.sun, sunWay: way.map((v) => v / n), focus_: light.focus, disc: light.disc, deep: options.water ?? light.water,
-            thick: moving('stillWater', 'fog', options.fog ?? 1, 0, 3), swell: moving('stillWater', 'swell', options.swell ?? 0.25, 0, 1),
+            thick: moving('stillWater', 'fog', options.fog ?? (day ? fromHours(day, (h) => h.fog) : 1), 0, 3), swell: moving('stillWater', 'swell', options.swell ?? 0.25, 0, 1), ...(day ? ofHours(day) : {}),
         },
         gives: ['mist', 'lost', 'slope'],
         glsl: `
