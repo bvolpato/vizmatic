@@ -69,6 +69,14 @@ export interface ShaderPointsOptions {
     fade?: number
     /** Set to false for lights that only the GLSL shows, with `name(at)`. */
     shown?: boolean
+    /** Where the tail of each ends: each is a streak from `at` to there, and has no other blur of its own motion. Two streaks that meet are one line. */
+    tail?: Moving<Float32Array | readonly Vec3[]>
+    /** How much thinner and darker a streak is at its tail, from 0 to 1. Defaults to 0. */
+    taper?: Moving<number>
+    /** How much each hides of what is behind it, from 0, which is light, to 1, which is paint. A later one is in front. Defaults to 0. */
+    cover?: number
+    /** Set to true for sizes in pixels of the stage. A point at the distance that is sharp has its size, and a nearer one is larger. */
+    pixels?: boolean
 }
 
 export interface ShaderOptions {
@@ -114,6 +122,7 @@ export interface ShaderOptions {
     name?: string
 }
 
+const POINT_KEYS: readonly (keyof ShaderPointsOptions)[] = ['at', 'color', 'strength', 'size', 'reach', 'fade', 'shown', 'tail', 'taper', 'cover', 'pixels']
 const KEYS: readonly (keyof ShaderOptions)[] = ['glsl', 'parts', 'skins', 'camera', 'uniforms', 'textures', 'points', 'width', 'height', 'up', 'shutter', 'samples', 'tone', 'exposure', 'mostLight', 'glare', 'vignette', 'grain', 'name']
 const CAMERA_KEYS: readonly (keyof ShaderCamera)[] = ['eye', 'target', 'roll', 'lens', 'center', 'focus', 'aperture']
 
@@ -615,15 +624,16 @@ export class ShaderNode extends Node {
 
     private points(name: string, options: ShaderPointsOptions, time: number, shutter: number): ShaderPoints {
         const { who } = this, what = (key: string, value: unknown, say: string): never => { throw new Error(`${who}: ${key} of the points ${name} is ${JSON.stringify(value)?.slice(0, 60) ?? String(value)} at ${time.toFixed(2)} s. Give ${say}`) }
-        for (const key of Object.keys(options)) if (!['at', 'color', 'strength', 'size', 'reach', 'fade', 'shown'].includes(key)) throw new Error(`${who}: the points ${name} have no ${key}. They have at, color, strength, size, reach, fade and shown`)
-        const placesAt = (t: number): Float32Array => {
-            const value = at(t, () => read(options.at, t))
-            if (value instanceof Float32Array) return value.length % 3 === 0 && value.length > 0 ? value : what('at', value.length, 'three numbers for each point')
-            if (!Array.isArray(value) || value.length === 0 || !value.every((p) => Array.isArray(p) && p.length === 3)) return what('at', value, 'points [x, y, z], or a Float32Array with three numbers for each')
+        for (const key of Object.keys(options)) if (!POINT_KEYS.includes(key as keyof ShaderPointsOptions)) throw new Error(`${who}: the points ${name} have no ${key}. They have ${POINT_KEYS.slice(0, -1).join(', ')} and ${POINT_KEYS.at(-1)}`)
+        const placesAt = (t: number, key: 'at' | 'tail' = 'at'): Float32Array => {
+            const value = at(t, () => read(options[key]!, t))
+            if (value instanceof Float32Array) return value.length % 3 === 0 && value.length > 0 ? value : what(key, value.length, 'three numbers for each point')
+            if (!Array.isArray(value) || value.length === 0 || !value.every((p) => Array.isArray(p) && p.length === 3)) return what(key, value, 'points [x, y, z], or a Float32Array with three numbers for each')
             return this.kept(value, () => Float32Array.from((value as readonly Vec3[]).flat()))
         }
-        const open = typeof options.at === 'function' && shutter > 0
-        const from = placesAt(open ? Math.max(0, time - shutter / 2) : time), to = open ? placesAt(time + shutter / 2) : from, count = from.length / 3
+        const open = typeof options.at === 'function' && shutter > 0 && options.tail === undefined, streak = options.tail !== undefined || options.pixels === true || (options.cover ?? 0) > 0
+        const from = placesAt(open ? Math.max(0, time - shutter / 2) : time), to = options.tail !== undefined ? placesAt(time, 'tail') : open ? placesAt(time + shutter / 2) : from, count = from.length / 3
+        if (options.tail !== undefined && to.length !== from.length) throw new Error(`${who}: the points ${name} are ${count}, and there are ${to.length / 3} tails. Give a tail for each`)
         if (to.length !== from.length) throw new Error(`${who}: the points ${name} are ${count} and then ${to.length / 3} while the shutter is open. Keep their number, and give a light of 0 to those that are not there`)
         const strength = this.number(`the strength of the points ${name}`, at(time, () => read(options.strength ?? 1, time)), time)
         const given = at(time, () => read(options.color ?? '#ffd9a8', time))
@@ -636,7 +646,9 @@ export class ShaderNode extends Node {
         if (!this.known(from, finite) || !this.known(to, finite) || !this.known(color, finite) || !this.known(size, finite)) throw new Error(`${who}: the points ${name} have a number that is not finite at ${time.toFixed(2)} s`)
         for (const key of ['reach', 'fade'] as const) this.least(`${key} of the points ${name}`, options[key] ?? 0, time)
         if (strength < 0) this.least(`the strength of the points ${name}`, strength, time)
-        return { name, count, at: from, to, color, size, strength: color.length === 3 ? 1 : strength, reach: options.reach ?? 0, fade: options.fade ?? 0, shown: options.shown ?? true, read: new RegExp(`\\b${name}\\s*\\(`).test(this.options.glsl) }
+        const share = (key: 'taper' | 'cover'): number => { const value = at(time, () => read(options[key] ?? 0, time)); return value >= 0 && value <= 1 ? value : what(key, value, 'a number from 0 to 1') }
+        if (options.pixels !== undefined && typeof options.pixels !== 'boolean') what('pixels', options.pixels, 'true or false')
+        return { name, count, at: from, to, color, size, strength: color.length === 3 ? 1 : strength, reach: options.reach ?? 0, fade: options.fade ?? 0, shown: options.shown ?? true, read: new RegExp(`\\b${name}\\s*\\(`).test(this.options.glsl), streak, taper: share('taper'), cover: share('cover'), pixels: options.pixels ?? false }
     }
 
     /** The same list gives the same numbers, so its texture is made one time. */

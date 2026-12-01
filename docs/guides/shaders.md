@@ -244,6 +244,8 @@ export default film((s) => {
 - `seen(hit, surface)` in the GLSL says what hides the lights, and what they light when they have a `reach`. Without it, no light is hidden.
 - `color` is one color, a color for each, or a `Float32Array` of light, with three numbers for each light. `size` is the radius.
 - `fade` is how much of their light the air takes on each unit of the way to the eye.
+- With `tail`, a place for each, a point is a streak from `at` to there: a spark, or a piece of a thread. Two streaks that meet are one line with no bead. `taper: 1` makes a streak thin and dark at its tail, with a hot head.
+- `cover` is how much a point hides of what is behind it. With 0 it is light, and with 1 it is paint, such as snow before a bright wall. With `pixels: true`, sizes are pixels of the stage where the camera is sharp. [Parts](parts.html#air) has sparks, streams and swarms that are ready.
 - `vec3 flies(vec2 at)` in the GLSL is a picture of the lights at a place of the picture, for a reflection in water or in a wet floor. `flies(at, soft)` is that picture, softer by this many stage pixels. `spot(p)` is the place of a point. With `shown: false`, only the GLSL shows the lights.
 
 ## Noise that is read

@@ -3,7 +3,7 @@ title: Parts
 nav: Parts
 section: Motion
 order: 5.5
-description: Worlds, things, people and skins for a picture from GLSL, with no GLSL of your own. They do not know of each other, and they share light, shadows, mirrors and air. A film can write its own.
+description: Worlds, things, people, skins and air for a picture from GLSL, with no GLSL of your own. They do not know of each other, and they share light, shadows, mirrors and air. A film can write its own.
 ---
 
 ## A first picture
@@ -39,6 +39,7 @@ Import them from `vizmatic/parts`. `vizmatic objects` lists them, with `--json` 
 | `castBell({ words, at, height, green, heat, skin, ... })` | Bells of bronze with a raised word, from new to green. They stand, hang and swing. With no turn, bells and blocks look to -y, to the camera. |
 | `coatFigure({ at, color, head, alive, wind, ... })` | A person in a long coat, from behind or from the side. It breathes, shifts its weight and looks around. With no turn it looks to +y, away from the camera. |
 | `woodSkin`, `metalSkin`, `hotMetal`, `stoneSkin`, `paperSkin`, `burnEdge` | [Skins](#skins): what things are made of. |
+| `stream`, `swarm`, `flyingDrops` | [Air](#air): what flies through the picture, or over the stage with `overlay`. |
 
 ```film label="The same bells and the same person over still water"
 import { film, shader, swing } from 'vizmatic/stage'
@@ -196,6 +197,53 @@ export default film({ bloom: 0 }, (s) => {
 
 For a thing that moves, give the hit and the ray in its own space, and turn the side back: `Hit own = Hit(true, hit.t, toThing(hit.p), toThingWay(hit.n), 0.0); s = steel(own, Ray(toThing(ray.origin), toThingWay(ray.direction))); hit.n = fromThingWay(own.n);`. A skin looks to the eye along the ray.
 
+## Air
+
+Sparks, streams and swarms are points with depth. Things hide them, the lens puts them out of focus, and a fast one is a streak. They are a function of the time alone.
+
+```film label="The value of one token goes to another one"
+import { film, shader } from 'vizmatic/stage'
+import { block, flyingDrops, stream, studio } from 'vizmatic/parts'
+
+export default film({ fps: 30, bloom: 0 }, (s) => {
+    s.add(shader({
+        camera: (t) => ({ eye: [0.3 - t * 0.04, -2.3, 0.6], target: [0, 0, 0.2], lens: 2650, aperture: 0.01, focus: [0, 0, 0.2] }),
+        parts: [
+            studio({ light: 'evening', wall: '#4b4849', floor: '#3c393a', sun: 0.45 }),
+            block({ words: ['rabbit', 'The'], ink: '#a3242c', at: [[-0.56, 0, 0], [0.56, 0, 0]] }),
+            stream({ from: [-0.56, 0, 0.15], to: [0.56, 0, 0.15], values: [-0.12, -0.11, 0.22, 0.08], amount: 0.96, at: 0.5, arrive: 1.6, until: 3 }),
+            flyingDrops({ kind: 'motes', from: [0, -0.3, 0.4], wide: [1, 0.8, 0.4] }),
+        ],
+    }))
+    s.wait(4.4)
+})
+```
+
+| Air | What it is |
+|---|---|
+| `stream({ from, to, path, amount, width, colors, values, at, arrive, until, bow, weave })` | Light that runs from one place to another one. `amount` is how wide it is, and a list is the share of each way. `values` are bands of threads: the color says the sign of a number, and the light how large it is. Its head is there at `arrive`, and from `until` on its tail leaves. Many points can come together in one, and one can go to many. |
+| `swarm({ stops: [{ shape, arrive, leave, to, size, colors }] })` | Thousands of small things that go from one shape to the next one. A shape is a word, a drawing, points, or a function `(i, n)` that says the place of one of them, so that numbers become bars. |
+| `flyingDrops({ kind, from, wide, at, until, reach, floor, wind })` | `'sparks'` and `'spray'` of a blow, `'crumbs'` that fall, `'embers'` that rise, `'snow'`, and `'motes'`, which are dust in the light. `from` can be a function of the time, for a hand that moves. `clock: (t) => Math.min(t, 4)` lets the snow stand still. |
+
+`overlay` draws air over what is on the stage, with no scene. A point `[x, y]` is a place of the stage then, with y down, also for `floor`. With no places, snow and motes fill the whole stage, and the other ones are in its middle.
+
+```ts
+import { film, text } from 'vizmatic/stage'
+import { flyingDrops, overlay, stream } from 'vizmatic/parts'
+
+export default film({ background: '#12161f' }, (s) => {
+    s.add(text('elephant', { size: 90 }).at(-520, 0), text('trunk', { size: 90 }).at(520, 0))
+    s.add(overlay([stream({ from: [-300, 0], to: [390, 0], at: 0.4, arrive: 1.4 }), flyingDrops({ kind: 'sparks', from: [390, 0], at: 1.4 })]))
+    s.wait(3)
+})
+```
+
+- Sizes are pixels of the stage at the distance that is sharp, and a nearer point is larger. So sparks look the same in a scene of meters and in one of millimeters. `reach` of `flyingDrops` and `width` of `stream` are in units of the scene.
+- Light shows best in a dim room. In a bright one it has its color and less glow: give it deep colors, such as `colors: ['#ff8a1f']`, and a swarm has `cover: 1` for paint. Over a bright page, take `overlay(parts, { over: 'light' })`.
+- A `stream` lights what it goes by. `light: 0` switches that off.
+- A picture with a light of its own has air in its `parts` too. Call `seen(hit, surface)` for what hides the points. A picture with no parts takes the points of a part: `points: stream().points`.
+- On an Apple M5 Max, a frame of 1920 by 1080 takes 0.016 seconds more with a stream, 0.03 with one of 128 ways, 0.01 with a swarm of 7000, and 0.007 with sparks or snow.
+
 ## A part of your own
 
 A part is plain data. `definePart` of `vizmatic/stage` checks it. **All names at the top of its GLSL are its own:** functions, structs, constants, macros, uniforms, textures and random numbers. Two parts and the film can all have a `map`, a `SIZE` and a texture `word`.
@@ -234,7 +282,7 @@ export default film({ fps: 30, bloom: 0 }, (s) => {
 | `world` | `vec3 env(vec3 p, vec3 d, float rough)`, what a mirror of this roughness at `p` sees of the world in the direction `d`, and what a ray of the camera sees with 0. `vec3 toSun(vec3 p)`, `vec3 sun(vec3 p)`, `vec3 fill(vec3 p, vec3 n)`: the way to its sun, the light of it there, and the light from all around on a side. | `float meet(Ray r)`, where a ray meets its ground, or -1, with one of two: `Surface skin(vec3 p, float t, inout vec3 n)` for a floor or a wall, which is lit as a thing, or `vec3 ground(Ray r, float t, float open, out vec3 mirror, out float shine)` for water. It gives its own light, without its mirror, and says where its mirror looks and how strong it is: the picture adds what is there. `meet` also gets rays that go straight down from things, for the dark foot that a thing on a floor has in its own mirror. `vec4 air(Ray r, float t)`, the light of the air up to `t` in `rgb`, and what is left of the light behind it in `a`. `vec3 area(vec3 p, vec3 n, out vec3 to, out float far, out float soft)`, the light of a window before its shadow, and where that comes from. `vec3 lamps(vec3 p, vec3 n)`, light with no shadow. |
 | `thing` | `float map(vec3 p)`, the distance to it, or `vec2 map(vec3 p)` with a number of its material from 0 to 15 in y, or `bool meet(Ray r, inout Hit h)` with a formula. `Surface skin(vec3 p, float id, inout vec3 n)`. A `bound`. | `float shadowMap(vec3 p)`: a simpler form for shadows and for the dark where it stands. `vec3 glowOn(vec3 p, vec3 n)`: light that it throws. |
 | `skin` | `Surface skin(vec3 p, float id, inout vec3 n)`, for `skin` and `skins` of a thing, and for `skins` of a film. | |
-| `air` | `vec4 through(Ray r, float t)`: the light of the air in `rgb`, and what is left of the light behind it in `a`. | |
+| `air` | `vec4 through(Ray r, float t)`: the light of the air in `rgb`, and what is left of the light behind it in `a`. Or `points`, and `glsl: ''`. | |
 | `tool` | Functions for parts that have it in `needs`. | |
 
 - A place `p` is in the space of the thing. `int nth` is the number of its place, `float away` how far the eye is, for `footprint(away)` and `fine(away, size)`, and `vec3 toEye` the way to the eye. `vec3 here` is the place in the world.

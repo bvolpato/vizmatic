@@ -1,4 +1,8 @@
 {
+  "air": {
+    "examples": 3,
+    "previews": 3
+  },
   "chart": {
     "examples": 14,
     "previews": 14
@@ -32,8 +36,8 @@
     "previews": 62
   },
   "object": {
-    "examples": 128,
-    "previews": 128
+    "examples": 129,
+    "previews": 129
   },
   "person": {
     "examples": 5,

@@ -132,11 +132,13 @@ function check(part: ShaderPart): ShaderPart {
         if (part[key as keyof ShaderPart] !== undefined && (kind !== 'thing' && OF_THINGS.includes(key as keyof ShaderPart) || kind !== 'world' && OF_WORLDS.includes(key as keyof ShaderPart))) stop(`${key} is for a ${OF_WORLDS.includes(key as keyof ShaderPart) ? 'world' : 'thing'}, and this is ${kind === 'air' ? 'air' : `a ${kind}`}`)
     }
     noSkins(skins, stop)
-    if (typeof glsl !== 'string' || glsl.trim() === '' && !(kind === 'tool' && part.lights)) stop('there is no GLSL. Give the functions of its kind in glsl')
+    // Air can be points alone.
+    const points_ = kind === 'air' && Object.keys(points).length > 0
+    if (typeof glsl !== 'string' || glsl.trim() === '' && !(kind === 'tool' && part.lights) && !points_) stop('there is no GLSL. Give the functions of its kind in glsl')
     const found = functionsOf(glsl), own = topNames(glsl), given = [...Object.keys(uniforms), ...Object.keys(textures), ...Object.keys(points), ...Object.keys(each), ...Object.keys(skins)]
     for (const [hook, { returns, takes, must }] of Object.entries(HOOKS[kind])) {
         const right = `${returns} ${hook}(${takes})`
-        if (!found.has(hook)) { if (must) stop(`a ${kind} needs ${right}`); continue }
+        if (!found.has(hook)) { if (must && !points_) stop(`${kind === 'air' ? 'air' : `a ${kind}`} needs ${right}${kind === 'air' ? ', or points' : ''}`); continue }
         const types = (list: readonly string[]) => list.map((one) => one.replace(/\b(?:const|in|highp|mediump|lowp)\s+/g, '').replace(/\s+\w+$/, '').replace(/\s+/g, ' ')).join(', '), got = argumentsOf(glsl, hook)
         if (found.get(hook) !== returns && !(hook === 'map' && found.get(hook) === 'vec2') || types(got) !== types(takes.split(', '))) stop(`it has ${found.get(hook)} ${hook}(${got.join(', ')}). Write ${right}`)
     }
@@ -713,7 +715,7 @@ float ${X}vzNear(vec3 p, float most) { ${loop(`vec4 b = ${ball}; if (distance(p,
 }
 
 function composer(all: readonly Placed[], world: Placed, has: { lamps: boolean; seen: boolean; asks: boolean; wears: boolean }): string {
-    const things = all.filter(({ part }) => part.kind === 'thing'), airs = all.filter(({ part }) => part.kind === 'air'), W = world.id, can = (hook: string) => world.found.has(hook), soft = float(world.part.soft ?? 0.02), reach = float(world.part.reach ?? 0.3), lift = float(0.1 * (world.part.reach ?? 0.3))
+    const things = all.filter(({ part }) => part.kind === 'thing'), airs = all.filter(({ part, found }) => part.kind === 'air' && found.has('through')), W = world.id, can = (hook: string) => world.found.has(hook), soft = float(world.part.soft ?? 0.02), reach = float(world.part.reach ?? 0.3), lift = float(0.1 * (world.part.reach ?? 0.3))
     const shape = things.filter(({ found }) => found.has('map') || found.has('shadowMap'))
     const foot = can('meet') && can('skin') && shape.length > 0
     const pick = (say: (one: Placed) => string) => things.map((one) => `if (k == ${one.number}) { ${say(one)} }`).join('\n    else ')
