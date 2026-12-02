@@ -18,6 +18,8 @@ export interface PlatesOptions {
     draw?: boolean
 }
 
+/** How a picture is written. It goes up when the same values make other bytes: 2 has no alpha in the colors. */
+const FORMAT = 2
 const SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), KEY = 'vizmatic plate\0'
 function crc(bytes: Uint8Array): number {
     let c = 0xffffffff
@@ -63,7 +65,7 @@ export async function numberOf(plate: FilmDefinition, width: number): Promise<st
         if (key === 'glsl') return String(value).replace(/\/\*[^]*?\*\/|\/\/.*/g, '').replace(/\s+/g, '')
         return typeof value === 'number' ? Number(value.toPrecision(6)) : value
     }
-    return hash(JSON.stringify([width, w, h, ops], plain))
+    return hash(JSON.stringify([FORMAT, width, w, h, ops], plain))
 }
 
 /**
@@ -102,8 +104,9 @@ export async function renderPlates(folder: string | URL, plates: Readonly<Record
 
 /** How the examples of the catalog have theirs: small, and the same in the next version of the library. */
 export const EXAMPLE_PLATES: PlatesOptions = { width: 1280, version: false }
-/** The pictures of an example of the catalog, in a folder beside its file. An example with a far world exports its `plates`. */
-export async function drawExamplePlates(file: string, module: unknown, folder = 'plates'): Promise<string[]> {
-    const { plates } = module as { plates?: Readonly<Record<string, FilmDefinition>> }
-    return plates ? renderPlates(join(dirname(file), folder), plates, EXAMPLE_PLATES) : []
+/** The pictures of an example of the catalog, in a folder beside its file. An example with a far world or with cards exports its `plates`. A sheet of many pictures is wider than a frame. */
+export async function drawExamplePlates(file: string, module: unknown, folder = 'plates', more: PlatesOptions = {}): Promise<string[]> {
+    const { plates = {} } = module as { plates?: Readonly<Record<string, FilmDefinition>> }, drawn: string[] = []
+    for (const [name, plate] of Object.entries(plates)) drawn.push(...await renderPlates(join(dirname(file), folder), { [name]: plate }, { ...EXAMPLE_PLATES, ...((await plate.compile()).width > 3000 ? { width: 2240 } : {}), ...more }))
+    return drawn
 }

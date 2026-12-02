@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { decode } from 'fast-png'
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { block, burnEdge, castBell, cellPanel, coatFigure, dustPuffs, farWorld, flyingDrops, glass, hotMetal, lensBurst, lightShafts, metalSkin, overlay, paperSkin, smokeWisps, splinters, stillWater, stoneSkin, studio, thingGrid, woodSkin, type GlassOptions } from '../src/parts'
+import { block, burnEdge, cards, castBell, cellPanel, coatFigure, dustPuffs, farWorld, flyingDrops, glass, hotMetal, lensBurst, lightShafts, metalSkin, overlay, paperSkin, smokeWisps, splinters, stillWater, stoneSkin, studio, thingGrid, woodSkin, type CardsOptions, type GlassOptions } from '../src/parts'
 import { cellColor, compileFilm, film, group, hours, letters, linearColor, rect, shader, type ShaderOptions, type ShaderPart } from '../src/stage'
 import { renderFilmFrame } from '../src/stage/export'
 import { renderPlates } from '../src/stage/plates'
@@ -928,6 +928,78 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('parts in a browser',
         const veil: ShaderPart = { name: 'veil', kind: 'air', glsl: 'vec4 through(Ray r, float t) { return vec4(vec3(0.2), 1.0); }' }, heap = (time: number) => stillOf(() => [room, veil, splinters({ dust: 0, of: { at: [0, 0, -2], size: [2, 1.7, 2], color: '#ff8a3c' }, at: 0.1, many: 160, floor: -3, gravity: 30, power: 0.4 })], more, time)
         for (const time of [0.3, 1.5]) { const { pixels } = await heap(time); for (const k of [0, 1, 2]) expect(Math.min(...pixels.map((p) => p[k]!)), `${time} ${k}`).toBeGreaterThan(121) }
     }, 180_000)
+
+    it('has cards: many pictures in order that turn to the eye, with a season, a shadow, a lamp and the haze', async () => {
+        const room = (more: { day?: string; way?: string; haze?: string } = {}): ShaderPart => ({ name: 'room', kind: 'world', reach: 0.001, glsl: `vec3 env(vec3 p, vec3 d, float rough) { return vec3(0.0); }\nvec3 toSun(vec3 p) { return normalize(vec3(${more.way ?? '-1.0, 0.0, 1.0'})); }\nvec3 sun(vec3 p) { return vec3(${more.day ?? '0.6'}); }\nvec3 fill(vec3 p, vec3 n) { return vec3(0.3); }\nfloat meet(Ray r) { return r.direction.z < -1e-5 ? (-3.0 - r.origin.z) / r.direction.z : -1.0; }\nSurface skin(vec3 p, float t, inout vec3 n) { return surface(vec3(0.8), 1.0); }\n${more.haze ?? ''}` })
+        // A sheet with a bar of wood, a square of leaves in front, one of snow, one of blossom, one of fruit. A cell is 512 by 640, and the foot of a tree is at 0.97 of it.
+        const sheet = () => group(...[[0, 100, 0.45, 576], [1, 300, 0.80, 60], [4, 300, 0.60, 160], [5, 300, 0.30, 60], [6, 300, 0.12, 50]].flatMap(([layer, wide, middle, tall]) => [0, 1, 2].map((tree) => rect(wide!, tall!, { fill: 'rgb(188, 188, 70)', stroke: null }).at((layer! - 3) * 512, (tree - 1) * 640 - 320 + 640 * (0.97 - middle!))))), still = (at: CardsOptions['at'], more: Partial<CardsOptions> = {}, view: Partial<ShaderOptions> = {}, world: ShaderPart = room(), time = 1) => stillOf(() => [world, cards({ sheets: { oak: sheet() }, vary: 0, high: 4, shade: 0, season: 0.5, at, ...more })], { camera: { eye: [0, -10, 0], target: [0, 0, 0], lens: 100 }, samples: { film: 8, least: 8 }, ...view }, time)
+        const bare = await stillOf(() => [room()], { samples: { film: 8, least: 8 } }), off = (p: readonly number[], q: readonly number[]) => Math.max(...p.map((v, k) => Math.abs(v - q[k]!))), where = (one: { pixels: number[][] }, than = bare) => { const on = one.pixels.map((p, i) => (off(p, than.pixels[i]!) > 12 ? i : -1)).filter((i) => i >= 0), xs = on.map((i) => i % 160); return { many: on.length, from: Math.min(...xs), to: Math.max(...xs) } }
+        // A tree stands at its place, and it is as wide from each side.
+        const front = where(await still([[0, 0, -3]])), side = where(await still([[0, 0, -3]], {}, { camera: { eye: [10, 0, 0], target: [0, 0, 0], lens: 100 } }), await stillOf(() => [room()], { camera: { eye: [10, 0, 0], target: [0, 0, 0], lens: 100 }, samples: { film: 8, least: 8 } }))
+        expect(Math.abs((front.from + front.to) / 2 - 79.5)).toBeLessThan(2)
+        expect(front.many).toBeGreaterThan(150)
+        expect(Math.abs(side.many - front.many)).toBeLessThan(0.08 * front.many)
+        expect(Math.abs(side.to - side.from - front.to + front.from)).toBeLessThan(3)
+        // Not to the left, and not when the camera is before its back.
+        expect((await still([[0, -14, -3]])).pixels.every((p, i) => off(p, bare.pixels[i]!) < 3)).toBe(true)
+        // In its season it has what it has.
+        const have = async (season: CardsOptions['season'] | object) => (await still([{ at: [0, 0, -3], season: season as number }])).pixels.filter((p, i) => off(p, bare.pixels[i]!) > 12).length, [summer, winter, bareTree] = [await have(0.5), await have(0), await have({ snow: 0, leaf: 0, bloom: 0, fruit: 0 })]
+        expect(summer).toBeGreaterThan(bareTree + 60)
+        expect(winter).toBeGreaterThan(bareTree + 20)
+        expect(await have({ snow: 0, leaf: 0, bloom: 1, fruit: 0 })).toBeGreaterThan(bareTree + 20)
+        expect(await have({ snow: 0, leaf: 0, bloom: 0, fruit: 1 })).toBeGreaterThan(bareTree + 4)
+        expect((await still([{ at: [0, 0, -3], show: 0 }])).pixels.every((p, i) => off(p, bare.pixels[i]!) < 3)).toBe(true)
+        // Very many of them are the same picture as two parts of them, the near ones first in the list: no one is lost, and the order is that of their distance.
+        const wood = cards.grove({ n: 90, radius: 14 }).map(([x, y], i) => ({ at: [x, y + 8, -3] as const, high: 1.5 + (i % 5) * 0.4, season: { hue: (i % 9) / 8 } })), eye = [0, -10, 0] as const, far = (c: (typeof wood)[number]) => Math.hypot(c.at[0] - eye[0], c.at[1] - eye[1]), near_ = wood.filter((c) => far(c) < 16), away = wood.filter((c) => far(c) >= 16)
+        const one = await still(wood, { vary: 0 }), two = await stillOf(() => [room(), cards({ sheets: { oak: sheet() }, vary: 0, shade: 0, at: near_, name: 'front' }), cards({ sheets: { oak: sheet() }, vary: 0, shade: 0, at: away, name: 'back' })], { samples: { film: 8, least: 8 } })
+        const wrong = one.pixels.filter((p, i) => off(p, two.pixels[i]!) > 24).length
+        expect(where(one).many).toBeGreaterThan(1500)
+        // Those of the two sets that are not on both sides of 16 m from the place of a ray are in the same order.
+        expect(wrong).toBeLessThan(0.06 * where(one).many)
+        // Two that are nearly at one place: the near one is in front, in each order of the list, and one sees the other one beside it.
+        const leaves = (y: number, hue: number, leaf = 1) => ({ at: [0, y, -3] as const, high: 4, season: { snow: 0, leaf, bloom: 0, fruit: 0, hue } }), red = leaves(0, 1), green = leaves(0.2, 0.4), [ab, ba] = [await still([red, green]), await still([green, red])]
+        near(ab.at(84, 51), ba.at(84, 51), 14)
+        expect(ab.at(84, 51)[0]!).toBeGreaterThan(ab.at(84, 51)[1]! + 12)
+        for (const list of [[leaves(0, 1, 0), green], [green, leaves(0, 1, 0)]]) { const p = (await still(list)).at(84, 51); expect(p[1]!).toBeGreaterThan(p[0]! + 10) }
+        // A thing in front hides it, and one behind is hidden.
+        const wall = (y: number): ShaderPart => ({ name: 'wall', kind: 'thing', bound: [[-9, -0.1, -9], [9, 0.1, 9]], at: [[0, y, 0]], glsl: 'float map(vec3 p) { return sdBox(p, vec3(8.0, 0.1, 8.0)); }\nSurface skin(vec3 p, float id, inout vec3 n) { return surface(vec3(0.0, 0.0, 1.0), 1.0); }' }), both = async (y: number) => (await stillOf(() => [room(), wall(y), cards({ sheets: { oak: sheet() }, vary: 0, shade: 0, at: [[0, 0, -3]] })], { samples: { film: 8, least: 8 } })).at(79, 60)
+        near(await both(-3), await both(-3.001), 2)
+        expect((await both(-3))[2]!).toBeGreaterThan((await both(3))[2]! + 40)
+        // Its shadow is on the floor, away from the sun. With shade 0 there is none.
+        const top = { camera: { eye: [0, -0.5, 14] as const, target: [0, 0, -3] as const, lens: 100 } }, floor = await stillOf(() => [room()], { ...top, samples: { film: 8, least: 8 } }), shadow = await still([[-2, 0, -3]], { shade: 1 }, top), none = await still([[-2, 0, -3]], {}, top), dark = (s: { pixels: number[][] }, x0: number, x1: number) => s.pixels.filter((p, i) => i % 160 >= x0 && i % 160 < x1 && floor.pixels[i]![0]! - p[0]! > 10).length
+        expect(dark(shadow, 72, 100)).toBeGreaterThan(dark(none, 72, 100) + 20)
+        expect(dark(shadow, 30, 62) - dark(none, 30, 62)).toBeLessThan(8)
+        // Where the sun is hidden by a thing, or by the cards of another part, its shadow takes only what is left of it: no place is darker than with no sun.
+        const high: ShaderPart = { name: 'fence', kind: 'thing', bound: [[-5, -7, -3], [5, 7, 5]], glsl: 'float map(vec3 p) { return sdBox(p - vec3(-4.0, 0.0, 1.0), vec3(0.1, 6.0, 4.0)); }\nSurface skin(vec3 p, float id, inout vec3 n) { return surface(vec3(0.5), 1.0); }' }, tree = (shade: number, name: string, y = 0) => cards({ sheets: { oak: sheet() }, vary: 0, high: 4, season: 0.5, shade, name, at: [[-2, y, -3]] }), shot = (...parts: (() => ShaderPart)[]) => stillOf(() => [room(), ...parts.map((make) => make())], { ...top, samples: { film: 8, least: 8 } })
+        const [unlit, both_, one_, two_, lit_] = [await stillOf(() => [room({ day: '0.0' })], { ...top, samples: { film: 8, least: 8 } }), await shot(() => high, () => tree(1, 'cards')), await shot(() => tree(1, 'cards')), await shot(() => tree(1, 'cards'), () => tree(1, 'more', 0.02)), await shot(() => tree(0, 'cards'))]
+        const inShadow = one_.pixels.flatMap((p, i) => (i % 160 >= 80 && i % 160 < 100 && lit_.pixels[i]![0]! - p[0]! > 30 ? [i] : []))
+        expect(inShadow.length).toBeGreaterThan(20)
+        for (const i of inShadow) { for (const still_ of [both_, two_]) expect(still_.pixels[i]![0]!, String(i)).toBeGreaterThan(unlit.pixels[i]![0]! - 6); expect(two_.pixels[i]![0]!, String(i)).toBeLessThan(one_.pixels[i]![0]! + 8) }
+        // A lamp lights it, and the floor near it. In the haze it goes over into its color.
+        const lit = await still([[0, 0, -3]], { lamps: [{ at: [1.5, -1, -1], color: [6, 0, 0], reach: 4 }] }), plain = await still([[0, 0, -3]])
+        expect(lit.at(79, 60)[0]!).toBeGreaterThan(plain.at(79, 60)[0]! + 25)
+        expect(lit.at(95, 76)[0]!).toBeGreaterThan(plain.at(95, 76)[0]! + 20)
+        const fog = await still([[0, 0, -3]], {}, {}, room({ haze: 'vec4 air(Ray r, float t) { return vec4(0.0, 0.0, 0.9, 0.1); }' }))
+        expect(fog.at(79, 60)[2]!).toBeGreaterThan(200)
+        expect(fog.at(79, 60)[1]!).toBeLessThan(120)
+    }, 240_000)
+
+    it('has sheets of trees with all seven layers, and nothing at the edges of a cell', async () => {
+        const at = join(folder, 'trees')
+        await renderPlates(at, cards.trees({ kinds: ['apple', 'fir'] }).plates, { width: 896 })
+        for (const kind of ['apple', 'fir']) {
+            const { data, width, height, channels } = decode(await readFile(join(at, `trees-${kind}.png`)))
+            expect([width, height]).toEqual([896, 480])
+            const cover = (layer: number, tree: number, edge: boolean) => { let n = 0; for (let y = 0; y < 160; y++) for (let x = 0; x < 128; x++) if (data[((tree * 160 + y) * width + layer * 128 + x) * channels + 3]! > 20 && (!edge || x < 1 || x > 126)) n++; return n }
+            for (let tree = 0; tree < 3; tree++) for (let layer = 0; layer < 7; layer++) {
+                expect(cover(layer, tree, true), `${kind} ${layer}`).toBe(0)
+                if (kind === 'apple' || [0, 1, 3, 4].includes(layer)) expect(cover(layer, tree, false), `${kind} ${layer} ${tree}`).toBeGreaterThan(kind === 'fir' && layer === 4 ? 4 : layer === 6 ? 25 : 80)
+            }
+            // The color of a texel that is half there is as bright as that of one that is all there.
+            const means = [[30, 140], [240, 256]].map(([low, high]) => { let sum = 0, n = 0; for (let i = 0; i < width * height; i++) { const a = data[i * channels + 3]!, layer = Math.floor((i % width) / 128); if (a >= low! && a < high! && (kind === 'fir' ? layer === 3 : layer > 1 && layer < 5)) { sum += data[i * channels + 2]!; n++ } } return sum / Math.max(1, n) })
+            expect(means[0]! / means[1]!, kind).toBeGreaterThan(0.85)
+        }
+    }, 120_000)
 
     it('has numbers in glass that are read on each color, lit and not, by day and by night', async () => {
         const seen = (p: number[]) => { const [r, g, b] = p.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)); return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! }

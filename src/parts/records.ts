@@ -5,7 +5,7 @@
 
 export interface PartRecord {
     /** The export of `vizmatic/parts`. */
-    readonly name: 'studio' | 'stillWater' | 'farWorld' | 'block' | 'cellPanel' | 'thingGrid' | 'glass' | 'splinters' | 'sums' | 'castBell' | 'coatFigure' | 'woodSkin' | 'metalSkin' | 'hotMetal' | 'stoneSkin' | 'paperSkin' | 'burnEdge' | 'flyingDrops' | 'stream' | 'swarm' | 'dustPuffs' | 'smokeWisps' | 'lightShafts' | 'lensBurst' | 'overlay'
+    readonly name: 'studio' | 'stillWater' | 'farWorld' | 'cards' | 'block' | 'cellPanel' | 'thingGrid' | 'glass' | 'splinters' | 'sums' | 'castBell' | 'coatFigure' | 'woodSkin' | 'metalSkin' | 'hotMetal' | 'stoneSkin' | 'paperSkin' | 'burnEdge' | 'flyingDrops' | 'stream' | 'swarm' | 'dustPuffs' | 'smokeWisps' | 'lightShafts' | 'lensBurst' | 'overlay'
     readonly kind: 'world' | 'thing' | 'person' | 'skin' | 'air' | 'object'
     readonly group: string
     /** The version that it came with. */
@@ -65,6 +65,13 @@ export const PART_RECORDS: readonly PartRecord[] = [
         tags: 'many, thousands, million, crowd, field, grid, array, instances, bars, columns, skyline, city, vocabulary, tokens, servers, seats, shafts, trees, forest, orchard, true scale, how many, bar chart 3d, terrain, wave',
         notes: ['It has up to 2048 by 2048. With count as one number, the last row is not full.', 'A value is a number, a list, or a function of the time, the column, the row and the number. A function runs for each thing in each frame: give lists for what does not move.', 'shape can be GLSL with float shape(vec3 p). It can read high, lit, tone, seed and number of its thing.', 'A block or a person in up to 1024 places of its own is at: [...] of that part.', 'Far away a thing stands for its neighbors. Over 2,000 things, shadows have hard edges, which is fast.'],
         related: ['cellPanel', 'stateGrid', 'studio', 'farWorld', 'shader'], guide: ['parts', 'Very many things'],
+    },
+    {
+        ...OF_ALL, name: 'cards', kind: 'air', title: 'An orchard, in each season', call: "const trees = cards.trees({ kinds: ['apple', 'fir'] }) // renderPlates('plates', trees.plates) draws the sheets, one time.\nshader({ camera, parts: [farWorld({ light: day }), cards({ ...trees.from('plates'), at: cards.ring({ n: 366, radius: 24 }), season: (t) => t / 10 })] })",
+        summary: 'Up to 1,024 trees as pictures that turn to the eye, in the light and the haze of the world, from snow over blossom, leaves and fruit to red leaves: take it for an orchard, a wood, an alley, a year, a day for each tree.',
+        tags: 'trees, tree, orchard, forest, wood, alley, avenue, park, garden, grove, billboard, sprite, impostor, instances, many, seasons, year, spring, summer, autumn, fall, winter, snow, blossom, apples, leaves, birch, oak, fir, spruce, poplar, calendar, 365',
+        notes: ['cards.trees({ kinds }) is apple, oak, birch, poplar and fir. renderPlates draws a sheet in about 3 seconds, in a script of its own. The film lights it, so one sheet is for each hour and each season.', 'season is for all of them, for one card, or { snow, leaf, bloom, fruit, hue } by hand: 0 is winter, 0.25 blossom, 0.5 summer, 0.7 fruit, 0.85 red leaves.', 'cards.ring, cards.row and cards.grove make places. Each card has its own lean, trunk and width: vary: 0 is as on the sheet.', 'lamps are the lights of a part. They light the trees and what is near.', 'Their shadows are their pictures along the sun. They have no shadows on each other, and they are not in mirrors.', '1,024 cost as much as 366: a frame with a ring around the camera is about 0.2 s.'],
+        related: ['farWorld', 'hours', 'thingGrid', 'flyingDrops', 'coatFigure', 'shader'], guide: ['parts', 'Trees, and very many of them'],
     },
     {
         ...OF_ALL, name: 'glass', kind: 'air', title: 'Glass with light in it', call: "shader({ camera, parts: [studio({ light: 'evening' }), glass({ words: ['2.43'], at: { at: [0, 0, 0.4], size: [0.8, 0.2, 0.6], color: '#ff9a2e', lit: 1, fill: 0.7, word: '2.43' } })] })",

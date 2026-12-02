@@ -154,6 +154,11 @@ describe('what a picture was drawn from', () => {
         } finally { await rm(folder, { recursive: true, force: true }) }
     })
 
+    it('is another one than before half clear colors were right, so that it is drawn again', async () => {
+        const { plates } = await import('../catalog/examples/farWorld')
+        expect(await numberOf(plates['wood-dawn']!, 1280)).not.toBe('a0bdd756b032ceda')
+    })
+
     it('is as the library draws it for the example of the catalog: after a change, run pnpm catalog:update farWorld', async () => {
         const { plates } = await import('../catalog/examples/farWorld')
         expect(await renderPlates(new URL('../catalog/examples/plates/', import.meta.url), plates, { ...EXAMPLE_PLATES, draw: false })).toEqual([])

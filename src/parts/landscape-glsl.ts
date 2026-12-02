@@ -106,7 +106,8 @@ vec4 light(Ray ray) {
     return vec4(c, a);
 }`
 
-export const WOOD = `${COMMON}struct Leaf { bool hit; float z; vec3 n; float ao; float thin; vec3 tint; };
+/** A fir, for the wood and for cards. */
+export const FIR = `struct Leaf { bool hit; float z; vec3 n; float ao; float thin; vec3 tint; };
 /** A fir: whorls of boughs that hang and turn up at their tips, with needles as a torn edge. q is from its foot. */
 void fir(vec2 q, float H, float W, float seed, inout Leaf L) {
     float y = q.y / H; if (y < 0.0 || y > 1.02 || abs(q.x) > W * 2.2) return;
@@ -137,7 +138,9 @@ void fir(vec2 q, float H, float W, float seed, inout Leaf L) {
         }
     }
 }
-/** A broadleaf crown: clumps of leaves, with sky between them at the edges. */
+`
+
+export const WOOD = `${COMMON}${FIR}/** A broadleaf crown: clumps of leaves, with sky between them at the edges. */
 void leafy(vec2 q, float H, float W, float seed, inout Leaf L) {
     if (q.y < 0.0 || q.y > H * 1.08 || abs(q.x) > W * 1.35) return;
     vec4 big = tile(vec3(q * 0.55, seed)), mid = tile(vec3(q * 2.0, seed + 2.0)), fine_ = tile(vec3(q * 5.5, seed + 4.0)), dust_ = tile(vec3(q * 14.0, seed + 6.0)); float tear = 0.55 * big.x + 0.60 * mid.y + 0.70 * fine_.y + 0.35 * dust_.y, own = hash(vec2(seed, 8.5));
