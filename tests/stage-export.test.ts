@@ -13,7 +13,7 @@ import {
     segmentedBar, stateGrid, steps, surface,
     surroundingBox, svgPath, tag, tagTrack, terminal, tex, text, to, tokens, tree, typewriter, unitChart, vectorField, write, zone,
 } from '../src/stage/index'
-import { filmEncoderSettings, planRender, posterTime, renderFilmFrame, renderFilmGif, renderFilmSvg, renderFilmVideo, captionsToVtt } from '../src/stage/export'
+import { filmEncoderSettings, planRender, posterTime, renderFilmFrame, renderFilmFrames, renderFilmGif, renderFilmSheet, renderFilmSvg, renderFilmVideo, captionsToVtt } from '../src/stage/export'
 import { checkFilm, readingSeconds } from '../src/stage/check'
 import { compileFilm } from '../src/stage/stage'
 import { RasterPool, framesToJob, sameRasterJob } from '../src/stage/raster'
@@ -78,6 +78,32 @@ describe('film export', () => {
         const png = decode(await readFile(output.outputPath))
         expect([png.width, png.height]).toEqual([320, 180])
         expect(Array.from(png.data.subarray(0, 3))).toEqual([11, 12, 16])
+    })
+
+    it('writes a PNG with no background whose half clear colors are those of the film', async () => {
+        const directory = await tempDirectory(), clear = film({ width: 160, height: 90, background: null, bloom: 0 }, (s) => { for (const [x, a] of [[-40, 1], [0, 0.5], [40, 0.1]] as const) s.add(rect(30, 60, { fill: `rgba(188, 148, 218, ${a})`, stroke: null }).at(x, 0)); s.wait(1) })
+        const read = async (path: string, from = 0) => { const { data, width } = decode(await readFile(path)); return [40, 80, 120, 10].map((x) => [...data.subarray(((45 + from) * width + x + from) * 4, ((45 + from) * width + x + from) * 4 + 4)]) }, close = (found: number[][]) => {
+            expect(found[0]).toEqual([188, 148, 218, 255])
+            for (const [k, by] of [[1, 2], [2, 8]] as const) [188, 148, 218].forEach((v, c) => expect(Math.abs(found[k]![c]! - v), `${k} ${c}`).toBeLessThanOrEqual(by))
+            expect(found.slice(1).map((c) => c[3])).toEqual([128, 26, 0])
+        }
+        close(await read((await renderFilmFrame(clear, 0.5, join(directory, 'one.png'), { dither: false })).outputPath))
+        close(await read((await renderFilmFrames(clear, [0.5], join(directory, 'many-'), { dither: false }))[0]!))
+        // The first tile of a sheet is 4 pixels from its corner.
+        close(await read((await renderFilmSheet(clear, [0.5], join(directory, 'sheet.png'), { width: 160, dither: false })).outputPath, 4))
+    })
+
+    it('keeps the hue and the cover of a half clear color that has bloom over it', async () => {
+        const directory = await tempDirectory(), at = async (background: string | null, bloom?: number) => {
+            const build = film({ width: 160, height: 90, background, ...(bloom === undefined ? {} : { bloom }) }, (s) => { s.add(rect(60, 60, { fill: 'rgba(255, 131, 69, 0.5)', stroke: null })); s.wait(1) }), { data, width } = decode(await readFile((await renderFilmFrame(build, 0.5, join(directory, `${background}-${bloom}.png`), { dither: false })).outputPath))
+            return [...data.subarray((45 * width + 80) * 4, (45 * width + 80) * 4 + 4)]
+        }
+        for (const bloom of [undefined, 0.4, 1]) {
+            // Over black, a film shows how much of each color there is.
+            const found = await at(null, bloom), black = (await at('#000000', bloom)).slice(0, 3), most = Math.max(128, ...black)
+            black.forEach((v, k) => expect(Math.abs(found[k]! - v * 255 / most), `${bloom} ${k} ${found} ${black}`).toBeLessThanOrEqual(4))
+            expect(found[3]).toBe(128)
+        }
     })
 
     it('honors a look at compile time', async () => {
