@@ -5,7 +5,7 @@
 
 export interface PartRecord {
     /** The export of `vizmatic/parts`. */
-    readonly name: 'studio' | 'stillWater' | 'farWorld' | 'cards' | 'block' | 'cellPanel' | 'thingGrid' | 'glass' | 'splinters' | 'sums' | 'castBell' | 'coatFigure' | 'woodSkin' | 'metalSkin' | 'hotMetal' | 'stoneSkin' | 'paperSkin' | 'burnEdge' | 'flyingDrops' | 'stream' | 'swarm' | 'dustPuffs' | 'smokeWisps' | 'lightShafts' | 'lensBurst' | 'overlay'
+    readonly name: 'studio' | 'stillWater' | 'farWorld' | 'cards' | 'block' | 'cellPanel' | 'thingGrid' | 'signs' | 'glass' | 'splinters' | 'sums' | 'castBell' | 'coatFigure' | 'woodSkin' | 'metalSkin' | 'hotMetal' | 'stoneSkin' | 'paperSkin' | 'burnEdge' | 'flyingDrops' | 'stream' | 'swarm' | 'dustPuffs' | 'smokeWisps' | 'lightShafts' | 'lensBurst' | 'overlay'
     readonly kind: 'world' | 'thing' | 'person' | 'skin' | 'air' | 'object'
     readonly group: string
     /** The version that it came with. */
@@ -72,6 +72,13 @@ export const PART_RECORDS: readonly PartRecord[] = [
         tags: 'trees, tree, orchard, forest, wood, alley, avenue, park, garden, grove, billboard, sprite, impostor, instances, many, seasons, year, spring, summer, autumn, fall, winter, snow, blossom, apples, leaves, birch, oak, fir, spruce, poplar, calendar, 365',
         notes: ['cards.trees({ kinds }) is apple, oak, birch, poplar and fir. renderPlates draws a sheet in about 3 seconds, in a script of its own. The film lights it, so one sheet is for each hour and each season.', 'season is for all of them, for one card, or { snow, leaf, bloom, fruit, hue } by hand: 0 is winter, 0.25 blossom, 0.5 summer, 0.7 fruit, 0.85 red leaves.', 'cards.ring, cards.row and cards.grove make places. Each card has its own lean, trunk and width: vary: 0 is as on the sheet.', 'lamps are the lights of a part. They light the trees and what is near.', 'Their shadows are their pictures along the sun. They have no shadows on each other, and they are not in mirrors.', '1,024 cost as much as 366: a frame with a ring around the camera is about 0.2 s.'],
         related: ['farWorld', 'hours', 'thingGrid', 'flyingDrops', 'coatFigure', 'shader'], guide: ['parts', 'Trees, and very many of them'],
+    },
+    {
+        ...OF_ALL, name: 'signs', kind: 'thing', title: 'A calendar on a wooden board', call: "shader({ camera, parts: [studio(), signs({ words: ['MAY'], at: { at: [0, 0, 0.4], word: 'MAY' } })] })",
+        summary: 'Place up to 256 labeled boxes, sheets, balls or posts in one scene. Matching signs share a letter size.',
+        tags: 'signs, labels, tags, calendar, tickets, check, cross, enamel, paper, board',
+        notes: ['List every word and second line in words.', 'Use a function of time for at to move signs or draw marks. Keep each sign at the same array index for motion blur.'],
+        related: ['block', 'glass', 'shader'], guide: ['parts', 'Signs'],
     },
     {
         ...OF_ALL, name: 'glass', kind: 'air', title: 'Glass with light in it', call: "shader({ camera, parts: [studio({ light: 'evening' }), glass({ words: ['2.43'], at: { at: [0, 0, 0.4], size: [0.8, 0.2, 0.6], color: '#ff9a2e', lit: 1, fill: 0.7, word: '2.43' } })] })",

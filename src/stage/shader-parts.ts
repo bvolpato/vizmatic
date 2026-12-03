@@ -95,8 +95,10 @@ const HOOKS: Record<PartKind, Readonly<Record<string, { returns: string; takes: 
     tool: {},
 }
 /** The hooks of air that are found by all of their text. */
-const taking = (name: string, ...types: string[]): RegExp => new RegExp(`\\bvec3\\s+${name}\\s*\\(\\s*${types.map((type) => `(?:(?:const|in|highp|mediump|lowp)\\s+)*${type}\\s+\\w+`).join('\\s*,\\s*')}\\s*\\)`)
-const OF_AIR = { clear: taking('clear', 'Ray', 'float'), glowOn: taking('glowOn', 'vec3', 'vec3') } as const
+const taking = (result: 'float' | 'vec3', name: string, ...types: string[]): RegExp => new RegExp(`\\b${result}\\s+${name}\\s*\\(\\s*${types.map((type) => `(?:(?:const|in|highp|mediump|lowp)\\s+)*${type}\\s+\\w+`).join('\\s*,\\s*')}\\s*\\)`)
+const OF_AIR = { clear: taking('vec3', 'clear', 'Ray', 'float'), glowOn: taking('vec3', 'glowOn', 'vec3', 'vec3') } as const
+/** What a thing with a formula can say of its shadows: how much of a light it hides from a ray, and how dark it is near it. They came later, so they are found by all of their text. */
+const SHADOW_RAY = taking('float', 'shadowRay', 'Ray', 'float', 'float'), DARK_NEAR = taking('float', 'darkNear', 'vec3', 'vec3', 'float')
 /** Words that have a meaning in GLSL or in each part, so they cannot be private. */
 const RESERVED = new Set(`attribute const uniform varying layout centroid flat smooth break continue do for while switch case default if else in out inout float int uint void bool true false invariant discard return struct precision lowp mediump highp sampler2D sampler3D samplerCube
     mat2 mat3 mat4 mat2x2 mat2x3 mat2x4 mat3x2 mat3x3 mat3x4 mat4x2 mat4x3 mat4x4 vec2 vec3 vec4 ivec2 ivec3 ivec4 uvec2 uvec3 uvec4 bvec2 bvec3 bvec4 main time size Ray Hit Surface Window nth away toEye here`.split(/\s+/))
@@ -626,13 +628,16 @@ float vzMine_near(vec3 p) { return near(vzMineTo(p)) / vzMineScale(); }`
 const float = (value: number): string => { const text = String(value); return /[.e]/.test(text) ? text : `${text}.0` }
 const vec3 = (value: Vec3): string => `vec3(${value.map(float).join(', ')})`
 
+/** Can it be dark near it? */
+const darkens = ({ part, found }: Placed): boolean => found.has('map') || found.has('shadowMap') || found.has('meet') && DARK_NEAR.test(uncommented(part.glsl))
+
 /** The functions of one thing that look at all of its places. */
 function thing(one: Placed, asks: boolean): string {
     const { part, id: X, found, places, number } = one, count = places ? (places.texture ? `${X}vzMany()` : `${X}vzRow0Count`) : '1'
     const row = (k: number, i = 'i') => (places!.texture ? `texelFetch(${X}vzRows, ivec2((${i} * ${places!.rows} + ${k}) % 1024, (${i} * ${places!.rows} + ${k}) / 1024), 0)` : `${X}vzRow${k}[${i}]`)
     const room = `${X}vzRoom`, corner = (side: 0 | 1, g: string) => (places?.texture ? `texelFetch(${X}vzRows, ivec2((${room} * ${places.rows} + 2 * (${g}) + ${side}) % 1024, (${room} * ${places.rows} + 2 * (${g}) + ${side}) / 1024), 0).xyz` : `${X}vz${side === 0 ? 'Low' : 'High'}[${g}].xyz`)
     const own = part.bounds === undefined ? (typeof part.bound === 'number' ? [vec3([-part.bound, -part.bound, -part.bound]), vec3([part.bound, part.bound, part.bound])] : (part.bound as Box).map(vec3)) : [`${row(3)}.xyz`, `${row(4)}.xyz`]
-    const maps = found.has('map'), map = `${X}map(q)${found.get('map') === 'vec2' ? '.x' : ''}`, block = found.has('shadowMap') ? `${X}shadowMap(q)` : map
+    const darks = darkens(one) && !found.has('map') && !found.has('shadowMap'), maps = found.has('map'), map = `${X}map(q)${found.get('map') === 'vec2' ? '.x' : ''}`, block = found.has('shadowMap') ? `${X}shadowMap(q)` : map
     const ball = places ? row(2) : (() => { const b = typeof part.bound === 'number' ? { c: [0, 0, 0] as Vec3, r: part.bound } : { c: [0, 1, 2].map((k) => ((part.bound as Box)[0][k]! + (part.bound as Box)[1][k]!) / 2) as unknown as Vec3, r: Math.hypot(...[0, 1, 2].map((k) => ((part.bound as Box)[1][k]! - (part.bound as Box)[0][k]!) / 2)) }; return `vec4(${b.c.map(float).join(', ')}, ${float(b.r)})` })()
     /** A loop over the places. `skip` says if a box, from low_ to high_, has nothing for it. */
     const loop = (say: string, skip = 'false') => (places?.many || places?.texture
@@ -696,7 +701,7 @@ ${maps ? `vec3 ${X}vzNormal(vec3 p, float t, int i) {
     e = min(e, far / s);
     if (a >= e) return 1.0;
     ${X}vzSet(i);
-${maps || found.has('shadowMap') ? `    float least = (e - a) * 0.02, t = a + least * (0.2 + 0.8 * random(8, 5)), o = 1.0;
+${SHADOW_RAY.test(uncommented(part.glsl)) ? `    return 1.0 - clamp(${X}shadowRay(r, e, soft), 0.0, 1.0);` : maps || found.has('shadowMap') ? `    float least = (e - a) * 0.02, t = a + least * (0.2 + 0.8 * random(8, 5)), o = 1.0;
     for (int k = 0; k < 36 && t < e; k++) {
         vec3 q = r.origin + r.direction * t;
         float d = ${block};
@@ -720,13 +725,23 @@ ${maps || found.has('shadowMap') ? `float ${X}vzDarkOne(vec3 p, vec3 n, float re
 }
 float ${X}vzDark(vec3 p, vec3 n, float reach) { float dark = 0.0; ${loop(`dark = max(dark, ${X}vzDarkOne(p, n, reach, i));`, 'length(max(max(low_ - p, p - high_), 0.0)) > reach')} return dark; }
 float ${X}vzNear(vec3 p, float most) { ${loop(`vec4 b = ${ball}; if (distance(p, b.xyz) - b.w < most) { vec3 q = ${X}vzTo(p, i), low = ${own[0]}, high = ${own[1]}; float s = ${X}vzScale(i), far = length(max(max(low - q, q - high), 0.0)) * s; if (far < most) { ${X}vzSet(i); most = min(most, max(far, ${block} * s)); } }`, 'length(max(max(low_ - p, p - high_), 0.0)) > most')} return most; }
+` : ''}${darks ? `float ${X}vzDarkOne(vec3 p, vec3 n, float reach, int i) {
+    vec4 b = ${ball};
+    if (distance(p, b.xyz) >= b.w + reach) return 0.0;
+    vec3 o = ${X}vzTo(p, i), low = ${own[0]}, high = ${own[1]};
+    float far = reach / ${X}vzScale(i);
+    if (length(max(max(low - o, o - high), 0.0)) >= far) return 0.0;
+    ${X}vzSet(i);
+    return ${X}darkNear(o, ${X}vzIn(n, i), far);
+}
+float ${X}vzDark(vec3 p, vec3 n, float reach) { float dark = 0.0; ${loop(`dark = max(dark, ${X}vzDarkOne(p, n, reach, i));`, 'length(max(max(low_ - p, p - high_), 0.0)) > reach')} return dark; }
 ` : ''}${found.has('glowOn') ? `vec3 ${X}vzGlow(vec3 p, vec3 n) { vec3 c = vec3(0.0); ${loop(`${X}vzSet(i); ${asks ? `vzWho = ${number}; vzWhich = i; ` : ''}here = p; c += ${X}glowOn(${X}vzTo(p, i), ${X}vzIn(n, i));`)} ${asks ? 'vzWho = -1; ' : ''}return c; }
 ` : ''}bool ${X}is(Hit h) { return h.found && int(h.id / ${float(ID_PART)}) == ${number}; }`
 }
 
 function composer(all: readonly Placed[], world: Placed, has: { lamps: boolean; seen: boolean; asks: boolean; wears: boolean; beyond: boolean }): string {
     const things = all.filter(({ part }) => part.kind === 'thing'), airs = all.filter(({ part, found }) => part.kind === 'air' && found.has('through')), airHas = ({ part }: Placed, hook: keyof typeof OF_AIR) => OF_AIR[hook].test(uncommented(part.glsl)), colored = airs.some((one) => airHas(one, 'clear')), W = world.id, can = (hook: string) => world.found.has(hook), soft = float(world.part.soft ?? 0.02), reach = float(world.part.reach ?? 0.3), lift = float(0.1 * (world.part.reach ?? 0.3))
-    const shape = things.filter(({ found }) => found.has('map') || found.has('shadowMap'))
+    const shape = things.filter(({ found }) => found.has('map') || found.has('shadowMap')), dark = things.filter(darkens)
     const foot = can('meet') && can('skin') && shape.length > 0
     const pick = (say: (one: Placed) => string) => things.map((one) => `if (k == ${one.number}) { ${say(one)} }`).join('\n    else ')
     const glows = airs.filter((one) => airHas(one, 'glowOn')).map(({ id }) => `${id}glowOn`)
@@ -741,7 +756,7 @@ float vzMineScale() { int k = vzWho, i = vzWhich; float s = 1.0; ${pick(({ id })
 float open(vec3 p, vec3 l) { return open(p, l, 1e3, ${soft}); }
 // The thing that hides the most counts, so that many of them together are not black.
 float vzLeft(float dark) { return clamp(exp(-1.15 * dark) * 1.02, 0.0, 1.0); }
-float contact(vec3 p, vec3 n, float reach) { float dark = 0.0; ${shape.map(({ id }) => `dark = max(dark, ${id}vzDark(p, n, reach));`).join(' ')} ${has.asks ? 'vzBack(); ' : ''}return vzLeft(dark); }
+float contact(vec3 p, vec3 n, float reach) { float dark = 0.0; ${dark.map(({ id }) => `dark = max(dark, ${id}vzDark(p, n, reach));`).join(' ')} ${has.asks ? 'vzBack(); ' : ''}return vzLeft(dark); }
 float contact(vec3 p, vec3 n) { return contact(p, n, ${reach}); }
 float near(vec3 p) { float d = 1.0; ${shape.map(({ id }) => `d = ${id}vzNear(p, d);`).join(' ')} ${has.asks ? 'vzBack(); ' : ''}return d; }
 int vzSlot(Hit h) { return int(mod(h.id, ${float(ID_PART)}) / ${float(ID_PLACE)}); }

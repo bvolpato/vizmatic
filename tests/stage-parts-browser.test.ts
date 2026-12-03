@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { decode } from 'fast-png'
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { block, burnEdge, cards, castBell, cellPanel, coatFigure, dustPuffs, farWorld, flyingDrops, glass, hotMetal, lensBurst, lightShafts, metalSkin, overlay, paperSkin, smokeWisps, splinters, stillWater, stoneSkin, studio, thingGrid, woodSkin, type CardsOptions, type GlassOptions } from '../src/parts'
+import { block, burnEdge, cards, castBell, cellPanel, coatFigure, dustPuffs, farWorld, flyingDrops, glass, hotMetal, lensBurst, lightShafts, metalSkin, overlay, paperSkin, signs, smokeWisps, splinters, stillWater, stoneSkin, studio, thingGrid, woodSkin, type CardsOptions, type GlassOptions, type Sign, type SignsOptions } from '../src/parts'
 import { cellColor, compileFilm, film, group, hours, letters, linearColor, rect, shader, type ShaderOptions, type ShaderPart } from '../src/stage'
 import { renderFilmFrame } from '../src/stage/export'
 import { renderPlates } from '../src/stage/plates'
@@ -1000,6 +1000,84 @@ describe.runIf(process.env.VIZMATIC_BROWSER_TESTS === '1')('parts in a browser',
             expect(means[0]! / means[1]!, kind).toBeGreaterThan(0.85)
         }
     }, 120_000)
+
+    it('has signs: many things in order, with a front, a mark, a light, a shadow, and the blur of the shutter', async () => {
+        const room = (light = '0.3', day = '0.7'): ShaderPart => ({ name: 'room', kind: 'world', reach: 0.5, glsl: `vec3 env(vec3 p, vec3 d, float rough) { return vec3(0.0); }\nvec3 toSun(vec3 p) { return normalize(vec3(-1.0, -0.4, 1.0)); }\nvec3 sun(vec3 p) { return vec3(${day}); }\nvec3 fill(vec3 p, vec3 n) { return vec3(${light}); }\nfloat meet(Ray r) { return r.direction.z < -1e-5 ? (-3.0 - r.origin.z) / r.direction.z : -1.0; }\nSurface skin(vec3 p, float t, inout vec3 n) { return surface(vec3(0.8), 1.0); }` })
+        const view = { samples: { film: 16, least: 16 } } as const, of = (at: SignsOptions['at'], more: Partial<SignsOptions> = {}, picture: Partial<ShaderOptions> = {}, world = room(), time = 1) => stillOf(() => [world, signs({ material: 'plain', color: '#c02020', at, ...more })], { ...view, ...picture }, time), bare = await stillOf(() => [room()], view), off = (p: readonly number[], q: readonly number[]) => Math.max(...p.map((v, k) => Math.abs(v - q[k]!)))
+        const on = (s: { pixels: number[][] }, than = bare) => s.pixels.flatMap((p, i) => (off(p, than.pixels[i]!) > 14 ? [i] : [])), wide = (s: { pixels: number[][] }) => { const xs = on(s).filter((i) => Math.floor(i / 160) === 45).map((i) => i % 160); return xs.length ? Math.max(...xs) - Math.min(...xs) + 1 : 0 }
+        // 10 pixels are 1 unit at the middle of the stage.
+        expect(Math.abs(wide(await of({ at: [0, 0, 0], size: [6, 0.2, 2] })) - 60)).toBeLessThan(4)
+        expect(Math.abs(wide(await of({ at: [0, 0, 0], size: [6, 0.2, 2], turn: Math.PI / 3 })) - 31)).toBeLessThan(6)
+        expect(Math.abs(wide(await of({ at: [0, 0, 0], size: [4, 4, 4], form: 'ball' })) - 41)).toBeLessThan(4)
+        expect(Math.abs(wide(await of({ at: [0, 0, 0], size: [2, 2, 6], form: 'post' })) - 20)).toBeLessThan(4)
+        // A sheet with no thickness, and one that is bent, which is as wide, and is nearer to the eye at no place.
+        const sheet = await of({ at: [0, 0, 0], size: [6, 0, 2], form: 'sheet' }), bent = await of({ at: [0, 0, 0], size: [6, 0, 2], form: 'sheet', bend: 1 })
+        expect(Math.abs(wide(sheet) - 60)).toBeLessThan(4)
+        expect(wide(bent)).toBeLessThan(wide(sheet))
+        expect(off(bent.at(55, 45), bent.at(105, 45))).toBeGreaterThan(20)
+        expect(off(sheet.at(55, 45), sheet.at(105, 45))).toBeLessThan(6)
+        // The front has the word and the back does not.
+        const dark = (s: { pixels: number[][] }) => s.pixels.filter((p, i) => i % 160 > 52 && i % 160 < 108 && i > 160 * 37 && i < 160 * 53 && Math.max(...p) < 70).length, tag = (more: object) => of({ at: [0, 0, 0], size: [6, 0.2, 2], word: 'HHH', ...more }, { words: ['HHH'], color: '#f0f0f0' })
+        expect(dark(await tag({}))).toBeGreaterThan(60)
+        expect(dark(await tag({ turn: Math.PI }))).toBeLessThan(4)
+        // A mark is drawn from 0 to 1.
+        const green = (s: { pixels: number[][] }) => s.pixels.filter(([r, g, b]) => g! > 1.5 * r! && g! > 1.4 * b! && g! > 40).length, marked = async (v: number) => green(await of({ at: [0, 0, 0], size: [6, 0.2, 3], mark: 'check', marked: v }, { color: '#f0f0f0' }))
+        const [m0, m1, m2] = [await marked(0), await marked(0.4), await marked(1)]
+        expect(m0).toBe(0)
+        expect(m1).toBeGreaterThan(3)
+        expect(m2).toBeGreaterThan(m1 + 5)
+        // It gives light, and half of one is half there.
+        expect((await of({ at: [0, 0, 0], size: [6, 0.2, 2], lit: 3 })).at(80, 45)[0]!).toBeGreaterThan((await of({ at: [0, 0, 0], size: [6, 0.2, 2] })).at(80, 45)[0]! + 40)
+        const [full, half] = [await of({ at: [0, 0, 0], size: [6, 0.2, 6] }), await of({ at: [0, 0, 0], size: [6, 0.2, 6], show: 0.5 })], middle = (s: { pixels: number[][] }) => { let sum = 0; for (let y = 25; y < 65; y++) for (let x = 60; x < 100; x++) sum += s.pixels[y * 160 + x]![2]!; return sum / 1600 }
+        expect(Math.abs(middle(half) - (middle(full) + middle(bare)) / 2)).toBeLessThan(22)
+        expect(Math.abs(middle(full) - middle(bare))).toBeGreaterThan(60)
+        // The near one is in front. Very many of them are as the same ones in four parts, with their shadows.
+        const pair = (a: Sign, b: Sign) => of([a, b]), near_ = { at: [0, -1, 0], size: [3, 0.1, 3], color: '#2020c0' } as const, far_ = { at: [0, 1, 0], size: [6, 0.1, 6] } as const
+        for (const s of [await pair(near_, far_), await pair(far_, near_)]) { expect(s.at(80, 45)[2]!).toBeGreaterThan(s.at(80, 45)[0]! + 40); expect(s.at(102, 45)[0]!).toBeGreaterThan(s.at(102, 45)[2]! + 40) }
+        const rnd = (n: number) => { const x = Math.sin(n * 12.9898) * 43758.5453; return x - Math.floor(x) }, many: Sign[] = Array.from({ length: 80 }, (_, i) => ({ at: [14 * rnd(i) - 7, 6 * rnd(i + 99) - 2, 7 * rnd(i + 199) - 3], size: [0.5 + rnd(i + 5), 0.1, 0.4 + rnd(i + 6)], turn: 6 * rnd(i + 7), roll: 6 * rnd(i + 8), color: i % 2 ? '#30a050' : '#c02020', form: (['box', 'sheet', 'ball', 'post'] as const)[i % 4], ...(i % 4 === 2 ? { size: [0.6, 0.6, 0.6] as const } : i % 4 === 3 ? { size: [0.2, 0.2, 1] as const } : {}) }))
+        const one = await of(many), four = await stillOf(() => [room(), ...[0, 1, 2, 3].map((k) => signs({ material: 'plain', name: `part${k}`, at: many.filter((_, i) => i % 4 === k) }))], view)
+        expect(on(one).length).toBeGreaterThan(2500)
+        expect(one.pixels.filter((p, i) => off(p, four.pixels[i]!) > 30).length).toBeLessThan(0.02 * on(one).length)
+        // Its shadow is on the floor away from the sun, with a soft edge, and it is dark where it stands.
+        const top = { camera: { eye: [0, -0.5, 14] as const, target: [0, 0, -3] as const, lens: 100 } }, floor = await stillOf(() => [room()], { ...view, ...top }), hung = await of({ at: [-3, 0, 0], size: [2, 2, 0.1] }, {}, top), stood = await of({ at: [0, 0, -2.5], size: [1, 1, 1] }, {}, { ...top }, room('0.3', '0.0')), flat = await stillOf(() => [room('0.3', '0.0')], { ...view, ...top }), fall = hung.pixels.map((p, i) => floor.pixels[i]![0]! - p[0]!)
+        expect(fall.filter((v, i) => v > 30 && i % 160 > 76 && i % 160 < 100).length).toBeGreaterThan(40)
+        expect(fall.filter((v, i) => v > 6 && v < 28 && i % 160 > 70 && i % 160 < 106).length).toBeGreaterThan(8)
+        const faded = await of({ at: [0, 0, -2.5], size: [1, 1, 1], show: 0.001 }, {}, top, room('0.3', '0.0'))
+        expect(Math.abs(flat.at(84, 45)[0]! - faded.at(84, 45)[0]!)).toBeLessThan(3)
+        expect(flat.at(84, 45)[0]! - stood.at(84, 45)[0]!).toBeGreaterThan(5)
+        expect(Math.abs(flat.at(120, 45)[0]! - stood.at(120, 45)[0]!)).toBeLessThan(3)
+        // What moves has the blur of the shutter, also where it only turns, and what does not move has none.
+        const moving = (at: (t: number) => Sign, shutter: number) => of(at, {}, { shutter, samples: { film: 32, least: 32 } }), soft = (s: { pixels: number[][] }) => s.pixels.filter((p, i) => { const d = off(p, bare.pixels[i]!); return d > 12 && d < 90 }).length, fly = (t: number): Sign => ({ at: [30 * (t - 1), 0, 0], size: [2, 0.2, 2] }), spin = (t: number): Sign => ({ at: [0, 0, 0], size: [8, 0.2, 1], roll: 12 * (t - 1) }), still_ = (): Sign => ({ at: [0, 0, 0], size: [2, 0.2, 2] })
+        expect(soft(await moving(fly, 1 / 30))).toBeGreaterThan(soft(await moving(fly, 0)) + 100)
+        expect(soft(await moving(spin, 1 / 30))).toBeGreaterThan(soft(await moving(spin, 0)) + 60)
+        expect(soft(await moving(still_, 1 / 30))).toBeLessThan(soft(await moving(still_, 0)) + 12)
+    }, 300_000)
+
+    it('has words on signs that are read in the sun, in the shade and in the light of a lamp', async () => {
+        const seen = (p: number[]) => { const [r, g, b] = p.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)); return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! }
+        const of = async (more: Partial<SignsOptions>, [day, fill, lamp]: readonly [string, string, number], word = 'HH') => {
+            const world: ShaderPart = { name: 'room', kind: 'world', reach: 0.001, glsl: `vec3 env(vec3 p, vec3 d, float rough) { return vec3(${fill}); }\nvec3 toSun(vec3 p) { return normalize(vec3(-0.5, -1.0, 0.7)); }\nvec3 sun(vec3 p) { return vec3(${day}); }\nvec3 fill(vec3 p, vec3 n) { return vec3(${fill}); }` }, lights: ShaderPart[] = lamp > 0 ? [{ name: 'lamp', kind: 'tool', glsl: '', lights: [{ at: [1, -5, 3], color: [lamp, 0.62 * lamp, 0.26 * lamp], reach: 12 }] }] : []
+            return (await stillOf(() => [world, ...lights, signs({ words: ['HH'], at: { at: [0, 0, 0], size: [14, 0.3, 8], word, cap: 6 }, ...more })], { samples: { film: 16, least: 16 }, tone: 'film' })).pixels.map(seen)
+        }
+        // Where the ink is, and what is right beside it, from a picture of a lit sign with it and one with none.
+        const plain = ['0.0', '1.0', 0] as const, [inked, blank] = [await of({ ink: '#000000', material: 'plain' }, plain), await of({ material: 'plain' }, plain, '')], gone = inked.map((v, i) => 1 - v / Math.max(blank[i]!, 1e-3)), ink: number[] = [], beside: number[] = []
+        gone.forEach((_, i) => { const x = i % 160, y = Math.floor(i / 160); if (y < 12 || y > 77 || x < 20 || x > 139) return; if ([0, 1, -1, 160, -160].every((d) => gone[i + d]! > 0.8)) ink.push(i); else if ([0, 1, -1, 160, -160].every((d) => Math.abs(gone[i + d]!) < 0.04) && [4, -4, 640, -640].some((d) => gone[i + d]! > 0.8)) beside.push(i) })
+        expect([ink.length, beside.length].map((n) => n > 80)).toEqual([true, true])
+        const mean = (all: number[], list: number[]) => list.reduce((sum, i) => sum + all[i]!, 0) / list.length, ratio = (all: number[]) => { const [a, b] = [mean(all, ink) + 0.05, mean(all, beside) + 0.05]; return Math.max(a / b, b / a) }
+        const scenes = [
+            ['sun', ['2.4', '0.45', 0]],
+            ['shade', ['0.0', '0.30', 0]],
+            ['lamp', ['0.05', '0.05', 2.2]],
+            ['near lamp', ['0.02', '0.03', 6]],
+        ] as const
+        for (const [where, light] of scenes) {
+            for (const material of ['paper', 'enamel', 'wood', 'slate', 'metal', 'plain'] as const) {
+                const measured = ratio(await of({ material }, light))
+                const minimum = material === 'paper' && where === 'sun' ? 7 : 4.5
+                expect.soft(measured, material + ' in ' + where).toBeGreaterThan(minimum)
+            }
+        }
+    }, 300_000)
 
     it('has numbers in glass that are read on each color, lit and not, by day and by night', async () => {
         const seen = (p: number[]) => { const [r, g, b] = p.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)); return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! }

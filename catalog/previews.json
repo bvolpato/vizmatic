@@ -293,6 +293,7 @@
     "shift": {"source":"ad2e17efb343164a","time":1.4,"picture":"3fce3dfbcfd8ef54","cost":null},
     "shockwave": {"source":"2333c7a9759597e2","time":0.6,"picture":"5104b2fa34fb68d1","cost":{"seconds":0.22,"by":"cpu","on":"Apple M5 Max, one thread, with other load"}},
     "shots": {"source":"b8fc8dd97a1b0091","time":1.6,"picture":"f1b52df3ee0b2434","cost":null},
+    "signs": {"source":"89803c575776599a","time":2,"picture":"548bd048ea7af6b0","cost":null},
     "sky": {"source":"21895d2bb7a1df83","time":1.6,"picture":"e9be76b7b4f4f47c","cost":{"seconds":0.29,"by":"cpu","on":"Apple M5 Max, one thread, with other load"}},
     "slideIn": {"source":"fd865b04ae12a89b","time":0.35,"picture":"83a3273c3abc1193","cost":null},
     "slideOut": {"source":"49c2bfe358d5c5dc","time":0.7,"picture":"b733cc3aaa1e095b","cost":null},

@@ -39,6 +39,7 @@ Import them from `vizmatic/parts`. `vizmatic objects` lists them, with `--json` 
 | `cards({ sheets, at, season, lamps, high, vary, ... })` | [Trees, and very many of them](#trees-and-very-many-of-them): an orchard, a wood, an alley, in each season. |
 | `cellPanel({ values, cols, kind, width, at, ... })` | [Numbers as cells](#numbers-as-cells): lights behind glass, tiles, or print. |
 | `thingGrid({ count, pitch, shape, high, lit, tone, there, ... })` | [Very many of one thing](#very-many-things) in rows and columns, each in its own state. |
+| `signs({ words, at, ... })` | [Signs](#signs) place labeled tags, plates, balls and posts in a scene. |
 | `glass({ shape, at, size, color, words, ... })` | [Glass](#glass): plates, blocks and rings with light in them. |
 | `splinters({ of, at, crack, back, many, from, floor, ... })` | A piece of [glass](#glass) that breaks into pieces of itself, and comes back. |
 | `sums({ unit, at, deep, ... })` | [Arithmetic that one sees](#arithmetic-that-one-sees): areas, lengths and levels with the size of their numbers. |
@@ -137,6 +138,35 @@ export default film({ bloom: 0 }, (s) => {
 - `high`, `lit`, `tone` and `there` are a number, a list, or a function of the time, the column, the row and the number. A function runs for each thing in each frame, so give lists for what does not move.
 - `tone` goes from the first of the `colors` to the last one. `there` grows a thing out of its place, and 0 is none.
 - `shape` is `'box'`, `'post'`, `'dome'`, or GLSL with `float shape(vec3 p)` and, if you want, `Surface made(vec3 p, inout vec3 n)`. They can read `high`, `lit`, `tone`, `seed` and `number` of their thing. Keep it in its cell.
+
+## Signs
+
+Use `signs` for up to 256 labeled objects in a shader. List every possible `word` and second `line` in `words`. Each position is the center of a sign. The front faces the negative y axis.
+
+```ts
+import { film, shader } from 'vizmatic/stage'
+import { signs, studio } from 'vizmatic/parts'
+
+export default film({}, (s) => {
+    s.add(shader({
+        camera: { eye: [0, -2, 0.6], target: [0, 0, 0.5] },
+        parts: [studio(), signs({
+            words: ['MAY', 'SEPTEMBER'], size: [0.8, 0.03, 0.32],
+            at: [
+                { at: [-0.45, 0, 0.5], word: 'MAY' },
+                { at: [0.45, 0, 0.5], word: 'SEPTEMBER' },
+            ],
+        })],
+    }))
+    s.wait(2)
+})
+```
+
+By default, signs with the same form, size and number of lines share a letter height before scaling. Hidden signs (`show: 0`) still count. A mark can shrink the text beside it. Use `same: false` to fit each sign separately or `cap` to set the capital height of one word.
+
+Specify `size` as width, depth and height. Choose `box`, `sheet`, `ball` or `post` for `form`. A sheet can `bend`. A ball or post uses its width as its diameter. Materials include `paper`, `enamel`, `wood`, `slate`, `metal` and `plain`. If you override `color` or `ink`, check the contrast under your scene lighting.
+
+To animate signs, pass a function of time to `at`. Keep each sign at the same array index so the shutter follows its motion. Set `mark` to `'check'` or `'cross'` and animate `marked` from 0 to 1 to draw the mark.
 
 ## Glass
 
@@ -565,7 +595,7 @@ export default film({ fps: 30, bloom: 0 }, (s) => {
 | Kind | Must have | May have |
 |---|---|---|
 | `world` | `vec3 env(vec3 p, vec3 d, float rough)`, what a mirror of this roughness at `p` sees of the world in the direction `d`, and what a ray of the camera sees with 0. `vec3 toSun(vec3 p)`, `vec3 sun(vec3 p)`, `vec3 fill(vec3 p, vec3 n)`: the way to its sun, the light of it there, and the light from all around on a side. | `float meet(Ray r)`, where a ray meets its ground, or -1, with one of two: `Surface skin(vec3 p, float t, inout vec3 n)` for a floor or a wall, which is lit as a thing, or `vec3 ground(Ray r, float t, float open, out vec3 mirror, out float shine)` for water. It gives its own light, without its mirror, and says where its mirror looks and how strong it is: the picture adds what is there. `meet` also gets rays that go straight down from things, for the dark foot that a thing on a floor has in its own mirror. `vec4 air(Ray r, float t)`, the light of the air up to `t` in `rgb`, and what is left of the light behind it in `a`. `vec3 area(vec3 p, vec3 n, out vec3 to, out float far, out float soft)`, the light of a window before its shadow, and where that comes from. `vec3 lamps(vec3 p, vec3 n)`, light with no shadow. `vec3 sunColor()`, the light of a sun that comes through a window, with nothing in its way. |
-| `thing` | `float map(vec3 p)`, the distance to it, or `vec2 map(vec3 p)` with a number of its material from 0 to 15 in y, or `bool meet(Ray r, inout Hit h)` with a formula. `Surface skin(vec3 p, float id, inout vec3 n)`. A `bound`. | `float shadowMap(vec3 p)`: a simpler form for shadows and for the dark where it stands. `vec3 glowOn(vec3 p, vec3 n)`: light that it throws. |
+| `thing` | `float map(vec3 p)`, the distance to it, or `vec2 map(vec3 p)` with a number of its material from 0 to 15 in y, or `bool meet(Ray r, inout Hit h)` with a formula. `Surface skin(vec3 p, float id, inout vec3 n)`. A `bound`. | `float shadowMap(vec3 p)`: a simpler form for shadows and contact shading. With `meet`, `float shadowRay(Ray r, float far, float soft)` returns the fraction of light blocked along the ray. Without a distance map, `float darkNear(vec3 p, vec3 n, float reach)` controls contact shading. `vec3 glowOn(vec3 p, vec3 n)`: light that it throws. |
 | `skin` | `Surface skin(vec3 p, float id, inout vec3 n)`, for `skin` and `skins` of a thing, and for `skins` of a film. | |
 | `air` | `vec4 through(Ray r, float t)`: the light of the air in `rgb`, and what is left of the light behind it in `a`. Or `points`, and `glsl: ''`. | `vec3 clear(Ray r, float t)`: what is left of each color of the light behind it, in place of `a`. It comes after `through` with the same ray. `vec3 glowOn(vec3 p, vec3 n)`: light that it throws on things and floors. A number under 0 is a shadow. It can ask for the light of the world: `vec3 worldSun(vec3 p)`, `vec3 worldSunColor(vec3 p)`, which is the sun with nothing in its way, `vec3 worldSunWay(vec3 p)`, the way to it, `vec3 worldFill(vec3 p, vec3 n)`, `vec3 worldEnv(vec3 p, vec3 d, float rough)`, what a mirror there sees of the world, and `vec4 worldAir(Ray r, float t)`, the haze of the world up to `t`. |
 | `tool` | Functions for parts that have it in `needs`. | |

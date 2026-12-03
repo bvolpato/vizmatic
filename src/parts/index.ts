@@ -23,6 +23,7 @@ export { glass, type GlassOptions, type GlassPiece, type GlassPieces } from './g
 export { splinters, type SplintersOptions } from './splinters'
 export { sums, type Sum, type SumBox, type SumMove, type SumPlace, type SumsOptions } from './sums'
 export { cards, type Card, type CardPlaces, type CardsOptions, type TreeDress } from './cards'
+export { signs, type Sign, type SignForm, type SignMaterial, type SignPlaces, type SignsOptions } from './signs'
 export { farWorld, type FarLayer, type FarPicture, type FarWorldOptions } from './far-world'
 export type { Landscape, LandscapeOptions } from './landscape'
 export { overlay, type OverlayOptions } from './overlay'
