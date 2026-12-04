@@ -27,3 +27,18 @@ it.skipIf(!toolsAvailable)('copies the selected closed GOP with B-frame timestam
         await rm(folder, { recursive: true, force: true })
     }
 })
+
+it.skipIf(!toolsAvailable)('excludes the next IDR at a fractional-microsecond decode timestamp', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'vizmatic-splice-'))
+    try {
+        const path = join(folder, '30fps.mp4')
+        execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=96x64:r=30',
+            '-frames:v', '14', '-c:v', 'libx264', '-threads', '1',
+            '-x264-params', 'keyint=7:min-keyint=7:scenecut=0:bframes=2:b-adapt=0:open-gop=0', path])
+        const plan = await planAvcSplice([{ path, startFrame: 0, endFrame: 7 }])
+        expect(plan.frameCount).toBe(7)
+        expect(plan.concatScript).toContain('outpoint 0.166666\n')
+    } finally {
+        await rm(folder, { recursive: true, force: true })
+    }
+})

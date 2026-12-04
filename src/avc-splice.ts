@@ -92,6 +92,18 @@ async function checkIdr(path: string, packet: Packet, nalBytes: number): Promise
     }
 }
 
+function exclusiveOutpoint(ticks: number, baseNum: number, baseDen: number): string {
+    const microsPerSecond = 1_000_000n
+    const numerator = BigInt(ticks) * BigInt(baseNum) * microsPerSecond
+    const denominator = BigInt(baseDen)
+    // Round down so the exclusive outpoint cannot include the next IDR.
+    const micros = numerator / denominator - (numerator % denominator < 0n ? 1n : 0n)
+    const magnitude = micros < 0n ? -micros : micros
+    const seconds = magnitude / microsPerSecond
+    const fraction = String(magnitude % microsPerSecond).padStart(6, '0')
+    return (micros < 0n ? '-' : '') + seconds + '.' + fraction
+}
+
 /** Plan and dry-run a picture-only FFmpeg stream copy across closed GOPs in compatible constant-rate AVC MP4s. */
 export async function planAvcSplice(segments: readonly AvcSpliceSegment[]): Promise<AvcSplicePlan> {
     if (!segments.length) throw new Error('Supply at least one frame range')
@@ -135,7 +147,7 @@ export async function planAvcSplice(segments: readonly AvcSpliceSegment[]): Prom
         const time = (ticks: number) => (ticks * baseNum / baseDen).toFixed(6)
         lines.push("file 'file:" + absolute.replaceAll("'", "'\\''") + "'")
         if (startFrame) lines.push('inpoint ' + time(startFrame * step))
-        if (endFrame < packets.length) lines.push('outpoint ' + time(packets[endFrame].dts))
+        if (endFrame < packets.length) lines.push('outpoint ' + exclusiveOutpoint(packets[endFrame].dts, baseNum, baseDen))
         lines.push('duration ' + time((endFrame - startFrame) * step))
         frameCount += endFrame - startFrame
     }
