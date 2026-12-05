@@ -18,7 +18,7 @@
         "encodedFrameCount": 37,
         "deltaFrameCount": 36,
         "duration": 5050,
-        "bytes": 155506
+        "bytes": 155980
       },
       {
         "theme": "light",
@@ -29,7 +29,7 @@
         "encodedFrameCount": 37,
         "deltaFrameCount": 36,
         "duration": 5050,
-        "bytes": 171079
+        "bytes": 171095
       }
     ]
   },
@@ -52,7 +52,7 @@
         "encodedFrameCount": 69,
         "deltaFrameCount": 68,
         "duration": 5400,
-        "bytes": 153692
+        "bytes": 165412
       },
       {
         "theme": "light",
@@ -63,7 +63,7 @@
         "encodedFrameCount": 69,
         "deltaFrameCount": 68,
         "duration": 5400,
-        "bytes": 160016
+        "bytes": 174826
       }
     ]
   },
@@ -86,7 +86,7 @@
         "encodedFrameCount": 71,
         "deltaFrameCount": 70,
         "duration": 5400,
-        "bytes": 122084
+        "bytes": 130844
       },
       {
         "theme": "light",
@@ -97,7 +97,7 @@
         "encodedFrameCount": 71,
         "deltaFrameCount": 70,
         "duration": 5400,
-        "bytes": 123855
+        "bytes": 132924
       }
     ]
   },
@@ -120,7 +120,7 @@
         "encodedFrameCount": 68,
         "deltaFrameCount": 67,
         "duration": 5400,
-        "bytes": 296194
+        "bytes": 344939
       },
       {
         "theme": "light",
@@ -131,7 +131,7 @@
         "encodedFrameCount": 68,
         "deltaFrameCount": 67,
         "duration": 5400,
-        "bytes": 301114
+        "bytes": 353115
       }
     ]
   },
@@ -154,7 +154,7 @@
         "encodedFrameCount": 60,
         "deltaFrameCount": 59,
         "duration": 5000,
-        "bytes": 84610
+        "bytes": 91278
       },
       {
         "theme": "light",
@@ -165,7 +165,7 @@
         "encodedFrameCount": 60,
         "deltaFrameCount": 59,
         "duration": 5000,
-        "bytes": 88884
+        "bytes": 95059
       }
     ]
   },
@@ -188,7 +188,7 @@
         "encodedFrameCount": 69,
         "deltaFrameCount": 68,
         "duration": 5400,
-        "bytes": 236883
+        "bytes": 271009
       },
       {
         "theme": "light",
@@ -199,7 +199,7 @@
         "encodedFrameCount": 69,
         "deltaFrameCount": 68,
         "duration": 5400,
-        "bytes": 246113
+        "bytes": 284951
       }
     ]
   }

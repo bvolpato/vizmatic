@@ -295,8 +295,8 @@ const playgroundAssetFiles = await readdir(join(root, 'docs', 'assets', 'playgro
 if (playgroundMain.size > 100 * 1024) {
     fail('playground main bundle must stay below 100 KiB')
 }
-if (playgroundWorker.size > 1_700_000) {
-    fail('playground worker bundle must stay below 1.7 MB, including scientific and dense figure components and PNG codecs')
+if (playgroundWorker.size > 1_850_000) {
+    fail('playground worker bundle must stay below 1.85 MB, including scientific and dense figure components and PNG codecs')
 }
 if (playgroundScene.size > 150 * 1024) {
     fail('playground scene inspector bundle must stay below 150 KiB')

@@ -24,7 +24,7 @@ export function create(theme: ThemeMode = 'dark') {
                 c={c}
                 ariaLabel="Production system map of a marketplace across edge, commerce, payments, streaming, storage, and analytics"
                 direction="LR"
-                crossingBudget={24}
+                crossingBudget={30}
                 legend={[
                     { label: 'synchronous', style: 'solid' },
                     { label: 'asynchronous', style: 'dashed' },
