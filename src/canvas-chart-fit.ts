@@ -47,8 +47,8 @@ function prepareChartFits(element: ReactNode): { element: ReactNode; sizes: Map<
         if (Array.isArray(node)) return node.some(hasText)
         return isValidElement<{ children?: ReactNode }>(node) && node.type === React.Fragment && hasText(node.props.children)
     }
-    const visit = (node: ReactNode, scope?: string): ReactNode => {
-        if (Array.isArray(node)) return node.map((child) => visit(child, scope))
+    const visit = (node: ReactNode, scope?: string, inSvg = false): ReactNode => {
+        if (Array.isArray(node)) return node.map((child) => visit(child, scope, inSvg))
         if (!isValidElement<Record<string, unknown>>(node)) return node
         type RenderComponent = (props: Record<string, unknown>) => ReactNode
         const forwarded = node.type as unknown as { $$typeof?: symbol; render?: RenderComponent } | null
@@ -56,7 +56,7 @@ function prepareChartFits(element: ReactNode): { element: ReactNode; sizes: Map<
             ? node.type as RenderComponent
             : forwarded?.$$typeof === Symbol.for('react.forward_ref') ? forwarded.render : undefined
         if (render) {
-            const resolved = visit(render(node.props), scope)
+            const resolved = visit(render(node.props), scope, inSvg)
             return node.key != null && isValidElement(resolved) ? React.cloneElement(resolved, { key: node.key }) : resolved
         }
         const size = node.props[FIT_PROP] as FitSize | undefined
@@ -72,11 +72,12 @@ function prepareChartFits(element: ReactNode): { element: ReactNode; sizes: Map<
             props[SCOPE_PROP] = scope
         }
         const children = node.props.children as ReactNode
-        const preparedChildren = children === undefined ? undefined : visit(children, childScope)
+        const preparedChildren = children === undefined ? undefined : visit(children, childScope, inSvg || node.type === 'svg')
         if (typeof node.type === 'string') {
             const style = node.props.style as React.CSSProperties | undefined
             // Preserve the diagram layout defaults used before Satori's browser layout engine.
             props.style = {
+                ...(inSvg ? {} : { boxSizing: 'border-box' }),
                 minWidth: 0, minHeight: 0,
                 ...(style?.flex === undefined ? { flexShrink: hasText(preparedChildren) ? 1 : 0 } : {}),
                 ...style,

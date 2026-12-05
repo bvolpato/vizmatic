@@ -593,8 +593,9 @@ export async function runFilmWorker(load: FilmLoader): Promise<void> {
                 if (controller.signal.aborted) return
                 const text = error instanceof Error ? error.message : String(error)
                 // The film fails in the same way each time. A browser, an encoder or a device can be busy.
-                const leaves = error instanceof GpuUnavailableError || message.kind === 'start'
-                reply({ kind: 'failed', message: text, again: error instanceof GpuUnavailableError || /FFmpeg|H\.264/.test(text), leaves })
+                const gpuUnavailable = error instanceof GpuUnavailableError || (error instanceof Error && error.name === 'GpuUnavailableError')
+                const leaves = gpuUnavailable || message.kind === 'start'
+                reply({ kind: 'failed', message: text, again: gpuUnavailable || /FFmpeg|H\.264/.test(text), leaves })
                 if (leaves) return
             }
         }

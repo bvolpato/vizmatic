@@ -58,3 +58,23 @@ it.each(['plain', 'fragment', 'function', 'forwardRef', 'bigint'] as const)('fit
     expect(nodes.find((node) => node.props['data-fixed'])?.width).toBe(80)
     expect(calls).toBe(kind === 'function' || kind === 'forwardRef' ? 1 : 0)
 })
+
+it('defaults to border-box sizing while preserving explicit content-box overrides', async () => {
+    const nodes: SatoriNode[] = []
+    await satori(React.createElement('div', {
+        style: { display: 'flex', width: 240, height: 120 },
+    }, React.createElement('div', {
+        'data-box': 'default',
+        style: { width: 100, height: 60, padding: 12, border: '2px solid #123456' },
+    }), React.createElement('div', {
+        'data-box': 'content',
+        style: { boxSizing: 'content-box', width: 100, height: 60, padding: 12, border: '2px solid #123456' },
+    })), {
+        width: 240,
+        height: 120,
+        fonts: [],
+        onNodeDetected: (node) => { if (node.props['data-box']) nodes.push(node) },
+    })
+    expect(nodes.find((node) => node.props['data-box'] === 'default')).toMatchObject({ width: 100, height: 60 })
+    expect(nodes.find((node) => node.props['data-box'] === 'content')).toMatchObject({ width: 128, height: 88 })
+})
