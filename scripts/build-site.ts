@@ -389,7 +389,7 @@ const [, guideSearch] = await Promise.all([
   <main id="main-content" tabindex="-1">
     <article class="section" style="padding-top:0" data-film-page>
       <header class="film-page-head"><h1>${escapeHtml(film.title)}</h1><span class="meta">${escapeHtml(meta)}</span></header>
-      <vz-film src="../assets/stage/films/${film.id}.js" eager ${modeAttr}${lookAttr}${audioAttr} label="${escapeHtml(film.summary || film.title)}"></vz-film>
+      <vz-film src="../assets/stage/films/${film.id}.js" eager motion="always" ${modeAttr}${lookAttr}${audioAttr} label="${escapeHtml(film.summary || film.title)}"></vz-film>
       <div class="film-toolbar">${steppedNote}${lookPicker}</div>
       <ol class="chapter-list" data-chapters hidden></ol>
       <p class="film-page-summary">${escapeHtml(film.summary)}</p>

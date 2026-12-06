@@ -691,6 +691,4 @@ h3 + .demo.is-paired { padding-top: 0; border-top: 0; margin-top: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  *, *::before, *::after { transition: none !important; animation: none !important; }
-  .mark-curve { stroke-dashoffset: 0; }
 }

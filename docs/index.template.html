@@ -10,7 +10,7 @@
   {{SITE_NAV}}
   <main id="main-content" tabindex="-1">
     <section class="hero" aria-labelledby="hero-title">
-      <vz-film class="hero-film" src="{{HERO_FILM}}" start="1.7" eager autoplay loop nocontrols label="Lit curves gather into the word vizmatic and let go again"></vz-film>
+      <vz-film class="hero-film" src="{{HERO_FILM}}" start="1.7" eager autoplay loop nocontrols motion="always" label="Lit curves gather into the word vizmatic and let go again"></vz-film>
       <div class="hero-scrim"></div>
       <div class="hero-copy">
         <h1 id="hero-title">Moving pictures of ideas, <em>written as code.</em></h1>
@@ -41,7 +41,7 @@
       <header class="s-head"><h2 id="source-title">The whole film is <em>this much code.</em></h2><p>A film is a plain function. Each <code>s.play</code> writes keys on a timeline, and the highlighted line is the one playing now.</p></header>
       <div class="beside" data-code-sync>
         <div class="beside-code"><pre data-shiki="ts" data-play-lines="{{BESIDE_LINES}}"><code>{{BESIDE_SOURCE}}</code></pre></div>
-        <div class="beside-film"><vz-film src="assets/stage/site/beside.js" autoplay loop label="A secant line on a parabola becomes a tangent as the increment shrinks to zero"></vz-film><p class="film-note"><span class="hover-only">Press the space bar to pause. </span><span class="touch-only">Tap play/pause or drag</span><span class="hover-only">Drag</span> the bar to seek. Both directions are instant.</p></div>
+        <div class="beside-film"><vz-film src="assets/stage/site/beside.js" autoplay loop motion="always" label="A secant line on a parabola becomes a tangent as the increment shrinks to zero"></vz-film><p class="film-note"><span class="hover-only">Press the space bar to pause. </span><span class="touch-only">Tap play/pause or drag</span><span class="hover-only">Drag</span> the bar to seek. Both directions are instant.</p></div>
       </div>
     </section>
 

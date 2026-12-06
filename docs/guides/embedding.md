@@ -15,7 +15,7 @@ description: Drop a live, seekable film into any page with one element. It is cr
 <vz-film src="./my-film.js" autoplay loop label="A curve becomes its tangent"></vz-film>
 ```
 
-The element compiles the film when it scrolls within reach, pauses when it leaves the screen, and honors `prefers-reduced-motion` by showing the final frame.
+The element compiles the film when it scrolls within reach, pauses when it leaves the screen, and honors `prefers-reduced-motion` by showing the final frame unless `motion="always"` is set.
 
 Your film and the engine must share one module, because that module holds the timeline clock. A bundler with code splitting does this for you.
 
@@ -25,6 +25,7 @@ Your film and the engine must share one module, because that module holds the ti
 |---|---|
 | `src` | The URL of a module whose default export is a film. |
 | `autoplay` | Play when visible. |
+| `motion` | Set to `"always"` to autoplay even when the browser reports `prefers-reduced-motion: reduce`. |
 | `loop` | Start again at the end. |
 | `stepped` | Stop at each chapter. See [Presentations](presentations.md). |
 | `nocontrols` | Hide the controls. |

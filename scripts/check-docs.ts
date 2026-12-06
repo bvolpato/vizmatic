@@ -316,8 +316,8 @@ if (packageFiles.includes('docs/assets')) {
 if (!examplesHtml.includes('assets/examples/animated-pipeline_dark.gif')) {
     fail('website must retain rendered gallery assets')
 }
-if (!examplesTemplateHtml.includes('data-animated') || !siteScript.includes('prefers-reduced-motion: reduce') || !siteScript.includes('imageSource')) {
-    fail('animated gallery assets must provide reduced-motion PNG fallbacks')
+if (!examplesTemplateHtml.includes('data-animated') || !siteScript.includes('imageSource') || !siteScript.includes('animationFallback')) {
+    fail('animated gallery assets must keep imageSource selection and PNG error fallbacks')
 }
 for (const asset of ncclGalleryAssets) {
     const gifRef = `assets/examples/${asset.name}_dark.gif`

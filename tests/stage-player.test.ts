@@ -751,6 +751,49 @@ describe('<vz-film> connection lifecycle', () => {
             el.disconnectedCallback()
         }
     })
+
+    it('honors prefers-reduced-motion by default and autoplays from start when motion="always" is set', async () => {
+        const { createElement, intersect } = setupFilmElement()
+        vi.stubGlobal('matchMedia', (query: string) => ({
+            matches: query.includes('prefers-reduced-motion: reduce'),
+            media: query,
+            addEventListener() {},
+            removeEventListener() {},
+        }))
+        const compiled = await compileFilm(film({ bloom: 0 }, s => { s.wait(5) }))
+        const load = vi.fn(async () => compiled)
+
+        const defaultEl = createElement(load)
+        defaultEl.setAttribute('src', './default.js')
+        defaultEl.setAttribute('autoplay', '')
+        let defaultReady = false
+        defaultEl.addEventListener('ready', () => { defaultReady = true })
+        defaultEl.connectedCallback()
+        intersect()
+        try {
+            await vi.waitFor(() => expect(defaultReady).toBe(true))
+            expect(defaultEl.controller?.isPlaying).toBe(false)
+            expect(defaultEl.controller?.time).toBe(5)
+        } finally {
+            defaultEl.disconnectedCallback()
+        }
+
+        const forcedEl = createElement(load)
+        forcedEl.setAttribute('src', './forced.js')
+        forcedEl.setAttribute('autoplay', '')
+        forcedEl.setAttribute('motion', 'always')
+        let forcedReady = false
+        forcedEl.addEventListener('ready', () => { forcedReady = true })
+        forcedEl.connectedCallback()
+        intersect()
+        try {
+            await vi.waitFor(() => expect(forcedReady).toBe(true))
+            expect(forcedEl.controller?.isPlaying).toBe(true)
+            expect(forcedEl.controller?.time).toBe(0)
+        } finally {
+            forcedEl.disconnectedCallback()
+        }
+    })
 })
 
 function setupFilmElement() {

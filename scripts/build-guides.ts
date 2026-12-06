@@ -103,7 +103,7 @@ async function renderFence(fence: PendingFence): Promise<string> {
     if (!isFilm) return code
     const label = typeof block.info['label'] === 'string' ? block.info['label'] : 'A short animation made from the source shown here'
     const caption = typeof block.info['caption'] === 'string' ? `<figcaption><span>${escapeHtml(block.info['caption'])}</span></figcaption>` : ''
-    const attributes = block.info['controls'] ? 'autoplay loop' : 'autoplay loop nocontrols'
+    const attributes = block.info['controls'] ? 'autoplay loop motion="always"' : 'autoplay loop nocontrols motion="always"'
     const film = `<vz-film src="../assets/stage/demos/${demoName}.js" ${attributes} label="${escapeHtml(label)}"></vz-film>`
     if (block.info['paired']) return `<figure class="demo is-paired">${code}<div class="demo-frame">${film}</div>${caption}</figure>`
     if (block.info['open']) return `<figure class="demo"><div class="demo-frame">${film}</div>${code}${caption}</figure>`

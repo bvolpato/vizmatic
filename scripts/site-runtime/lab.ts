@@ -69,7 +69,6 @@ const stageToDomain = (sx: number, sy: number): Vec => [
 export function mountLab(root: HTMLElement, filmTheme: () => FilmTheme): void {
     const canvas = root.querySelector<HTMLCanvasElement>('[data-lab-canvas]')
     if (!canvas) return
-    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
     const matrix: Matrix = [1, 0, 0, 1]
     let mode: Mode = 'matrix'
     let startX = 0.75
@@ -295,12 +294,6 @@ export function mountLab(root: HTMLElement, filmTheme: () => FilmTheme): void {
 
     function animateTo(target: Matrix): void {
         cancelAnimationFrame(animation)
-        if (reduced) {
-            matrix.splice(0, 4, ...target)
-            syncReadout()
-            repaint()
-            return
-        }
         const from = [...matrix]
         const started = performance.now()
         const step = (now: number) => {

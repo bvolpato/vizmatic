@@ -200,7 +200,6 @@
     const meta = $('meta[name="theme-color"]')
     const buttons = $$('[data-theme-choice]')
     const systemTheme = window.matchMedia('(prefers-color-scheme: light)')
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
 
     function savedChoice() {
       try {
@@ -220,7 +219,7 @@
 
     function imageSource(image, theme) {
       const animated = image.hasAttribute('data-animated')
-      const extension = animated && !reducedMotion.matches ? 'gif' : 'png'
+      const extension = animated ? 'gif' : 'png'
       const base = image.dataset.themeImageBase
       if (base) return `${base}_${theme}.${animated ? extension : image.dataset.themeImageExt ?? 'png'}`
 
@@ -293,11 +292,10 @@
       if (document.documentElement.dataset.themeMode === 'system') setTheme('system')
     }
     systemTheme.addEventListener?.('change', onSystemThemeChange)
-    reducedMotion.addEventListener?.('change', () => setTheme(document.documentElement.dataset.themeMode))
     if (!systemTheme.addEventListener && systemTheme.addListener) systemTheme.addListener(onSystemThemeChange)
 
     setTheme(savedChoice())
-    return { reducedMotion, setTheme }
+    return { setTheme }
   }
 
   function makePlaygroundHref(code) {
@@ -984,8 +982,6 @@
   function installHomeShowcase() {
     const stages = $$('[data-autoplay-src]')
     if (stages.length === 0) return
-    // Under prefers-reduced-motion, keep the static start-frame posters without compiling 5 live films.
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
 
     const mountStage = (stage) => {
       if (stage.dataset.showcaseMounted === 'true') return
@@ -998,6 +994,7 @@
       film.setAttribute('root-margin', '0px')
       film.setAttribute('threshold', '0.18')
       film.setAttribute('autoplay', '')
+      film.setAttribute('motion', 'always')
       film.setAttribute('tabindex', '-1')
       film.setAttribute('label', stage.dataset.label ?? 'Live film')
       if (stage.dataset.loopStart) film.setAttribute('loop-start', stage.dataset.loopStart)
@@ -1047,7 +1044,6 @@
     const frames = $$('[data-live-src]')
     if (frames.length === 0) return
     const canHover = window.matchMedia('(hover: hover)').matches
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     const activePreviews = new Set()
     document.addEventListener('vizmatic-site-theme', () => {
       activePreviews.forEach((refresh) => refresh())
@@ -1072,6 +1068,7 @@
         film.setAttribute('src', fromRoot(frame.dataset.liveSrc).href)
         film.setAttribute('nocontrols', '')
         film.setAttribute('autoplay', '')
+        film.setAttribute('motion', 'always')
         film.setAttribute('loop', '')
         film.setAttribute('tabindex', '-1')
         film.setAttribute('start', frame.dataset.posterTime ?? '0')
@@ -1106,7 +1103,7 @@
         stop()
         sync()
       }
-      if (poster && canHover && !reduced) {
+      if (poster && canHover) {
         filmPreviewStops.set(frame, () => {
           hovered = focused = false
           activePreviews.delete(refreshOnTheme)
