@@ -506,7 +506,8 @@ const ICON_MUTE = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5.5h3
  * `<vz-film src="./my-film.js" autoplay loop></vz-film>`
  *
  * Embeds a live, seekable film. It compiles when scrolled near, pauses when out
- * of view, and honors prefers-reduced-motion by showing the final frame.
+ * of view, and honors prefers-reduced-motion by showing the final frame unless
+ * `motion="always"` is set.
  */
 export function defineFilmElement(load: (src: string, options?: FilmLoadOptions) => Promise<CompiledFilm>, name = 'vz-film'): void {
     if (typeof customElements === 'undefined' || customElements.get(name)) return
@@ -696,7 +697,8 @@ export function defineFilmElement(load: (src: string, options?: FilmLoadOptions)
             const captionEl = root.querySelector<HTMLElement>('.caption')!
             const ccBtn = root.querySelector<HTMLElement>('.cc')!
             const muteBtn = root.querySelector<HTMLElement>('.mute')!
-            const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+            const forceMotion = this.getAttribute('motion') === 'always'
+            const reduced = !forceMotion && typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
             const autoplay = this.hasAttribute('autoplay') && !reduced
 
             const loopStartAttr = this.getAttribute('loop-start')
