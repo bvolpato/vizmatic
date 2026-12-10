@@ -31,7 +31,7 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
       - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 22
           cache: pnpm
@@ -53,7 +53,7 @@ jobs:
       - name: Ensure the build leaves a clean tree
         run: test -z "$(git status --porcelain)"
       # npm Trusted Publishing (OIDC) requires npm >= 11.5.1; Node 24 bundles npm 11+.
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 24
       - name: Publish to npm
