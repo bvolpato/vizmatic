@@ -11,7 +11,7 @@ export const SCENE_BROWSER_FONT_PINS = Object.freeze({
 
 export const SCENE_BROWSER_WASM_PINS = Object.freeze({
     quickjsWasm: '105c3bed22d457e43e3d1c3c1c6959fda62a8fe06f0fc8a985303c3a2be72232',
-    layoutWasm: 'c02fa499d15e60249c96afb711a0e556768b5fbb168f943c419bbc47ceb7da39',
+    layoutWasm: 'fa73e07deb899a1c402a1d38776c7d44de33b885722929791ea85da36f2f6a5c',
     resvgWasm: '22bf6e9f9a100d972da0411a69c5ba504367fc1fa87b3b64e3f35e53926d2d70',
 })
 
