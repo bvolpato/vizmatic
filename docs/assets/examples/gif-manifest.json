@@ -18,7 +18,7 @@
         "encodedFrameCount": 37,
         "deltaFrameCount": 36,
         "duration": 5050,
-        "bytes": 155980
+        "bytes": 155682
       },
       {
         "theme": "light",
@@ -29,7 +29,7 @@
         "encodedFrameCount": 37,
         "deltaFrameCount": 36,
         "duration": 5050,
-        "bytes": 171095
+        "bytes": 170293
       }
     ]
   },
@@ -49,10 +49,10 @@
         "width": 1040,
         "height": 500,
         "frameCount": 109,
-        "encodedFrameCount": 69,
-        "deltaFrameCount": 68,
+        "encodedFrameCount": 72,
+        "deltaFrameCount": 71,
         "duration": 5400,
-        "bytes": 165412
+        "bytes": 172204
       },
       {
         "theme": "light",
@@ -60,10 +60,10 @@
         "width": 1040,
         "height": 500,
         "frameCount": 109,
-        "encodedFrameCount": 69,
-        "deltaFrameCount": 68,
+        "encodedFrameCount": 72,
+        "deltaFrameCount": 71,
         "duration": 5400,
-        "bytes": 174826
+        "bytes": 178915
       }
     ]
   },
@@ -83,10 +83,10 @@
         "width": 1040,
         "height": 500,
         "frameCount": 109,
-        "encodedFrameCount": 71,
-        "deltaFrameCount": 70,
+        "encodedFrameCount": 72,
+        "deltaFrameCount": 71,
         "duration": 5400,
-        "bytes": 130844
+        "bytes": 133092
       },
       {
         "theme": "light",
@@ -94,10 +94,10 @@
         "width": 1040,
         "height": 500,
         "frameCount": 109,
-        "encodedFrameCount": 71,
-        "deltaFrameCount": 70,
+        "encodedFrameCount": 72,
+        "deltaFrameCount": 71,
         "duration": 5400,
-        "bytes": 132924
+        "bytes": 134871
       }
     ]
   },
@@ -117,10 +117,10 @@
         "width": 1040,
         "height": 500,
         "frameCount": 109,
-        "encodedFrameCount": 68,
-        "deltaFrameCount": 67,
+        "encodedFrameCount": 73,
+        "deltaFrameCount": 72,
         "duration": 5400,
-        "bytes": 344939
+        "bytes": 377608
       },
       {
         "theme": "light",
@@ -128,10 +128,10 @@
         "width": 1040,
         "height": 500,
         "frameCount": 109,
-        "encodedFrameCount": 68,
-        "deltaFrameCount": 67,
+        "encodedFrameCount": 73,
+        "deltaFrameCount": 72,
         "duration": 5400,
-        "bytes": 353115
+        "bytes": 390529
       }
     ]
   },
@@ -151,10 +151,10 @@
         "width": 1040,
         "height": 500,
         "frameCount": 101,
-        "encodedFrameCount": 60,
-        "deltaFrameCount": 59,
+        "encodedFrameCount": 62,
+        "deltaFrameCount": 61,
         "duration": 5000,
-        "bytes": 91278
+        "bytes": 95768
       },
       {
         "theme": "light",
@@ -162,10 +162,10 @@
         "width": 1040,
         "height": 500,
         "frameCount": 101,
-        "encodedFrameCount": 60,
-        "deltaFrameCount": 59,
+        "encodedFrameCount": 62,
+        "deltaFrameCount": 61,
         "duration": 5000,
-        "bytes": 95059
+        "bytes": 98174
       }
     ]
   },
@@ -185,10 +185,10 @@
         "width": 1040,
         "height": 500,
         "frameCount": 109,
-        "encodedFrameCount": 69,
-        "deltaFrameCount": 68,
+        "encodedFrameCount": 73,
+        "deltaFrameCount": 72,
         "duration": 5400,
-        "bytes": 271009
+        "bytes": 288682
       },
       {
         "theme": "light",
@@ -196,10 +196,10 @@
         "width": 1040,
         "height": 500,
         "frameCount": 109,
-        "encodedFrameCount": 69,
-        "deltaFrameCount": 68,
+        "encodedFrameCount": 73,
+        "deltaFrameCount": 72,
         "duration": 5400,
-        "bytes": 284951
+        "bytes": 304303
       }
     ]
   }
